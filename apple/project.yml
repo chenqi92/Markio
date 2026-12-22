@@ -1,0 +1,51 @@
+name: Markio
+options:
+  deploymentTarget: { iOS: "18.0", macOS: "15.0" }
+  createIntermediateGroups: true
+  groupSortPosition: top
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    MARKETING_VERSION: "2.0.0"
+    CURRENT_PROJECT_VERSION: "1"
+    DEVELOPMENT_LANGUAGE: zh-Hans
+    GENERATE_INFOPLIST_FILE: YES
+packages:
+  MarkioCore: { path: Core }
+targets:
+  Markio:
+    type: application
+    supportedDestinations: [iOS, macOS]
+    sources:
+      - App
+      # 各平台读同一份主题和封面，不另抄一份。
+      - { path: ../design/themes, type: folder, buildPhase: resources }
+      - { path: ../design/covers.json, buildPhase: resources }
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.welape.markio
+        INFOPLIST_KEY_CFBundleDisplayName: Markio
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+        INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight UIInterfaceOrientationPortraitUpsideDown
+        INFOPLIST_KEY_UISupportsDocumentBrowser: NO
+        INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.productivity
+        ENABLE_APP_SANDBOX: YES
+        ENABLE_OUTGOING_NETWORK_CONNECTIONS: YES
+        ENABLE_USER_SELECTED_FILES: readwrite
+        TARGETED_DEVICE_FAMILY: "1,2"
+    dependencies:
+      - package: MarkioCore
+  MarkioUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.welape.markio.uitests
+    dependencies:
+      - target: Markio
+schemes:
+  Markio:
+    build: { targets: { Markio: all } }
+    test: { targets: [MarkioUITests] }

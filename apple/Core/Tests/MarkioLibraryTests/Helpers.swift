@@ -1,0 +1,49 @@
+import Foundation
+@testable import MarkioLibrary
+
+/// 用完就删的文件夹。
+final class Scratch: Sendable {
+    let url: URL
+
+    init() {
+        let fast = URL(filePath: "/dev/shm", directoryHint: .isDirectory)
+        let base = FileManager.default.isWritableFile(atPath: "/dev/shm") ? fast : FileManager.default.temporaryDirectory
+        url = base.appending(path: "markio-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+    }
+
+    deinit { try? FileManager.default.removeItem(at: url) }
+
+    func file(_ path: String) -> URL { url.appending(path: path) }
+
+    func put(_ text: String, _ path: String) throws { try put(Data(text.utf8), path) }
+
+    func put(_ data: Data, _ path: String) throws {
+        try FileManager.default.createDirectory(at: file(path).deletingLastPathComponent(), withIntermediateDirectories: true)
+        try data.write(to: file(path))
+    }
+
+    func text(_ path: String) -> String? { (try? Data(contentsOf: file(path))).map { String(decoding: $0, as: UTF8.self) } }
+
+    /// 看得见的文件，和它们的内容。
+    func all() -> [String: String] {
+        let items = (try? Folder(url).list().items) ?? []
+        return Dictionary(items.map { ($0.path, text($0.path) ?? "") }) { "两个名字看起来一样：\($0)\($1)" }
+    }
+}
+
+final class Secrets: SecretStore {
+    private let box = Box([String: String]())
+    func secret(for name: String) -> String? { box.value[name] }
+    func set(_ secret: String?, for name: String) { box.change { $0[name] = secret } }
+    var all: [String: String] { box.value }
+}
+
+/// 测试里几处一起用的东西。
+final class Box<T>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var inside: T
+    init(_ value: T) { inside = value }
+    var value: T { lock.withLock { inside } }
+    @discardableResult func change<R>(_ work: (inout T) throws -> R) rethrows -> R { try lock.withLock { try work(&inside) } }
+}

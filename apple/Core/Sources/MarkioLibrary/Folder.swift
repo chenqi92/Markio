@@ -1,0 +1,402 @@
+import Foundation
+#if canImport(Darwin)
+import Darwin
+#else
+import Glibc
+#endif
+
+/// 一个文件夹里的文件：列、读、写、回收站。写之前都先核对，写到一半断了也不会坏掉原来的。
+///
+/// 这里的方法都会等磁盘，云盘里的还要等下载，从 `async` 里来的走 `run`。
+final class Folder: Sendable {
+    struct Item: Equatable, Sendable {
+        var path: String
+        var size: Int
+        /// 大小、时间和文件编号拼在一起，没变就不用重读。
+        var stamp: String
+        var modified: Date
+        /// 云盘里的，还没下载到这台设备上。
+        var isAway = false
+    }
+
+    struct Listing: Sendable {
+        var items: [Item] = []
+        /// 没列成的文件夹。里面的文件不能当成没有了。
+        var unseen: [String] = []
+
+        func hides(_ path: String) -> Bool { unseen.contains { $0.isEmpty || path == $0 || path.hasPrefix($0 + "/") } }
+    }
+
+    enum Expect: Equatable, Sendable {
+        case absent
+        /// 内容还是这一版。
+        case version(String)
+    }
+
+    /// 要写的位置已经不是说好的样子。
+    struct Changed: Error {
+        /// 现在在那里的内容，没有就是空的。
+        var now: Data?
+    }
+
+    static let trashName = ".markio/回收站"
+    private static let draftPrefix = ".markio-tmp-"
+
+    let root: URL
+    /// 从系统选择器来的，每次用之前要说一声，用完要还。
+    let isScoped: Bool
+    private let writing = NSRecursiveLock()
+    private let queue = DispatchQueue(label: "folder", attributes: .concurrent)
+
+    init(_ root: URL, isScoped: Bool = false) { (self.root, self.isScoped) = (root, isScoped) }
+
+    /// 挪到别的线程上做，不占着并发用的那几个。
+    func run<T: Sendable>(_ work: @escaping @Sendable (Folder) throws -> T) async throws -> T {
+        try await withCheckedThrowingContinuation { done in
+            queue.async { done.resume(with: Result { try self.reaching { try work(self) } }) }
+        }
+    }
+
+    private func reaching<T>(_ work: () throws -> T) throws -> T {
+        #if canImport(Darwin)
+        let opened = isScoped && root.startAccessingSecurityScopedResource()
+        defer { if opened { root.stopAccessingSecurityScopedResource() } }
+        #endif
+        return try work()
+    }
+
+    func url(_ path: String) -> URL { root.appending(path: path, directoryHint: .notDirectory) }
+
+    // MARK: 看
+
+    func list() throws -> Listing {
+        var (out, folders) = (Listing(), [""])
+        while let folder = folders.popLast() {
+            let names: [String]
+            do {
+                names = try FileManager.default.contentsOfDirectory(atPath: file(folder))
+            } catch {
+                // 最外面都看不到，说明整个文件夹这会儿够不着。
+                if folder.isEmpty { throw Trouble.of(error, "这个文件夹") }
+                out.unseen.append(folder)
+                continue
+            }
+            for name in names {
+                let path = Paths.join(folder, name)
+                if name.hasPrefix(".") {
+                    if name.hasPrefix(Self.draftPrefix) { sweep(path) }
+                    // 旧系统里没下载的叫 `.名字.md.icloud`。
+                    guard name.hasSuffix(".icloud"), name.utf8.count > 8 else { continue }
+                    let real = Paths.join(folder, String(name.dropFirst().dropLast(7)))
+                    out.items.append(Item(path: real, size: 0, stamp: "", modified: .now, isAway: true))
+                    continue
+                }
+                guard let about = Self.look(file(path)) else { continue }
+                switch about.st_mode & S_IFMT {
+                case S_IFDIR: folders.append(path)
+                case S_IFREG: out.items.append(Self.item(path, about))
+                // 软链接可能指到外面，或者绕成一圈。
+                default: continue
+                }
+            }
+        }
+        return out
+    }
+
+    /// 写到一半被关掉留下的，放了一天的就清掉。
+    private func sweep(_ path: String) {
+        guard let about = Self.look(file(path)), Self.item(path, about).modified.timeIntervalSinceNow < -86_400 else { return }
+        unlink(file(path))
+    }
+
+    func names(in folder: String) -> [String] { (try? FileManager.default.contentsOfDirectory(atPath: file(folder))) ?? [] }
+
+    func item(_ path: String) -> Item? {
+        guard let about = Self.look(file(path)), about.st_mode & S_IFMT == S_IFREG else { return nil }
+        return Self.item(path, about)
+    }
+
+    private func file(_ path: String) -> String {
+        let base = root.path(percentEncoded: false)
+        return path.isEmpty ? base : (base.hasSuffix("/") ? base : base + "/") + path
+    }
+
+    private static func look(_ file: String) -> stat? {
+        var about = stat()
+        return lstat(file, &about) == 0 ? about : nil
+    }
+
+    private static func item(_ path: String, _ about: stat) -> Item {
+        #if canImport(Darwin)
+        let (written, changed) = (about.st_mtimespec, about.st_ctimespec)
+        let isAway = about.st_flags & UInt32(SF_DATALESS) != 0
+        #else
+        let (written, changed) = (about.st_mtim, about.st_ctim)
+        let isAway = false
+        #endif
+        let stamp = "\(about.st_size)-\(written.tv_sec).\(written.tv_nsec)-\(changed.tv_sec).\(changed.tv_nsec)-\(about.st_ino)"
+        let modified = Date(timeIntervalSince1970: Double(written.tv_sec) + Double(written.tv_nsec) / 1e9)
+        return Item(path: path, size: Int(about.st_size), stamp: stamp, modified: modified, isAway: isAway)
+    }
+
+    func read(_ path: String) throws -> Data {
+        try guardLinks(path)
+        return try coordinate(reading: url(path)) { url in
+            do { return try Data(contentsOf: url) } catch { throw Trouble.of(error, "“\(Paths.name(path))”") }
+        }
+    }
+
+    /// 内容相同就是同一版，不看时间。
+    static func version(_ data: Data) -> String { Digest.hex(data) }
+
+    /// 中间哪一级是软链接，就会写到文件夹外面去。
+    private func guardLinks(_ path: String) throws {
+        var at = ""
+        for part in path.split(separator: "/") {
+            at = Paths.join(at, String(part))
+            if let about = Self.look(file(at)), about.st_mode & S_IFMT == S_IFLNK {
+                throw Trouble(.noPermission, "“\(at)”是个链接，指到别处去了，不跟过去")
+            }
+        }
+    }
+
+    // MARK: 写
+
+    /// 先写到旁边再换上去。返回换下来的那一份。
+    @discardableResult
+    func write(_ data: Data, to path: String, expect: Expect) throws -> Data? {
+        try change(path) { url in
+            let now = try contents(url, path)
+            if expect == .absent, let twin = twin(path) { throw Changed(now: try? read(twin)) }
+            switch (expect, now) {
+            case (.absent, nil): break
+            case let (.version(version), now?) where Self.version(now) == version: break
+            default: throw Changed(now: now)
+            }
+            try put(data, at: url, over: now)
+            return now
+        }
+    }
+
+    /// 只差重音字母拼法的另一个文件。苹果的磁盘自己会认成同一个，别处要自己看。
+    private func twin(_ path: String) -> String? {
+        [path.precomposedStringWithCanonicalMapping, path.decomposedStringWithCanonicalMapping].first { other in
+            !other.utf8.elementsEqual(path.utf8) && Self.look(file(other)) != nil
+        }
+    }
+
+    private func put(_ data: Data, at url: URL, over now: Data?) throws {
+        if now == data { return }
+        let draft = url.deletingLastPathComponent().appending(path: Self.draftPrefix + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: draft) }
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try data.write(to: draft)
+        try Self.sync(draft)
+        if now == nil {
+            try place(draft, at: url)
+        } else {
+            try replace(url, with: draft)
+        }
+    }
+
+    /// 不管原来有没有，直接换。
+    @discardableResult
+    func overwrite(_ data: Data, at path: String) throws -> Data? {
+        try change(path) { url in
+            let now = try contents(url, path)
+            try put(data, at: url, over: now)
+            return now
+        }
+    }
+
+    /// 名字撞了就往后编号，返回最后用的那个。
+    func add(_ data: Data, at path: String) throws -> String {
+        for name in Paths.numbered(path) {
+            do {
+                try write(data, to: name, expect: .absent)
+                return name
+            } catch is Changed {}
+        }
+        throw Trouble(.exists, "“\(path)”放不进去")
+    }
+
+    /// `to` 已经有东西就不动。只改大小写的不算撞名。
+    func move(_ from: String, to: String) throws {
+        try guardLinks(from)
+        try change(to, from: from) { url in
+            let (old, new) = (Self.look(file(from)), Self.look(file(to)))
+            guard let old else { throw Trouble(.notFound, "“\(Paths.name(from))”不在了") }
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            if let new {
+                guard new.st_ino == old.st_ino, new.st_dev == old.st_dev, from != to else { throw Changed(now: nil) }
+                try check(rename(file(from), file(to)))
+            } else {
+                if let twin = twin(to), twin.utf8.elementsEqual(from.utf8) == false { throw Changed(now: nil) }
+                try place(self.url(from), at: url)
+            }
+        }
+    }
+
+    // MARK: 回收站
+
+    /// 放进 `.markio/回收站/<时间>/<原来的位置>`。
+    func trash(_ path: String, version: String? = nil, date: Date = .now) throws {
+        try change(path, from: path) { url in
+            guard let now = try contents(url, path) else { return }
+            if let version, Self.version(now) != version { throw Changed(now: now) }
+            let goal = trashSlot(path, date)
+            try FileManager.default.createDirectory(at: goal.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try place(url, at: goal)
+        }
+    }
+
+    /// 原件还要留着的，存一份进去。
+    func trash(copy data: Data, of path: String, date: Date = .now) throws {
+        try writing.withLock {
+            let goal = trashSlot(path, date)
+            try FileManager.default.createDirectory(at: goal.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try data.write(to: goal, options: .atomic)
+        }
+    }
+
+    private func trashSlot(_ path: String, _ date: Date) -> URL {
+        for step in 0... {
+            let name = Self.trashName(date + Double(step))
+            let goal = root.appending(path: "\(Self.trashName)/\(name)/\(path)")
+            if !FileManager.default.fileExists(atPath: goal.path(percentEncoded: false)) { return goal }
+        }
+        fatalError("时间不会用完")
+    }
+
+    private static func trashName(_ date: Date) -> String {
+        let (day, time) = Calendar.utc.digits(date)
+        return "\(day)-\(time)"
+    }
+
+    private static func trashDate(_ name: String) -> Date? {
+        let digits = name.compactMap(\.wholeNumberValue)
+        guard name.count == 15, digits.count == 14 else { return nil }
+        let at = { (range: Range<Int>) in digits[range].reduce(0) { $0 * 10 + $1 } }
+        return DateComponents(calendar: .utc, year: at(0..<4), month: at(4..<6), day: at(6..<8), hour: at(8..<10), minute: at(10..<12), second: at(12..<14)).date
+    }
+
+    /// 最近扔的在前。
+    func trashed() throws -> [(path: String, date: Date)] {
+        let home = root.appending(path: Self.trashName)
+        let days = (try? FileManager.default.contentsOfDirectory(atPath: home.path(percentEncoded: false))) ?? []
+        return try days.compactMap { day in Self.trashDate(day).map { (day, $0) } }
+            .sorted { $0.0 > $1.0 }
+            .flatMap { day, date in
+                try Folder(home.appending(path: day)).list().items.map { ($0.path, date) }.sorted { $0.0 < $1.0 }
+            }
+    }
+
+    /// 同一个位置扔过几次的，先还最近的。原来的位置有别的了就编号。返回放回了哪里。
+    func restore(_ path: String) throws -> String {
+        guard let found = try trashed().first(where: { $0.path == path }) else { throw Trouble(.notFound, "回收站里没有“\(path)”") }
+        let source = root.appending(path: "\(Self.trashName)/\(Self.trashName(found.date))/\(path)")
+        return try writing.withLock {
+            for name in Paths.numbered(path) where Self.look(file(name)) == nil {
+                try change(name) { url in
+                    try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    try place(source, at: url)
+                }
+                return name
+            }
+            throw Trouble(.exists, "“\(path)”放不回去")
+        }
+    }
+
+    // MARK: 底下的几步
+
+    /// `from` 是要挪走的那个。
+    private func change<T>(_ path: String, from: String? = nil, _ work: (URL) throws -> T) throws -> T {
+        try writing.withLock {
+            try guardLinks(path)
+            do {
+                #if canImport(Darwin)
+                return try Coordinated.writing(url(path), moving: from.map(url), work)
+                #else
+                return try work(url(path))
+                #endif
+            } catch let error as Changed {
+                throw error
+            } catch {
+                throw Trouble.of(error, "“\(Paths.name(path))”")
+            }
+        }
+    }
+
+    private func contents(_ url: URL, _ path: String) throws -> Data? {
+        guard let about = Self.look(url.path(percentEncoded: false)) else { return nil }
+        guard about.st_mode & S_IFMT == S_IFREG else { throw Trouble(.exists, "“\(Paths.name(path))”是个文件夹") }
+        return try Data(contentsOf: url)
+    }
+
+    /// 落到盘上再换名字，断电也不会换上去一个空的。
+    private static func sync(_ url: URL) throws {
+        let handle = try FileHandle(forUpdating: url)
+        defer { try? handle.close() }
+        try handle.synchronize()
+    }
+
+    private func check(_ code: Int32) throws {
+        if code != 0 { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+    }
+
+    private func replace(_ url: URL, with draft: URL) throws {
+        #if canImport(Darwin)
+        // 标签、创建时间这些跟着原来的走。
+        _ = try FileManager.default.replaceItemAt(url, withItemAt: draft)
+        #else
+        try check(rename(draft.path(percentEncoded: false), url.path(percentEncoded: false)))
+        #endif
+    }
+
+    /// 挪过去，那里已经有东西就不动。
+    private func place(_ from: URL, at url: URL) throws {
+        let (old, new) = (from.path(percentEncoded: false), url.path(percentEncoded: false))
+        #if canImport(Darwin)
+        if renamex_np(old, new, UInt32(RENAME_EXCL)) == 0 { return }
+        guard errno == ENOTSUP || errno == EINVAL else { try taken(); return }
+        // 有的外接盘不支持，只能先看一眼。
+        if Self.look(new) != nil { throw Changed(now: try? Data(contentsOf: url)) }
+        try check(rename(old, new))
+        #else
+        if link(old, new) == 0 { return try check(unlink(old)) }
+        try taken()
+        #endif
+        func taken() throws {
+            if errno == EEXIST { throw Changed(now: try? Data(contentsOf: url)) }
+            try check(-1)
+        }
+    }
+
+    private func coordinate<T>(reading url: URL, _ work: (URL) throws -> T) throws -> T {
+        #if canImport(Darwin)
+        return try Coordinated.reading(url, work)
+        #else
+        return try work(url)
+        #endif
+    }
+}
+
+extension Trouble {
+    /// 系统的错误换成能给人看的一句。
+    static func of(_ error: any Error, _ what: String) -> Trouble {
+        if let trouble = error as? Trouble { return trouble }
+        let ns = error as NSError
+        let below = ns.userInfo[NSUnderlyingErrorKey] as? NSError
+        let posix = [ns, below].compactMap { $0 }.first { $0.domain == NSPOSIXErrorDomain }.map { Int32($0.code) }
+        let cocoa = ns.domain == NSCocoaErrorDomain ? CocoaError.Code(rawValue: ns.code) : nil
+        switch (posix, cocoa) {
+        case (ENOENT, _), (_, .fileNoSuchFile), (_, .fileReadNoSuchFile): return Trouble(.notFound, "\(what)不在了")
+        case (EACCES, _), (EPERM, _), (_, .fileReadNoPermission), (_, .fileWriteNoPermission): return Trouble(.noPermission, "没有权限动\(what)")
+        case (EROFS, _), (_, .fileWriteVolumeReadOnly): return Trouble(.readOnly, "\(what)所在的地方只能看，不能写")
+        case (ENOSPC, _), (EDQUOT, _), (_, .fileWriteOutOfSpace): return Trouble(.other, "没有空间了，\(what)没存进去")
+        case (ENAMETOOLONG, _), (_, .fileWriteInvalidFileName), (_, .fileReadInvalidFileName): return Trouble(.invalidName, "\(what)的名字太长或者有不能用的字")
+        case (EEXIST, _), (_, .fileWriteFileExists): return Trouble(.exists, "\(what)已经有了")
+        default: return Trouble(.other, "\(what)没弄成：\(ns.localizedDescription)")
+        }
+    }
+}

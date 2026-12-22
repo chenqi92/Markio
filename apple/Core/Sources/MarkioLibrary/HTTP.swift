@@ -1,0 +1,218 @@
+import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+
+struct HTTPRequest: Sendable {
+    var method: String
+    var url: URL
+    var headers: [String: String] = [:]
+    var body: Data?
+}
+
+struct HTTPReply: Sendable {
+    var status: Int
+    /// 名字都是小写。
+    var headers: [String: String]
+    var body = Data()
+
+    var isDone: Bool { 200..<300 ~= status }
+
+    /// 对面的钟。拿它和文件的时间比，两边的钟差多少都不要紧。
+    var date: Date { headers["date"].flatMap(HTTPDate.read) ?? .now }
+}
+
+/// 把请求送出去，拿回应。测试时换成进程里的假服务器。
+protocol Transport: Sendable {
+    /// 不跟着跳转，不自己加账号。
+    func send(_ request: HTTPRequest) async throws -> HTTPReply
+}
+
+/// `Sun, 06 Nov 1994 08:49:37 GMT`。系统的格式化器不能几个线程一起用，这里又问得勤，就自己拆。
+enum HTTPDate {
+    private static let months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+    private static let days = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+
+    static func read(_ text: String) -> Date? {
+        let parts = text.split(whereSeparator: { " ,:-".contains($0) })
+        guard parts.count >= 7, let day = Int(parts[1]), let month = months.firstIndex(of: String(parts[2])), var year = Int(parts[3]),
+              let hour = Int(parts[4]), let minute = Int(parts[5]), let second = Int(parts[6])
+        else { return nil }
+        // 老写法只有两位数的年份。
+        if year < 100 { year += year < 70 ? 2000 : 1900 }
+        return DateComponents(calendar: .utc, year: year, month: month + 1, day: day, hour: hour, minute: minute, second: second).date
+    }
+
+    static func write(_ date: Date) -> String {
+        let at = Calendar.utc.dateComponents([.year, .month, .day, .weekday, .hour, .minute, .second], from: date)
+        let time = String(format: "%02d:%02d:%02d", at.hour!, at.minute!, at.second!)
+        return "\(days[at.weekday! - 1]), \(String(format: "%02d", at.day!)) \(months[at.month! - 1]) \(at.year!) \(time) GMT"
+    }
+}
+
+extension Calendar {
+    static let utc: Calendar = {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .gmt
+        return calendar
+    }()
+
+    /// `20261222` 和 `140559`。
+    func digits(_ date: Date) -> (day: String, time: String) {
+        let at = dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
+        return (String(format: "%04d%02d%02d", at.year!, at.month!, at.day!), String(format: "%02d%02d%02d", at.hour!, at.minute!, at.second!))
+    }
+}
+
+/// 一台服务器：带上凭据，跟着跳转，把错误换成人话。
+struct Server: Sendable {
+    let home: URL
+    let transport: any Transport
+    /// 给请求加上凭据。只对用户填的那台主机调用。
+    let authorize: @Sendable (inout HTTPRequest) -> Void
+
+    func send(_ request: HTTPRequest) async throws -> HTTPReply {
+        var request = request
+        request.headers["Accept-Encoding"] = "identity"
+        for _ in 0..<6 {
+            var ready = request
+            // 跳到别的主机就不带账号密码。
+            if isHome(request.url) { authorize(&ready) }
+            let reply = try await transport.send(ready)
+            guard [301, 302, 303, 307, 308].contains(reply.status), let to = reply.headers["location"],
+                  let next = URL(string: to, relativeTo: request.url)?.absoluteURL
+            else { return reply }
+            // 只有下载可以转到别处，很多网盘这么给下载地址。写的内容不能送到没说好的地方。
+            guard isHome(next) || request.method == "GET", next.scheme == "https" || home.scheme == "http" else {
+                throw Trouble(.badServer, "服务器让转到 \(next.scheme ?? "")://\(next.host() ?? "别处")，没有跟过去。请直接填那个地址")
+            }
+            request.url = next
+        }
+        throw Trouble(.badServer, "服务器让来回转个不停")
+    }
+
+    private func isHome(_ url: URL) -> Bool {
+        let port = { (url: URL) in url.port ?? (url.scheme == "https" ? 443 : 80) }
+        return url.host()?.lowercased() == home.host()?.lowercased() && url.scheme == home.scheme && port(url) == port(home)
+    }
+}
+
+extension HTTPReply {
+    /// 没做成的原因，一句能给人看的话。4xx 是对面明说不收，其余的说不清成没成。
+    func refusal(_ doing: String) -> any Error {
+        let trouble = switch status {
+        case 401: Trouble(.badCredentials, "账号或密码不对")
+        case 403: Trouble(.noPermission, "\(doing)：服务器不许（403）")
+        case 404, 410: Trouble(.notFound, "\(doing)：找不到")
+        case 413: Trouble(.tooLarge, "\(doing)：文件太大，服务器不收")
+        case 423: Trouble(.other, "\(doing)：正被别的程序占着，过一会儿再试")
+        case 429: Trouble(.offline, "\(doing)：问得太勤，服务器让歇一会儿")
+        case 507: Trouble(.other, "\(doing)：服务器上没有空间了")
+        case 500...: Trouble(.badServer, "\(doing)：服务器出错了（\(status)）")
+        default: Trouble(.badServer, "\(doing)：服务器的回应看不懂（\(status)）")
+        }
+        if status == 412 { return Refused.changed }
+        return 400..<500 ~= status && status != 408 || status == 507 ? Refused.no(trouble) : trouble
+    }
+}
+
+extension Refused {
+    var trouble: Trouble {
+        switch self {
+        case .changed: Trouble(.other, "刚刚在别处被改过")
+        case let .no(trouble): trouble
+        }
+    }
+}
+
+/// 路径里的一段写进网址：不拿不准的一律编码。
+func encoded(_ path: String) -> String {
+    let plain = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~/")
+    return path.addingPercentEncoding(withAllowedCharacters: plain) ?? path
+}
+
+// MARK: 真的走网络
+
+final class Web: NSObject, Transport, URLSessionDataDelegate, @unchecked Sendable {
+    /// 再大的不收，免得把内存撑满。
+    static let mostBytes = 512 << 20
+
+    private struct Waiting {
+        var done: CheckedContinuation<HTTPReply, any Error>
+        var body = Data()
+    }
+
+    private let lock = NSLock()
+    private var waiting: [Int: Waiting] = [:]
+    private var session: URLSession!
+
+    init(timeout: TimeInterval = 30) {
+        super.init()
+        let settings = URLSessionConfiguration.ephemeral
+        settings.timeoutIntervalForRequest = timeout
+        settings.timeoutIntervalForResource = 600
+        settings.httpShouldSetCookies = false
+        settings.urlCache = nil
+        settings.requestCachePolicy = .reloadIgnoringLocalCacheData
+        session = URLSession(configuration: settings, delegate: self, delegateQueue: nil)
+    }
+
+    /// 不关的话，会话会一直拿着自己不放。
+    func close() { session.finishTasksAndInvalidate() }
+
+    func send(_ request: HTTPRequest) async throws -> HTTPReply {
+        var out = URLRequest(url: request.url)
+        out.httpMethod = request.method
+        out.httpBody = request.body
+        request.headers.forEach { out.setValue($1, forHTTPHeaderField: $0) }
+        let task = session.dataTask(with: out)
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { done in
+                lock.withLock { waiting[task.taskIdentifier] = Waiting(done: done) }
+                task.resume()
+            }
+        } onCancel: {
+            task.cancel()
+        }
+    }
+
+    func urlSession(
+        _: URLSession, task: URLSessionTask, willPerformHTTPRedirection _: HTTPURLResponse, newRequest _: URLRequest,
+        completionHandler: @escaping @Sendable (URLRequest?) -> Void
+    ) {
+        completionHandler(nil)
+    }
+
+    func urlSession(_: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        let size = lock.withLock {
+            waiting[dataTask.taskIdentifier]?.body.append(data)
+            return waiting[dataTask.taskIdentifier]?.body.count ?? 0
+        }
+        if size > Self.mostBytes { dataTask.cancel() }
+    }
+
+    func urlSession(_: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
+        guard let ended = lock.withLock({ waiting.removeValue(forKey: task.taskIdentifier) }) else { return }
+        if let error { return ended.done.resume(throwing: Self.explain(error)) }
+        guard let answer = task.response as? HTTPURLResponse else {
+            return ended.done.resume(throwing: Trouble(.badServer, "对面回的不是网页协议"))
+        }
+        var headers = [String: String]()
+        for (name, value) in answer.allHeaderFields { headers["\(name)".lowercased()] = "\(value)" }
+        ended.done.resume(returning: HTTPReply(status: answer.statusCode, headers: headers, body: ended.body))
+    }
+
+    private static func explain(_ error: any Error) -> any Error {
+        switch (error as? URLError)?.code {
+        case .cancelled: return CancellationError()
+        case .timedOut: return Trouble(.offline, "等了很久，服务器没有回应")
+        case .notConnectedToInternet, .dataNotAllowed: return Trouble(.offline, "没有连上网络")
+        case .cannotFindHost, .dnsLookupFailed: return Trouble(.offline, "找不到这台服务器，看看地址对不对")
+        case .cannotConnectToHost: return Trouble(.offline, "连不上这台服务器")
+        case .secureConnectionFailed, .serverCertificateUntrusted, .serverCertificateHasBadDate, .serverCertificateNotYetValid,
+             .serverCertificateHasUnknownRoot:
+            return Trouble(.badServer, "服务器的证书有问题，不敢连")
+        default: return Trouble(.offline, "网络断了")
+        }
+    }
+}

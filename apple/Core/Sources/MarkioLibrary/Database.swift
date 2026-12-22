@@ -1,0 +1,200 @@
+import Foundation
+#if canImport(SQLite3)
+import SQLite3
+#else
+import CSQLite
+#endif
+
+/// 一个 SQLite 文件。一条一条地用，几个线程同时来就排队。
+final class Database: @unchecked Sendable {
+    struct Failure: Error {
+        var code: Int32
+        var message: String
+        /// 文件坏了，只能扔掉重来。
+        var isBroken: Bool { code & 0xff == SQLITE_CORRUPT || code & 0xff == SQLITE_NOTADB }
+    }
+
+    private let lock = NSRecursiveLock()
+    private var handle: OpaquePointer?
+    private var statements: [String: OpaquePointer] = [:]
+    private var depth = 0
+
+    /// 里面的都能重新算出来：打不开、坏了、结构变了，一律扔掉重来。
+    static func disposable(_ url: URL, layout: Int, schema: String) throws -> Database {
+        if let ready = try? Database(url, layout: layout, schema: schema) { return ready }
+        delete(url)
+        return try Database(url, layout: layout, schema: schema)
+    }
+
+    /// 里面的东西别处没有：坏了先挪到一边留着，再开一个新的。
+    static func precious(_ url: URL, layout: Int, schema: String) throws -> Database {
+        do {
+            return try Database(url, layout: layout, schema: schema, isPrecious: true)
+        } catch let failure as Failure where failure.isBroken {
+            let name = url.path(percentEncoded: false)
+            for suffix in ["", "-wal", "-shm"] where FileManager.default.fileExists(atPath: name + suffix) {
+                try FileManager.default.moveItem(atPath: name + suffix, toPath: "\(name).坏的-\(UUID().uuidString.prefix(8))\(suffix)")
+            }
+            return try Database(url, layout: layout, schema: schema, isPrecious: true)
+        }
+    }
+
+    init(_ url: URL, layout: Int, schema: String, isPrecious: Bool = false) throws {
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_NOMUTEX
+        do {
+            let code = sqlite3_open_v2(url.path(percentEncoded: false), &handle, flags, nil)
+            guard code == SQLITE_OK else { throw failure(code) }
+            sqlite3_busy_timeout(handle, 5_000)
+            try script("PRAGMA journal_mode = WAL; PRAGMA synchronous = \(isPrecious ? "FULL" : "NORMAL");")
+            switch try rows("PRAGMA user_version", map: { $0.int(0) }).first {
+            case layout: break
+            case 0: try transaction { try script(schema + "; PRAGMA user_version = \(layout)") }
+            case let other: throw Failure(code: SQLITE_ERROR, message: "结构是第 \(other ?? -1) 版，这里只认第 \(layout) 版")
+            }
+        } catch {
+            close()
+            throw error
+        }
+    }
+
+    deinit { close() }
+
+    func close() {
+        lock.withLock {
+            statements.values.forEach { sqlite3_finalize($0) }
+            statements = [:]
+            sqlite3_close_v2(handle)
+            handle = nil
+        }
+    }
+
+    static func delete(_ url: URL) {
+        for suffix in ["", "-wal", "-shm"] {
+            try? FileManager.default.removeItem(at: URL(filePath: url.path(percentEncoded: false) + suffix))
+        }
+    }
+
+    private func script(_ sql: String) throws {
+        let code = sqlite3_exec(handle, sql, nil, nil, nil)
+        if code != SQLITE_OK { throw failure(code) }
+    }
+
+    func run(_ sql: String, _ values: (any Storable)?...) throws { _ = try all(sql, values) { _ in } }
+
+    func rows<T>(_ sql: String, _ values: (any Storable)?..., map: (Row) throws -> T) throws -> [T] { try all(sql, values, map) }
+
+    var lastID: Int { lock.withLock { Int(sqlite3_last_insert_rowid(handle)) } }
+
+    private func all<T>(_ sql: String, _ values: [(any Storable)?], _ map: (Row) throws -> T) throws -> [T] {
+        try lock.withLock {
+            let statement = try prepare(sql)
+            defer {
+                sqlite3_reset(statement)
+                sqlite3_clear_bindings(statement)
+            }
+            for (at, value) in values.enumerated() { value?.bind(to: statement, at: Int32(at + 1)) }
+            var out = [T]()
+            while true {
+                switch sqlite3_step(statement) {
+                case SQLITE_ROW: out.append(try map(Row(statement: statement)))
+                case SQLITE_DONE: return out
+                case let code: throw failure(code)
+                }
+            }
+        }
+    }
+
+    private func prepare(_ sql: String) throws -> OpaquePointer {
+        if let ready = statements[sql] { return ready }
+        var statement: OpaquePointer?
+        let code = sqlite3_prepare_v3(handle, sql, -1, UInt32(SQLITE_PREPARE_PERSISTENT), &statement, nil)
+        guard code == SQLITE_OK, let statement else { throw failure(code) }
+        statements[sql] = statement
+        return statement
+    }
+
+    /// 要么都成，要么都不算。套着用时只算最外面那一层。
+    func transaction<T>(_ work: () throws -> T) throws -> T {
+        try lock.withLock {
+            depth += 1
+            defer { depth -= 1 }
+            if depth > 1 { return try work() }
+            try script("BEGIN IMMEDIATE")
+            do {
+                let out = try work()
+                try script("COMMIT")
+                return out
+            } catch {
+                try? script("ROLLBACK")
+                throw error
+            }
+        }
+    }
+
+    private func failure(_ code: Int32) -> Failure {
+        Failure(code: code, message: handle.map { String(cString: sqlite3_errmsg($0)) } ?? "打不开")
+    }
+
+    struct Row {
+        fileprivate let statement: OpaquePointer
+        func int(_ at: Int32) -> Int { Int(sqlite3_column_int64(statement, at)) }
+        func real(_ at: Int32) -> Double { sqlite3_column_double(statement, at) }
+        func text(_ at: Int32) -> String {
+            guard let bytes = sqlite3_column_text(statement, at) else { return "" }
+            return String(decoding: UnsafeBufferPointer(start: bytes, count: Int(sqlite3_column_bytes(statement, at))), as: UTF8.self)
+        }
+        func isNull(_ at: Int32) -> Bool { sqlite3_column_type(statement, at) == SQLITE_NULL }
+        func date(_ at: Int32) -> Date? { isNull(at) ? nil : Date(timeIntervalSinceReferenceDate: real(at)) }
+        func maybe(_ at: Int32) -> String? { isNull(at) ? nil : text(at) }
+        func data(_ at: Int32) -> Data {
+            guard let bytes = sqlite3_column_blob(statement, at) else { return Data() }
+            return Data(bytes: bytes, count: Int(sqlite3_column_bytes(statement, at)))
+        }
+    }
+}
+
+/// 能存进一格的东西。
+protocol Storable {
+    func bind(to statement: OpaquePointer, at index: Int32)
+}
+
+private var transient: sqlite3_destructor_type { unsafeBitCast(-1, to: sqlite3_destructor_type.self) }
+
+extension Int: Storable {
+    func bind(to statement: OpaquePointer, at index: Int32) { sqlite3_bind_int64(statement, index, Int64(self)) }
+}
+
+extension Bool: Storable {
+    func bind(to statement: OpaquePointer, at index: Int32) { sqlite3_bind_int64(statement, index, self ? 1 : 0) }
+}
+
+extension Double: Storable {
+    func bind(to statement: OpaquePointer, at index: Int32) { sqlite3_bind_double(statement, index, self) }
+}
+
+extension Date: Storable {
+    func bind(to statement: OpaquePointer, at index: Int32) { timeIntervalSinceReferenceDate.bind(to: statement, at: index) }
+}
+
+extension String: Storable {
+    func bind(to statement: OpaquePointer, at index: Int32) {
+        // 带上长度，文字中间有零字节也存得全。
+        sqlite3_bind_text(statement, index, self, Int32(utf8.count), transient)
+    }
+}
+
+extension UUID: Storable {
+    func bind(to statement: OpaquePointer, at index: Int32) { uuidString.bind(to: statement, at: index) }
+}
+
+extension Data: Storable {
+    func bind(to statement: OpaquePointer, at index: Int32) {
+        withUnsafeBytes { bytes in
+            // 空的也要是“空内容”，不是“没有”。
+            _ = bytes.count == 0
+                ? sqlite3_bind_zeroblob(statement, index, 0)
+                : sqlite3_bind_blob(statement, index, bytes.baseAddress, Int32(bytes.count), transient)
+        }
+    }
+}

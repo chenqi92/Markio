@@ -1,0 +1,131 @@
+#if os(iOS)
+import MarkioLibrary
+import PencilKit
+import SwiftUI
+
+/// 写一张手写。`path` 是已经有的那一张，空的就是新的一张。
+struct InkPad: View {
+    let editor: Editor
+    let path: String?
+    @Environment(\.skin) private var skin
+    @Environment(\.dismiss) private var dismiss
+    @State private var pad = InkPadModel()
+    @State private var isLoaded = false
+
+    var body: some View {
+        NavigationStack {
+            InkCanvas(pad: pad, skin: skin)
+                .ignoresSafeArea(edges: .bottom)
+                .background(skin.color(.page))
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("取消", systemImage: "xmark", role: .cancel) { dismiss() }
+                    }
+                    ToolbarItemGroup(placement: .primaryAction) {
+                        Button("撤销", systemImage: "arrow.uturn.backward") { pad.canvas.undoManager?.undo() }.disabled(!pad.canUndo)
+                        Button("重做", systemImage: "arrow.uturn.forward") { pad.canvas.undoManager?.redo() }.disabled(!pad.canRedo)
+                        Button("手指也能写", systemImage: pad.usesFinger ? "hand.draw.fill" : "hand.draw") { pad.usesFinger.toggle() }
+                    }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("完成", systemImage: "checkmark") { finish() }.disabled(!isLoaded || !pad.isChanged)
+                    }
+                }
+        }
+        .task {
+            if let path, let bytes = try? await editor.model.library.read(path, in: editor.card.place), let file = InkFile(svg: bytes) {
+                pad.load(file)
+            }
+            isLoaded = true
+        }
+        .interactiveDismissDisabled(pad.isChanged)
+    }
+
+    private func finish() {
+        Task {
+            let file = await pad.file()
+            guard let svg = file.svg else { return }
+            if let path {
+                await editor.model.attempt { try await editor.model.library.write(svg, to: path, in: editor.card.place) }
+                editor.refreshPictures()
+            } else if !file.strokes.isEmpty {
+                await editor.insert(svg, name: "手写 \(Date.now.formatted(.iso8601.year().month().day())).svg", folder: "手写")
+            }
+            dismiss()
+        }
+    }
+}
+
+@MainActor @Observable
+final class InkPadModel: NSObject, PKCanvasViewDelegate {
+    @ObservationIgnored let canvas = PKCanvasView()
+    /// 四支笔，外加套索。捏一下、双击笔杆这些手势，系统的工具条都管。
+    @ObservationIgnored let picker = PKToolPicker(toolItems: [
+        PKToolPickerInkingItem(type: .pen, color: .black, width: 3, identifier: "墨笔"),
+        PKToolPickerInkingItem(type: .marker, color: InkFile.marker, width: 18, identifier: "荧光笔"),
+        PKToolPickerInkingItem(type: .pen, color: InkFile.red, width: 3, identifier: "朱笔"),
+        PKToolPickerEraserItem(type: .bitmap),
+        PKToolPickerLassoItem(),
+    ])
+    private(set) var isChanged = false
+    private(set) var canUndo = false
+    private(set) var canRedo = false
+    /// 没有笔的时候用手指写。系统记得用户在设置里选的“仅用 Apple Pencil 绘图”。
+    var usesFinger = !UIPencilInteraction.prefersPencilOnlyDrawing { didSet { canvas.drawingPolicy = usesFinger ? .anyInput : .pencilOnly } }
+    @ObservationIgnored private var isLoading = false
+    @ObservationIgnored private var paper = CGSize.zero
+
+    override init() {
+        super.init()
+        canvas.delegate = self
+        canvas.backgroundColor = .clear
+        canvas.isOpaque = false
+        canvas.alwaysBounceVertical = true
+        canvas.drawingPolicy = usesFinger ? .anyInput : .pencilOnly
+        canvas.accessibilityIdentifier = "paper"
+        picker.addObserver(canvas)
+    }
+
+    func load(_ file: InkFile) {
+        isLoading = true
+        (canvas.drawing, paper) = (file.drawing, file.size)
+        isLoading = false
+        canvas.undoManager?.removeAllActions()
+    }
+
+    func canvasViewDrawingDidChange(_ view: PKCanvasView) {
+        if !isLoading { isChanged = true }
+        // 写到底了就把纸接长。
+        let need = max(view.bounds.height, view.drawing.bounds.maxY + view.bounds.height * 0.6)
+        if view.contentSize.height < need { view.contentSize = CGSize(width: view.bounds.width, height: need) }
+        (canUndo, canRedo) = (view.undoManager?.canUndo ?? false, view.undoManager?.canRedo ?? false)
+    }
+
+    /// 四周裁掉空白，宽窄照纸来，再打开时还在原来的位置。
+    func file() async -> InkFile {
+        let drawing = canvas.drawing, used = drawing.bounds
+        let width = max(paper.width, canvas.bounds.width, used.isNull ? 0 : used.maxX + 8)
+        let height = used.isNull ? 40 : used.maxY + 16
+        return InkFile(drawing, size: CGSize(width: width, height: height), text: await InkReader.read(drawing))
+    }
+}
+
+private struct InkCanvas: UIViewRepresentable {
+    let pad: InkPadModel
+    let skin: Skin
+
+    func makeUIView(context: Context) -> PKCanvasView { pad.canvas }
+
+    func updateUIView(_ view: PKCanvasView, context: Context) {
+        // 进了窗口才接得住工具条。
+        Task {
+            pad.picker.setVisible(true, forFirstResponder: view)
+            view.becomeFirstResponder()
+        }
+    }
+}
+
+/// 认出写了什么，存在图里，搜索找得到。认不了就不存，不影响写。
+enum InkReader {
+    static func read(_ drawing: PKDrawing) async -> String? { nil }
+}
+#endif

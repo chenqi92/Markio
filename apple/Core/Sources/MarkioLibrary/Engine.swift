@@ -1,0 +1,264 @@
+import Foundation
+
+/// 让一个文件夹和远端保持一致。
+///
+/// 每一篇都先**并进来**再**写回去**：对面有新的，先并进本地，记下“说好的这一版”；本地和它不一样，
+/// 再带着它的版本写给对面。说好的那一版因此永远是对面真有过、而且本地已经包含的，断在哪一步都只是重来。
+final class Engine: Sendable {
+    struct Report: Sendable {
+        /// 本地内容被换过的。
+        var pulled: Set<String> = []
+        var clashes: [String] = []
+        /// 没同步成的，和原因。
+        var troubles: [String: String] = [:]
+        /// 少了一大批，等人确认的。
+        var held: [String] = []
+        /// 登录失效、断网这些，剩下的都没做。
+        var stopped: Trouble?
+        /// 这一趟动过东西。
+        var didWork = false
+    }
+
+    /// 写完隔这么久再看还在，才算没被同时写的人盖掉。
+    static let crossing: TimeInterval = 60
+    /// 像是只传了一半的，最多等这么久。
+    static let halfSent: TimeInterval = 600
+
+    let folder: Folder
+    let remote: any Remote
+    let ledger: Ledger
+    let device: String
+    /// 只读的来源只取不传。
+    let writes: Bool
+    let now: @Sendable () -> Date
+    /// 覆盖、删除之前留一份底。
+    let keep: @Sendable (_ path: String, _ old: Data) -> Void
+    let suspects = Suspects()
+    /// 同时处理几篇。
+    let width: Int
+
+    init(
+        folder: Folder, remote: any Remote, ledger: Ledger, device: String, writes: Bool = true, width: Int = 4,
+        now: @escaping @Sendable () -> Date = { .now },
+        keep: @escaping @Sendable (String, Data) -> Void = { _, _ in }
+    ) {
+        (self.folder, self.remote, self.ledger, self.device) = (folder, remote, ledger, device)
+        (self.writes, self.width, self.now, self.keep) = (writes, width, now, keep)
+    }
+
+    /// 同步到没有事可做。连目录都列不出来才报错，单个文件的失败记在结果里。
+    func run() async throws -> Report {
+        try ledger.belong(to: remote.identity)
+        let traits = try await connect()
+        var report = Report()
+        for round in 1...6 {
+            report.troubles = [:]
+            let again = try await pass(traits, &report)
+            if again.isEmpty || report.stopped != nil { break }
+            if round == 6 {
+                for path in again { report.troubles[path] = "一直有人在改，先放一放" }
+                // 也可能是服务器换了脾气，下次重新试一遍它会什么。
+                try ledger.setFact("traits", nil)
+            }
+        }
+        try ledger.sweep()
+        return report
+    }
+
+    /// 那一批确实不要了，下一趟照删。
+    func approve(_ paths: [String]) throws { try ledger.allow(paths) }
+
+    /// 不是真删的：忘掉以前说好的，下一趟从还有的那一边补齐。
+    func putBack(_ paths: [String]) throws { try paths.forEach(ledger.forget) }
+
+    private func connect() async throws -> RemoteTraits {
+        if !writes { return RemoteTraits() }
+        if let saved = try ledger.fact("traits"), let traits = try? JSONDecoder().decode(RemoteTraits.self, from: Data(saved.utf8)) { return traits }
+        let traits = try await remote.probe(writing: true)
+        try ledger.setFact("traits", String(decoding: JSONEncoder().encode(traits), as: UTF8.self))
+        return traits
+    }
+
+    // MARK: 一趟
+
+    private func pass(_ traits: RemoteTraits, _ report: inout Report) async throws -> Set<String> {
+        let local = try await folder.run { try $0.list() }
+        let there = try await remote.list()
+        let hashes = try await hash(local)
+        var pass = Pass(traits: traits, sent: try ledger.sent(), hashes: hashes)
+        var items = pair(try ledger.bases(), local, there, &pass, &report)
+        var again = try await followRenames(&items, &pass)
+        report.held = try holdBack(items, pass)
+        pass.held = Set(report.held)
+        if !again.isEmpty { report.didWork = true }
+
+        // 先传附件，再传引用它们的文档，最后才删。
+        let order = { (item: Item) in item.isRemoval ? 2 : Paths.isDoc(item.path) ? 1 : 0 }
+        for stage in 0...2 where report.stopped == nil {
+            try await work(items.filter { order($0) == stage }, pass, &report, &again)
+        }
+        return again
+    }
+
+    private func work(_ items: [Item], _ pass: Pass, _ report: inout Report, _ again: inout Set<String>) async throws {
+        var offline = 0
+        try await withThrowingTaskGroup(of: Outcome.self) { group in
+            var rest = items[...], running = 0
+            while true {
+                while running < width, report.stopped == nil, !Task.isCancelled, let item = rest.popFirst() {
+                    running += 1
+                    group.addTask { [self] in
+                        do { return try await settle(item, pass) } catch { return Outcome(failed: item.path, failure: error) }
+                    }
+                }
+                guard running > 0, let done = try await group.next() else { break }
+                running -= 1
+                switch done.failure {
+                case nil:
+                    offline = 0
+                    report.pulled.formUnion(done.pulled)
+                    report.clashes += done.clashes
+                    again.formUnion(done.again)
+                    if done.didWork { report.didWork = true }
+                case let error? where error is CancellationError: throw error
+                // 列完目录以后又有人动过，再看一趟就好。
+                case is Folder.Changed, Refused.changed?: again.insert(done.failed)
+                case let error?:
+                    let path = done.failed
+                    let trouble = (error as? Refused)?.trouble ?? Trouble.of(error, "“\(Paths.name(path))”")
+                    report.troubles[path] = trouble.message
+                    offline += trouble.code == .offline ? 1 : 0
+                    // 连着几次连不上，继续下去只会更糟。
+                    if trouble.code == .badCredentials || offline >= 3 { report.stopped = trouble }
+                }
+            }
+        }
+        try Task.checkCancellation()
+    }
+
+    /// 本地每个文件的内容。大小、时间和编号都没变的用上次算好的。
+    private func hash(_ local: Folder.Listing) async throws -> [String: String] {
+        let known = try ledger.hashes()
+        let (old, new) = try await folder.run { [now] folder in
+            var (out, new) = ([String: String](), [(path: String, stamp: String, hash: String)]())
+            for item in local.items where !item.isAway {
+                if let ready = known[item.path], ready.stamp == item.stamp {
+                    out[item.path] = ready.hash
+                    continue
+                }
+                // 列完以后又没了的、读不出来的，这一趟先不管。
+                guard let data = try? folder.read(item.path) else { continue }
+                let hash = Folder.version(data)
+                out[item.path] = hash
+                // 刚写的这一刻还可能再变一次而看不出来，下趟再记。
+                if now().timeIntervalSince(item.modified) > 2 { new.append((item.path, item.stamp, hash)) }
+            }
+            return (out, new)
+        }
+        try ledger.setHashes(new, gone: known.keys.filter { old[$0] == nil })
+        return old
+    }
+
+    /// 把说好的、本地、对面三份名单里同一篇放到一起。有一边没看清楚的不管。
+    private func pair(
+        _ bases: [String: Ledger.Base], _ local: Folder.Listing, _ there: RemoteListing, _ pass: inout Pass, _ report: inout Report
+    ) -> [Item] {
+        var items = [String: Item]()
+        for (path, base) in bases { items[path] = Item(path: path, base: base) }
+        for item in local.items.sorted(by: { $0.path.utf8.lexicographicallyPrecedes($1.path.utf8) }) {
+            if items[item.path]?.local != nil {
+                report.troubles[item.path] = "这台设备上有两个名字看起来一样的文件，只同步了一个"
+                continue
+            }
+            items[item.path, default: Item(path: item.path)].local = item.path
+            items[item.path]?.hash = pass.hashes[item.path]
+            // 没下载的、读不出来的，内容不知道，先不动它。
+            if pass.hashes[item.path] == nil { items[item.path]?.isUnclear = true }
+        }
+        let known = Set(bases.values.map { Array($0.there.utf8) })
+        // 两个名字只差拼法时，以前同步过的那个优先。
+        for file in there.files.sorted(by: { known.contains(Array($0.path.utf8)) && !known.contains(Array($1.path.utf8)) }) {
+            if items[file.path]?.remote != nil {
+                report.troubles[file.path] = "对面有两个名字看起来一样的文件，只同步了一个"
+                continue
+            }
+            items[file.path, default: Item(path: file.path)].remote = file
+        }
+        for path in items.keys {
+            guard var item = items[path] else { continue }
+            if item.local == nil, local.hides(path) { item.isUnclear = true }
+            if item.remote == nil, let why = there.why(path) {
+                item.isUnclear = true
+                if item.local != nil, item.hash != item.base?.hash { report.troubles[path] = why }
+            }
+            items[path] = item
+        }
+        for (path, _) in pass.sent where items[path] == nil {
+            // 两边都没有，也没说好过：那一次没写成，或者写完又删了。
+            if there.why(path) == nil, !local.hides(path) { try? ledger.forget(path) }
+        }
+        return items.values.filter { !$0.isUnclear }.sorted { $0.path < $1.path }
+    }
+
+    /// 一下子少了一大批，或者全没了：先不删，等人确认。
+    private func holdBack(_ items: [Item], _ pass: Pass) throws -> [String] {
+        let allowed = try ledger.allowed()
+        let known = items.filter { $0.base != nil && ($0.local != nil || $0.remote != nil) }
+        var out = [String]()
+        for missing in [known.filter { $0.local != nil && $0.remote == nil }, writes ? known.filter { $0.local == nil && $0.remote != nil } : []] {
+            let paths = missing.map(\.path).filter { !allowed.contains($0) && !pass.renamed.contains($0) }
+            if !paths.isEmpty, paths.count == known.count || paths.count >= 5 && paths.count * 10 > known.count { out += paths }
+        }
+        return out.sorted()
+    }
+}
+
+extension Engine {
+    /// 两边都说得清的一篇。
+    struct Item: Sendable {
+        var path: String
+        var base: Ledger.Base?
+        /// 本地的名字。
+        var local: String?
+        var hash: String?
+        var remote: RemoteFile?
+        var isUnclear = false
+
+        var isRemoval: Bool { base != nil && (local == nil || remote == nil) }
+    }
+
+    /// 一趟里大家共用的。
+    struct Pass: Sendable {
+        var traits: RemoteTraits
+        var sent: [String: [Ledger.Sent]]
+        /// 本地每个文件的内容。
+        var hashes: [String: String]
+        var held: Set<String> = []
+        /// 换了名字的，旧名字不算丢了。
+        var renamed: Set<String> = []
+    }
+
+    struct Outcome: Sendable {
+        var pulled: [String] = []
+        var clashes: [String] = []
+        /// 还要再来一趟的。
+        var again: [String] = []
+        var didWork = false
+        var failed = ""
+        var failure: (any Error)?
+    }
+
+    /// 像是只传了一半的，第一次看见是什么时候。
+    final class Suspects: @unchecked Sendable {
+        private let lock = NSLock()
+        private var seen: [String: Date] = [:]
+
+        func first(_ name: String, _ now: Date) -> Date {
+            lock.withLock {
+                if let first = seen[name] { return first }
+                seen[name] = now
+                return now
+            }
+        }
+    }
+}

@@ -1,0 +1,5 @@
+# XcodeGen 生成的
+*.xcodeproj/
+build/
+.build/
+DerivedData/

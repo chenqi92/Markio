@@ -1,0 +1,179 @@
+#if os(macOS)
+import AppKit
+import MarkioText
+import SwiftUI
+
+/// 一张纸。文字、光标、输入法、选区都是系统的，这里只把它们接到编辑器上。
+final class PageView: NSTextView, EditorSurface {
+    private var editor: Editor!
+
+    static func make(_ editor: Editor) -> NSScrollView {
+        let view = PageView(usingTextLayoutManager: true)
+        view.begin(editor)
+        let scroll = NSScrollView()
+        scroll.documentView = view
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.drawsBackground = false
+        return scroll
+    }
+
+    private func begin(_ editor: Editor) {
+        self.editor = editor
+        drawsBackground = false
+        (isRichText, importsGraphics, allowsUndo) = (false, false, false)
+        (isVerticallyResizable, isHorizontallyResizable) = (true, false)
+        autoresizingMask = .width
+        minSize = .zero
+        maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
+        textContainer?.widthTracksTextView = true
+        textContainer?.lineFragmentPadding = 0
+        (usesFindBar, isIncrementalSearchingEnabled) = (true, true)
+        // 记号要照原样写进文件，引号和横线不能替人换掉。
+        (isAutomaticQuoteSubstitutionEnabled, isAutomaticDashSubstitutionEnabled) = (false, false)
+        (isAutomaticTextReplacementEnabled, isAutomaticLinkDetectionEnabled, isAutomaticDataDetectionEnabled) = (false, false, false)
+        smartInsertDeleteEnabled = false
+        writingToolsBehavior = .limited
+        allowedWritingToolsResultOptions = .plainText
+        setAccessibilityIdentifier("page")
+        delegate = self
+        textStorage?.delegate = editor
+        textLayoutManager?.delegate = editor
+        editor.surface = self
+    }
+
+    // MARK: 编辑器要的
+
+    var words: NSTextStorage { textStorage ?? NSTextStorage() }
+    var selection: NSRange { selectedRange() }
+    var isComposing: Bool { hasMarkedText() }
+
+    func rewrite(select: NSRange?, _ change: (NSTextStorage) -> Void) {
+        restyle(change)
+        if let select, select != selectedRange() { setSelectedRange(select) }
+    }
+
+    func restyle(_ change: (NSTextStorage) -> Void) {
+        guard let content = textLayoutManager?.textContentManager else { return }
+        content.performEditingTransaction {
+            words.beginEditing()
+            change(words)
+            words.endEditing()
+        }
+    }
+
+    func setTyping(_ attributes: [NSAttributedString.Key: Any]) { typingAttributes = attributes }
+    func show(_ range: NSRange) { scrollRangeToVisible(range) }
+
+    override var undoManager: UndoManager? { editor?.undoManager }
+
+    // MARK: 版面
+
+    override func setFrameSize(_ size: NSSize) {
+        super.setFrameSize(size)
+        fit()
+    }
+
+    func fit() {
+        guard bounds.width > 0, let editor else { return }
+        let page = PageStyle(skin: editor.page.skin, room: bounds.width, isCompact: false)
+        let inset = NSSize(width: page.margin, height: page.top)
+        if inset != textContainerInset { textContainerInset = inset }
+        editor.use(page)
+    }
+
+    // MARK: 打字
+
+    override func insertNewline(_ sender: Any?) {
+        if !editor.press(.enter) { super.insertNewline(sender) }
+    }
+
+    override func deleteBackward(_ sender: Any?) {
+        if !editor.press(.backspace) { super.deleteBackward(sender) }
+    }
+
+    override func insertTab(_ sender: Any?) {
+        if !editor.press(.tab) { super.insertTab(sender) }
+    }
+
+    override func insertBacktab(_ sender: Any?) {
+        if !editor.press(.backTab) { super.insertBacktab(sender) }
+    }
+
+    @objc func undo(_ sender: Any?) { editor.undoManager.undo() }
+    @objc func redo(_ sender: Any?) { editor.undoManager.redo() }
+
+    override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+        switch item.action {
+        case #selector(undo(_:)): editor.undoManager.canUndo
+        case #selector(redo(_:)): editor.undoManager.canRedo
+        default: super.validateUserInterfaceItem(item)
+        }
+    }
+
+    override func paste(_ sender: Any?) {
+        let board = NSPasteboard.general
+        if board.string(forType: .string) == nil, let image = NSImage(pasteboard: board) { return editor.insert(image: image) }
+        pasteAsPlainText(sender)
+    }
+
+    // MARK: 点
+
+    private func target(_ event: NSEvent) -> PageTarget? {
+        guard let manager = textLayoutManager else { return nil }
+        let point = convert(event.locationInWindow, from: nil), origin = textContainerOrigin
+        return editor.target(at: CGPoint(x: point.x - origin.x, y: point.y - origin.y), in: manager)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        switch target(event) {
+        case let .box(place): editor.check(at: place)
+        // 点链接是把光标放进去改它，按着 ⌘ 才是打开。
+        case let .link(goal) where event.modifierFlags.contains(.command): editor.follow(goal)
+        case let .ink(target): editor.write(target)
+        default: super.mouseDown(with: event)
+        }
+    }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let menu = super.menu(for: event)
+        if case let .link(goal) = target(event) {
+            let open = NSMenuItem(title: "打开链接", action: #selector(openGoal), keyEquivalent: "")
+            open.representedObject = goal
+            menu?.insertItem(open, at: 0)
+        }
+        return menu
+    }
+
+    @objc private func openGoal(_ item: NSMenuItem) {
+        if let goal = item.representedObject as? Goal { editor.follow(goal) }
+    }
+}
+
+extension PageView: NSTextViewDelegate {
+    func textDidChange(_ notification: Notification) { editor.textChanged() }
+    func textViewDidChangeSelection(_ notification: Notification) { editor.selectionChanged() }
+    func textDidBeginEditing(_ notification: Notification) { editor.isWriting = true }
+    func textDidEndEditing(_ notification: Notification) {
+        editor.isWriting = false
+        Task { await editor.save() }
+    }
+    func undoManager(for view: NSTextView) -> UndoManager? { editor.undoManager }
+}
+
+struct Page: NSViewRepresentable {
+    let editor: Editor
+    let skin: Skin
+    /// 新下载到的字体来过几次，变了要重排。
+    let fonts: Int
+
+    func makeNSView(context: Context) -> NSScrollView { PageView.make(editor) }
+
+    func updateNSView(_ scroll: NSScrollView, context: Context) {
+        editor.use(skin, fonts: fonts)
+        guard let view = scroll.documentView as? PageView else { return }
+        view.insertionPointColor = skin.platformColor(.accent)
+        view.fit()
+    }
+}
+#endif

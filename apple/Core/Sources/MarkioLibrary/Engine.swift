@@ -19,8 +19,8 @@ final class Engine: Sendable {
         var didWork = false
     }
 
-    /// 写完隔这么久再看还在，才算没被同时写的人盖掉。
-    static let crossing: TimeInterval = 60
+    /// 写完隔这么久再看还在，才算没被同时写的人盖掉。看过之前少了的都补回去，不去猜是谁删的。
+    static let crossing: TimeInterval = 30
     /// 像是只传了一半的，最多等这么久。
     static let halfSent: TimeInterval = 600
 
@@ -88,7 +88,7 @@ final class Engine: Sendable {
         let local = try await folder.run { try $0.list() }
         let there = try await remote.list()
         let hashes = try await hash(local)
-        var pass = Pass(traits: traits, sent: try ledger.sent(), hashes: hashes)
+        var pass = Pass(traits: traits, sent: try ledger.sent(), leaving: try ledger.leaving(), hashes: hashes)
         var items = pair(try ledger.bases(), local, there, &pass, &report)
         var again = try await followRenames(&items, &pass)
         report.held = try holdBack(items, pass)
@@ -194,6 +194,8 @@ final class Engine: Sendable {
                 item.isUnclear = true
                 if item.local != nil, item.hash != item.base?.hash { report.troubles[path] = why }
             }
+            // 是我删掉的，不是别人：本地又有了就是新的，不能跟着再删一遍、改一遍。
+            if pass.leaving.contains(path), item.local != nil || item.remote == nil { item.base = nil }
             items[path] = item
         }
         for (path, _) in pass.sent where items[path] == nil {
@@ -234,6 +236,8 @@ extension Engine {
     struct Pass: Sendable {
         var traits: RemoteTraits
         var sent: [String: [Ledger.Sent]]
+        /// 上次去删、没等到回音的。
+        var leaving: Set<String>
         /// 本地每个文件的内容。
         var hashes: [String: String]
         var held: Set<String> = []

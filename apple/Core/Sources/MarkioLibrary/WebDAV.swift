@@ -192,8 +192,9 @@ final class WebDAV: Remote {
     func write(_ data: Data, to path: String, over old: RemoteVersion?, _ traits: RemoteTraits) async throws -> RemoteVersion {
         let doing = "存“\(path)”", tag = old?.condition
         let canSwap = traits.canSwap(old), isGuarded = canSwap || traits.guards(old)
-        if !isGuarded { try await check(path, is: old) }
         try await makeFolder(Paths.folder(path))
+        // 紧挨着写才看，中间隔得越久越可能有人插进来。
+        if !isGuarded { try await check(path, is: old) }
         guard canSwap || !isGuarded && traits.canMove else {
             let condition = !isGuarded ? [:] : old == nil ? ["If-None-Match": "*"] : ["If-Match": tag ?? ""]
             let reply = try await put(data, url(path), condition)

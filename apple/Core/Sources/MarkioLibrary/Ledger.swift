@@ -18,9 +18,8 @@ final class Ledger: Sendable {
         /// 写之前对面的内容，新建的没有。
         var before: String?
         var mine: String
+        /// 写好的时候。
         var at: Date
-        /// 对面记的修改时间。
-        var stamp: Date?
         /// 对面说写好了。没说的可能写成了，也可能没有。
         var isHeard = false
     }
@@ -33,13 +32,14 @@ final class Ledger: Sendable {
     init(_ url: URL) throws {
         db = try .precious(url, layout: 1, schema: """
         CREATE TABLE bases (path TEXT PRIMARY KEY, there TEXT, hash TEXT, tag TEXT, weak INTEGER, size INTEGER, modified REAL, settled INTEGER);
-        CREATE TABLE sent (id INTEGER PRIMARY KEY, path TEXT, before TEXT, mine TEXT, at REAL, stamp REAL, heard INTEGER);
+        CREATE TABLE sent (id INTEGER PRIMARY KEY, path TEXT, before TEXT, mine TEXT, at REAL, heard INTEGER);
         CREATE TABLE texts (hash TEXT PRIMARY KEY, text BLOB);
         CREATE TABLE allowed (path TEXT PRIMARY KEY);
         CREATE TABLE hashes (path TEXT PRIMARY KEY, stamp TEXT, hash TEXT);
         CREATE TABLE facts (name TEXT PRIMARY KEY, value TEXT);
         CREATE INDEX sent_path ON sent (path);
         """)
+        try db.run("CREATE TABLE IF NOT EXISTS leaving (path TEXT PRIMARY KEY)")
     }
 
     func close() { db.close() }
@@ -52,7 +52,7 @@ final class Ledger: Sendable {
     func belong(to identity: String) throws {
         if try fact("identity") == identity { return }
         try db.transaction {
-            for table in ["bases", "sent", "texts", "allowed", "facts"] { try db.run("DELETE FROM \(table)") }
+            for table in ["bases", "sent", "texts", "allowed", "leaving", "facts"] { try db.run("DELETE FROM \(table)") }
             try setFact("identity", identity)
         }
     }
@@ -82,31 +82,33 @@ final class Ledger: Sendable {
             try db.run("INSERT OR REPLACE INTO bases VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                        path, base.there, base.hash, v.tag, v.isWeak, v.size, v.modified, v.isSettled)
             try keep(text, base.hash)
-            try db.run("DELETE FROM allowed WHERE path = ?", path)
-            try db.run("DELETE FROM sent WHERE path = ?", path)
+            for table in ["allowed", "leaving", "sent"] { try db.run("DELETE FROM \(table) WHERE path = ?", path) }
             for one in sent { try insert(one) }
         }
     }
 
     func forget(_ path: String) throws {
         try db.transaction {
-            for table in ["bases", "sent", "allowed"] { try db.run("DELETE FROM \(table) WHERE path = ?", key(path)) }
+            for table in ["bases", "sent", "allowed", "leaving"] { try db.run("DELETE FROM \(table) WHERE path = ?", key(path)) }
         }
     }
 
     // MARK: 写过去的
 
     func sent() throws -> [String: [Sent]] {
-        Dictionary(grouping: try db.rows("SELECT id, path, before, mine, at, stamp, heard FROM sent ORDER BY id", map: Self.sent), by: \.path)
+        Dictionary(grouping: try db.rows("SELECT id, path, before, mine, at, heard FROM sent ORDER BY id", map: Self.sent), by: \.path)
     }
 
     func sent(to path: String) throws -> [Sent] {
-        try db.rows("SELECT id, path, before, mine, at, stamp, heard FROM sent WHERE path = ? ORDER BY id", key(path), map: Self.sent)
+        try db.rows("SELECT id, path, before, mine, at, heard FROM sent WHERE path = ? ORDER BY id", key(path), map: Self.sent)
     }
 
     private static func sent(_ row: Database.Row) -> Sent {
-        Sent(id: row.int(0), path: row.text(1), before: row.maybe(2), mine: row.text(3), at: row.date(4) ?? .distantPast, stamp: row.date(5), isHeard: row.int(6) != 0)
+        Sent(id: row.int(0), path: row.text(1), before: row.maybe(2), mine: row.text(3), at: row.date(4) ?? .distantPast, isHeard: row.int(5) != 0)
     }
+
+    /// 还有没核实过的，过一会儿要再看一眼。
+    func isWaiting() throws -> Bool { try !db.rows("SELECT id FROM sent LIMIT 1") { $0.int(0) }.isEmpty }
 
     /// 写之前先记下打算写什么。
     func intend(_ sent: Sent, text: Data?) throws {
@@ -123,8 +125,8 @@ final class Ledger: Sendable {
     }
 
     private func insert(_ one: Sent) throws {
-        try db.run("INSERT INTO sent (path, before, mine, at, stamp, heard) VALUES (?, ?, ?, ?, ?, ?)",
-                   key(one.path), one.before, one.mine, one.at, one.stamp, one.isHeard)
+        try db.run("INSERT INTO sent (path, before, mine, at, heard) VALUES (?, ?, ?, ?, ?)",
+                   key(one.path), one.before, one.mine, one.at, one.isHeard)
     }
 
     // MARK: 原文
@@ -154,6 +156,16 @@ final class Ledger: Sendable {
 
     /// 又放回来了，以后再不见就不是这一次准许的。
     func disallow(_ path: String) throws { try db.run("DELETE FROM allowed WHERE path = ?", key(path)) }
+
+    // MARK: 正要从对面删的
+
+    /// 删之前先记下。没等到回音时多半已经删成了，之后同一个名字上再有别的内容，就不是原来那一篇了。
+    func leaving() throws -> Set<String> { Set(try db.rows("SELECT path FROM leaving") { $0.text(0) }) }
+
+    func leave(_ path: String) throws { try db.run("INSERT OR IGNORE INTO leaving VALUES (?)", key(path)) }
+
+    /// 对面明说没删。
+    func stay(_ path: String) throws { try db.run("DELETE FROM leaving WHERE path = ?", key(path)) }
 
     // MARK: 本地内容
 

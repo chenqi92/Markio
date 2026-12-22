@@ -144,6 +144,8 @@ final class Web: NSObject, Transport, URLSessionDataDelegate, @unchecked Sendabl
 
     private let lock = NSLock()
     private var waiting: [Int: Waiting] = [:]
+    /// 还没登记上就已经取消了的。
+    private var dropped: Set<Int> = []
     private var session: URLSession!
 
     init(timeout: TimeInterval = 30) {
@@ -165,14 +167,25 @@ final class Web: NSObject, Transport, URLSessionDataDelegate, @unchecked Sendabl
         out.httpMethod = request.method
         out.httpBody = request.body
         request.headers.forEach { out.setValue($1, forHTTPHeaderField: $0) }
-        let task = session.dataTask(with: out)
+        let task = session.dataTask(with: out), id = task.taskIdentifier
+        defer { _ = lock.withLock { dropped.remove(id) } }
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { done in
-                lock.withLock { waiting[task.taskIdentifier] = Waiting(done: done) }
-                task.resume()
+                let isLate = lock.withLock {
+                    if dropped.contains(id) { return true }
+                    waiting[id] = Waiting(done: done)
+                    return false
+                }
+                if isLate { done.resume(throwing: CancellationError()) } else { task.resume() }
             }
         } onCancel: {
+            // 不等系统来说取消了：它可能赶在登记之前就说完，那样就永远等下去了。
+            let ended = lock.withLock {
+                dropped.insert(id)
+                return waiting.removeValue(forKey: id)
+            }
             task.cancel()
+            ended?.done.resume(throwing: CancellationError())
         }
     }
 

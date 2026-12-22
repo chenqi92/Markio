@@ -154,4 +154,24 @@ import Testing
         while try await library.docs().count < 2 { try await Task.sleep(for: .milliseconds(10)) }
         await library.stop()
     }
+
+    @Test(.timeLimit(.minutes(1))) func 挡不住同时写的服务器写完会自己回头看() async throws {
+        let home = Scratch(), server = FakeDAV(.init(guardsPut: false, guardsDelete: false, guardsMove: false))
+        let library = try Library(
+            home: home.url, device: "书房", secrets: Secrets(), transport: server,
+            pace: .init(look: .seconds(3_600), sync: .seconds(3_600), settle: .milliseconds(20), recheck: .milliseconds(200)))
+        let place = try await library.addRemote(name: "家里", origin: .webdav(address: FakeDAV.address, user: "小陈"), secret: "密码")
+        // 停了再开也一样。
+        for name in ["一", "二"] {
+            await library.start()
+            _ = try await library.create(in: place.id, folder: "", name: name, text: name)
+            while server.all["\(name).md"] != name { try await Task.sleep(for: .milliseconds(10)) }
+            // 正好被没看见的人盖掉了，谁也没再动过。
+            server.put("别人的\(name)", "\(name).md")
+            while server.all["\(name).md"]?.contains("\n") != true { try await Task.sleep(for: .milliseconds(10)) }
+            let all = server.all["\(name).md"]!
+            #expect(all.contains("别人的") && all.split(separator: "\n").contains { $0 == name })
+            await library.stop()
+        }
+    }
 }

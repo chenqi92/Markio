@@ -47,6 +47,8 @@ extension Engine {
                 // 对面又改过：先把新内容放进改了名的这一篇，下一趟名字就对得上了。
                 let (theirs, version) = try await remote.read(file.path, listed: file.version)
                 let hash = Folder.version(theirs)
+                // 原来那一篇上次已经删掉了，这是后来的人在同一个名字上新写的。
+                if hash != base.hash, pass.leaving.contains(old.path) { return false }
                 guard hash != base.hash, pass.sent[old.path] == nil else {
                     try ledger.agree(.init(path: old.path, there: file.path, hash: base.hash, version: hash == base.hash ? version : base.version), text: nil, sent: pass.sent[old.path] ?? [])
                     return hash == base.hash && version.isSettled
@@ -62,7 +64,7 @@ extension Engine {
             try await remote.move(file.path, to: there, file.version, pass.traits)
             let sent = Ledger.Sent(path: new.path, before: nil, mine: base.hash, at: now(), isHeard: true)
             // 换名字以后的版本不好问准，下一趟读出来比过再记。
-            try ledger.agree(.init(path: new.path, there: there, hash: base.hash, version: .unknown), text: nil, sent: pass.traits.guardsNewMove ? [] : [sent])
+            try ledger.agree(.init(path: new.path, there: there, hash: base.hash, version: .unknown), text: nil, sent: pass.traits.guardsNewMove && pass.traits.protects(file.version) ? [] : [sent])
             try ledger.forget(old.path)
             return true
         } catch let error as Trouble where error.code != .badCredentials {

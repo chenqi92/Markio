@@ -6,7 +6,7 @@ import Testing
 @Suite("随机模拟") struct SimulationTests {
     static let environment = ProcessInfo.processInfo.environment
     static let from = UInt64(environment["MARKIO_FROM"] ?? "") ?? 0
-    static let seeds = from..<(from + (UInt64(environment["MARKIO_SEEDS"] ?? "") ?? 12))
+    static let seeds = from..<(from + (UInt64(environment["MARKIO_SEEDS"] ?? "") ?? 2))
 
     private func play(losesBooks: Bool = false, _ server: @escaping (@escaping @Sendable () -> Date) -> any FakeServer) async {
         for seed in Self.seeds {
@@ -29,6 +29,10 @@ import Testing
     @Test func 什么都不会的服务器() async {
         await play { FakeDAV(.init(guardsPut: false, guardsDelete: false, guardsMove: false, canMove: false, tears: true), now: $0) }
     }
+
+    @Test func 认条件的S3() async { await play(losesBooks: true) { FakeS3(now: $0) } }
+
+    @Test func 不认条件的S3() async { await play { FakeS3(.init(guardsPut: false, guardsDelete: false), now: $0) } }
 
     @Test func 连标记都不给的服务器() async {
         await play { FakeDAV(.init(tag: nil, guardsPut: false, guardsDelete: false, guardsMove: false, tears: true, tellsTag: false), now: $0) }

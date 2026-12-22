@@ -27,9 +27,9 @@ extension Engine {
         if !old.version.same(as: remote.version) || !old.version.isSettled || old.there != remote.path {
             let (theirs, version) = try await self.remote.read(remote.path, listed: remote.version)
             (base, hash) = try await absorb(item, local, remote.path, theirs, version, pass, &out)
-        } else if let sent = pass.sent[item.path], sent.contains(where: { $0.isHeard && now().timeIntervalSince($0.at) >= Self.crossing }) {
+        } else if let sent = pass.sent[item.path], sent.contains(where: isOver) {
             // 过了这么久还是我写的那一版，没有被谁盖掉。
-            try ledger.agree(base, text: nil, sent: sent.filter { now().timeIntervalSince($0.at) < Self.crossing })
+            try ledger.agree(base, text: nil, sent: sent.filter { !isOver($0) })
         }
         guard writes, hash != base.hash else { return out }
         try await push(item.path, local, to: remote.path, over: base, pass)
@@ -51,9 +51,9 @@ extension Engine {
             try ledger.withdraw(sent)
             throw refused
         }
-        (sent.isHeard, sent.stamp) = (true, version.modified)
+        (sent.isHeard, sent.at) = (true, now())
         // 对面挡得住同时写的，说写好就是写好了。挡不住的，过一会儿再看一眼才算。
-        let isSure = pass.traits.guards(base?.version) && version.condition != nil
+        let isSure = pass.traits.guards(base?.version) && pass.traits.protects(version)
         let before = try ledger.sent(to: path)
         try ledger.agree(
             .init(path: path, there: there, hash: hash, version: version), text: text(mine, of: path),
@@ -140,7 +140,11 @@ extension Engine {
         }
         guard try await folder.run({ $0.item(item.path) }) == nil else { throw Refused.changed }
         if let old = try ledger.text(base.hash) { keep(item.path, old) }
-        try await remote.remove(file.path, version, pass.traits)
+        try ledger.leave(item.path)
+        do { try await remote.remove(file.path, version, pass.traits) } catch let refused as Refused {
+            try ledger.stay(item.path)
+            throw refused
+        }
         try ledger.forget(item.path)
         return Outcome(didWork: true)
     }
@@ -156,8 +160,10 @@ extension Engine {
         var local = (name: local, hash: item.hash)
         let isMine = hash == local.hash || hash == item.base?.hash || sent.contains { $0.mine == hash || isHalf($0, theirs) }
         if !isMine {
-            try waitForRest(there, try item.base.flatMap { try ledger.text($0.hash) }, theirs, version, pass)
-            local.hash = try await weave(item, local.name, theirs, start(item, theirs, version, sent, pass), &out)
+            // 没有说好的那一版可比，就拿本地的比。
+            let before = try item.base.flatMap { try ledger.text($0.hash) }
+            try waitForRest(there, before == nil ? await folder.run { [local] in try $0.read(local.name) } : before, theirs, version, pass)
+            local.hash = try await weave(item, local.name, theirs, start(item, theirs, sent, pass), &out)
             out.didWork = true
         }
         try ledger.agree(base, text: text(theirs, of: item.path), sent: remaining(sent, version, pass))
@@ -172,35 +178,34 @@ extension Engine {
 
     /// 挡不住同时写的服务器上，还得继续盯着的那几次。
     private func remaining(_ sent: [Ledger.Sent], _ version: RemoteVersion, _ pass: Pass) -> [Ledger.Sent] {
-        let isGuarded = pass.traits.guards(version) && version.condition != nil
+        let isGuarded = pass.traits.protects(version)
         return sent.compactMap { one in
             var one = one
-            if one.isHeard { return isCrossing(one, version) ? one : nil }
+            if one.isHeard { return isOver(one) ? nil : one }
             // 没有回音，也许写成了：从现在起也要防着被盖掉。
             if isGuarded { return nil }
-            (one.isHeard, one.at, one.stamp) = (true, now(), version.modified)
+            (one.isHeard, one.at) = (true, now())
             return one
         }
     }
 
-    /// 这两次写挨得近，后写的那个多半没看见我写的。
-    private func isCrossing(_ sent: Ledger.Sent, _ version: RemoteVersion) -> Bool {
-        guard let mine = sent.stamp, let theirs = version.modified else { return true }
-        return theirs.timeIntervalSince(mine) <= Self.crossing
-    }
+    /// 写完够久了，和我同时写的早该写完了。
+    private func isOver(_ sent: Ledger.Sent) -> Bool { sent.isHeard && now().timeIntervalSince(sent.at) >= Self.crossing }
 
     /// 合并从哪一版算起。
-    private func start(_ item: Item, _ theirs: Data, _ version: RemoteVersion, _ sent: [Ledger.Sent], _ pass: Pass) throws -> Traces.Start {
+    private func start(_ item: Item, _ theirs: Data, _ sent: [Ledger.Sent], _ pass: Pass) throws -> Traces.Start {
         let new = words(theirs)
         func old(_ hash: String?) throws -> String? { try hash.map { try ledger.text($0).flatMap(words) } ?? "" }
-        for one in sent where one.isHeard && isCrossing(one, version) {
+        for one in sent where one.isHeard {
             // 看不懂的没法逐字比，宁可多留一份。
             guard let before = try old(one.before), let mine = try old(one.mine), let new else { return .overrun(one.before) }
-            if !Traces.isThere(before: before, mine: mine, theirs: new) { return .overrun(one.before) }
+            if !Traces.missing(before: before, mine: mine, theirs: new).isEmpty { return .overrun(one.before) }
         }
         let unheard = sent.filter { !$0.isHeard }
         for one in unheard.reversed() {
             guard let before = try old(one.before), let mine = try old(one.mine), let new else { continue }
+            // 可能只传了一半，又被别人接着改过：少掉的分不清是没传到还是被删了，要整篇都在才算写成了。
+            if pass.traits.mayTear, !Traces.missing(before: "", mine: mine, theirs: new).isEmpty { continue }
             if Traces.landed(before: before, mine: mine, theirs: new) { return .agreed(one.mine) }
         }
         if !unheard.isEmpty, pass.traits.mayTear { return .unfinished(item.base?.hash) }

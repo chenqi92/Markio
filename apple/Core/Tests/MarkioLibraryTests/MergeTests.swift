@@ -13,6 +13,12 @@ import Testing
         #expect(merged("a", "", "a") == "")
     }
 
+    @Test func 文末单独的回车后面不会多出换行() {
+        let base = "甲\n乙\n丙\n丁\n戊"
+        #expect(merged(base, "甲改\n乙\n丙\n丁\n戊", base + "\r") == "甲改\n乙\n丙\n丁\n戊\r")
+        #expect(merged(base, base + "\r", "甲改\n乙\n丙\n丁\n戊") == "甲改\n乙\n丙\n丁\n戊\r")
+    }
+
     @Test func 改在不同地方都留下() {
         #expect(merged("一\n\n二\n\n三\n", "一改\n\n二\n\n三\n", "一\n\n二\n\n三改\n") == "一改\n\n二\n\n三改\n")
         #expect(merged("- [ ] 买茶\n- [ ] 换水\n- [ ] 记账\n", "- [x] 买茶\n- [ ] 换水\n- [ ] 记账\n", "- [ ] 买茶\n- [x] 换水\n- [ ] 记账\n")

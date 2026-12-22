@@ -43,7 +43,7 @@ final class S3: Remote {
         throw Trouble(.badServer, "服务器一直不认这个地址")
     }
 
-    private func signed(
+    func signed(
         _ method: String, _ key: String, _ query: [(String, String)], _ headers: [String: String], _ body: Data?, _ isHostStyle: Bool, _ now: Date
     ) throws -> HTTPRequest {
         var host = endpoint.host() ?? ""
@@ -148,12 +148,18 @@ final class S3: Remote {
             throw reply.isDone ? Trouble(.badServer, "取“\(path)”：服务器给的不是整个文件") : refusal(reply, "取“\(path)”")
         }
         let version = Self.version(reply, size: reply.body.count), size = reply.body.count
-        let promised = reply.headers["content-length"].flatMap { Int($0) }
-        let isListed = listed.map { $0.tag == version.tag } == true
-        guard promised == nil || promised == size, !isListed || listed!.size < 0 || listed!.size == size else {
-            throw Trouble(.badServer, "取“\(path)”：没有收全，下次再取")
+        let promised = reply.headers["content-length"].flatMap { Int($0) }, short = Trouble(.badServer, "取“\(path)”：没有收全，下次再取")
+        guard promised == nil || promised == size else { throw short }
+        // 登录页的状态也是 200，可是没有标记，收下就会并进正文里。
+        guard let tag = version.tag else { throw Trouble(.badServer, "取“\(path)”：服务器给的不像是这个文件") }
+        if let listed, listed.tag == tag {
+            guard listed.size < 0 || listed.size == size else { throw short }
+            return (reply.body, listed)
         }
-        return (reply.body, isListed ? listed! : version)
+        // 和目录里说的不一样，再问一遍才算。
+        guard let now = try await look(path), now.tag == tag else { throw Refused.changed }
+        guard now.size < 0 || now.size == size else { throw short }
+        return (reply.body, now)
     }
 
     // MARK: 写
@@ -204,15 +210,17 @@ final class S3: Remote {
             }
         }
         guard writing else { return RemoteTraits(isHostStyle: state.withLock { isHostStyle }) }
-        let key = prefix + ".markio-tmp-" + UUID().uuidString
-        do {
-            var traits = try await trial(key)
-            traits.isHostStyle = state.withLock { isHostStyle }
-            _ = try? await send("DELETE", key)
-            return traits
-        } catch {
-            _ = try? await send("DELETE", key)
-            throw (error as? Refused)?.trouble ?? error
+        return try await Answer.agreed(where: { $0.guardsWrites && $0.guardsRemoval && $0.tellsTag }) {
+            let key = prefix + ".markio-tmp-" + UUID().uuidString
+            do {
+                var traits = try await trial(key)
+                traits.isHostStyle = state.withLock { isHostStyle }
+                _ = try? await send("DELETE", key)
+                return traits
+            } catch {
+                _ = try? await send("DELETE", key)
+                throw (error as? Refused)?.trouble ?? error
+            }
         }
     }
 
@@ -222,24 +230,22 @@ final class S3: Remote {
 
     private func trial(_ key: String) async throws -> RemoteTraits {
         let (one, two, wrong) = (Data("1".utf8), Data("22".utf8), "\"00000000000000000000000000000000\"")
-        let holds = { [self] (data: Data) in
-            let reply = try await send("GET", key)
-            return reply.status == 200 && reply.body == data
+        let ask = { [self] (method: String, headers: [String: String], body: Data?) in
+            try await Answer.settled { try await send(method, key, headers, body: body) }
         }
+        let holds = { (data: Data) in try await Answer.holds(ask("GET", [:], nil), data, of: [one, two]) }
         var traits = RemoteTraits()
-        let first = try await send("PUT", key, body: one)
+        let first = try await ask("PUT", [:], one)
         guard first.isDone else { throw refusal(first, "试着写一个文件") }
-        guard try await holds(one), let tag = try Self.version(await send("HEAD", key), size: 1).tag else {
-            throw Trouble(.badServer, "写进去的文件读不回来，这个地址没法用来同步")
-        }
+        guard try await holds(one), let tag = try Self.version(await ask("HEAD", [:], nil), size: 1).tag else { throw Answer.unreadable }
         traits.tellsTag = Self.version(first, size: 1).tag == tag
-        let isFooled = try await send("PUT", key, ["if-match": wrong], body: two).isDone
-        let isFooledAgain = try await send("PUT", key, ["if-none-match": "*"], body: two).isDone
-        guard !isFooled, !isFooledAgain, try await holds(one) else { return traits }
-        let isAllowed = try await send("PUT", key, ["if-match": tag], body: two).isDone
+        guard try await Answer(ask("PUT", ["if-match": wrong], two)) == .refused, try await Answer(ask("PUT", ["if-none-match": "*"], two)) == .refused,
+              try await holds(one)
+        else { return traits }
+        let isAllowed = try await Answer(ask("PUT", ["if-match": tag], two)) == .done
         traits.guardsWrites = try await holds(two) && isAllowed
-        let isRemoved = try await send("DELETE", key, ["if-match": wrong]).isDone
-        traits.guardsRemoval = try await holds(two) && !isRemoved
+        let isRefused = try await Answer(ask("DELETE", ["if-match": wrong], nil)) == .refused
+        traits.guardsRemoval = try await holds(two) && isRefused
         return traits
     }
 }
@@ -271,7 +277,7 @@ private struct Page {
 
     static func read(_ body: Data) -> Page? {
         let reader = Reader()
-        guard XMLReading.run(body, reader), reader.isAnswer else { return nil }
+        guard XMLReading.run(body, reader), reader.isAnswer, reader.isWhole else { return nil }
         if reader.page.fields["EncodingType"] == "url" {
             for at in reader.page.items.indices { reader.page.items[at].key = plain(reader.page.items[at].key) }
         }
@@ -286,6 +292,7 @@ private struct Page {
     private final class Reader: NSObject, XMLParserDelegate {
         var page = Page()
         var isAnswer = false
+        var isWhole = false
         private var path: [String] = [], text = "", item = Item()
         private static let dates = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
 
@@ -300,6 +307,7 @@ private struct Page {
 
         func parser(_: XMLParser, didEndElement _: String, namespaceURI _: String?, qualifiedName _: String?) {
             let (name, parent) = (path.removeLast(), path.last)
+            isWhole = path.isEmpty
             switch (name, parent) {
             case ("Key", "Contents"): item.key = text
             case ("ETag", "Contents"): item.tag = text

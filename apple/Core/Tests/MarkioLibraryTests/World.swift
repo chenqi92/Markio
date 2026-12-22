@@ -77,12 +77,18 @@ struct Line: Transport {
 /// 对面的服务器，模拟只需要知道这些。
 protocol FakeServer: Transport {
     var all: [String: String] { get }
+    var requests: [HTTPRequest] { get }
     func fail(_ plan: (@Sendable (HTTPRequest) -> Fault?)?)
     func remote(over transport: any Transport) -> any Remote
+    /// 这一个是不是在列目录。
+    static func isList(_ request: HTTPRequest) -> Bool
 }
+
+extension FakeS3: FakeServer {}
 
 extension FakeDAV: FakeServer {
     func remote(over transport: any Transport) -> any Remote { remote(transport, width: 1) }
+    static func isList(_ request: HTTPRequest) -> Bool { request.method == "PROPFIND" }
 }
 
 /// 三台设备各写各的，网络时断时续，应用随时被关掉。
@@ -129,6 +135,10 @@ final class World: @unchecked Sendable {
         for device in devices { now += device.disk.all().filter { $0.value.contains(mark) }.keys.map { "\(device.name):\($0)" } }
         if Set(now) != Set(spots) {
             log.append("    ★\(token) \(what)：\(now.sorted())")
+            for path in Set((now + spots).map { String($0.drop { $0 != ":" }.dropFirst()) }) {
+                let texts = [("对面", server.all[path])] + devices.map { ($0.name, $0.disk.all()[path]) }
+                log += texts.map { "      \($0) \(path) \(($1 ?? "没有").debugDescription)" }
+            }
             spots = now
         }
     }
@@ -216,13 +226,13 @@ final class World: @unchecked Sendable {
 
     private func breakNetwork(_ percent: Int) {
         let dice = Box(Dice(self.dice.next()))
-        server.fail { request in
+        server.fail { [server] request in
             dice.change { dice in
                 guard dice.percent(percent) else { return nil }
-                switch (request.method, dice.roll(0..<6)) {
-                case ("PROPFIND", 0): return .halfList
-                case ("PROPFIND", 1): return .emptyList
-                case ("PROPFIND", 2): return .login
+                switch (type(of: server).isList(request) ? "LIST" : request.method, dice.roll(0..<6)) {
+                case ("LIST", 0): return .halfList
+                case ("LIST", 1): return .emptyList
+                case ("LIST", 2): return .login
                 case ("GET", 0): return .login
                 case ("PUT", 0), ("PUT", 1): return .cut
                 case (_, 3): return .status(500)
@@ -275,7 +285,14 @@ final class World: @unchecked Sendable {
                 clock.change { $0 += 61 }
                 let engine = try engine(who, server)
                 defer { engine.ledger.close() }
+                let before = server.requests.count, old = round > 35 ? server.all : [:]
                 let report = try await engine.run()
+                // 停不下来的，把最后一轮在忙什么记下来。
+                if round > 35 { log += server.all.filter { old[$0.key] != $0.value }.map { "    \(devices[who].name) 写了 \($0.key)：\($0.value.debugDescription)" } }
+                if round == 39 {
+                    log += server.requests.dropFirst(before).map { "    \(devices[who].name) \($0.method) \($0.url.path(percentEncoded: false))" }
+                    log.append("    \(devices[who].name) \(report)")
+                }
                 watch("\(devices[who].name) 同步完")
                 try engine.approve(report.held)
                 if !report.pulled.isEmpty || !report.held.isEmpty || !report.clashes.isEmpty {

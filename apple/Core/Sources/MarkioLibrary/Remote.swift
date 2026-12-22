@@ -57,6 +57,9 @@ struct RemoteTraits: Codable, Equatable, Sendable {
 
     /// 盖掉 `old` 这一版的时候，别人插不进来。
     func guards(_ old: RemoteVersion?) -> Bool { canSwap(old) || guardsWrites && (old == nil || old?.condition != nil) }
+
+    /// 写好的这一版，没看过它的人盖不掉、也删不掉。不然过一会儿还得回头看。
+    func protects(_ version: RemoteVersion) -> Bool { version.condition != nil && guards(version) && guardsRemoval }
 }
 
 /// 写、删没成的原因里，引擎要分别对待的两种。其余的都是 `Trouble`。

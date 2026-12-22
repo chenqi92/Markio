@@ -26,9 +26,13 @@ final class Scratch: Sendable {
     func text(_ path: String) -> String? { (try? Data(contentsOf: file(path))).map { String(decoding: $0, as: UTF8.self) } }
 
     /// 看得见的文件，和它们的内容。
-    func all() -> [String: String] {
+    func all() -> [String: String] { Self.all(in: url) }
+
+    static func all(in url: URL) -> [String: String] {
         let items = (try? Folder(url).list().items) ?? []
-        return Dictionary(items.map { ($0.path, text($0.path) ?? "") }) { "两个名字看起来一样：\($0)\($1)" }
+        return Dictionary(items.map { ($0.path, (try? Data(contentsOf: url.appending(path: $0.path))).map { String(decoding: $0, as: UTF8.self) } ?? "") }) {
+            "两个名字看起来一样：\($0)\($1)"
+        }
     }
 }
 

@@ -16,6 +16,8 @@ public actor Library {
         var sync: Duration = .seconds(60)
         /// 写完以后歇一会儿再同步，接着写就接着等。
         var settle: Duration = .seconds(2)
+        /// 挡不住同时写的服务器，写完隔这么久回头核实一次。
+        var recheck: Duration = .seconds(Engine.crossing + 1)
     }
 
     /// 一处来源正在用的东西。
@@ -30,6 +32,7 @@ public actor Library {
         let syncs = Turns<Void>()
         var minding: [Task<Void, Never>] = []
         var waiting: Task<Void, Never>?
+        var recheck: Task<Void, Never>?
         #if canImport(Darwin)
         var watch: FolderWatch?
         #endif
@@ -174,6 +177,7 @@ public actor Library {
         for id in all.keys {
             sites[id]?.minding = []
             sites[id]?.waiting = nil
+            sites[id]?.recheck = nil
             #if canImport(Darwin)
             sites[id]?.watch = nil
             #endif
@@ -243,7 +247,7 @@ public actor Library {
     }
 
     private func rest(_ site: Site) async {
-        let tasks = site.minding + [site.waiting].compactMap(\.self)
+        let tasks = site.minding + [site.waiting, site.recheck].compactMap(\.self)
         tasks.forEach { $0.cancel() }
         #if canImport(Darwin)
         site.watch?.stop()

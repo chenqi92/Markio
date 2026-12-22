@@ -27,6 +27,40 @@ enum Traces {
         return written.allSatisfy { there[$0, default: 0] >= own[$0, default: 0] }
     }
 
+    /// 我新写的，在 `theirs` 里少了哪几行，各少几处。别处接着我那一行往下写的不算少：我写的一个字还在。
+    static func missing(before: String, mine: String, theirs: String) -> [Substring: Int] {
+        let (old, all) = (count(lines(before)), lines(theirs))
+        let there = count(all), grown = Grown(all.filter { old[$0] == nil }, least: 5)
+        return count(lines(mine)).reduce(into: [:]) { out, one in
+            let (line, own) = one
+            guard own > old[line, default: 0], !Merge.isBlank(line), there[line, default: 0] < own else { return }
+            if grown.count(from: line) >= own { return }
+            out[line] = own - there[line, default: 0]
+        }
+    }
+
+    /// 哪些行是在另一行的后面或者前面接着写出来的。按头尾几个字分好组，几千行对几千行也不慢。
+    private struct Grown {
+        /// 不到这么多字的不算：太短的在别处碰巧就能对上。
+        let least: Int
+        private var heads: [Substring: [Substring]] = [:], tails: [Substring: [Substring]] = [:]
+
+        init(_ lines: [Substring], least: Int) {
+            self.least = least
+            for line in lines where line.count >= least {
+                heads[line.prefix(least), default: []].append(line)
+                tails[line.suffix(least), default: []].append(line)
+            }
+        }
+
+        func count(from line: Substring) -> Int {
+            guard line.count >= least else { return 0 }
+            let after = heads[line.prefix(least)]?.count { $0.utf8.starts(with: line.utf8) } ?? 0
+            let before = tails[line.suffix(least)]?.count { $0 != line && $0.utf8.reversed().starts(with: line.utf8.reversed()) } ?? 0
+            return after + before
+        }
+    }
+
     /// 没等到回音的那一次写成了没有：新写的都在，而且对方那份离我写的更近。
     static func landed(before: String, mine: String, theirs: String) -> Bool {
         isThere(before: before, mine: mine, theirs: theirs) && distance(mine, theirs) < distance(before, theirs)
@@ -50,11 +84,21 @@ enum Traces {
             // 起点的原文没留下，就当各写各的。
             return Merge.text(base: before, mine: mine, theirs: theirs)
         case .overrun:
-            // 只补我添的和改的。我删掉的不再删一遍，不然两台设备会为同一段来回改个没完。
+            // 只添不减，而且只添少了的。要是连带把对方的行换回我的，两台设备都以为自己被盖掉时，会来回换个没完。
+            var need = missing(before: before ?? "", mine: mine, theirs: theirs)
             let (old, new) = (lines(before ?? ""), lines(mine))
             var (kept, at) = ([Substring](), 0)
             for change in Merge.changes(old, new) {
-                kept += old[at..<change.old.lowerBound] + (change.new.isEmpty ? old[change.old] : new[change.new])
+                let added = new[change.new].filter { line in
+                    if Merge.isBlank(line) { return true }
+                    guard let left = need[line], left > 0 else { return false }
+                    need[line] = left - 1
+                    return true
+                }
+                let isEmpty = added.allSatisfy(Merge.isBlank), grown = Grown(added, least: 1)
+                // 原来的那一行整个还在我改过的里面，才用我的换掉它。
+                kept += old[at..<change.old.lowerBound] + old[change.old].filter { line in Merge.isBlank(line) || grown.count(from: line) == 0 }
+                if !isEmpty { kept += added }
                 at = change.old.upperBound
             }
             return Merge.text(base: before ?? "", mine: (kept + old[at...]).joined(separator: "\n"), theirs: theirs)

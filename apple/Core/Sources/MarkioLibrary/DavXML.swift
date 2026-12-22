@@ -23,12 +23,14 @@ enum DavXML {
     /// 只认写完整的 multistatus。登录页、断在半路的、空的都是读不懂。
     static func read(_ body: Data) -> [Entry]? {
         let reader = Reader()
-        guard XMLReading.run(body, reader), reader.isAnswer, !reader.entries.isEmpty else { return nil }
+        guard XMLReading.run(body, reader), reader.isAnswer, reader.isWhole, !reader.entries.isEmpty else { return nil }
         return reader.entries
     }
 
     private final class Reader: NSObject, XMLParserDelegate {
         var isAnswer = false
+        /// 最外面那一层收了尾。断在半截的，有的系统照样说读通了。
+        var isWhole = false
         var entries: [Entry] = []
         private var path: [String] = []
         private var text = ""
@@ -54,6 +56,7 @@ enum DavXML {
 
         func parser(_: XMLParser, didEndElement _: String, namespaceURI _: String?, qualifiedName _: String?) {
             let (name, parent) = (path.removeLast(), path.last)
+            isWhole = path.isEmpty
             let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
             switch (name, parent) {
             case ("href", "response"): entry.href = value
@@ -78,7 +81,7 @@ enum DavXML {
 }
 
 enum XMLReading {
-    /// 从头到尾都读得通才是真。
+    /// 读不通就是假。读通了还要看最外面那一层有没有收尾。
     static func run(_ body: Data, _ delegate: any XMLParserDelegate) -> Bool {
         let parser = XMLParser(data: body)
         parser.shouldProcessNamespaces = true

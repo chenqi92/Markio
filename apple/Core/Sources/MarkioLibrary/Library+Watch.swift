@@ -87,6 +87,7 @@ extension Library {
             }
             if let stopped = report.stopped { throw stopped }
             try? sites[place]?.ledger?.setFact("synced", String(Date.now.timeIntervalSinceReferenceDate))
+            recheck(place)
         } catch let error where !(error is CancellationError) {
             let trouble = (error as? Refused)?.trouble ?? Trouble.of(error, "同步")
             update(place) { $0.trouble = trouble.message }
@@ -159,6 +160,20 @@ extension Library {
     /// 一次改动往往连着响好几声，合用下一遍就够了。
     private func stirred(_ place: Place.ID) async { try? await survey(place) }
     #endif
+
+    /// 刚写过去的还没把握，过一会儿再看一眼。早点看清楚，别处的改动才不会被当成是没看见我写的。
+    private func recheck(_ place: Place.ID) {
+        guard isStarted, sites[place]?.recheck == nil, (try? sites[place]?.ledger?.isWaiting()) == true else { return }
+        sites[place]?.recheck = Task { [weak self, pace] in
+            try? await Task.sleep(for: pace.recheck)
+            if !Task.isCancelled { await self?.lookAgain(place) }
+        }
+    }
+
+    private func lookAgain(_ place: Place.ID) async {
+        sites[place]?.recheck = nil
+        try? await sync(place)
+    }
 
     /// 应用里刚写过，过一会儿同步出去。
     func syncSoon(_ place: Place.ID) {

@@ -166,11 +166,14 @@ struct Page: NSViewRepresentable {
     let skin: Skin
     /// 新下载到的字体来过几次，变了要重排。
     let fonts: Int
+    let covered: EdgeInsets
 
     func makeNSView(context: Context) -> NSScrollView { PageView.make(editor) }
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         editor.use(skin, fonts: fonts)
+        let insets = NSEdgeInsets(top: covered.top, left: 0, bottom: covered.bottom, right: 0)
+        if !NSEdgeInsetsEqual(scroll.contentInsets, insets) { (scroll.automaticallyAdjustsContentInsets, scroll.contentInsets) = (false, insets) }
         guard let view = scroll.documentView as? PageView else { return }
         view.insertionPointColor = skin.platformColor(.accent)
         view.fit()

@@ -87,7 +87,7 @@ extension Date {
         let calendar = Calendar.current, chinese = Locale(identifier: "zh-Hans")
         if past < 60 { return "刚刚" }
         if past < 3600 { return "\(Int(past / 60)) 分钟前" }
-        if calendar.isDateInToday(self) { return "今天 " + formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute()) }
+        if calendar.isDateInToday(self) { return "今天 " + formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits)) }
         if calendar.isDateInYesterday(self) { return "昨天" }
         if past < 6 * 86400 { return formatted(.dateTime.locale(chinese).weekday(.abbreviated)) }
         let isThisYear = calendar.component(.year, from: self) == calendar.component(.year, from: .now)

@@ -1,5 +1,6 @@
 {
-  "id": "ink", "name": "纸墨", "world": "一个人自己的藏书：纸上用墨写字，只有发布和待确认才盖一方朱印；入夜是乌纸泥金",
+  "id": "ink",
+  "order": 1, "name": "纸墨", "world": "一个人自己的藏书：纸上用墨写字，只有发布和待确认才盖一方朱印；入夜是乌纸泥金",
   "fonts": {
     "text": ["Markio Serif", "Source Serif 4", "Songti SC", "Noto Serif SC", "serif"],
     "heading": ["Markio Serif", "Source Serif 4", "Songti SC", "Noto Serif SC", "serif"],

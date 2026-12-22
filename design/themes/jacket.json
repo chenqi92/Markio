@@ -1,5 +1,6 @@
 {
-  "id": "jacket", "name": "书衣", "world": "外壳是灰板和白纸，颜色来自每个文集自己的布面封皮",
+  "id": "jacket",
+  "order": 3, "name": "书衣", "world": "外壳是灰板和白纸，颜色来自每个文集自己的布面封皮",
   "fonts": {
     "text": ["Figtree", "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei UI", "Noto Sans SC", "sans-serif"],
     "heading": ["Figtree", "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei UI", "Noto Sans SC", "sans-serif"],

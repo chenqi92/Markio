@@ -1,5 +1,6 @@
 {
-  "id": "cyanotype", "name": "蓝晒", "world": "铁盐晒出的普鲁士蓝：白天是正像，白纸蓝影；入夜是负像，蓝纸白影",
+  "id": "cyanotype",
+  "order": 4, "name": "蓝晒", "world": "铁盐晒出的普鲁士蓝：白天是正像，白纸蓝影；入夜是负像，蓝纸白影",
   "fonts": {
     "text": ["-apple-system", "PingFang SC", "Microsoft YaHei UI", "Inter", "Noto Sans SC", "sans-serif"],
     "heading": ["Newsreader", "Songti SC", "Noto Serif SC", "serif"],

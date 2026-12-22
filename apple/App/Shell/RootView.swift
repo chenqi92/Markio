@@ -122,6 +122,10 @@ private struct Desk: View {
             }
         }
         .navigationSplitViewStyle(.balanced)
+        #if os(macOS)
+        // 顶栏不另铺底色，接着纸的颜色。
+        .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+        #endif
     }
 
     @ViewBuilder private var middle: some View {

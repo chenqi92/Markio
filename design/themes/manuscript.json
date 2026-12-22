@@ -1,5 +1,6 @@
 {
-  "id": "manuscript", "name": "稿纸", "world": "白天是绿格稿纸配仿宋和批改的红笔，入夜翻成黑板和粉笔",
+  "id": "manuscript",
+  "order": 2, "name": "稿纸", "world": "白天是绿格稿纸配仿宋和批改的红笔，入夜翻成黑板和粉笔",
   "fonts": {
     "text": ["Zhuque Fangsong", "FangSong", "STFangsong", "Noto Serif SC", "serif"],
     "heading": ["Zhuque Fangsong", "FangSong", "STFangsong", "Noto Serif SC", "serif"],

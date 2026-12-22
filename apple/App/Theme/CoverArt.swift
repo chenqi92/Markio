@@ -129,8 +129,6 @@ struct Cover: View {
         .compositingGroup()
         .shadow(color: .black.opacity(0.16), radius: 1, y: 1)
         .shadow(color: .black.opacity(0.14), radius: 5, y: 5)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(book.name)，\(book.count) 篇")
     }
 }
 

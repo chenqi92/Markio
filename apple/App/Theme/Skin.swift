@@ -10,12 +10,14 @@ typealias PlatformFont = UIFont
 typealias PlatformImage = UIImage
 #endif
 
-/// 一套主题。数据来自 `design/themes`，四端读同一份，这里只负责变成系统的颜色和字体。
+/// 一套主题。数据来自 `design/themes`，各平台读同一份，这里只负责变成系统的颜色和字体。
 ///
 /// 代码里不许出现某套主题的名字：组件只认位置和取值，加一套主题不用改代码。
 struct Skin: Decodable, Identifiable, Equatable {
     let id: String
     let name: String
+    /// 挑主题的时候排在第几个。
+    let order: Int
     let fonts: Fonts
     let type: Metrics
     let chrome: Chrome
@@ -51,7 +53,7 @@ struct Skin: Decodable, Identifiable, Equatable {
         let files = folder.flatMap { try? FileManager.default.contentsOfDirectory(at: $0, includingPropertiesForKeys: nil) }
         let decoder = JSONDecoder()
         let skins = (files ?? []).compactMap { try? decoder.decode(Skin.self, from: Data(contentsOf: $0)) }
-        return skins.sorted { ($0.id == first ? 0 : 1, $0.id) < ($1.id == first ? 0 : 1, $1.id) }
+        return skins.sorted { $0.order < $1.order }
     }()
 
     /// 第一次打开用的那一套。

@@ -1,5 +1,6 @@
 {
-  "id": "contrast", "name": "高对比", "world": "为看不清的人准备：粗线、反白选中、全部文字不低于 7 比 1",
+  "id": "contrast",
+  "order": 7, "name": "高对比", "world": "为看不清的人准备：粗线、反白选中、全部文字不低于 7 比 1",
   "fonts": {
     "text": ["-apple-system", "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei UI", "Inter", "Noto Sans SC", "sans-serif"],
     "heading": ["-apple-system", "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei UI", "Inter", "Noto Sans SC", "sans-serif"],

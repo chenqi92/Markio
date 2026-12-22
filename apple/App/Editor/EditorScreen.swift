@@ -59,8 +59,10 @@ private struct EditorBody: View {
     private struct InkTarget: Identifiable { let id = UUID(); let path: String? }
 
     var body: some View {
-        Page(editor: editor, skin: skin, fonts: fonts)
-            .ignoresSafeArea(.container, edges: .bottom)
+        GeometryReader { room in
+            // 铺满整屏，字从顶栏和格式条的玻璃底下滑过去。
+            Page(editor: editor, skin: skin, fonts: fonts, covered: room.safeAreaInsets).ignoresSafeArea(.all, edges: .vertical)
+        }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 VStack(spacing: 0) {
                     if editor.isWriting, let words = editor.linking { LinkSuggest(editor: editor, words: words) }

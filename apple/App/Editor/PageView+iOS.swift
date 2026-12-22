@@ -20,7 +20,7 @@ final class PageView: UITextView, EditorSurface {
         backgroundColor = .clear
         alwaysBounceVertical = true
         keyboardDismissMode = .interactive
-        contentInsetAdjustmentBehavior = .always
+        contentInsetAdjustmentBehavior = .never
         textContainer.lineFragmentPadding = 0
         allowsEditingTextAttributes = false
         isFindInteractionEnabled = true
@@ -66,6 +66,15 @@ final class PageView: UITextView, EditorSurface {
     override var undoManager: UndoManager? { editor?.undoManager }
 
     // MARK: 版面
+
+    /// 上下被栏和键盘盖住多少。
+    func cover(top: CGFloat, bottom: CGFloat) {
+        guard contentInset.top != top || contentInset.bottom != bottom else { return }
+        let isAtTop = contentOffset.y <= 1 - contentInset.top
+        contentInset = UIEdgeInsets(top: top, left: 0, bottom: bottom, right: 0)
+        verticalScrollIndicatorInsets = contentInset
+        if isAtTop { contentOffset.y = -top } else if isFirstResponder { scrollRangeToVisible(selectedRange) }
+    }
 
     override func layoutSubviews() {
         fit()
@@ -184,12 +193,14 @@ struct Page: UIViewRepresentable {
     let skin: Skin
     /// 新下载到的字体来过几次，变了要重排。
     let fonts: Int
+    let covered: EdgeInsets
 
     func makeUIView(context: Context) -> PageView { PageView.make(editor) }
 
     func updateUIView(_ view: PageView, context: Context) {
         editor.use(skin, fonts: fonts)
         view.tintColor = skin.platformColor(.accent)
+        view.cover(top: covered.top, bottom: covered.bottom)
         view.setNeedsLayout()
     }
 }

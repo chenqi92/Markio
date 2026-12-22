@@ -60,6 +60,12 @@ struct DocList: View {
     @State private var tagged: [DocCard]?
     @State private var renaming: DocCard?
 
+    #if os(macOS)
+    private static let insets = EdgeInsets(top: 4, leading: 12, bottom: 4, trailing: 10)
+    #else
+    private static let insets = EdgeInsets(top: 4, leading: 20, bottom: 4, trailing: 18)
+    #endif
+
     private var cards: [DocCard] { tagged ?? model.docs(in: section) }
 
     private var title: String {
@@ -76,6 +82,7 @@ struct DocList: View {
             ForEach(cards) { card in
                 Button { model.show(card.id) } label: { DocCell(card: card, isOn: model.doc == card.id) }
                     .buttonStyle(.plain)
+                    .listRowInsets(Self.insets)
                     .listRowBackground(background(card))
                     .listRowSeparatorTint(skin.color(.line))
                     .contextMenu { DocMenu(card: card) { renaming = card } }

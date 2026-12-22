@@ -31,7 +31,7 @@ final class LookTests: XCTestCase {
         shoot("设置")
         app.buttons["完成"].firstMatch.tap()
 
-        app.buttons.matching(NSPredicate(format: "label CONTAINS '篇'")).firstMatch.tap()
+        app.buttons.matching(NSPredicate(format: "label MATCHES '.*，[0-9]+ 篇'")).firstMatch.tap()
         shoot("文集")
     }
 

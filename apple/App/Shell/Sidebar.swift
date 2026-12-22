@@ -13,6 +13,7 @@ struct Sidebar: View {
                 Button { Task { await model.today() } } label: { SideRow(name: "今日笔记", isOn: false) { Image(systemName: "calendar") } }
                     .rowBackground(false, skin)
                 row("书架", "books.vertical", .shelf)
+                row("文档", "doc.text", .all)
                 row("待办", "checklist", .todos)
             }
             Section {

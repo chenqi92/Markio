@@ -1,5 +1,6 @@
 {
-  "id": "gear", "name": "器材", "world": "缎面铝和哑光石墨，读数用等宽字，琥珀灯只为正在发生的事亮起",
+  "id": "gear",
+  "order": 6, "name": "器材", "world": "缎面铝和哑光石墨，读数用等宽字，琥珀灯只为正在发生的事亮起",
   "fonts": {
     "text": ["Archivo", "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei UI", "Noto Sans SC", "sans-serif"],
     "heading": ["Archivo", "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei UI", "Noto Sans SC", "sans-serif"],

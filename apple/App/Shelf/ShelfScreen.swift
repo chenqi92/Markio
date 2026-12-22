@@ -152,6 +152,7 @@ private struct Volume: View {
             .contentShape(.rect)
         }
         .buttonStyle(PressLift())
+        .accessibilityLabel("\(book.name)，\(book.count) 篇")
         .onHover { over in withAnimation(.snappy(duration: 0.22)) { isHovered = over } }
     }
 }

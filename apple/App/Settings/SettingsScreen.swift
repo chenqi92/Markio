@@ -10,7 +10,7 @@ struct SettingsScreen: View {
 
     var body: some View {
         Form {
-            Section("主题") {
+            Section {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 132), spacing: 14)], spacing: 16) {
                     ForEach(Skin.all) { own in
                         Button { chosen = own.id } label: { SkinCard(own: own, isOn: chosen == own.id) }
@@ -19,16 +19,18 @@ struct SettingsScreen: View {
                     }
                 }
                 .padding(.vertical, 6)
-                Picker("明暗", selection: $shade) { ForEach(Shade.allCases) { Text($0.name).tag($0) } }.pickerStyle(.segmented)
-            }
-            Section("来源") {
+                Picker("明暗", selection: $shade) { ForEach(Shade.allCases) { Text($0.name).tag($0) } }.pickerStyle(.segmented).labelsHidden()
+            } header: { Text("主题") }.listRowBackground(skin.color(.page))
+            Section {
                 ForEach(model.places) { place in
                     Menu { PlaceMenu(place: place) } label: { PlaceRow(place: place) }.buttonStyle(.plain)
                 }
                 AddPlaceMenu { Label("添加来源", systemImage: "plus") }
-            }
+            } header: { Text("来源") }.listRowBackground(skin.color(.page))
         }
         .formStyle(.grouped)
+        .scrollContentBackground(.hidden)
+        .background(skin.color(.list).ignoresSafeArea())
         .navigationTitle("设置")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)

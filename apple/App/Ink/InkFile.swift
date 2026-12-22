@@ -40,6 +40,12 @@ struct InkFile: Codable, Equatable, Sendable {
 
     var size: CGSize { CGSize(width: width, height: height) }
 
+    /// 从纸的哪里开始有字。上面空着的不放进正文，坐标不变，再打开时还在原来的位置。
+    var top: Double {
+        let highest = strokes.lazy.flatMap(\.points).map { $0.y - $0.width / 2 }.min() ?? 0
+        return max(0, highest - 16)
+    }
+
     init(width: Double, height: Double, strokes: [Stroke] = [], text: String? = nil) {
         (self.width, self.height, self.strokes, self.text) = (width, height, strokes, text)
     }
@@ -56,7 +62,8 @@ struct InkFile: Codable, Equatable, Sendable {
             "<path d=\"\(Self.write(InkOutline.path(stroke.points)))\" fill=\"\(color[stroke.pen] ?? "#000")\"\(stroke.pen == .marker ? " fill-opacity=\".55\"" : "")/>"
         }
         let label = text.map { "<desc>\(Self.escape($0))</desc>" } ?? ""
-        let head = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 \(Self.number(width)) \(Self.number(height))\" width=\"\(Self.number(width))\" height=\"\(Self.number(height))\">"
+        let top = top, (w, h) = (Self.number(width), Self.number(height - top))
+        let head = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 \(Self.number(top)) \(w) \(h)\" width=\"\(w)\" height=\"\(h)\">"
         let style = "<style>:root{--ink:#1b1b1b}@media(prefers-color-scheme:dark){:root{--ink:#eee}}</style>"
         return Data(([head, label, Self.open + data.base64EncodedString() + Self.close, style] + shapes + ["</svg>\n"]).joined(separator: "\n").utf8)
     }

@@ -19,6 +19,7 @@ struct InkPad: View {
     var body: some View {
         NavigationStack {
             InkCanvas(pad: pad, skin: skin)
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { _ in pad.fit() }
                 .ignoresSafeArea(edges: .bottom)
                 .background(skin.color(.page))
                 .toolbar {
@@ -117,20 +118,34 @@ final class InkPadModel: NSObject, PKCanvasViewDelegate {
         (canvas.drawing, paper) = (file.drawing, file.size)
         isLoading = false
         canvas.undoManager?.removeAllActions()
+        fit()
+    }
+
+    /// 平板上写的那张比手机宽，缩到放得下。
+    func fit() {
+        guard paper.width > 0, canvas.bounds.width > 0 else { return }
+        let scale = min(1, canvas.bounds.width / paper.width)
+        (canvas.minimumZoomScale, canvas.maximumZoomScale) = (scale, scale)
+        canvas.zoomScale = scale
+        lengthen(canvas)
+    }
+
+    /// 写到底了就把纸接长。
+    private func lengthen(_ view: PKCanvasView) {
+        let need = max(view.bounds.height, view.drawing.bounds.maxY * view.zoomScale + view.bounds.height * 0.6)
+        if view.contentSize.height < need { view.contentSize = CGSize(width: view.bounds.width, height: need) }
     }
 
     func canvasViewDrawingDidChange(_ view: PKCanvasView) {
         if !isLoading { isChanged = true }
-        // 写到底了就把纸接长。
-        let need = max(view.bounds.height, view.drawing.bounds.maxY + view.bounds.height * 0.6)
-        if view.contentSize.height < need { view.contentSize = CGSize(width: view.bounds.width, height: need) }
+        lengthen(view)
         (canUndo, canRedo) = (view.undoManager?.canUndo ?? false, view.undoManager?.canRedo ?? false)
     }
 
     /// 四周裁掉空白，宽窄照纸来，再打开时还在原来的位置。
     func file() async -> InkFile {
         let drawing = canvas.drawing, used = drawing.bounds
-        let width = max(paper.width, canvas.bounds.width, used.isNull ? 0 : used.maxX + 8)
+        let width = max(paper.width > 0 ? paper.width : canvas.bounds.width, used.isNull ? 0 : used.maxX + 8)
         let height = used.isNull ? 40 : used.maxY + 16
         return InkFile(drawing, size: CGSize(width: width, height: height), text: await InkReader.read(drawing))
     }

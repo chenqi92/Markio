@@ -302,7 +302,7 @@ private struct Art {
         switch bullet {
         case let .dot(level):
             let radius = size * 0.14, box = CGRect(x: start - size * 0.8 - radius, y: middle - radius, width: 2 * radius, height: 2 * radius)
-            if level % 2 == 0 {
+            if level % 2 == 1 {
                 context.setFillColor(ink(.ink2))
                 context.fillEllipse(in: box)
             } else {

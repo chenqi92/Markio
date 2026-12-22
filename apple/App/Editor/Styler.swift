@@ -91,7 +91,10 @@ struct Styler {
         for mark in line.hidden { fold(NSRange(mark), in: text) }
         if let bullet = line.bullet { fold(NSRange(bullet.range), in: text) }
         for run in line.runs where run.kind == .code || run.kind == .math { loosen(run, in: text) }
-        if ground.isProse { space(content, folded: line.hidden, bullet: line.bullet, by: ground.tracking, in: text) }
+        // 表格里隔着竖线的两格不算挨着。
+        for part in !ground.isProse ? [] : line.cells.isEmpty ? [content] : line.cells.map({ NSRange($0.range) }) {
+            space(part, folded: line.hidden, bullet: line.bullet, by: ground.tracking, in: text)
+        }
         for cell in line.cells {
             let words = text.attributedSubstring(from: NSRange(cell.range))
             look.cells.append(.init(start: cell.range.lowerBound - line.range.lowerBound, end: cell.range.upperBound - line.range.lowerBound, align: cell.align, words: words))
@@ -108,7 +111,7 @@ struct Styler {
 
     /// 行内代码的底色比字宽一点，两头收起来的标记正好让出这点地方。
     private func loosen(_ run: PaintRun, in text: NSTextStorage) {
-        for place in [run.range.lowerBound - 1, run.range.upperBound] where place >= 0 && place < text.length {
+        for place in [run.range.lowerBound, run.range.upperBound - 1] {
             guard let font = text.attribute(.font, at: place, effectiveRange: nil) as? PlatformFont, font.pointSize < 1 else { continue }
             text.addAttribute(.kern, value: PageStyle.washPad(page.size), range: NSRange(location: place, length: 1))
         }

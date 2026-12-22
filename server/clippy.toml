@@ -1,0 +1,4 @@
+# 测试里断言失败就该当场停下；正式代码里不行，见 Cargo.toml 的 lints。
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true

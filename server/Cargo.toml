@@ -1,0 +1,49 @@
+[package]
+name = "markio-server"
+description = "Markio 的服务端：放在自己机器上的文档库、同步、发布和客服"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+workspace = "../core"
+
+[[bin]]
+name = "markio-server"
+path = "src/main.rs"
+
+[dependencies]
+markio-base.workspace = true
+markio-desk.workspace = true
+# 公开文章时用：解析属性和链接，排成网页。
+markio-doc.workspace = true
+markio-sources.workspace = true
+argon2.workspace = true
+axum.workspace = true
+base64.workspace = true
+bytes.workspace = true
+clap.workspace = true
+futures-util.workspace = true
+# 检查要公开的 SVG 里有没有脚本和外部引用。
+quick-xml.workspace = true
+rand.workspace = true
+reqwest = { workspace = true, features = ["json"] }
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "net", "process", "signal"] }
+tracing.workspace = true
+tracing-subscriber.workspace = true
+ulid.workspace = true
+url = { workspace = true, features = ["serde"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+landlock = "0.4"
+
+[dev-dependencies]
+markio-sources = { workspace = true, features = ["server", "testing"] }
+markio-sync.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

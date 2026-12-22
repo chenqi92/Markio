@@ -10,6 +10,7 @@ members = [
     "crates/ink",
     "crates/sources",
     "crates/sync",
+    "../server",
 ]
 
 [workspace.package]

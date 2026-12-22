@@ -345,19 +345,19 @@ impl Markio {
         self.core
             .on(|app| async move { app.sign_in(&address, &name, &password, code.as_deref()).await })
             .await
-            .map(|signed| Arc::new(SignIn(signed)))
+            .map(|login| Arc::new(SignIn(login)))
     }
 
     /// 不给文件夹就由应用自己管。
     pub async fn add_library(
         &self,
-        signed: Arc<SignIn>,
+        login: Arc<SignIn>,
         library: String,
         folder: Option<String>,
     ) -> Result<PlaceInfo, Trouble> {
         self.core
             .on(|app| async move {
-                let place = app.add_library(&signed.0, &library, folder.as_deref().map(Path::new)).await?;
+                let place = app.add_library(&login.0, &library, folder.as_deref().map(Path::new)).await?;
                 Ok(place_info(&place, Status::default()))
             })
             .await
@@ -399,8 +399,8 @@ impl Markio {
     }
 
     /// 登录过期以后换上新的。
-    pub async fn renew(&self, place: String, signed: Arc<SignIn>) -> Result<(), Trouble> {
-        self.core.on(|app| async move { app.renew(&place, &signed.0).await }).await
+    pub async fn renew(&self, place: String, login: Arc<SignIn>) -> Result<(), Trouble> {
+        self.core.on(|app| async move { app.renew(&place, &login.0).await }).await
     }
 
     pub fn remove_place(&self, id: String) -> Result<(), Trouble> {
@@ -461,6 +461,11 @@ impl Markio {
         self.core
             .on(|app| async move { Ok(app.attach(&place, folder.as_ref(), &name, bytes).await?.to_string()) })
             .await
+    }
+
+    /// 在 `from` 里引同一个来源的一张图、一张手写，该写成什么，例如 `![](手写/a.svg)`。
+    pub fn embed(&self, from: String, path: String) -> Result<String, Trouble> {
+        Ok(self.core.app.embed(doc_id(&from)?, &rel_path(&path)?)?)
     }
 
     pub async fn read(&self, place: String, path: String) -> Result<Vec<u8>, Trouble> {

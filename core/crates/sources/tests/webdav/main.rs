@@ -5,11 +5,14 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 mod contract;
+mod deceit;
+mod endless;
 #[path = "../support/http.rs"]
 mod http;
 mod listing;
 mod login;
 mod probing;
+mod proxy;
 mod reading;
 mod server;
 mod writing;

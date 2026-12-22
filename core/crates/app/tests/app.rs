@@ -349,6 +349,11 @@ async fn 新建和来源的规矩() {
     for written in ["壶.png", "/日记/壶.png", "日记/壶.png", "./壶.png", "%E5%A3%B6.png"] {
         assert_eq!(a.app.locate(one, written).await.unwrap(), Some(image.clone()), "{written}");
     }
+    assert_eq!(a.app.embed(one, &image).unwrap(), "![](壶.png)");
+    assert_eq!(a.app.embed(second, &image).unwrap(), "![](日记/壶.png)");
+    let odd = a.app.attach(&a.place, Some(&p("图 (新)")), "a [1] 100%.png", vec![3]).await.unwrap();
+    let written = a.app.embed(one, &odd).unwrap();
+    assert_eq!(written, "![](../图%20(新)/a%20[1]%20100%.png)", "名字里有空格也还是一张图");
     // 只写名字，图在别的文件夹里也找得到。
     assert_eq!(a.app.locate(second, "壶.png").await.unwrap(), Some(image));
     assert_eq!(a.app.locate(one, "../壶.png").await.unwrap(), None);
@@ -358,6 +363,33 @@ async fn 新建和来源的规矩() {
     a.app.remove_place(&a.place).unwrap();
     assert!(a.app.places().is_empty() && a.app.docs(None).unwrap().is_empty());
     assert!(a.folder.join("日记/一.md").exists(), "用户自己的文件夹不碰");
+}
+
+#[tokio::test]
+async fn 搜得到也找得到谁链接过来() {
+    let tea = "---\naliases: [茗]\n---\n# 茶事\n\n八十五度的水泡绿茶 #读书\n";
+    let a = alone(&[("茶.md", tea.as_bytes()), ("笔记.md", "看 [[茗]]\n\n- [ ] 买茶叶\n".as_bytes())]).await;
+    a.app.index(&a.place).await.unwrap();
+    assert!(!a.app.is_indexing(&a.place));
+    let (tea, note) = (a.id("茶.md"), a.id("笔记.md"));
+    let found = async |words: &str| {
+        let hits = a.app.search(words, None, 10).await.unwrap();
+        hits.into_iter().map(|hit| hit.card.path.to_string()).collect::<Vec<_>>()
+    };
+    assert_eq!(found("绿茶").await, ["茶.md"]);
+    assert_eq!(a.app.follow(note, "茗").unwrap()[0].id, tea, "别名也认");
+    assert_eq!(a.app.quoted(tea, 10).await.unwrap()[0].card.id, note);
+    assert_eq!(a.app.tagged("读书", 10).await.unwrap()[0].id, tea);
+    assert_eq!(a.app.todos(10).await.unwrap()[0].card.id, note);
+
+    // 在外面改了内容、应用里改了名、删掉，搜出来的都跟着变。
+    fs::write(a.folder.join("笔记.md"), "水经注讲河流\n").unwrap();
+    a.app.refresh(&a.place).await.unwrap();
+    assert_eq!(found("水经注").await, ["笔记.md"]);
+    a.app.rename(tea, &p("读书/茶.md")).await.unwrap();
+    assert_eq!(found("绿茶").await, ["读书/茶.md"]);
+    a.app.trash(tea).await.unwrap();
+    assert!(found("绿茶").await.is_empty());
 }
 
 /// 随机地写、删、撤销、重做、存，磁盘上同时被别人改。界面和核心的文字必须一直一样，而且

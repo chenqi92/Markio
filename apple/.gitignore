@@ -1,0 +1,7 @@
+# XcodeGen 和 scripts/build-core.sh 生成的
+*.xcodeproj/
+Core/MarkioFFI.xcframework/
+Core/Sources/MarkioCore/Generated/
+build/
+.build/
+DerivedData/

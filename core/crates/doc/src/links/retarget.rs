@@ -179,7 +179,7 @@ impl Job<'_> {
 }
 
 /// 从 `at` 所在的文件夹到 `to` 怎么走。
-fn relative(at: &RelPath, to: &RelPath) -> String {
+pub fn relative(at: &RelPath, to: &RelPath) -> String {
     let folder: Vec<_> = at.segments().rev().skip(1).collect::<Vec<_>>().into_iter().rev().collect();
     let to: Vec<_> = to.segments().collect();
     let shared = folder.iter().zip(&to[..to.len() - 1]).take_while(|(a, b)| a == b).count();

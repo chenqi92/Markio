@@ -4,20 +4,22 @@
 //! 怎么组合请求都不会互相等名额等死。跳转一概不自动跟，由上层决定，免得把密码
 //! 带到别的主机去。
 
-use std::convert::Infallible;
 use std::fmt;
-use std::net::{Ipv4Addr, Ipv6Addr};
-use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use bytes::{Bytes, BytesMut};
 use markio_base::{Code, Error, Result};
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC};
-use reqwest::header::{CONTENT_ENCODING, CONTENT_LENGTH, DATE, HeaderMap, HeaderName, RETRY_AFTER, TRANSFER_ENCODING};
+use reqwest::header::{
+    CONTENT_ENCODING, CONTENT_LENGTH, CONTENT_TYPE, DATE, HeaderMap, HeaderName, RETRY_AFTER, TRANSFER_ENCODING,
+};
 use reqwest::{Client, Method, StatusCode};
 use tokio::sync::Semaphore;
 use tokio::time::Instant;
-use url::{Host, Url};
+use url::Url;
+
+use super::host::is_loopback;
+use super::pulse::{Flow, Gate, Pulse};
 
 /// 除了字母、数字和 `-_.~` 全部编码。`+`、`;`、`&` 放在路径里虽然合法，但有的
 /// 服务器会另作解释；S3 的签名也要求这样写。
@@ -25,9 +27,8 @@ pub(crate) const STRICT: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'_')
 
 /// 出错时的回应只看个开头，够认出错误码就行。
 const MOST_REFUSAL: u64 = 64 * 1024;
-const CHUNK: usize = 64 * 1024;
-/// 传完以后对方可能还要转存到网盘才回话，按每秒这么多字节多等一会儿。
-const RELAY_RATE: u64 = 256 * 1024;
+/// 停在半路的上传最多停这么久，这段时间不算它没动静。
+const LONGEST_PAUSE: Duration = Duration::from_secs(30);
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// 密码和令牌。打印、报错时都看不到内容。
@@ -54,7 +55,7 @@ impl fmt::Debug for Secret {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Limits {
     pub connect_timeout: Duration,
-    /// 多久没有动静算断线。大文件传得久没关系，停住不动才算。
+    /// 多久没有动静算断线。大文件传得久没关系，停住不动，或者每秒来不了一千字节才算。
     pub idle_timeout: Duration,
     /// 单个文件的上限，超过的跳过并说明，不会当成已删除。
     pub max_file: u64,
@@ -85,6 +86,8 @@ pub(crate) struct Call {
     pub body: Option<Bytes>,
     /// 回应最大收多少。
     pub most: u64,
+    /// 探测时让上传在半路停一下。平时没有。
+    pub gate: Option<Gate>,
 }
 
 /// 收完整的回应。
@@ -95,25 +98,33 @@ pub(crate) struct Answer {
     pub body: Bytes,
     /// 从发出到收到响应头用了多久。
     pub took: Duration,
+    /// 收正文又用了多久。
+    pub lasted: Duration,
 }
 
 pub(crate) struct Wire {
     client: Client,
+    /// 连本机用的，不理会环境变量里配的代理。连本机允许不加密，理由就是不出这台机器，
+    /// 交给代理就不成立了。
+    nearby: Client,
     limits: Limits,
     slots: Semaphore,
 }
 
 impl Wire {
     pub fn new(limits: Limits) -> Result<Self> {
-        let client = Client::builder()
-            .connect_timeout(limits.connect_timeout)
-            .redirect(reqwest::redirect::Policy::none())
-            // 有些网关把没有自报家门的请求当成爬虫拒掉。
-            .user_agent(concat!("Markio/", env!("CARGO_PKG_VERSION")))
-            .build()
-            .map_err(|e| Error::internal(format!("网络组件启动失败：{}", root_cause(&e))))?;
+        let plain = || {
+            Client::builder()
+                .connect_timeout(limits.connect_timeout)
+                .redirect(reqwest::redirect::Policy::none())
+                // 有些网关把没有自报家门的请求当成爬虫拒掉。
+                .user_agent(concat!("Markio/", env!("CARGO_PKG_VERSION")))
+        };
+        let failed = |e: reqwest::Error| Error::internal(format!("网络组件启动失败：{}", root_cause(&e)));
+        let client = plain().build().map_err(failed)?;
+        let nearby = plain().no_proxy().build().map_err(failed)?;
         let slots = Semaphore::new(limits.concurrency.clamp(1, 64));
-        Ok(Self { client, limits, slots })
+        Ok(Self { client, nearby, limits, slots })
     }
 
     pub fn limits(&self) -> &Limits {
@@ -121,15 +132,22 @@ impl Wire {
     }
 
     pub async fn send(&self, call: &Call) -> Result<Answer> {
-        let _slot = self.slots.acquire().await.map_err(|_| Error::internal("来源已经关闭"))?;
+        // 停在半路的那一个不占名额：它等的就是后面那一个，占着就等死了。
+        let _slot = match call.gate {
+            Some(_) => None,
+            None => Some(self.slots.acquire().await.map_err(|_| Error::internal("来源已经关闭"))?),
+        };
         let asked = Instant::now();
-        let pulse = Pulse::new(self.limits.idle_timeout);
-        let mut request = self.client.request(call.method.clone(), call.url.clone()).headers(call.headers.clone());
+        let paused = if call.gate.is_some() { LONGEST_PAUSE } else { Duration::ZERO };
+        let pulse = Pulse::new(self.limits.idle_timeout + paused);
+        let client = if is_loopback(&call.url) { &self.nearby } else { &self.client };
+        let mut request = client.request(call.method.clone(), call.url.clone()).headers(call.headers.clone());
         if let Some(body) = &call.body {
+            let feed = call.gate.as_ref().map_or_else(|| pulse.feed(body.clone()), |gate| gate.feed(body));
             // 不写长度就会变成分块上传，不少 NAS 收不了。
-            request = request.header(CONTENT_LENGTH, body.len()).body(pulse.feed(body.clone()));
+            request = request.header(CONTENT_LENGTH, body.len()).body(feed);
         }
-        let reply = pulse.watch(request.send()).await?.map_err(|e| broken(&e))?;
+        let reply = pulse.watch(request.send()).await.ok_or_else(stalled)?.map_err(|e| broken(&e))?;
         let took = asked.elapsed();
         self.receive(call, reply, took).await
     }
@@ -142,16 +160,19 @@ impl Wire {
         if good && reply.content_length().is_some_and(|len| len > most) {
             return Err(too_large());
         }
+        let began = Instant::now();
         let mut body = BytesMut::new();
+        let mut flow = Flow::new(self.limits.idle_timeout);
         loop {
-            let chunk = match tokio::time::timeout(self.limits.idle_timeout, reply.chunk()).await {
-                Ok(Ok(Some(chunk))) => chunk,
-                Ok(Ok(None)) => break,
+            let chunk = match flow.watch(reply.chunk()).await {
+                Some(Ok(Some(chunk))) => chunk,
+                Some(Ok(None)) => break,
                 // 已经知道是拒绝了，说明文字收不全也不影响判断。
                 _ if !good => break,
-                Ok(Err(e)) => return Err(broken(&e)),
-                Err(_) => return Err(stalled()),
+                Some(Err(e)) => return Err(broken(&e)),
+                None => return Err(stalled()),
             };
+            flow.note(chunk.len());
             if body.len() as u64 + chunk.len() as u64 > most {
                 if good {
                     return Err(too_large());
@@ -160,7 +181,13 @@ impl Wire {
             }
             body.extend_from_slice(&chunk);
         }
-        Ok(Answer { status, headers, body: body.freeze(), took })
+        Ok(Answer { status, headers, body: body.freeze(), took, lasted: began.elapsed() })
+    }
+}
+
+impl AsRef<Answer> for Answer {
+    fn as_ref(&self) -> &Answer {
+        self
     }
 }
 
@@ -176,8 +203,15 @@ impl Answer {
 
     /// 请求里说过不要压缩。硬要压缩的，原样写进文档就是乱码。
     pub fn check_plain(&self) -> Result<()> {
-        match self.header(&CONTENT_ENCODING) {
-            None | Some("" | "identity") => Ok(()),
+        let odd = |name: &HeaderName, fine: &[&str]| {
+            let told =
+                self.headers.get_all(name).iter().map(|v| String::from_utf8_lossy(v.as_bytes()).to_ascii_lowercase());
+            let all: Vec<String> =
+                told.flat_map(|v| v.split(',').map(|p| p.trim().to_owned()).collect::<Vec<_>>()).collect();
+            all.into_iter().find(|part| !part.is_empty() && !fine.contains(&part.as_str()))
+        };
+        match odd(&CONTENT_ENCODING, &["identity"]).or_else(|| odd(&TRANSFER_ENCODING, &["chunked", "identity"])) {
+            None => Ok(()),
             Some(how) => Err(Error::corrupt(format!("对方给的内容是压缩过的（{how}），没法核对"))),
         }
     }
@@ -187,10 +221,26 @@ impl Answer {
         self.header(&DATE).and_then(http_date)
     }
 
-    /// 要它做的事做成了没有。登录过期以后，不少服务器对什么请求都回 200 加一张登录页，
-    /// 那不算做成。
+    /// 要它做的事确实做成了。
+    ///
+    /// 光看 200 不行：登录过期、连着要认证的无线网时，不少地方对什么请求都回 200，再附上
+    /// 一张网页、一段脚本或者一句 JSON。真写成了、删掉了的，很少在 200 里带正文。
     pub fn is_done(&self) -> bool {
-        self.status.is_success() && !(self.status == 200 && self.is_web_page())
+        match self.status.as_u16() {
+            201 | 204 => true,
+            200..=299 => self.body.is_empty() && !self.is_labelled(&["html", "json"]),
+            _ => false,
+        }
+    }
+
+    /// 嘴上说成了，可又不像。到底成没成，要再去看一眼才知道。
+    pub fn is_doubtful(&self) -> bool {
+        self.status.is_success() && !self.is_done()
+    }
+
+    fn is_labelled(&self, kinds: &[&str]) -> bool {
+        let kind = self.header(&CONTENT_TYPE).unwrap_or_default().to_ascii_lowercase();
+        kinds.iter().any(|k| kind.contains(k))
     }
 
     /// 服务器自己出错了。可能是碰巧，也可能是它碰到不认识的请求就这样。
@@ -198,11 +248,21 @@ impl Answer {
         matches!(self.status.as_u16(), 500 | 502)
     }
 
-    /// 是不是网页。登录页、运营商的拦截页都长这样。
+    /// 是不是网页。登录页、运营商的拦截页都长这样。前面可能还垫着 XML 声明和注释。
+    ///
+    /// 只用来把话说清楚。靠它分真假不行，写法太多，认不全。
     pub fn is_web_page(&self) -> bool {
-        let head = &self.body[..self.body.len().min(256)];
-        let head = String::from_utf8_lossy(head).trim_start_matches('\u{feff}').trim_start().to_ascii_lowercase();
-        head.starts_with("<!doctype html") || head.starts_with("<html")
+        if self.body.is_empty() {
+            // 问 HEAD 时没有正文，只能看它说的类型。
+            return self.is_labelled(&["html"]);
+        }
+        let head = String::from_utf8_lossy(&self.body[..self.body.len().min(1024)]).to_ascii_lowercase();
+        let mut rest = head.trim_start_matches('\u{feff}').trim_start();
+        for (open, close) in [("<?xml", "?>"), ("<!--", "-->")] {
+            let after = rest.strip_prefix(open).and_then(|r| r.split_once(close));
+            rest = after.map_or(rest, |(_, after)| after.trim_start());
+        }
+        rest.starts_with("<!doctype html") || rest.starts_with("<html")
     }
 
     /// 把不成功的回应归到错误码上。`doing` 是正在做的事。
@@ -241,46 +301,6 @@ impl Answer {
     }
 }
 
-/// 上传有没有在动。只看总时长的话，慢网传大文件会被误判成超时。
-#[derive(Clone)]
-struct Pulse {
-    idle: Duration,
-    until: Arc<Mutex<Instant>>,
-}
-
-impl Pulse {
-    fn new(idle: Duration) -> Self {
-        Self { idle, until: Arc::new(Mutex::new(Instant::now() + idle)) }
-    }
-
-    fn until(&self) -> Instant {
-        *self.until.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    fn feed(&self, mut rest: Bytes) -> reqwest::Body {
-        let pulse = self.clone();
-        let relay = Duration::from_secs(rest.len() as u64 / RELAY_RATE);
-        let chunks = std::iter::from_fn(move || {
-            let extra = if rest.len() <= CHUNK { relay } else { Duration::ZERO };
-            *pulse.until.lock().unwrap_or_else(PoisonError::into_inner) = Instant::now() + pulse.idle + extra;
-            (!rest.is_empty()).then(|| Ok::<_, Infallible>(rest.split_to(rest.len().min(CHUNK))))
-        });
-        reqwest::Body::wrap_stream(futures_util::stream::iter(chunks))
-    }
-
-    async fn watch<T>(&self, work: impl Future<Output = T>) -> Result<T> {
-        let mut work = std::pin::pin!(work);
-        loop {
-            let until = self.until();
-            match tokio::time::timeout_at(until, work.as_mut()).await {
-                Ok(done) => return Ok(done),
-                Err(_) if self.until() > until => {}
-                Err(_) => return Err(stalled()),
-            }
-        }
-    }
-}
-
 fn stalled() -> Error {
     Error::offline("对方很久没有动静，当作断线")
 }
@@ -313,65 +333,6 @@ pub(crate) fn unix_seconds(at: SystemTime) -> i64 {
     at.duration_since(UNIX_EPOCH).map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
 }
 
-/// 检查用户填的地址：只收 http 和 https，不收夹在地址里的密码。
-///
-/// 明文传输会把密码和文档都露在路上，只有连本机时默认允许。
-pub(crate) fn parse_address(text: &str, allow_insecure: bool) -> Result<Url> {
-    let url = Url::parse(text.trim()).map_err(|_| Error::invalid("地址写得不对，要以 https:// 开头"))?;
-    if !matches!(url.scheme(), "http" | "https") || url.host().is_none() {
-        return Err(Error::invalid("地址要以 https:// 或 http:// 开头"));
-    }
-    if !url.username().is_empty() || url.password().is_some() {
-        return Err(Error::invalid("不要把账号和密码写在地址里，请填到专门的地方"));
-    }
-    if url.query().is_some() || url.fragment().is_some() {
-        return Err(Error::invalid("地址里不能有 ? 和 # 后面的部分"));
-    }
-    if url.scheme() == "http" && !allow_insecure && !is_loopback(&url) {
-        return Err(Error::invalid("http:// 会明文传输密码和文档，请改用 https://，或者明确允许明文"));
-    }
-    Ok(url)
-}
-
-pub(crate) fn same_origin(a: &Url, b: &Url) -> bool {
-    a.scheme() == b.scheme() && a.host() == b.host() && a.port_or_known_default() == b.port_or_known_default()
-}
-
-fn is_loopback(url: &Url) -> bool {
-    match url.host() {
-        Some(Host::Domain(name)) => name.eq_ignore_ascii_case("localhost"),
-        Some(Host::Ipv4(ip)) => ip.is_loopback(),
-        Some(Host::Ipv6(ip)) => ip.is_loopback(),
-        None => false,
-    }
-}
-
-/// 只在内网有意义的地址。服务器让我们从外面跳到这里，多半是想借我们探测内网。
-pub(crate) fn is_private(url: &Url) -> bool {
-    match url.host() {
-        Some(Host::Domain(name)) => {
-            let name = name.to_ascii_lowercase();
-            name == "localhost" || [".localhost", ".local", ".lan", ".internal"].iter().any(|end| name.ends_with(end))
-        }
-        Some(Host::Ipv4(ip)) => is_private_v4(ip),
-        Some(Host::Ipv6(ip)) => is_private_v6(ip),
-        None => true,
-    }
-}
-
-fn is_private_v4(ip: Ipv4Addr) -> bool {
-    // 100.64/10 是运营商内网，不少组网工具也用它。
-    let carrier = ip.octets()[0] == 100 && ip.octets()[1] & 0xc0 == 64;
-    ip.is_private() || ip.is_loopback() || ip.is_link_local() || ip.is_unspecified() || ip.is_broadcast() || carrier
-}
-
-fn is_private_v6(ip: Ipv6Addr) -> bool {
-    if let Some(inner) = ip.to_ipv4_mapped() {
-        return is_private_v4(inner);
-    }
-    ip.is_loopback() || ip.is_unspecified() || ip.is_unique_local() || ip.is_unicast_link_local()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -379,7 +340,8 @@ mod tests {
 
     fn answer(status: u16, headers: &[(&'static str, &'static str)]) -> Answer {
         let headers = headers.iter().map(|(k, v)| (HeaderName::from_static(k), HeaderValue::from_static(v))).collect();
-        Answer { status: StatusCode::from_u16(status).unwrap(), headers, body: Bytes::new(), took: Duration::ZERO }
+        let status = StatusCode::from_u16(status).unwrap();
+        Answer { status, headers, body: Bytes::new(), took: Duration::ZERO, lasted: Duration::ZERO }
     }
 
     #[test]
@@ -418,71 +380,51 @@ mod tests {
     }
 
     #[test]
-    fn 地址里的坑都挡在外面() {
-        let bad = [
-            "",
-            "nas.example.com/dav",
-            "ftp://nas.example.com/",
-            "https://u:p@nas.example.com/",
-            "https://u@nas.example.com/",
-            "https://nas.example.com/?a=1",
-            "https://nas.example.com/#x",
-            "http://nas.example.com/dav",
-            "http://192.168.1.2/dav",
-        ];
-        for text in bad {
-            let error = parse_address(text, false).unwrap_err();
-            assert_eq!(error.code(), Code::Invalid, "{text}");
-            assert!(!error.message().contains("u:p"));
+    fn 说成了却带着别的东西的不当真() {
+        let html = [("content-type", "text/html; charset=utf-8")];
+        let with = |status, headers: &[(&'static str, &'static str)], body: &'static str| {
+            let answer = Answer { body: Bytes::from_static(body.as_bytes()), ..answer(status, headers) };
+            (answer.is_done(), answer.is_doubtful())
+        };
+        for page in ["<!DOCTYPE html>", "<script>x</script>", "{\"code\":401}", "Please login first."] {
+            assert_eq!(with(200, &[], page), (false, true), "{page}");
+            assert_eq!(with(201, &html, page), (true, false), "正经新建成功的也会附一句说明");
         }
-        for text in
-            ["https://nas.example.com/dav", " http://127.0.0.1:8080/ ", "http://localhost/", "http://[::1]:5005/"]
-        {
-            assert!(parse_address(text, false).is_ok(), "{text}");
-        }
-        assert!(parse_address("http://192.168.1.2/dav", true).is_ok());
+        assert_eq!(with(200, &html, ""), (false, true));
+        assert_eq!(with(200, &[], ""), (true, false));
+        assert_eq!(with(204, &[], ""), (true, false));
+        assert_eq!(with(403, &html, "<html>"), (false, false));
     }
 
     #[test]
-    fn 认得出内网地址() {
-        let inside = [
-            "http://localhost/",
-            "http://a.localhost/",
-            "http://nas.local/",
-            "http://10.1.2.3/",
-            "http://172.16.0.1/",
-            "http://192.168.0.1/",
-            "http://169.254.169.254/",
-            "http://100.64.0.1/",
-            "http://127.0.0.2/",
-            "http://0.0.0.0/",
-            "http://[::1]/",
-            "http://[fd00::1]/",
-            "http://[fe80::1]/",
-            "http://[::ffff:10.0.0.1]/",
-            "http://[::ffff:127.0.0.1]/",
-        ];
-        for text in inside {
-            assert!(is_private(&Url::parse(text).unwrap()), "{text}");
-        }
-        for text in [
-            "https://example.com/",
-            "http://8.8.8.8/",
-            "http://100.128.0.1/",
-            "http://172.32.0.1/",
-            "http://[2606:4700::1]/",
+    fn 网页前面垫着东西也认得出() {
+        let page = |body: &'static str| Answer { body: Bytes::from_static(body.as_bytes()), ..answer(200, &[]) };
+        for body in [
+            "\u{feff} <!DOCTYPE HTML>",
+            "<html>",
+            "<!-- v3 -->\n<html>",
+            "<?xml version=\"1.0\"?>\n<!DOCTYPE html PUBLIC \"-//W3C//DTD XHTML 1.0\">",
         ] {
-            assert!(!is_private(&Url::parse(text).unwrap()), "{text}");
+            assert!(page(body).is_web_page(), "{body}");
         }
+        assert!(!page("<?xml version=\"1.0\"?><multistatus/>").is_web_page());
+        assert!(!page("# 标题").is_web_page());
     }
 
     #[test]
-    fn 同源要协议主机端口都一样() {
-        let same = |a: &str, b: &str| same_origin(&Url::parse(a).unwrap(), &Url::parse(b).unwrap());
-        assert!(same("https://a.example/x", "https://A.example:443/y"));
-        assert!(!same("https://a.example/", "http://a.example/"));
-        assert!(!same("https://a.example/", "https://b.example/"));
-        assert!(!same("https://a.example/", "https://a.example:8443/"));
+    fn 压缩过的不收() {
+        for headers in [
+            [("content-encoding", "gzip")],
+            [("content-encoding", "identity, br")],
+            [("transfer-encoding", "gzip, chunked")],
+        ] {
+            assert_eq!(answer(200, &headers).check_plain().unwrap_err().code(), Code::Corrupt, "{headers:?}");
+        }
+        for headers in
+            [[("content-encoding", "identity")], [("content-encoding", "")], [("transfer-encoding", "Chunked")]]
+        {
+            assert!(answer(200, &headers).check_plain().is_ok(), "{headers:?}");
+        }
     }
 
     #[test]

@@ -74,8 +74,15 @@ impl Response {
     }
 }
 
+/// 请求头到了、正文还没收完时先看一眼。可以拿掉几个头，也可以当场定下怎么答。
+type OnHead = Box<dyn Fn(&mut Request) -> Option<Response> + Send + Sync>;
+/// 正文收到一半，对方断开了。
+type OnCut = Box<dyn Fn(&Request) + Send + Sync>;
+
 struct Desk {
     handler: Box<dyn Fn(&Request) -> Response + Send + Sync>,
+    on_head: OnHead,
+    on_cut: OnCut,
     log: Mutex<Vec<Request>>,
     busy: AtomicUsize,
     busiest: AtomicUsize,
@@ -89,10 +96,20 @@ pub struct Server {
 
 impl Server {
     pub async fn start(handler: impl Fn(&Request) -> Response + Send + Sync + 'static) -> Self {
+        Self::start_with(handler, |_| None, |_| ()).await
+    }
+
+    pub async fn start_with(
+        handler: impl Fn(&Request) -> Response + Send + Sync + 'static,
+        on_head: impl Fn(&mut Request) -> Option<Response> + Send + Sync + 'static,
+        on_cut: impl Fn(&Request) + Send + Sync + 'static,
+    ) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let desk = Arc::new(Desk {
             handler: Box::new(handler),
+            on_head: Box::new(on_head),
+            on_cut: Box::new(on_cut),
             log: Mutex::default(),
             busy: AtomicUsize::new(0),
             busiest: AtomicUsize::new(0),
@@ -137,11 +154,10 @@ impl Drop for Server {
 
 async fn serve(mut stream: TcpStream, desk: Arc<Desk>) {
     let mut pending = Vec::new();
-    while let Some(request) = receive(&mut stream, &mut pending).await {
-        desk.log.lock().unwrap().push(request.clone());
+    while let Some((request, early)) = receive(&mut stream, &mut pending, &desk).await {
         let busy = desk.busy.fetch_add(1, Ordering::SeqCst) + 1;
         desk.busiest.fetch_max(busy, Ordering::SeqCst);
-        let response = (desk.handler)(&request);
+        let response = early.unwrap_or_else(|| (desk.handler)(&request));
         if !response.wait.is_zero() {
             tokio::time::sleep(response.wait).await;
         }
@@ -167,7 +183,7 @@ async fn serve(mut stream: TcpStream, desk: Arc<Desk>) {
     }
 }
 
-async fn receive(stream: &mut TcpStream, pending: &mut Vec<u8>) -> Option<Request> {
+async fn receive(stream: &mut TcpStream, pending: &mut Vec<u8>, desk: &Desk) -> Option<(Request, Option<Response>)> {
     let mut chunk = vec![0; 64 * 1024];
     let head = loop {
         if let Some(at) = pending.windows(4).position(|w| w == b"\r\n\r\n") {
@@ -188,14 +204,22 @@ async fn receive(stream: &mut TcpStream, pending: &mut Vec<u8>) -> Option<Reques
         .collect();
     assert!(!headers.iter().any(|(k, _)| k == "transfer-encoding"), "不少服务器收不了分块上传，不能这样发");
     let length = headers.iter().find(|(k, _)| k == "content-length").map_or(0, |(_, v)| v.parse().unwrap());
+    let whole = Request { method, target, headers, body: vec![] };
+    let mut request = whole.clone();
+    let early = (desk.on_head)(&mut request);
     let total = head + 4 + length;
     while pending.len() < total {
         match stream.read(&mut chunk).await {
             Ok(n) if n > 0 => pending.extend_from_slice(&chunk[..n]),
-            _ => return None,
+            _ => {
+                request.body = pending[head + 4..].to_vec();
+                (desk.on_cut)(&request);
+                return None;
+            }
         }
     }
-    let body = pending[head + 4..total].to_vec();
+    request.body = pending[head + 4..total].to_vec();
     pending.drain(..total);
-    Some(Request { method, target, headers, body })
+    desk.log.lock().unwrap().push(Request { body: request.body.clone(), ..whole });
+    Some((request, early))
 }

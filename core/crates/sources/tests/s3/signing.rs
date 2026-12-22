@@ -77,9 +77,10 @@ async fn 没动静会停下而且不超过并发上限() {
     for i in 0..8 {
         bucket.state.put(&format!("{i}.md"), "x");
     }
-    bucket.fault(|request, key| {
-        let page = Response::new(200).header("etag", "\"1\"").body("x");
-        (request.method == "GET" && !key.is_empty()).then(|| Response { wait: Duration::from_millis(20), ..page })
+    let state = bucket.state.clone();
+    bucket.fault(move |request, key| {
+        let slow = || Response { wait: Duration::from_millis(20), ..state.dispatch(request, key) };
+        (request.method == "GET" && !key.is_empty()).then(slow)
     });
     let paths: Vec<_> = (0..8).map(|i| p(&format!("{i}.md"))).collect();
     for got in join_all(paths.iter().map(|path| source.read(path))).await {

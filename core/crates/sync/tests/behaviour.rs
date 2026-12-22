@@ -674,6 +674,32 @@ async fn 别处在半截上接着写后半篇也补得回来() {
     }
 }
 
+/// 断在一句快写完的地方，别的设备又拿自己手上那份接了上去：看着头尾都在，中间少了几个字。
+#[tokio::test]
+async fn 只断掉几个字也补得回来() {
+    let (mac, phone) = old_server();
+    let start = "# 茶\n\n第一段原来的话\n\n第二段原来的话\n";
+    mac.local.put_directly("茶.md", start);
+    mac.sync().await;
+    phone.sync().await;
+    let longer = start.replace("第一段原来的话\n", "第一段原来的话\n电脑新写的一整句话\n");
+    mac.local.put_directly("茶.md", longer.clone());
+    mac.remote.set_faults(|op, _| (op == "write").then_some(Fault::Lost));
+    mac.sync().await;
+    mac.remote.clear_faults();
+    let joined = longer.replace("一整句话\n", "一整句\n手机写的话\n");
+    mac.remote.put_directly("茶.md", joined);
+    mac.clock.advance(11 * 60_000);
+    for _ in 0..3 {
+        mac.sync().await;
+        phone.sync().await;
+    }
+    for pair in [&mac, &phone] {
+        let whole = longer.replace("一整句话\n", "一整句话\n手机写的话\n");
+        assert_eq!(pair.here("茶.md").unwrap(), whole);
+    }
+}
+
 /// 刚写好还没来得及再看一眼，别人就把另一篇挪到了这个名字上。隔了多久才发现都一样。
 #[tokio::test]
 async fn 名字被另一篇占了两篇都在() {

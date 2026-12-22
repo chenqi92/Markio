@@ -1,0 +1,40 @@
+{
+  "id": "cyanotype", "name": "蓝晒", "world": "铁盐晒出的普鲁士蓝：白天是正像，白纸蓝影；入夜是负像，蓝纸白影",
+  "fonts": {
+    "text": ["-apple-system", "PingFang SC", "Microsoft YaHei UI", "Inter", "Noto Sans SC", "sans-serif"],
+    "heading": ["Newsreader", "Songti SC", "Noto Serif SC", "serif"],
+    "ui": ["-apple-system", "PingFang SC", "Microsoft YaHei UI", "Inter", "Noto Sans SC", "sans-serif"],
+    "mono": ["ui-monospace", "SF Mono", "Cascadia Code", "JetBrains Mono", "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei UI", "Noto Sans SC", "monospace"]
+  },
+  "type": { "size": 16.5, "leading": 1.9, "measure": 38, "headingWeight": 500, "titleSize": 38, "tracking": 0.01, "rowSize": 16 },
+  "chrome": { "text": 13.5, "small": 13, "row": 28, "icon": 16, "line": 1, "side": 232, "list": 280 },
+  "shape": { "radius": 1, "radiusLarge": 2, "control": 28 },
+  "covers": ["#123f63", "#0f4a74", "#17456b", "#0d3857", "#1a5078", "#103a5f"],
+  "coversDark": ["#0a2a45", "#08304f", "#0c2f4c", "#07263d", "#0d3352", "#092a44"],
+  "slots": { "surface": "plain", "title": "print", "quote": "hang", "need": "tint", "link": "underline", "table": "three", "cover": "photogram", "image": "print", "bar": "plain", "list": "rows", "msg": "outline", "note": "label", "tint": "plain", "digits": "ui" },
+  "preview": { "scene": "write", "x": 380, "y": 50, "zoom": 0.8 },
+  "light": {
+    "desk": "#c2d1db", "bar": "#fdfefe", "barInk": "#16303f", "barInk2": "#43606f",
+    "side": "#123f63", "sideInk": "#f2f8fc", "sideInk2": "#b4cfe2", "sideLine": "#2f5777", "sideWash": "#1f5783", "sideWashInk": "#ffffff",
+    "list": "#f1f6f9", "page": "#fdfefe", "raised": "#ffffff", "sunk": "#ebf2f6",
+    "ink": "#16303f", "ink2": "#43606f", "ink3": "#557080", "heading": "#0f3a5c",
+    "line": "#d3e0e8", "edge": "#6f8d9f", "rule": "#d3e0e8",
+    "accent": "#123f63", "onAccent": "#ffffff", "link": "#0f5a91", "wash": "#dae8f1", "washInk": "#0e3350",
+    "mark": "#f0e2bd", "sel": "#c4dcec", "syn": "#607887",
+    "need": "#8a5014", "onNeed": "#ffffff", "needWash": "#f6ecdd", "lamp": "#8a5014", "ok": "#1f6e5c", "bad": "#b0352f",
+    "coverPaper": "#ffffff", "coverInk": "#12324a",
+    "k1": "#8a5014", "k2": "#1f6e5c", "k3": "#0f5a91", "k4": "#4c5f1c", "k5": "#557080"
+  },
+  "dark": {
+    "desk": "#051521", "bar": "#10375a", "barInk": "#eef6fb", "barInk2": "#a5c4d9",
+    "side": "#0a2740", "sideInk": "#eaf4fb", "sideInk2": "#a5c4d9", "sideLine": "#274258", "sideWash": "#1b4a70", "sideWashInk": "#ffffff",
+    "list": "#0d2f4d", "page": "#10375a", "raised": "#17456e", "sunk": "#0c2e4b",
+    "ink": "#eef6fb", "ink2": "#bcd5e6", "ink3": "#a3c1d5", "heading": "#ffffff",
+    "line": "#245379", "edge": "#86abc4", "rule": "#245379",
+    "accent": "#f4f9fc", "onAccent": "#0d3151", "link": "#d5e9f7", "wash": "#1f537f", "washInk": "#ffffff",
+    "mark": "#56562f", "sel": "#2f6a9a", "syn": "#8db1c9",
+    "need": "#f0c48a", "onNeed": "#2e1b04", "needWash": "#2b4152", "lamp": "#f0c48a", "ok": "#a5dccb", "bad": "#ffb0a4",
+    "coverPaper": "#eef6fb", "coverInk": "#0c2a42",
+    "k1": "#f0c48a", "k2": "#a5dccb", "k3": "#bfe0f5", "k4": "#e6e0a0", "k5": "#a3c1d5"
+  }
+}

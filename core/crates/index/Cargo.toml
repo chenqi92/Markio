@@ -1,0 +1,22 @@
+[package]
+name = "markio-index"
+description = "本地索引：中文全文检索、链接图、标签、任务，以及给回答找出处"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+markio-base.workspace = true
+markio-doc.workspace = true
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+unicode-normalization.workspace = true
+unicode-segmentation.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

@@ -71,7 +71,7 @@ fn days_since_1970(year: i64, month: i64, date: i64) -> i64 {
     era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468
 }
 
-/// `2026-12-22T08:00:00.123Z` 换成 Unix 毫秒。别的写法一律当作没给。
+/// `2026-12-22T08:00:00.123Z` 换成 Unix 毫秒。别的写法、离谱的年份一律当作没给。
 pub(crate) fn parse_time(text: &str) -> Option<i64> {
     let (date, time) = text.trim().strip_suffix('Z')?.split_once('T')?;
     let mut date = date.splitn(3, '-').map(|n| n.parse::<i64>().ok());
@@ -79,7 +79,8 @@ pub(crate) fn parse_time(text: &str) -> Option<i64> {
     let (time, fraction) = time.split_once('.').unwrap_or((time, "0"));
     let mut time = time.splitn(3, ':').map(|n| n.parse::<i64>().ok());
     let (hour, minute, second) = (time.next()??, time.next()??, time.next()??);
-    let ok = (1..=12).contains(&month) && (1..=31).contains(&day) && (0..24).contains(&hour);
+    let ok =
+        (1..=9999).contains(&year) && (1..=12).contains(&month) && (1..=31).contains(&day) && (0..24).contains(&hour);
     if !ok || !(0..60).contains(&minute) || !(0..=60).contains(&second) {
         return None;
     }
@@ -256,6 +257,10 @@ mod tests {
             "2026-12-22",
             "2026-12-22T08:00:00",
             "2026-13-01T00:00:00Z",
+            "0-12-22T00:00:00Z",
+            "10000-12-22T00:00:00Z",
+            "292277026596-12-04T15:30:07Z",
+            "9223372036854775807-12-31T23:59:59Z",
             "2026-12-22T25:00:00Z",
             "x-y-zT1:2:3Z",
             "2026-12-22T08:00:00.茶Z",

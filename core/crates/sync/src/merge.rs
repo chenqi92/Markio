@@ -125,7 +125,43 @@ pub(crate) fn restore_mine(before: &[u8], mine: &[u8], theirs: &[u8]) -> Option<
 
 /// 我上次没传完，那边可能只有前半截，还可能被人接着改过。少掉的不能当成是别人删的。
 pub(crate) fn merge_unfinished(before: &[u8], mine: &[u8], theirs: &[u8]) -> Option<Woven> {
+    let whole = mend(mine, theirs);
+    let theirs = whole.as_deref().unwrap_or(theirs);
     merge_bytes(&common(before, theirs)?, mine, theirs)
+}
+
+/// 断在半路的那一行照我写的补完整，免得合出来一行整的、一行半截的。
+fn mend(mine: &[u8], theirs: &[u8]) -> Option<Vec<u8>> {
+    if Drawing::is_ink(mine) || mine.len().max(theirs.len()) > MAX_TEXT {
+        return None;
+    }
+    let (mine, theirs) = (Plain::read(mine)?, Plain::read(theirs)?);
+    let (own, mut there) = (lines(&mine.text), lines(&theirs.text));
+    let (half, whole) = half_line(&own, &there)?;
+    let whole = if own[whole].ends_with('\n') { own[whole].to_owned() } else { format!("{}\n", own[whole]) };
+    there[half] = &whole;
+    Some(theirs.style.write(&there.concat()))
+}
+
+/// 写到一行中间断了，那一行只剩前半截；别处接着往下写，它就夹在了中间。返回它是 `theirs` 的
+/// 第几行、原来是 `mine` 的第几行。
+///
+/// 几行开头都一样时，取上一行也对得上的，再不行取最靠前的。
+fn half_line(mine: &[&str], theirs: &[&str]) -> Option<(usize, usize)> {
+    let bare = |line: &str| line.trim_end_matches('\n').len();
+    let set = |all: &[&str]| all.iter().map(|line| line[..bare(line)].to_owned()).collect::<HashSet<_>>();
+    let (known, there) = (set(mine), set(theirs));
+    theirs.iter().enumerate().find_map(|(at, half)| {
+        let half = &half[..bare(half)];
+        if half.is_empty() || known.contains(half) {
+            return None;
+        }
+        let begins = |line: &str| line.starts_with(half) && !there.contains(&line[..bare(line)]);
+        let mut whole = (0..mine.len()).filter(|i| begins(mine[*i])).peekable();
+        let first = *whole.peek()?;
+        let follows = |i: &usize| at > 0 && *i > 0 && mine[i - 1] == theirs[at - 1];
+        Some((at, whole.find(follows).unwrap_or(first)))
+    })
 }
 
 /// `from` 里还留在 `other` 里的部分。
@@ -222,14 +258,16 @@ pub(crate) fn is_another(mine: &[u8], theirs: &[u8]) -> bool {
 /// 了多少。
 ///
 /// 拿不准就当没写成：最多是同一句话出现两遍，认错了却会丢掉一句。`could_be_cut` 的来源会断在
-/// 半路，后半篇没了就不能算写成了。
+/// 半路，后半篇没了、有一行只剩前半截，都不能算写成了。
 pub(crate) fn landed(before: &[u8], mine: &[u8], theirs: &[u8], could_be_cut: bool) -> Option<usize> {
-    let loss = loss(before, mine, theirs)?;
-    if loss.third || loss.most > 3 {
+    // 差一个字也不算：别处可能同时写了很像的一句，“买 2 盒”和“买 3 盒”是两件事。
+    if loss(before, mine, theirs)?.most > 0 {
         return None;
     }
-    let ends = Plain::small(mine).zip(Plain::small(theirs)).map(|(mine, theirs)| has_ending(&mine, &theirs));
-    if could_be_cut && ends == Some(false) {
+    let is_cut = |(mine, theirs): (String, String)| {
+        !has_ending(&mine, &theirs) || half_line(&lines(&mine), &lines(&theirs)).is_some()
+    };
+    if could_be_cut && Plain::small(mine).zip(Plain::small(theirs)).is_some_and(is_cut) {
         return None;
     }
     let far = distance(mine, theirs)?;
@@ -450,10 +488,11 @@ fn settle(base: &[&str], local: &[&str], remote: &[&str]) -> Piece {
     Piece::Clash { base: base.concat(), local: local.concat(), remote: remote.concat() }
 }
 
-/// 两边在同一处各添了内容：相同的行只留一遍，其余都留，对方的在前。
+/// 两边在同一处各添了内容：相同的行只留一遍，其余都留，对方的在前。末行少个换行也算相同。
 fn both_added(local: &[&str], remote: &[&str]) -> String {
+    let bare = |lines: &[&str]| lines.iter().map(|line| line.trim_end_matches('\n').to_owned()).collect::<Vec<_>>();
     let mut out = Joined::default();
-    for op in capture_diff_slices(Algorithm::Patience, remote, local) {
+    for op in capture_diff_slices(Algorithm::Patience, &bare(remote), &bare(local)) {
         out.extend(&remote[op.old_range()]);
         if !matches!(op, DiffOp::Equal { .. }) {
             out.extend(&local[op.new_range()]);
@@ -596,9 +635,13 @@ mod tests {
         assert!(is("一\n二\n三\n", "一\n三\n", "一\n三\n四\n"), "只删了一行也看得出来");
         assert!(!is("一\n二\n三\n", "一\n三\n", "一\n二\n三\n四\n"));
         assert!(is("", "第一次写\n", "第一次写\n别处接着写\n"), "新建的");
+        assert!(!is("", "# 采购\n\n牛奶 2 盒\n", "# 采购\n\n牛奶 3 盒\n"), "别处新建的一篇只差一个字");
+        assert!(!is("一\n", "一\n牛奶 2 盒\n", "一\n牛奶 3 盒\n"), "别处添的一行只差一个字");
         let (old, own) = ("很长很长的一行原来就有的字，后面", "很长很长的一行原来就有的字，后面接着写了一句\n");
         assert!(!is("", own, &format!("{old}\n别处写的\n")), "丢的那一句在一长行里也算");
         assert!(!is("一\n二\n三\n", "一\n又写了一句\n二\n三\n", "一\n又写了一句\n别处改的\n"), "后半篇不见了");
+        let own = "一\n又写了一句很长的话\n二\n三\n";
+        assert!(!is("一\n二\n三\n", own, "一\n又写了一句很长的\n别处写的\n二\n三\n"), "只差一个字也是断在那里");
     }
 
     #[test]
@@ -606,6 +649,26 @@ mod tests {
         let (before, mine) = ("一\n二\n三\n", "一\n二\n三\n四\n");
         let (text, clashes) = merge_unfinished(before.as_bytes(), mine.as_bytes(), "零\n一\n".as_bytes()).unwrap();
         assert_eq!((text, clashes.len()), ("零\n一\n二\n三\n四\n".into(), 0));
+    }
+
+    #[test]
+    fn 断在一行中间的那一行会补完整() {
+        let finish = |before: &str, mine: &str, theirs: &str| {
+            let (text, clashes) = merge_unfinished(before.as_bytes(), mine.as_bytes(), theirs.as_bytes()).unwrap();
+            assert!(clashes.is_empty());
+            String::from_utf8(text).unwrap()
+        };
+        let (before, mine) = ("一\n二\n三\n", "一\n新写的一句\n二\n三\n");
+        assert_eq!(finish(before, mine, "一\n新写的一"), mine);
+        assert_eq!(finish(before, mine, "一\n新写的一\n别处写的\n二\n三\n"), "一\n新写的一句\n别处写的\n二\n三\n");
+        assert_eq!(finish("一\n", "一\n二二二", "一\n二二\n三\n"), "一\n二二二\n三\n", "末行没有换行");
+        assert_eq!(finish("一\r\n", "一\r\n二二二\r\n", "一\r\n二二\r\n三\r\n"), "一\r\n二二二\r\n三\r\n");
+        // 开头一样的有好几行，照上一行认。
+        let twice = "- 买茶\n甲\n- 买茶叶\n乙\n- 买茶具\n";
+        assert_eq!(
+            finish("甲\n乙\n", twice, "- 买茶\n甲\n- 买茶叶\n乙\n- 买\n别处写的\n"),
+            format!("{twice}别处写的\n")
+        );
     }
 
     #[test]
@@ -655,6 +718,8 @@ mod tests {
         assert_eq!(clean("a\n", "a\n本地\n", "a\n对方\n"), "a\n对方\n本地\n");
         assert_eq!(clean("a\n", "a\n同\n本地\n", "a\n同\n"), "a\n同\n本地\n");
         assert_eq!(clean("a\n", "a\n本地", "a\n对方"), "a\n对方\n本地", "末行没有换行也不能连成一行");
+        assert_eq!(clean("a\n", "a\n同", "a\n同\n对方\n"), "a\n同\n对方\n");
+        assert_eq!(clean("a\n", "a\n同\n本地\n", "a\n同"), "a\n同\n本地\n");
     }
 
     #[test]

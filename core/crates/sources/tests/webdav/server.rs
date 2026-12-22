@@ -19,7 +19,7 @@ pub const USER: &str = "chen";
 pub const PASSWORD: &str = "mi ma:茶";
 const TOKEN: &str = "tok-cha";
 /// 2026-12-22 08:00:00 UTC。
-const START_MS: i64 = 1_797_926_400_000;
+pub const START_MS: i64 = 1_797_926_400_000;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Conditions {
@@ -88,6 +88,10 @@ pub struct Manner {
     pub read_only: bool,
     /// 点开头的名字不让建。
     pub no_dots: bool,
+    /// 边收边写，上传断在半路就留下半截。
+    pub tears: bool,
+    /// 一收到请求头就核对条件，等正文收完直接落盘，不再看一眼。
+    pub checks_early: bool,
 }
 
 impl Default for Manner {
@@ -106,6 +110,8 @@ impl Default for Manner {
             detour: None,
             read_only: false,
             no_dots: false,
+            tears: false,
+            checks_early: false,
         }
     }
 }
@@ -151,8 +157,13 @@ impl Dav {
             last: Mutex::new(Instant::now()),
             fault: Mutex::default(),
         });
-        let inner = state.clone();
-        Self { server: Server::start(move |request| inner.answer(request)).await, state }
+        let (inner, early, cut) = (state.clone(), state.clone(), state.clone());
+        let server = Server::start_with(
+            move |request| inner.answer(request),
+            move |request| early.check_early(request),
+            move |request| cut.keep_half(request),
+        );
+        Self { server: server.await, state }
     }
 
     pub fn address(&self) -> String {
@@ -190,6 +201,11 @@ impl Dav {
 
     pub fn open_with(&self, options: WebDavOptions) -> WebDav {
         WebDav::open(&self.address(), self.auth(), options).unwrap()
+    }
+
+    /// 本机的钟由测试拨。
+    pub fn open_at(&self, options: WebDavOptions, clock: &ManualClock) -> WebDav {
+        WebDav::open_with_clock(&self.address(), self.auth(), options, Box::new(clock.clone())).unwrap()
     }
 
     pub fn open_limited(&self, limits: Limits) -> WebDav {
@@ -275,11 +291,29 @@ impl State {
         }
     }
 
+    fn path_of(request: &Request) -> Option<String> {
+        let decoded = percent_decode_str(request.path()).decode_utf8().unwrap().into_owned();
+        decoded.strip_prefix(BASE).map(|p| p.trim_matches('/').to_owned())
+    }
+
+    fn check_early(&self, request: &mut Request) -> Option<Response> {
+        let path = Self::path_of(request).filter(|_| self.manner.checks_early && request.method == "PUT")?;
+        let refused = self.refuses(request, self.disk().files.get(&path));
+        request.headers.retain(|(name, _)| !name.starts_with("if-"));
+        refused.then(|| Response::new(412).header("date", when(self.clock.now_ms())))
+    }
+
+    fn keep_half(&self, request: &Request) {
+        let path = Self::path_of(request).filter(|_| self.manner.tears && request.method == "PUT");
+        if let Some(path) = path.filter(|p| !self.refuses(request, self.disk().files.get(p))) {
+            self.put(&path, request.body.clone());
+        }
+    }
+
     pub fn answer(&self, request: &Request) -> Response {
         self.pass_time();
         let date = when(self.clock.now_ms());
-        let decoded = percent_decode_str(request.path()).decode_utf8().unwrap().into_owned();
-        let path = decoded.strip_prefix(BASE).map(|p| p.trim_matches('/').to_owned());
+        let path = Self::path_of(request);
         let fault = self.fault.lock().unwrap().as_ref().and_then(|f| f(request, path.as_deref().unwrap_or_default()));
         let answer = match (fault, path) {
             (Some(answer), _) => answer,

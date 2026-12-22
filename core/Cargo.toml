@@ -7,6 +7,7 @@ members = [
     "crates/desk",
     "crates/doc",
     "crates/ffi",
+    "crates/index",
     "crates/ink",
     "crates/sources",
     "crates/sync",

@@ -11,7 +11,8 @@ use url::Url;
 
 use super::address::Address;
 use super::auth::{Auth, Scheme, authorization, choose};
-use super::http::{Answer, Call, Wire, is_private};
+use super::host::is_private;
+use super::http::{Answer, Call, Wire};
 
 const MOST_HOPS: usize = 5;
 
@@ -31,6 +32,26 @@ pub(crate) struct Reply {
     /// 没有跳转过。绕去别处取的内容，附带的标记和时间不能信：可能是网盘的下载机，也
     /// 可能是登录页。
     pub direct: bool,
+    /// 最后是谁答的。
+    pub at: Url,
+}
+
+impl AsRef<Answer> for Reply {
+    fn as_ref(&self) -> &Answer {
+        &self.answer
+    }
+}
+
+impl Reply {
+    /// 做成了，而且就是在我们说的那个地方做成的。
+    pub fn is_done(&self) -> bool {
+        self.direct && self.answer.is_done()
+    }
+
+    /// 说是成了，但是不能就这么信，要再去看一眼。
+    pub fn is_doubtful(&self) -> bool {
+        self.answer.status.is_success() && !self.is_done()
+    }
 }
 
 pub(crate) fn verb(name: &'static str) -> Result<Method> {
@@ -57,7 +78,7 @@ impl Session {
     pub fn call(&self, method: Method, url: Url) -> Call {
         let mut headers = HeaderMap::new();
         headers.insert(ACCEPT_ENCODING, HeaderValue::from_static("identity"));
-        Call { method, url, headers, body: None, most: self.wire.limits().max_listing }
+        Call { method, url, headers, body: None, most: self.wire.limits().max_listing, gate: None }
     }
 
     pub async fn send(&self, mut call: Call) -> Result<Reply> {
@@ -65,7 +86,9 @@ impl Session {
         for _ in 0..=MOST_HOPS {
             let ours = self.address.owns(&call.url);
             let answer = if ours { self.send_signed(&call).await? } else { self.wire.send(&call).await? };
-            let Some(next) = self.next_hop(&call, &answer)? else { return Ok(Reply { answer, direct }) };
+            let Some(next) = self.next_hop(&call, &answer)? else {
+                return Ok(Reply { answer, direct, at: call.url });
+            };
             (call.url, direct) = (next, false);
         }
         Err(Error::corrupt("服务器来回跳转，没有尽头"))
@@ -188,7 +211,7 @@ mod tests {
             headers.insert(LOCATION, HeaderValue::from_str(to).unwrap());
         }
         let status = StatusCode::from_u16(status).unwrap();
-        let answer = Answer { status, headers, body: Bytes::new(), took: Duration::ZERO };
+        let answer = Answer { status, headers, body: Bytes::new(), took: Duration::ZERO, lasted: Duration::ZERO };
         session.next_hop(&call, &answer).map(|next| next.map(String::from))
     }
 

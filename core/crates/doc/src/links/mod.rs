@@ -23,7 +23,7 @@ pub(crate) mod write;
 use markio_base::{RelPath, Result};
 
 pub use catalog::Catalog;
-pub use retarget::{Rename, retarget};
+pub use retarget::{Rename, relative, retarget};
 
 use crate::chars::fold;
 use crate::syntax::target::percent_decode;

@@ -8,7 +8,9 @@ use url::Url;
 
 use super::sign::{Draft, Keys, Stamp, authorize, encode_key, encode_query, sha256_hex};
 use super::{Addressing, Place};
-use crate::webdav::http::{Answer, Call, Limits, Wire, parse_address};
+use crate::webdav::host::parse_address;
+use crate::webdav::http::{Answer, Call, Limits, Wire};
+use crate::webdav::pulse::Gate;
 use crate::webdav::xml::{Node, each_child};
 
 /// 键名最长这么多字节。
@@ -35,11 +37,13 @@ pub(crate) struct Ask<'a> {
     pub headers: Vec<(HeaderName, &'a str)>,
     pub body: Option<Bytes>,
     pub most: u64,
+    /// 探测时让上传在半路停一下。
+    pub gate: Option<Gate>,
 }
 
 impl<'a> Ask<'a> {
     pub fn new(method: Method, key: &'a str) -> Self {
-        Self { method, key, query: &[], headers: Vec::new(), body: None, most: 1024 * 1024 }
+        Self { method, key, query: &[], headers: Vec::new(), body: None, most: 1024 * 1024, gate: None }
     }
 }
 
@@ -132,7 +136,7 @@ impl Client {
         headers.insert(AUTHORIZATION, value);
         // 不签它：有的代理会改这个头，签了反而通不过。
         headers.insert(ACCEPT_ENCODING, HeaderValue::from_static("identity"));
-        Ok(Call { method: ask.method, url, headers, body: ask.body, most: ask.most })
+        Ok(Call { method: ask.method, url, headers, body: ask.body, most: ask.most, gate: ask.gate })
     }
 
     /// 把拒绝归到错误码上。对方在正文里写了具体原因，比状态码准。
@@ -216,7 +220,7 @@ impl Reason {
             |_, name| name == "Error",
             |node: Node| {
                 let text = node.text.trim();
-                match node.name.as_str() {
+                match node.name {
                     "Code" if text.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.') => {
                         out.code = text.to_owned()
                     }

@@ -10,11 +10,11 @@ use crate::http::{Response, Server};
 use crate::server::{Dav, Manner, Tags};
 use crate::{code, p};
 
-const ROOT: &str = "/dav/%E6%88%91%E7%9A%84%20%E7%AC%94%E8%AE%B0/";
-const FOLDER: &str = "<D:resourcetype><D:collection/></D:resourcetype>";
+pub const ROOT: &str = "/dav/%E6%88%91%E7%9A%84%20%E7%AC%94%E8%AE%B0/";
+pub const FOLDER: &str = "<D:resourcetype><D:collection/></D:resourcetype>";
 
 /// 拼一份目录回应。每一条是 href 和查到的属性。
-fn listed(items: &[(&str, &str)]) -> Response {
+pub fn listed(items: &[(&str, &str)]) -> Response {
     let one = |(href, props): &(&str, &str)| {
         format!(
             "<D:response><D:href>{href}</D:href><D:propstat><D:prop>{props}</D:prop>\
@@ -25,16 +25,16 @@ fn listed(items: &[(&str, &str)]) -> Response {
     Response::new(207).body(format!("<D:multistatus xmlns:D=\"DAV:\">{items}</D:multistatus>"))
 }
 
-fn file(size: usize) -> String {
+pub fn file(size: usize) -> String {
     format!("<D:resourcetype/><D:getcontentlength>{size}</D:getcontentlength><D:getetag>\"a{size}\"</D:getetag>")
 }
 
 /// 在根目录下的位置。
-fn at(name: &str) -> String {
+pub fn at(name: &str) -> String {
     format!("{ROOT}{name}")
 }
 
-fn failures(listing: &Listing) -> Vec<(&str, Code)> {
+pub fn failures(listing: &Listing) -> Vec<(&str, Code)> {
     match listing {
         Listing::Complete(_) => vec![],
         Listing::Partial(l) => {
@@ -43,7 +43,7 @@ fn failures(listing: &Listing) -> Vec<(&str, Code)> {
     }
 }
 
-fn names(listing: &Listing) -> Vec<&str> {
+pub fn names(listing: &Listing) -> Vec<&str> {
     listing.entries().iter().map(|e| e.path.as_str()).collect()
 }
 
@@ -187,12 +187,12 @@ async fn 个别条目有问题各归各类() {
 
     let listing = dav.open_limited(Limits { max_file: 10, ..Limits::default() }).list().await.unwrap();
     assert_eq!(names(&listing), ["ok.md"]);
-    assert_eq!(failures(&listing), [("secret.md", Code::Corrupt)]);
+    let garbled = String::from_utf8_lossy(b"\xb2\xe8.md").into_owned();
+    assert_eq!(failures(&listing), [(garbled.as_str(), Code::Corrupt), ("secret.md", Code::Corrupt)]);
+    assert!(listing.seems_free(&p("别的.md")) && !listing.seems_free(&p("secret.md")), "没看清的只是那两处");
     let mut skipped: Vec<&str> = listing.skipped().iter().map(|s| s.name.as_str()).collect();
     skipped.sort_unstable();
-    let garbled = String::from_utf8_lossy(b"\xb2\xe8.md").into_owned();
-    let shown = format!("dav/我的 笔记/{garbled}");
-    let mut expected = ["a/b.md", "a\\b.md", &long, "big.bin", "nosize.md", "notag.md", "unclear.md", &shown];
+    let mut expected = ["a/b.md", "a\\b.md", &long, "big.bin", "nosize.md", "notag.md", "unclear.md"];
     expected.sort_unstable();
     assert_eq!(skipped, expected);
 }

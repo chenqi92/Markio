@@ -70,7 +70,7 @@ async fn 不看条件的服务器写完就被人盖掉能发现() {
 async fn 上传断在一半连得上就补完() {
     for tags in [Tags::Strong, Tags::None] {
         for exists in [false, true] {
-            let dav = Dav::start(Manner { tags, ..Manner::default() }).await;
+            let dav = Dav::start(Manner { tags, tears: true, ..Manner::default() }).await;
             let source = dav.open();
             source.probe().await.unwrap();
             let old =
@@ -110,7 +110,7 @@ async fn 当时补不完的下次列目录之前补() {
         [(Conditions::Honor, Tags::Strong), (Conditions::Ignore, Tags::Strong), (Conditions::Ignore, Tags::None)]
     {
         for given_up in [false, true] {
-            let dav = Dav::start(Manner { conditions, tags, ..Manner::default() }).await;
+            let dav = Dav::start(Manner { conditions, tags, tears: true, ..Manner::default() }).await;
             let source = dav.open();
             let old = write(&source, "茶.md", "旧的", Expect::Absent).await.unwrap();
             if given_up {
@@ -143,9 +143,10 @@ async fn 不是我们的半截就不去补() {
         ("根本没传到", None, "一\n"),
         ("后来被人改了", Some("别人的"), "别人的"),
         ("后来被人写完整了", Some("一\n二\n三\n"), "一\n二\n三\n"),
+        ("后来有人删掉了结尾", Some("一\n二\n"), "一\n二\n"),
     ];
     for (what, later, left) in cases {
-        let dav = Dav::start(Manner::default()).await;
+        let dav = Dav::start(Manner { tears: true, ..Manner::default() }).await;
         let source = dav.open();
         let old = write(&source, "茶.md", "一\n", Expect::Absent).await.unwrap();
         match later {
@@ -155,6 +156,8 @@ async fn 不是我们的半截就不去补() {
         }
         assert_eq!(code(write(&source, "茶.md", "一\n二\n三\n", Expect::Version(&old)).await), Code::Offline);
         if let Some(text) = later {
+            // 过了一分钟，早就不是我们传的那一会儿了。
+            dav.state.tick(60_000);
             dav.state.put("茶.md", text);
         }
         dav.heal();
@@ -167,7 +170,7 @@ async fn 不是我们的半截就不去补() {
 
 #[tokio::test]
 async fn 空间满了留下的半截等有空间再补() {
-    let dav = Dav::start(Manner::default()).await;
+    let dav = Dav::start(Manner { tears: true, ..Manner::default() }).await;
     let source = dav.open();
     source.probe().await.unwrap();
     let state = dav.state.clone();
@@ -243,11 +246,36 @@ async fn 断线以后那里是别人的内容就不去动() {
             Response::hang_up()
         })
     });
-    assert_eq!(code(write(&source, "茶.md", "我的内容", Expect::Absent).await), Code::Offline);
+    let result = write(&source, "茶.md", "我的内容", Expect::Absent).await;
+    assert_eq!(code(result), Code::Conflict, "说清楚是撞上了别人，引擎才会去合并");
     assert_eq!(dav.state.get("茶.md").unwrap(), "别人的".as_bytes());
 
     dav.fault(|_, _| Some(Response::hang_up()));
     assert_eq!(code(write(&source, "酒.md", "水", Expect::Absent).await), Code::Offline);
+}
+
+#[tokio::test]
+async fn 不留半截的服务器上别人删掉结尾不会被盖回来() {
+    let (whole, shorter) = ("一\n二\n三\n四\n", "一\n二\n");
+    for conditions in [Conditions::Honor, Conditions::Ignore] {
+        let dav = Dav::start(Manner { conditions, ..Manner::default() }).await;
+        let source = dav.open();
+        let old = write(&source, "茶.md", "旧的", Expect::Absent).await.unwrap();
+        let state = dav.state.clone();
+        // 我们的没有送到。就在这一会儿，别的设备写了一份，正好是我们这份的开头。
+        dav.fault_once(move |request, path| {
+            (request.method == "PUT").then(|| {
+                state.put(path, shorter);
+                Response::hang_up()
+            })
+        });
+        let result = write(&source, "茶.md", whole, Expect::Version(&old)).await;
+        assert_eq!(code(result), Code::Conflict, "{conditions:?}");
+        dav.server.forget();
+        source.list().await.unwrap();
+        assert_eq!(dav.server.count("PUT"), 0, "{conditions:?}");
+        assert_eq!(dav.state.get("茶.md").unwrap(), shorter.as_bytes(), "{conditions:?}");
+    }
 }
 
 #[tokio::test]

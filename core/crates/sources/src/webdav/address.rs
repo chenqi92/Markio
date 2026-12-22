@@ -9,7 +9,8 @@ use markio_base::{Error, RelPath, Result};
 use percent_encoding::{percent_decode_str, utf8_percent_encode};
 use url::Url;
 
-use super::http::{STRICT, parse_address, same_origin};
+use super::host::{parse_address, same_origin};
+use super::http::STRICT;
 
 pub(crate) struct Address {
     /// 总以 `/` 结尾。
@@ -26,8 +27,8 @@ pub(crate) enum Spot {
     /// 根目录以下的各段，空的就是根自己。
     Inside(Vec<String>),
     Outside,
-    /// 名字解不出来，附上勉强能看的样子。
-    Unreadable(String),
+    /// 名字解不出来，附上勉强能看的样子，也是相对根目录的。
+    Unreadable(Vec<String>),
 }
 
 impl Address {
@@ -67,34 +68,43 @@ impl Address {
         Ok(url)
     }
 
-    pub fn has_alias(&self) -> bool {
-        self.alias.read().unwrap_or_else(PoisonError::into_inner).is_some()
+    /// 只问根目录自己时，回应里唯一的那一条说的就是根目录，不管它把路径写成什么样。
+    ///
+    /// 写得和用户填的一样，就把以前记的那套忘掉：代理后来配好了，老记着反而对不上。
+    pub fn learn_alias(&self, href: &str) {
+        let Ok(found) = segments(path_of(href, &self.root)) else { return };
+        let usual = is_same(&self.base, &found);
+        *self.alias.write().unwrap_or_else(PoisonError::into_inner) = (!usual).then_some(found);
     }
 
-    /// 只问根目录自己时，回应里唯一的那一条说的就是根目录，不管它把路径写成什么样。
-    pub fn learn_alias(&self, href: &str) {
-        if let Ok(found) = segments(path_of(href, &self.root))
-            && tail(&self.base, &found).is_none_or(|rest| !rest.is_empty())
-        {
-            *self.alias.write().unwrap_or_else(PoisonError::into_inner) = Some(found);
+    /// 两个网址说的是不是同一个地方。编码写法、结尾的斜杠、大小写不同都算同一个。
+    pub fn is_same_place(a: &Url, b: &Url) -> bool {
+        match (segments(a.path()), segments(b.path())) {
+            (Ok(a), Ok(b)) => is_same(&a, &b),
+            _ => a.path() == b.path(),
         }
     }
 
     /// `asked` 是当时问的那个文件夹。
     pub fn locate(&self, href: &str, asked: Option<&RelPath>) -> Spot {
         let path = path_of(href, &self.root);
-        let found = match segments(path) {
-            Ok(found) => found,
-            Err(name) => return Spot::Unreadable(name),
+        let (found, readable) = match segments(path) {
+            Ok(found) => (found, true),
+            Err(garbled) => (garbled, false),
         };
-        if !path.starts_with('/') {
+        let place: Option<Vec<String>> = if path.starts_with('/') {
+            let alias = self.alias.read().unwrap_or_else(PoisonError::into_inner);
+            tail(alias.as_deref().unwrap_or(&self.base), &found).map(<[String]>::to_vec)
+        } else {
             // 规范不许这样写，但有的服务器只给一个名字，意思是“就在你问的文件夹里”。
             let folder = asked.into_iter().flat_map(|p| p.segments().map(str::to_owned));
-            return Spot::Inside(folder.chain(found).collect());
+            Some(folder.chain(found).collect())
+        };
+        match place {
+            Some(inside) if readable => Spot::Inside(inside),
+            Some(garbled) => Spot::Unreadable(garbled),
+            None => Spot::Outside,
         }
-        let alias = self.alias.read().unwrap_or_else(PoisonError::into_inner);
-        let base = alias.as_deref().unwrap_or(&self.base);
-        tail(base, &found).map_or(Spot::Outside, |rest| Spot::Inside(rest.to_vec()))
     }
 }
 
@@ -114,16 +124,15 @@ fn path_of<'a>(href: &'a str, root: &Url) -> &'a str {
 }
 
 /// 按 `/` 切开再逐段解码。空段和 `.` 不算，所以多余的斜杠和结尾的斜杠都没影响。
-/// 解不出来时返回勉强能看的样子。
-fn segments(path: &str) -> std::result::Result<Vec<String>, String> {
-    let mut out = Vec::new();
-    for raw in path.split('/').filter(|s| !matches!(*s, "" | ".")) {
-        match percent_decode_str(raw).decode_utf8() {
-            Ok(text) => out.push(text.into_owned()),
-            Err(_) => return Err(percent_decode_str(path).decode_utf8_lossy().trim_matches('/').to_owned()),
-        }
-    }
-    Ok(out)
+/// 有一段解不出来，就返回勉强能看的样子。
+fn segments(path: &str) -> std::result::Result<Vec<String>, Vec<String>> {
+    let raw = || path.split('/').filter(|s| !matches!(*s, "" | ".")).map(percent_decode_str);
+    let read: std::result::Result<Vec<String>, _> = raw().map(|s| s.decode_utf8().map(|t| t.into_owned())).collect();
+    read.map_err(|_| raw().map(|s| s.decode_utf8_lossy().into_owned()).collect())
+}
+
+fn is_same(a: &[String], b: &[String]) -> bool {
+    tail(a, b).is_some_and(<[String]>::is_empty)
 }
 
 /// `path` 在 `base` 里面时，返回剩下的部分。前缀不分大小写，也不分重音的两种写法。
@@ -190,7 +199,10 @@ mod tests {
         for outside in ["/dav/别处/茶.md", "/dav", "/", "https://nas.example.com"] {
             assert_eq!(at.locate(outside, None), Spot::Outside, "{outside}");
         }
-        assert!(matches!(at.locate("/dav/%B2%E8.md", None), Spot::Unreadable(_)), "GBK 编码的名字认不出来");
+        for gbk in ["/dav/我的 笔记/%B6%C1/%B2%E8.md", "%B6%C1/%B2%E8.md"] {
+            let garbled = ["\u{fffd}\u{fffd}", "\u{fffd}\u{fffd}.md"].map(str::to_owned).to_vec();
+            assert_eq!(at.locate(gbk, None), Spot::Unreadable(garbled), "GBK 编码的名字认不出来，在哪里还说得清");
+        }
     }
 
     #[test]
@@ -206,17 +218,27 @@ mod tests {
         let at = address("https://home.example.com/notes/");
         assert_eq!(at.locate("/volume1/dav/茶.md", None), Spot::Outside);
         at.learn_alias("/volume1/dav/");
-        assert!(at.has_alias());
         assert_eq!(at.locate("/volume1/dav/茶.md", None), inside(&["茶.md"]));
+        // 后来代理配好了，或者只是大小写不同，就回到原来的写法。
+        at.learn_alias("https://home.example.com/Notes");
+        assert_eq!(at.locate("/notes/茶.md", None), inside(&["茶.md"]));
+        assert_eq!(at.locate("/volume1/dav/茶.md", None), Spot::Outside);
 
         // 用户的地址就是域名本身时，对方的整条路径看上去都像在里面，更要以对方说的为准。
         let at = address("https://home.example.com/");
         at.learn_alias("/dav/");
         assert_eq!(at.locate("/dav/茶.md", None), inside(&["茶.md"]));
         assert_eq!(at.locate("/dav/", None), inside(&[]));
+    }
 
-        let at = address("https://home.example.com/notes/");
-        at.learn_alias("https://home.example.com/Notes");
-        assert!(!at.has_alias(), "本来就对得上，不用另记");
+    #[test]
+    fn 是不是同一个地方只看路径说的是哪里() {
+        let same = |a: &str, b: &str| {
+            let url = |path: &str| Url::parse(&format!("https://nas.example.com{path}")).unwrap();
+            Address::is_same_place(&url(a), &url(b))
+        };
+        assert!(same("/dav/%E8%8C%B6", "/dav/%e8%8c%b6/") && same("/dav", "/DAV/") && same("/dav/", "/dav//?a=1"));
+        assert!(!same("/dav/", "/public/") && !same("/dav/", "/dav/a/") && !same("/dav/a/", "/dav/"));
+        assert!(!same("/dav/%B2%E8", "/dav/%B2%E9"));
     }
 }

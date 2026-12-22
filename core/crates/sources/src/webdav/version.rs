@@ -10,11 +10,11 @@
 //! 等它落定，标记会从后一种变成前一种，引擎因此多读一遍，那一秒里被别人改过也就
 //! 看出来了。“现在”以服务器回应里的 Date 为准，不用本机的钟。
 
-use std::time::SystemTime;
+use std::sync::{Mutex, PoisonError};
 
 use markio_base::{ContentHash, Error};
 
-use super::http::{Answer, unix_seconds};
+use super::http::Answer;
 use crate::Version;
 
 /// 时间只精确到秒，FAT 是两秒，再留一秒余量。
@@ -53,13 +53,13 @@ pub(crate) struct Moment {
 }
 
 impl Moment {
-    /// `lag` 是实测出来的：对方的文件时间比它的 Date 慢多少秒。代理和存储不在同一
-    /// 台机器时，两边的钟对不上。
-    pub fn of(answer: &Answer, lag: i64) -> Self {
+    /// `ours` 是本机的钟。`lag` 是实测出来的：对方的文件时间比它的 Date 慢多少秒。代理和
+    /// 存储不在同一台机器时，两边的钟对不上。
+    pub fn of(answer: &Answer, ours: i64, lag: i64) -> Self {
         let took = i64::try_from(answer.took.as_secs()).unwrap_or(i64::MAX);
         let (now, margin) = match answer.date() {
             Some(date) => (date, SETTLE_SECONDS),
-            None => (unix_seconds(SystemTime::now()), SETTLE_WITHOUT_DATE),
+            None => (ours, SETTLE_WITHOUT_DATE),
         };
         // Date 可能是回应写完才盖上的，文件却是一开始就看过的，所以把耗时减掉。
         Self { now: now.saturating_sub(took).saturating_sub(lag), margin }
@@ -78,6 +78,38 @@ impl Moment {
     /// 改完以后过了多少秒。
     pub fn age(self, modified: i64) -> i64 {
         self.now.saturating_sub(modified)
+    }
+}
+
+/// 差这么几秒看不出来，也可能只是路上花掉的。
+const CLOSE_ENOUGH: i64 = 5;
+
+/// 本机的钟比服务器快多少秒。
+///
+/// 引擎拿修改时间和本机的“现在”比，判断一篇是不是别的设备刚传上去、还没传完。家里的
+/// NAS 时间差几分钟、甚至差一个时区都很常见，不换算过来就会比错。
+#[derive(Default)]
+pub(crate) struct Skew(Mutex<(i64, i64)>);
+
+impl Skew {
+    /// `gap` 是刚量到的。
+    pub fn note(&self, gap: i64) {
+        let mut both = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        both.0 = gap;
+        // 每次量到的都会差一点。跟着变的话，没动过的文件看上去也在变。
+        if gap.abs_diff(both.1) > CLOSE_ENOUGH.unsigned_abs() {
+            both.1 = gap;
+        }
+    }
+
+    /// 最近一次量到的。
+    pub fn latest(&self) -> i64 {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).0
+    }
+
+    /// 不会一点一点来回变的那个。
+    pub fn steady(&self) -> i64 {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).1
     }
 }
 
@@ -129,15 +161,13 @@ impl Look {
             _ => false,
         }
     }
-
-    pub fn modified_ms(&self) -> Option<i64> {
-        self.modified.map(|s| s.saturating_mul(1000))
-    }
 }
 
 /// `expect` 说的是不是眼前这一版。`hash` 是眼前内容的哈希，没读过就是 `None`。
 pub(crate) fn matches(expect: &Version, look: &Look, hash: Option<ContentHash>) -> bool {
     let token = match expect {
+        // 后来才测出标记信不过的，以前记下的强标记还得认，但要等那一秒过去。
+        Version::Strong(tag) if look.strong.is_none() => return look.settled && look.condition.as_ref() == Some(tag),
         Version::Strong(tag) => return look.strong.as_ref() == Some(tag),
         Version::Weak(token) => token,
     };
@@ -233,6 +263,27 @@ mod tests {
         assert_eq!(look(None, T + 100, T).version(None), Some(Version::Weak(format!("{}-5~", T + 100))), "时间在将来");
         let nothing = Look::new(None, None, 5, Moment { now: T, margin: 3 }, true);
         assert_eq!(nothing.version(Some(hash)), None);
+    }
+
+    #[test]
+    fn 钟差得不多就当一样变了才跟着变() {
+        let skew = Skew::default();
+        for (gap, steady) in [(3, 0), (-5, 0), (480, 480), (483, 480), (476, 480), (490, 490), (-3600, -3600), (1, 1)] {
+            skew.note(gap);
+            assert_eq!((skew.latest(), skew.steady()), (gap, steady));
+        }
+    }
+
+    #[test]
+    fn 测出标记信不过以前记下的也认() {
+        let was = Version::Strong("\"a\"".into());
+        let now = |tag: &str, settled| {
+            let condition = Some(format!("\"{tag}\""));
+            Look { strong: None, condition, modified: Some(1), size: 1, settled, id: None }
+        };
+        assert!(matches(&was, &now("a", true), None));
+        assert!(!matches(&was, &now("a", false), None), "同一秒里可能又改过");
+        assert!(!matches(&was, &now("b", true), None));
     }
 
     #[test]

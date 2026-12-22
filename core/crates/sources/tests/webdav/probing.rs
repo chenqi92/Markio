@@ -2,14 +2,14 @@
 
 use bytes::Bytes;
 use futures_util::future::join_all;
-use markio_base::Code;
+use markio_base::{Code, ManualClock};
 use markio_sources::webdav::{Auth, Secret, WebDav, WebDavOptions};
 use markio_sources::{Expect, Source, WriteSafety};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use crate::http::Response;
-use crate::server::{Dav, Manner};
+use crate::server::{Conditions, Dav, Manner, START_MS, Tags};
 use crate::{code, p};
 
 const HOUR_MS: i64 = 60 * 60 * 1000;
@@ -102,6 +102,102 @@ async fn 暂时写不进去先当只读但不记住() {
         dav.heal();
         assert_eq!(source.capabilities().await.unwrap().write, WriteSafety::Atomic, "{name}");
     }
+}
+
+#[tokio::test]
+async fn 一开口就核对的服务器不算原子写入() {
+    // 错的条件它也拦，光拿错的条件去试看不出毛病。两次写入撞在一起时，慢的会盖掉快的。
+    for tags in [Tags::Strong, Tags::WarmsUp] {
+        let dav = Dav::start(Manner { checks_early: true, tags, ..Manner::default() }).await;
+        let source = dav.open();
+        let found = source.capabilities().await.unwrap();
+        assert_eq!((found.write, found.torn_writes), (WriteSafety::CompareThenWrite, false), "{tags:?}");
+        assert!(dav.state.names().is_empty(), "{tags:?}");
+        // 条件还是要带：总能多拦下一些。
+        let old = source.write(&p("茶.md"), Bytes::from("一"), Expect::Absent).await.unwrap().version;
+        dav.server.forget();
+        source.write(&p("茶.md"), Bytes::from("二"), Expect::Version(&old)).await.unwrap();
+        let sent = dav.server.log().iter().any(|r| r.method == "PUT" && r.header("if-match").is_some());
+        assert!(sent, "{tags:?}");
+    }
+}
+
+#[tokio::test]
+async fn 会不会留下半截测得出来() {
+    let cases = [
+        (Manner::default(), WriteSafety::Atomic, false),
+        (Manner { tears: true, ..Manner::default() }, WriteSafety::Atomic, true),
+        (
+            Manner { tears: true, conditions: Conditions::Ignore, ..Manner::default() },
+            WriteSafety::CompareThenWrite,
+            true,
+        ),
+        // 没让测的，当作会：说错了，半截会被别的设备当成整篇。
+        (Manner { read_only: true, ..Manner::default() }, WriteSafety::ReadOnly, true),
+    ];
+    for (manner, safety, torn) in cases {
+        let what = format!("{manner:?}");
+        let dav = Dav::start(manner).await;
+        let found = dav.open().capabilities().await.unwrap();
+        assert_eq!((found.write, found.torn_writes), (safety, torn), "{what}");
+        assert!(dav.state.names().is_empty(), "试断线用的文件也要收走：{what}");
+    }
+}
+
+#[tokio::test]
+async fn 没见过的状态码只影响写不影响看() {
+    for method in ["PUT", "DELETE", "MOVE"] {
+        for status in [400, 402, 406, 418, 421, 422, 423, 424, 426, 428, 431, 451, 499, 505, 508, 510, 520] {
+            let what = format!("{method} {status}");
+            let dav = Dav::start(Manner::default()).await;
+            dav.state.put("茶.md", "水");
+            dav.fault(move |request, _| (request.method == method).then(|| Response::new(status)));
+            let source = dav.open();
+            let found = source.capabilities().await.unwrap_or_else(|e| panic!("{what}：{e}"));
+            assert_eq!(found.write == WriteSafety::ReadOnly, method == "PUT", "{what}");
+            assert_eq!(source.list().await.unwrap().entries().len(), 1, "{what}");
+            assert_eq!(&source.read(&p("茶.md")).await.unwrap().bytes[..], "水".as_bytes(), "{what}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn 测不成又删不掉的一天只试一次() {
+    let dav = Dav::start(Manner::default()).await;
+    let state = dav.state.clone();
+    // 新建得了，再改就说空间满了，删也不让删。
+    dav.fault(move |r, path| match r.method.as_str() {
+        "DELETE" => Some(Response::new(423)),
+        "PUT" if state.get(path).is_some() => Some(Response::new(507)),
+        _ => None,
+    });
+    let clock = ManualClock::at(START_MS);
+    let source = dav.open_at(WebDavOptions::default(), &clock);
+    for _ in 0..5 {
+        assert_eq!(source.capabilities().await.unwrap().write, WriteSafety::ReadOnly);
+    }
+    let left = dav.state.names().len();
+    assert_eq!(left, 1, "问一次留一个，会越积越多");
+    clock.advance(25 * HOUR_MS);
+    source.capabilities().await.unwrap();
+    assert_eq!(dav.state.names().len(), left + 1, "过了一天再试");
+}
+
+#[tokio::test]
+async fn 结论只管一天() {
+    let dav = Dav::start(Manner::default()).await;
+    let clock = ManualClock::at(START_MS);
+    let source = dav.open_at(WebDavOptions::default(), &clock);
+    let asks = async || {
+        dav.server.forget();
+        assert_eq!(source.capabilities().await.unwrap().write, WriteSafety::Atomic);
+        dav.server.count("PUT")
+    };
+    assert!(asks().await > 0);
+    clock.advance(23 * HOUR_MS);
+    assert_eq!(asks().await, 0);
+    clock.advance(2 * HOUR_MS);
+    assert!(asks().await > 0, "以前样样都行的，也可能换了版本");
 }
 
 /// 第 `nth` 个请求出错，也许事情已经做了，也许没有。

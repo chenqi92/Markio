@@ -8,6 +8,7 @@ use reqwest::header::LINK;
 use url::Url;
 
 use super::http::{Answer, http_date};
+use super::pages::MOST_ENTRIES;
 use super::version::Tag;
 use super::xml::{Node, Space, each_child};
 
@@ -59,7 +60,7 @@ pub(crate) fn records(answer: &Answer, doing: &str) -> Result<Vec<Record>> {
             if node.is(Space::Dav, "response") {
                 out.push(record(&node)?);
             }
-            Ok(())
+            if out.len() > MOST_ENTRIES { Err(Error::corrupt("回应里的文件多得不像话")) } else { Ok(()) }
         },
     )
     .map_err(|e| e.context(doing))?;
@@ -70,18 +71,19 @@ fn record(node: &Node) -> Result<Record> {
     let href = node.text_of("href").ok_or_else(|| Error::corrupt("回应里有一条没写是哪个文件"))?;
     let stats: Vec<&Node> = node.kids.iter().filter(|n| n.is(Space::Dav, "propstat")).collect();
     // 只取查到了的属性，查不到的在另一组 404 里，不能当成空值用。
-    let props: Vec<&Node> = stats
+    let found: Vec<&Node> = stats
         .iter()
         .filter(|s| s.text_of("status").and_then(status_code).is_none_or(|code| (200..300).contains(&code)))
         .filter_map(|s| s.find("prop"))
-        .flat_map(|p| &p.kids)
         .collect();
+    let props: Vec<&Node> = found.iter().flat_map(|p| &p.kids).collect();
+    let nothing = found.iter().all(|p| p.kids.is_empty() && !p.has_others);
     let dav = |name: &str| props.iter().find(|n| n.is(Space::Dav, name)).copied();
     let text = |name: &str| dav(name).map(|n| n.text.trim()).filter(|t| !t.is_empty());
     let failed = match node.text_of("status").and_then(status_code) {
         Some(code) => Some(code).filter(|c| !(200..300).contains(c)),
         // 一条属性都没查到，又没说为什么。
-        None if props.is_empty() => stats.first().and_then(|s| s.text_of("status")).and_then(status_code).or(Some(0)),
+        None if nothing => stats.first().and_then(|s| s.text_of("status")).and_then(status_code).or(Some(0)),
         None => None,
     };
     let size = text("getcontentlength").and_then(|t| t.parse().ok());
@@ -142,6 +144,7 @@ mod tests {
             headers: HeaderMap::new(),
             body: Bytes::from(body.to_owned()),
             took: Duration::ZERO,
+            lasted: Duration::ZERO,
         }
     }
 

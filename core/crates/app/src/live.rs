@@ -361,7 +361,7 @@ impl App {
                 tending.entry(live.place.id.clone()).or_insert_with(|| {
                     let task = tasks.spawn({
                         let live = Arc::clone(&live);
-                        async move { app.look_after(live).await }
+                        async move { tokio::join!(app.look_after(Arc::clone(&live)), app.keep_index(&live)).0 }
                     });
                     (live, task)
                 });
@@ -374,6 +374,16 @@ impl App {
     pub async fn tend(&self, place: &str) -> Result<()> {
         self.look_after(self.live(place)?).await;
         Ok(())
+    }
+
+    /// 索引和同步各走各的：库大时头一回要整理一会儿，不能让同步等着。
+    async fn keep_index(&self, live: &Live) {
+        loop {
+            if let Err(e) = self.index(&live.place.id).await {
+                tracing::warn!("“{}”没能整理索引：{e}", live.place.name);
+            }
+            self.0.finder.broken.notified().await;
+        }
     }
 
     async fn look_after(&self, live: Arc<Live>) {

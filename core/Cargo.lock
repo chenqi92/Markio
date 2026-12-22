@@ -1230,6 +1230,7 @@ dependencies = [
  "httpdate",
  "markio-base",
  "markio-doc",
+ "markio-index",
  "markio-ink",
  "markio-server",
  "markio-sources",

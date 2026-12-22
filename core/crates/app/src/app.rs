@@ -3,11 +3,13 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
 use bytes::Bytes;
-use markio_base::{Clock, Code, DocId, Error, RelPath, Result, SystemClock};
+use markio_base::{Clock, Code, ContentHash, DocId, Error, RelPath, Result, SystemClock};
 use markio_doc::codec;
-use markio_doc::links::{Catalog as Files, Rename, Resolution, places, resolve, retarget};
+use markio_doc::links::{Catalog as Files, Rename, Resolution, places, relative, resolve, retarget};
 use markio_doc::{Analysis, BlockKind, analyze, edit};
+use markio_index::{Document, Visibility};
 use markio_ink::Drawing;
+use markio_sources::local::LocalFolder;
 use markio_sources::server::{Credentials, LibraryCard, Server};
 use markio_sources::{Expect, Source as _};
 use markio_sync::{Action, KEEP_HISTORY_MS, Kept, SyncState, Why, original_of};
@@ -15,6 +17,7 @@ use tokio::sync::{Notify, broadcast};
 
 use crate::catalog::{Card, Catalog, Changes};
 use crate::far::{Far, Traits};
+use crate::finder::Finder;
 use crate::home::Home;
 use crate::live::{Live, Status, traits_file, turn_file};
 use crate::place::{Folder, Origin, Place};
@@ -26,6 +29,9 @@ const PLACES: &str = "places.json";
 
 /// 列表里显示开头这么多字。
 const EXCERPT: usize = 120;
+
+/// 一次读这么多篇。放进索引的时候别处查不了，不能太多。
+const BATCH: usize = 64;
 
 /// 发生了什么，界面据此更新。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -53,6 +59,7 @@ pub(crate) struct Inner {
     pub clock: Arc<dyn Clock>,
     pub memory: Arc<SyncState>,
     pub catalog: Arc<Catalog>,
+    pub finder: Finder,
     pub lives: Mutex<Vec<Arc<Live>>>,
     pub open: Arc<Open>,
     pub events: broadcast::Sender<Event>,
@@ -131,6 +138,7 @@ impl App {
         let memory = Arc::new(SyncState::open(&home.file("sync.db"))?);
         memory.sweep(clock.now_ms() - KEEP_HISTORY_MS)?;
         let catalog = Arc::new(Catalog::open(&home.file("docs.db"))?);
+        let finder = Finder::open(&home.file("index.db"))?;
         let lives: Vec<_> = places.into_iter().map(|place| Arc::new(Live::new(place, &home))).collect();
         lives.iter().for_each(|live| live.recall(&memory));
         Ok(Self(Arc::new(Inner {
@@ -140,6 +148,7 @@ impl App {
             clock,
             memory,
             catalog,
+            finder,
             lives: Mutex::new(lives),
             open: Arc::default(),
             events: broadcast::channel(256).0,
@@ -275,6 +284,7 @@ impl App {
         self.change_places(|lives| lives.retain(|live| live.place.id != id))?;
         self.0.secrets.remove(&live.place.secret())?;
         self.0.catalog.forget_place(id)?;
+        self.0.finder.forget(id);
         self.0.home.forget(&traits_file(id))?;
         self.0.home.forget(&turn_file(id))?;
         let mirror = self.0.home.mirror(id);
@@ -358,8 +368,7 @@ impl App {
     /// 链接断了。`target` 是解析出来的 [`Link::target`](markio_doc::Link)，网址不归这里管。
     pub fn follow(&self, from: DocId, target: &str) -> Result<Vec<Card>> {
         let card = self.0.catalog.card(from)?;
-        let files: Files = self.0.catalog.all(Some(&card.place))?.into_iter().map(|card| card.path).collect();
-        let paths = match resolve(target, &card.path, &files)? {
+        let paths = match resolve(target, &card.path, &self.files(&card.place)?)? {
             Resolution::Found(path) => vec![path],
             Resolution::Ambiguous(paths) => paths,
             Resolution::Missing => vec![],
@@ -402,6 +411,16 @@ impl App {
         Ok(path)
     }
 
+    /// 在 `from` 里引同一个来源的一张图、一张手写，该写成什么。照相对路径写，换别的软件打开
+    /// 也看得到。
+    pub fn embed(&self, from: DocId, path: &RelPath) -> Result<String> {
+        let at = self.0.catalog.card(from)?.path;
+        let blank = "![](x)";
+        let links = analyze(blank).links;
+        let link = links.first().ok_or_else(|| Error::internal("空的图片没有解析出来"))?;
+        edit::apply(blank, &edit::set_link_target(blank, link, &relative(&at, path))?)
+    }
+
     pub async fn read(&self, place: &str, path: &RelPath) -> Result<Bytes> {
         Ok(self.live(place)?.local()?.read(path).await?.bytes)
     }
@@ -434,7 +453,7 @@ impl App {
             self.save(&session).await?;
         }
         let all = self.0.catalog.all(Some(&card.place))?;
-        let files: Files = all.iter().map(|card| card.path.clone()).collect();
+        let files = self.files(&card.place)?;
         let rename = Rename::new(card.path.clone(), to.clone());
         let mut jobs = Vec::new();
         for card in all.iter().filter(|card| card.path.is_markdown()) {
@@ -454,6 +473,7 @@ impl App {
         {
             session.moved(to.clone());
         }
+        self.note(&card.place, to).await?;
         let count = jobs.len();
         for (path, bytes, version) in jobs {
             // 这一刻又被别处改了就跳过：断掉的链接能再改，盖掉的字找不回来。
@@ -597,20 +617,73 @@ impl App {
             blocking(move || catalog.compare(&place, &listing, now)).await?
         };
         self.tell_open(place, &changes).await?;
-        let mut batch = Vec::new();
-        for card in changes.fresh.iter().filter(|card| card.path.is_markdown()) {
-            // 看的这一会儿又被删掉的，下次再说。
-            let Ok(object) = local.read(&card.path).await else { continue };
-            batch.push((card.clone(), object.bytes));
-            if batch.len() >= 64 {
-                self.describe(std::mem::take(&mut batch)).await?;
-            }
-        }
-        self.describe(batch).await?;
+        let touched = changes.fresh.iter().chain(changes.moved.iter().map(|(_, card)| card));
+        self.read_all(&local, touched.cloned().collect()).await?;
+        self.drop_from_index(changes.gone.iter().map(|card| card.id).collect()).await?;
         if !changes.is_empty() {
             self.tell(Event::Docs { place: place.to_owned() });
         }
         Ok(changes)
+    }
+
+    /// 读一遍，记下列表上要显示的，放进索引。
+    async fn read_all(&self, local: &LocalFolder, cards: Vec<Card>) -> Result<()> {
+        let (docs, files): (Vec<_>, Vec<_>) = cards.into_iter().partition(|card| card.path.is_markdown());
+        if !files.is_empty() {
+            let app = self.clone();
+            blocking(move || Ok(app.0.finder.attach(&files))).await?;
+        }
+        for some in docs.chunks(BATCH) {
+            let mut batch = Vec::with_capacity(some.len());
+            for card in some {
+                // 看的这一会儿又被删掉的，下次再说。
+                if let Ok(object) = local.read(&card.path).await {
+                    batch.push((card.clone(), object.bytes));
+                }
+            }
+            self.describe(batch).await?;
+        }
+        Ok(())
+    }
+
+    async fn drop_from_index(&self, ids: Vec<DocId>) -> Result<()> {
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let app = self.clone();
+        blocking(move || Ok(app.0.finder.remove(&ids))).await
+    }
+
+    /// 索引还缺的补上：头一回用、上次没来得及写完、坏了重来，都走这里。文档多时要一会儿，不耽误
+    /// 别的事。
+    pub async fn index(&self, place: &str) -> Result<()> {
+        let live = self.live(place)?;
+        let local = live.local()?;
+        // 读的这一会儿又变了的，再来一遍。总有几个读不了的，不能一直等。
+        for _ in 0..3 {
+            if self.0.finder.is_ready(place) {
+                return Ok(());
+            }
+            let (app, id) = (self.clone(), place.to_owned());
+            let behind = blocking(move || Ok(app.0.finder.behind(&id, app.0.catalog.all(Some(&id))?))).await?;
+            let Some(behind) = behind else { continue };
+            self.drop_from_index(behind.gone).await?;
+            if behind.missing.is_empty() {
+                break;
+            }
+            self.read_all(&local, behind.missing).await?;
+        }
+        self.0.finder.settle(place);
+        self.tell(Event::Docs { place: place.to_owned() });
+        Ok(())
+    }
+
+    /// 这个来源里有哪些文件，找链接用。
+    fn files(&self, place: &str) -> Result<Files> {
+        if let Some(files) = self.0.finder.files(place) {
+            return Ok(files);
+        }
+        Ok(self.0.catalog.all(Some(place))?.into_iter().map(|card| card.path).collect())
     }
 
     /// 正开着的跟着磁盘上的变化走。
@@ -638,12 +711,25 @@ impl App {
         if batch.is_empty() {
             return Ok(());
         }
-        let catalog = Arc::clone(&self.0.catalog);
+        let app = self.clone();
         blocking(move || {
-            for (card, bytes) in batch.iter().filter(|(card, _)| card.path.is_markdown()) {
-                let (title, excerpt) = codec::decode(bytes).map(|d| summary(&analyze(&d.text))).unwrap_or_default();
-                catalog.describe(card.id, title.as_deref(), &excerpt)?;
+            let mut documents = Vec::with_capacity(batch.len());
+            for (card, bytes) in batch.into_iter().filter(|(card, _)| card.path.is_markdown()) {
+                let analysis = codec::decode(&bytes).map(|d| analyze(&d.text)).unwrap_or_default();
+                let (title, excerpt) = summary(&analysis);
+                app.0.catalog.describe(card.id, title.as_deref(), &excerpt)?;
+                documents.push(Document {
+                    id: card.id,
+                    source: card.place,
+                    path: card.path,
+                    title: title.unwrap_or_default(),
+                    hash: ContentHash::of(&bytes),
+                    modified_ms: card.modified_ms,
+                    visibility: Visibility::Internal,
+                    analysis,
+                });
             }
+            app.0.finder.put(&documents);
             Ok(())
         })
         .await

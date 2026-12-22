@@ -137,7 +137,16 @@ async fn 个别条目有问题各归各类() {
     let whole = |items: &str| page(&format!("<IsTruncated>false</IsTruncated><EncodingType>url</EncodingType>{items}"));
     let cases = [
         (item("n/a+b%2Bc.md", good), vec!["a b+c.md"], 0, vec![]),
-        (item("n/%B2%E8.md", good), vec![], 1, vec![]),
+        // 说不出它原来叫什么，就不能说别的都不在了。
+        (item("n/%B2%E8.md", good), vec![], 0, vec![Code::Corrupt]),
+        (item("n/%B2%E8/a.md", good), vec![], 0, vec![Code::Corrupt]),
+        // 离谱的年份当作没给时间。
+        (
+            item("n/a.md", &format!("<LastModified>292277026596-12-04T15:30:07Z</LastModified>{good}")),
+            vec!["a.md"],
+            0,
+            vec![],
+        ),
         (item("n/a.md", "<ETag>\"00000000000000000000000000000000-1\"</ETag><Size>1</Size>"), vec![], 1, vec![]),
         (item("n/a.md", "<Size>1</Size>"), vec![], 1, vec![]),
         (item("n/a.md", "<ETag>\"1\"</ETag>"), vec![], 0, vec![Code::Corrupt]),

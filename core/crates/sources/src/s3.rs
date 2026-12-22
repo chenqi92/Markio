@@ -1,10 +1,12 @@
 //! 兼容 S3 的对象存储：AWS、MinIO、R2、各家云的对象存储。
 //!
 //! 对象存储没有文件夹，也不能改名，列表是平铺的键名。版本就是 ETag。写入时能不能
-//! 由对方核对版本，第一次用时实测，见 `probe`。
+//! 由对方核对版本，第一次用时实测，见 `probe`。读到的内容要和标记、大小都对得上，说写成
+//! 了的也要看着像真的成了：中间的代理和登录页什么都答得出来。
 
+use std::collections::HashMap;
 use std::fmt;
-use std::sync::{Arc, PoisonError, RwLock};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 
 use async_trait::async_trait;
 use bytes::Bytes;
@@ -14,6 +16,7 @@ use reqwest::header::{ETAG, IF_MATCH, IF_NONE_MATCH, LAST_MODIFIED};
 
 use crate::webdav::http::{Answer, http_date};
 use crate::webdav::scope;
+use crate::webdav::trial::Stuck;
 use crate::{Capabilities, Expect, Listing, Object, Receipt, Source, Version, WriteSafety};
 
 mod client;
@@ -26,6 +29,9 @@ use client::{Ask, Client, content_type};
 pub use crate::webdav::{Limits, Secret};
 pub use probe::Findings;
 pub use sign::Keys;
+
+/// 读的时候一直有人在改，试这么多次还对不齐就算了。
+const MOST_READS: usize = 4;
 
 /// 桶放在网址的哪里。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -72,6 +78,21 @@ struct Inner {
     findings: RwLock<Option<Findings>>,
     /// 同一时刻只探测一次。
     probing: tokio::sync::Mutex<()>,
+    /// 上次看到的样子。
+    memory: Mutex<HashMap<RelPath, Mark>>,
+}
+
+impl Inner {
+    fn memory(&self) -> MutexGuard<'_, HashMap<RelPath, Mark>> {
+        self.memory.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// 一个对象是哪一版、有多大。
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Mark {
+    tag: String,
+    size: u64,
 }
 
 impl fmt::Debug for S3 {
@@ -99,6 +120,7 @@ impl S3 {
             place,
             findings: RwLock::new(options.findings.filter(|f| f.is_for(place))),
             probing: tokio::sync::Mutex::default(),
+            memory: Mutex::default(),
         })))
     }
 
@@ -136,19 +158,27 @@ impl S3 {
             Ok(found) => found,
             Err(e) => return Err(Error::internal(format!("探测中断：{e}"))),
         };
-        let troubled = |e: &Error| matches!(e.code(), Code::TooLarge | Code::Offline | Code::Corrupt);
-        match found {
+        let Stuck { why, littered } = match found {
             Ok(found) => {
                 self.set_findings(Some(found));
-                Ok(found)
+                return Ok(found);
             }
-            // 看得见、写不了：空间满了，或者一写就出错。先当只读用，但不记住，下次重新测。
-            Err(e) if troubled(&e) && self.0.client.check_bucket().await.is_ok() => {
-                tracing::warn!("现在写不进去，先当只读用：{e}");
-                Ok(Findings::read_only(self.0.place))
-            }
-            Err(e) => Err(e),
+            Err(stuck) => stuck,
+        };
+        // 密钥不对、被限流，说的是整个来源现在用不了。别的只要看得见，就先当只读用：写不进去，
+        // 不该连看也不让看。
+        let hopeless = matches!(why.code(), Code::Unauthorized | Code::RateLimited);
+        if hopeless || self.0.client.check_bucket().await.is_err() {
+            return Err(why);
         }
+        tracing::warn!("现在写不进去，先当只读用：{why}");
+        let mut found = Findings::read_only(self.0.place);
+        // 平时不记住，下次重新测。留下了删不掉的临时对象时要记住，不然测一次多一个。
+        if littered {
+            found = found.give_up_for_today(self.0.client.now());
+            self.set_findings(Some(found));
+        }
+        Ok(found)
     }
 
     fn set_findings(&self, found: Option<Findings>) {
@@ -164,13 +194,33 @@ impl S3 {
     }
 
     /// 现在的版本，没有这个对象时是 `None`。
-    async fn head(&self, path: &RelPath) -> Result<Option<String>> {
+    async fn peek(&self, path: &RelPath) -> Result<Option<String>> {
         let client = &self.0.client;
         let answer = client.send(Ask::new(Method::HEAD, &client.key(path)?)).await.map_err(|e| e.context(path))?;
         match answer.status.as_u16() {
             200 => version_of(&answer, path).map(Some),
-            404 => self.check_bucket().await.map(|()| None),
+            404 => Ok(None),
             _ => Err(client.refusal(&answer, &format!("查看 {path}"))),
+        }
+    }
+
+    /// 同上，说没有的时候多问一句：是对象没了，还是整个桶都没了。
+    async fn head(&self, path: &RelPath) -> Result<Option<String>> {
+        match self.peek(path).await? {
+            Some(tag) => Ok(Some(tag)),
+            None => self.check_bucket().await.map(|()| None),
+        }
+    }
+
+    /// 现在是哪一版、有多大。问列表而不是用 HEAD：什么请求都被登录页截住时，HEAD 和 GET 会
+    /// 说得一模一样，列表它却冒充不了。
+    async fn mark(&self, path: &RelPath) -> Result<Mark> {
+        if let Some((tag, size)) = self.0.client.look_up(path).await? {
+            return Ok(Mark { tag, size });
+        }
+        match self.head(path).await? {
+            None => Err(Error::not_found(format!("{path} 不在了"))),
+            Some(_) => Err(Error::conflict(format!("{path} 在列表里还看不到，稍后再试"))),
         }
     }
 
@@ -211,6 +261,36 @@ impl S3 {
             }
         };
         ours.ok_or_else(|| Error::conflict(format!("{path} 刚写进去就变了，可能有人同时在改")))
+    }
+
+    /// 说写成了，又不像真的。读回来看：在的话算成，不在就是被登录页截住了。
+    async fn settle(&self, path: &RelPath, bytes: &Bytes, answer: &Answer) -> Result<Receipt> {
+        match self.read(path).await {
+            Ok(now) if now.bytes == *bytes => {
+                Ok(Receipt { version: now.version, modified_ms: now.modified_ms, id: now.id })
+            }
+            _ => Err(answer.refusal(&format!("写入 {path}"))),
+        }
+    }
+
+    async fn get(&self, path: &RelPath) -> Result<Answer> {
+        let client = &self.0.client;
+        let (key, most) = (client.key(path)?, client.wire.limits().max_file);
+        let answer = client.send(Ask { most, ..Ask::new(Method::GET, &key) }).await.map_err(|e| e.context(path))?;
+        if answer.status != 200 {
+            let error = client.refusal(&answer, &format!("读取 {path}"));
+            // 说的可能是桶没了。
+            return Err(if error.is(Code::NotFound) {
+                self.check_bucket().await.err().unwrap_or(error)
+            } else {
+                error
+            });
+        }
+        answer.check_plain().map_err(|e| e.context(path))?;
+        if !answer.is_framed() {
+            return Err(Error::offline(format!("{path}：没说内容有多长，断在一半也看不出来")));
+        }
+        Ok(answer)
     }
 
     /// 对方说没有，或者前提不成立。看看究竟是桶没了、对象没了、被改过，还是它连对的条
@@ -282,35 +362,45 @@ impl Source for S3 {
 
     async fn list(&self) -> Result<Listing> {
         let (listing, litter) = self.0.client.list().await?;
+        let seen = listing.entries().iter().map(|e| {
+            let mark = Mark { tag: e.version.token().to_owned(), size: e.size };
+            (e.path.clone(), mark)
+        });
+        *self.0.memory() = seen.collect();
         if !self.0.read_only && self.findings().is_some_and(|f| f.can_sweep()) {
             self.sweep(&litter).await;
         }
         Ok(listing)
     }
 
+    /// 标记和大小都对得上才算读到了。
+    ///
+    /// 光有标记不够：后端传到一半出错的，回应头早就发出去了，标记是对的，正文却少一截。登录
+    /// 页也可能带着自己的标记。
     async fn read(&self, path: &RelPath) -> Result<Object> {
-        let client = &self.0.client;
-        let (key, most) = (client.key(path)?, client.wire.limits().max_file);
-        let answer = client.send(Ask { most, ..Ask::new(Method::GET, &key) }).await.map_err(|e| e.context(path))?;
-        if answer.status != 200 {
-            let error = client.refusal(&answer, &format!("读取 {path}"));
-            // 说的可能是桶没了。
-            return Err(if error.is(Code::NotFound) {
-                self.check_bucket().await.err().unwrap_or(error)
-            } else {
-                error
-            });
+        let mut before = self.0.memory().get(path).cloned();
+        for _ in 0..MOST_READS {
+            let answer = self.get(path).await?;
+            let got = Mark { tag: version_of(&answer, path)?, size: answer.body.len() as u64 };
+            if before.as_ref() != Some(&got) {
+                let now = self.mark(path).await?;
+                if now.tag == got.tag && now.size != got.size {
+                    let (got, whole) = (got.size, now.size);
+                    return Err(Error::corrupt(format!("{path}：收到 {got} 字节，服务器说应该有 {whole} 字节")));
+                }
+                if now != got {
+                    if before.is_some_and(|b| b.tag == now.tag) {
+                        return Err(Error::corrupt(format!("{path}：下载到的不是这个文件，可能要先登录")));
+                    }
+                    before = Some(now);
+                    continue;
+                }
+            }
+            let version = Version::Strong(got.tag.clone());
+            self.0.memory().insert(path.clone(), got);
+            return Ok(Object { version, modified_ms: modified_ms(&answer), id: None, bytes: answer.body });
         }
-        answer.check_plain().map_err(|e| e.context(path))?;
-        if !answer.is_framed() {
-            return Err(Error::offline(format!("{path}：没说内容有多长，断在一半也看不出来")));
-        }
-        if answer.is_web_page() {
-            // 文件本来就可能是网页，也可能是被登录页截住了。问一次列表就分得清。
-            self.check_bucket().await?;
-        }
-        let version = Version::Strong(version_of(&answer, path)?);
-        Ok(Object { version, modified_ms: modified_ms(&answer), id: None, bytes: answer.body })
+        Err(Error::conflict(format!("{path} 一直在变，稍后再试")))
     }
 
     async fn exists(&self, path: &RelPath) -> Result<bool> {
@@ -324,23 +414,25 @@ impl Source for S3 {
             return Err(Error::new(Code::TooLarge, format!("{path} 超过上限（{} MB）", max / 1024 / 1024)));
         }
         let traits = self.writable().await?;
+        // 条件带上，但还是先看一眼：昨天测的时候它认条件，今天不一定还认。
         let guard = match expect {
-            Expect::Absent if traits.guards_create => Some((IF_NONE_MATCH, "*")),
-            Expect::Version(v) if traits.guards_replace => Some((IF_MATCH, v.token())),
-            Expect::Version(v) => {
-                self.expect_current(path, v).await?;
-                None
-            }
-            Expect::Absent if self.head(path).await?.is_some() => {
+            Expect::Absent if self.peek(path).await?.is_some() => {
                 return Err(Error::conflict(format!("{path} 已经存在")));
             }
-            Expect::Absent => None,
+            Expect::Absent => traits.guards_create.then_some((IF_NONE_MATCH, "*")),
+            Expect::Version(v) => {
+                self.expect_current(path, v).await?;
+                traits.guards_replace.then_some((IF_MATCH, v.token()))
+            }
         };
         let guarded = guard.is_some();
         let headers = guard.into_iter().chain([content_type(path)]).collect();
         let body = Some(bytes.clone());
         let answer = client.send(Ask { headers, body, ..Ask::new(Method::PUT, &key) }).await;
         let answer = answer.map_err(|e| e.context(format!("写入 {path}")))?;
+        if answer.is_doubtful() {
+            return self.settle(path, &bytes, &answer).await;
+        }
         if !answer.is_done() {
             // 409 是正好撞上别人在写，条件本身还没有判定，不用去查。
             return Err(match answer.status.as_u16() {
@@ -352,6 +444,7 @@ impl Source for S3 {
             Some(tag) if guarded => tag,
             told => self.confirm(path, &bytes, told).await?,
         };
+        self.0.memory().insert(path.clone(), Mark { tag: tag.clone(), size: bytes.len() as u64 });
         Ok(Receipt { version: Version::Strong(tag), modified_ms: modified_ms(&answer), id: None })
     }
 
@@ -364,9 +457,12 @@ impl Source for S3 {
         let answer = client.send(Ask { headers, ..Ask::new(Method::DELETE, &client.key(path)?) }).await;
         let answer = answer.map_err(|e| e.context(format!("删除 {path}")))?;
         match answer.status.as_u16() {
-            _ if answer.is_done() => Ok(()),
-            404 | 412 => Err(self.explain_refusal(path, Expect::Version(expect)).await),
-            _ => Err(client.refusal(&answer, &format!("删除 {path}"))),
+            _ if answer.is_done() => {}
+            404 | 412 => return Err(self.explain_refusal(path, Expect::Version(expect)).await),
+            _ if answer.is_doubtful() && self.peek(path).await?.is_none() => {}
+            _ => return Err(client.refusal(&answer, &format!("删除 {path}"))),
         }
+        self.0.memory().remove(path);
+        Ok(())
     }
 }

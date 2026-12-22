@@ -41,6 +41,8 @@ pub struct Manner {
     pub put_tag: bool,
     pub session_token: Option<&'static str>,
     pub prefix: &'static str,
+    /// 一收到请求头就核对条件，等正文收完直接落盘，不再看一眼。
+    pub checks_early: bool,
 }
 
 impl Default for Manner {
@@ -53,6 +55,7 @@ impl Default for Manner {
             put_tag: true,
             session_token: None,
             prefix: "",
+            checks_early: false,
         }
     }
 }
@@ -88,8 +91,13 @@ impl Bucket {
     pub async fn start(manner: Manner) -> Self {
         let clock = ManualClock::at(START_MS);
         let state = Arc::new(State { manner, things: Mutex::default(), clock, fault: Mutex::default() });
-        let inner = state.clone();
-        Self { server: Server::start(move |request| inner.answer(request)).await, state }
+        let (inner, early) = (state.clone(), state.clone());
+        let answer = move |request: &Request| inner.answer(request);
+        let server = match state.manner.checks_early {
+            true => Server::start_with(answer, move |request| early.check_early(request), |_| ()).await,
+            false => Server::start(answer).await,
+        };
+        Self { server, state }
     }
 
     pub fn place(&self) -> Place {
@@ -176,6 +184,18 @@ impl State {
         answer.header("date", http_date(self.clock.now_ms()))
     }
 
+    fn check_early(&self, request: &mut Request) -> Option<Response> {
+        if request.method != "PUT" {
+            return None;
+        }
+        let path = decode(request.path());
+        let key = path.trim_start_matches('/').split_once('/').unwrap().1;
+        let refused = self.refuses(request, key);
+        // 签过名的头不能拿掉，做个记号，落盘时就不再看。
+        request.headers.push(("checked".into(), "yes".into()));
+        refused
+    }
+
     /// 照常处理一个请求，不管签名，也不作怪。
     pub fn dispatch(&self, request: &Request, key: &str) -> Response {
         match (request.method.as_str(), key) {
@@ -235,18 +255,27 @@ impl State {
         answer.body(thing.bytes)
     }
 
-    fn upload(&self, request: &Request, key: &str) -> Response {
+    /// 前提不成立时给出拒绝。
+    fn refuses(&self, request: &Request, key: &str) -> Option<Response> {
         let (is, is_new) = (request.header("if-match"), request.header("if-none-match") == Some("*"));
-        let mut things = self.things();
-        let tag = things.get(key).map(Thing::tag);
+        let tag = self.things().get(key).map(Thing::tag);
         match self.manner.conditions {
-            Conditions::Ignore => {}
-            Conditions::Unsupported if is.is_some() || is_new => return refuse(501, "NotImplemented"),
-            Conditions::Honor if is_new && tag.is_some() => return refuse(412, "PreconditionFailed"),
-            Conditions::Honor if is.is_some() && tag.is_none() => return refuse(404, "NoSuchKey"),
-            Conditions::Honor if is.is_some() && is != tag.as_deref() => return refuse(412, "PreconditionFailed"),
-            _ => {}
+            Conditions::Ignore => None,
+            Conditions::Unsupported if is.is_some() || is_new => Some(refuse(501, "NotImplemented")),
+            Conditions::Honor if is_new && tag.is_some() => Some(refuse(412, "PreconditionFailed")),
+            Conditions::Honor if is.is_some() && tag.is_none() => Some(refuse(404, "NoSuchKey")),
+            Conditions::Honor if is.is_some() && is != tag.as_deref() => Some(refuse(412, "PreconditionFailed")),
+            _ => None,
         }
+    }
+
+    fn upload(&self, request: &Request, key: &str) -> Response {
+        if request.header("checked").is_none()
+            && let Some(refusal) = self.refuses(request, key)
+        {
+            return refusal;
+        }
+        let mut things = self.things();
         let thing = Thing { bytes: request.body.clone(), at_ms: self.clock.now_ms(), class: "STANDARD" };
         let answer = Response::new(200);
         let answer = if self.manner.put_tag { answer.header("etag", thing.tag()) } else { answer };

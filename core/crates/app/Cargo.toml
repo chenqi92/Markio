@@ -9,6 +9,7 @@ publish.workspace = true
 [dependencies]
 markio-base.workspace = true
 markio-doc.workspace = true
+markio-index.workspace = true
 markio-ink.workspace = true
 markio-sources = { workspace = true, features = ["server", "webdav", "s3"] }
 markio-sync.workspace = true

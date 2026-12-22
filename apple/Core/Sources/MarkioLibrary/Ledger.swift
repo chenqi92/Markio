@@ -61,6 +61,12 @@ final class Ledger: Sendable {
 
     func setFact(_ name: String, _ value: String?) throws { try db.run("INSERT OR REPLACE INTO facts VALUES (?, ?)", name, value) }
 
+    func traits() throws -> RemoteTraits? { try fact("traits").flatMap { try? JSONDecoder().decode(RemoteTraits.self, from: Data($0.utf8)) } }
+
+    func setTraits(_ traits: RemoteTraits?) throws {
+        try setFact("traits", traits.map { String(decoding: try JSONEncoder().encode($0), as: UTF8.self) })
+    }
+
     func bases() throws -> [String: Base] {
         let all = try db.rows("SELECT path, there, hash, tag, weak, size, modified, settled FROM bases") { row in
             Base(path: row.text(0), there: row.text(1), hash: row.text(2), version: RemoteVersion(
@@ -145,6 +151,9 @@ final class Ledger: Sendable {
     func allow(_ paths: [String]) throws {
         try db.transaction { for path in paths { try db.run("INSERT OR IGNORE INTO allowed VALUES (?)", key(path)) } }
     }
+
+    /// 又放回来了，以后再不见就不是这一次准许的。
+    func disallow(_ path: String) throws { try db.run("DELETE FROM allowed WHERE path = ?", key(path)) }
 
     // MARK: 本地内容
 

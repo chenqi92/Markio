@@ -58,7 +58,7 @@ final class Engine: Sendable {
             if round == 6 {
                 for path in again { report.troubles[path] = "一直有人在改，先放一放" }
                 // 也可能是服务器换了脾气，下次重新试一遍它会什么。
-                try ledger.setFact("traits", nil)
+                try ledger.setTraits(nil)
             }
         }
         try ledger.sweep()
@@ -72,10 +72,13 @@ final class Engine: Sendable {
     func putBack(_ paths: [String]) throws { try paths.forEach(ledger.forget) }
 
     private func connect() async throws -> RemoteTraits {
-        if !writes { return RemoteTraits() }
-        if let saved = try ledger.fact("traits"), let traits = try? JSONDecoder().decode(RemoteTraits.self, from: Data(saved.utf8)) { return traits }
-        let traits = try await remote.probe(writing: true)
-        try ledger.setFact("traits", String(decoding: JSONEncoder().encode(traits), as: UTF8.self))
+        if let traits = try ledger.traits() {
+            remote.recall(traits)
+            return traits
+        }
+        let traits = try await remote.probe(writing: writes)
+        // 只读时没试过写，以后能写了要重新试。
+        if writes { try ledger.setTraits(traits) }
         return traits
     }
 

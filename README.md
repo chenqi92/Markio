@@ -10,7 +10,7 @@
 
 | 平台 | 用什么写 | 现在 |
 | --- | --- | --- |
-| iPhone、iPad、iPhone Duo、Mac | Swift，SwiftUI + TextKit 2 | 界面、主题、手写画布已有，文字引擎和资料库在写 |
+| iPhone、iPad、iPhone Duo、Mac | Swift，SwiftUI + TextKit 2 | 能建、能写、能搜，主题齐了；同步和手写还在测 |
 | Android | Kotlin，Compose | 未开始 |
 | Windows | C#，WinUI 3 | 未开始 |
 

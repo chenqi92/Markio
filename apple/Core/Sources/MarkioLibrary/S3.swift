@@ -203,16 +203,21 @@ final class S3: Remote {
                 throw first
             }
         }
-        guard writing else { return RemoteTraits() }
+        guard writing else { return RemoteTraits(isHostStyle: state.withLock { isHostStyle }) }
         let key = prefix + ".markio-tmp-" + UUID().uuidString
         do {
-            let traits = try await trial(key)
+            var traits = try await trial(key)
+            traits.isHostStyle = state.withLock { isHostStyle }
             _ = try? await send("DELETE", key)
             return traits
         } catch {
             _ = try? await send("DELETE", key)
             throw (error as? Refused)?.trouble ?? error
         }
+    }
+
+    func recall(_ traits: RemoteTraits) {
+        if traits.isHostStyle { state.withLock { isHostStyle = true } }
     }
 
     private func trial(_ key: String) async throws -> RemoteTraits {

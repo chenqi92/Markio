@@ -29,7 +29,7 @@ final class Editor: NSObject {
     /// 改动已经存进文件了。
     private(set) var isSaved = true
     /// 正在写，键盘或者笔在这里。
-    var isWriting = false
+    var isWriting = false { didSet { if isWriting != oldValue { repaint() } } }
     private(set) var headings: [Heading] = []
     /// 光标前面打了 `[[`，后面跟着写了什么。
     private(set) var linking: String?
@@ -232,8 +232,8 @@ final class Editor: NSObject {
     private func repaint() {
         guard let surface, !surface.isComposing, pending == nil else { return }
         let select = surface.selection
-        guard let caret = Range(select) else { return }
-        let paint = draft.paint(since: ticket, select: caret)
+        // 只看不写的时候，记号全收着。
+        let paint = draft.paint(since: ticket, select: isWriting ? Range(select) : nil)
         let isWhole = ticket == 0
         ticket = paint.ticket
         let row = (surface.words.string as NSString).lineRange(for: NSRange(location: min(select.location, surface.words.length), length: 0)).location

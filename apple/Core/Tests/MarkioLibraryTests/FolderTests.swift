@@ -102,7 +102,7 @@ import Testing
 
     @Test func 名字里不能用的字换掉() {
         #expect(Paths.clean(" ..a/b:c*?\n<d>  e ") == "a b c d e")
-        #expect(Paths.clean(String(repeating: "长", count: 300)).utf8.count <= 200)
+        #expect(Paths.clean(String(repeating: "长", count: 300)).utf8.count <= Paths.longest)
         #expect(Paths.stem("读书/v1.0.md") == "v1.0" && Paths.ext("v1.0.md") == "md" && Paths.ext("读书.d/茶") == "")
     }
 
@@ -114,6 +114,9 @@ import Testing
         #expect(Library.clashOriginal(of: path) == "读书/茶.md" && Library.clashOriginal(of: "读书/\(name) 2.md") == "读书/茶.md")
         #expect(Library.clashOriginal(of: "读书/茶.md") == nil && Library.clashOriginal(of: "（冲突 x）.md") == nil)
         #expect(Library.clashName(for: path, device: "///", date: date) == "茶（冲突 另一台设备 2026-12-22 1405）")
+        // 名字本来就很长的，也放得下。
+        let long = Library.clashName(for: String(repeating: "长", count: 80) + ".md", device: String(repeating: "机", count: 40), date: date)
+        #expect(long.utf8.count <= Paths.longest && Library.clashOriginal(of: long + ".md") != nil)
     }
 }
 

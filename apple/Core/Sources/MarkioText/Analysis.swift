@@ -15,9 +15,6 @@ public struct Analysis: Equatable, Sendable {
     public init() {}
 }
 
-/// 解析一篇文档。账号块只留下位置，内容不会出现在结果的任何地方。
-public func analyze(_ text: String) -> Analysis { fatalError("待写") }
-
 /// 文档开头的 YAML 属性。
 public struct FrontMatter: Equatable, Sendable {
     /// 含上下两条 `---`。

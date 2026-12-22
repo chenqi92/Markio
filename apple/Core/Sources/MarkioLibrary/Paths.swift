@@ -32,6 +32,9 @@ enum Paths {
         return path
     }
 
+    /// 文件名最长 255 个字节，编号和扩展名要占掉一些。
+    static let longest = 240
+
     /// 用户起的名字变成哪里都放得下的文件名。
     static func clean(_ name: String) -> String {
         var out = String(String.UnicodeScalarView(name.unicodeScalars.map { scalar in
@@ -39,8 +42,7 @@ enum Paths {
         }))
         out = out.split(separator: " ").joined(separator: " ")
         while out.hasPrefix(".") { out.removeFirst() }
-        // 后面还要加编号和扩展名，留些余地。
-        while out.utf8.count > 200 { out.removeLast() }
+        while out.utf8.count > longest { out.removeLast() }
         return out.trimmingCharacters(in: .whitespaces)
     }
 
@@ -63,8 +65,10 @@ extension Library {
         var label = Paths.clean(String(device.filter { !"（）".contains($0) }))
         while label.utf8.count > 48 { label.removeLast() }
         // 副本自己又冲突时，不要一层套一层。
-        let stem = Paths.stem(clashOriginal(of: path) ?? path)
-        return "\(stem)（冲突 \(label.isEmpty ? "另一台设备" : label) \(format.string(from: date))）"
+        var stem = Paths.stem(clashOriginal(of: path) ?? path)
+        let mark = "（冲突 \(label.isEmpty ? "另一台设备" : label) \(format.string(from: date))）"
+        while stem.utf8.count + mark.utf8.count > Paths.longest { stem.removeLast() }
+        return stem + mark
     }
 
     /// 冲突副本是从哪一篇分出来的。不是副本就是空的。只看名字，这样别的设备同步过去也认得。

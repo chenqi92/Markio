@@ -49,6 +49,8 @@ struct RemoteTraits: Codable, Equatable, Sendable {
     var tellsTag = false
     /// 有时要直接往原来的位置写，断了可能只剩前半截。
     var mayTear = false
+    /// S3 的桶名要放在主机名里。
+    var isHostStyle = false
 
     /// 能先写到旁边，再在对面核对过版本以后换上去。
     func canSwap(_ old: RemoteVersion?) -> Bool { canMove && (old == nil ? guardsNewMove : guardsMove && old?.condition != nil) }
@@ -72,6 +74,8 @@ protocol Remote: Sendable {
 
     /// 连上试一遍。`writing` 是要不要连写也试。
     func probe(writing: Bool) async throws -> RemoteTraits
+    /// 以前试出来的，这次直接用。
+    func recall(_ traits: RemoteTraits)
     /// 拿不到、看不懂都要报错，绝不能给一份空的。
     func list() async throws -> RemoteListing
     /// `listed` 是列目录时看到的那一版，对得上就不用再问。
@@ -82,6 +86,10 @@ protocol Remote: Sendable {
     func write(_ data: Data, to path: String, over old: RemoteVersion?, _ traits: RemoteTraits) async throws -> RemoteVersion
     func remove(_ path: String, _ version: RemoteVersion, _ traits: RemoteTraits) async throws
     func move(_ from: String, to: String, _ version: RemoteVersion, _ traits: RemoteTraits) async throws
+}
+
+extension Remote {
+    func recall(_: RemoteTraits) {}
 }
 
 extension Place.Origin {

@@ -84,6 +84,21 @@ final class PageView: NSTextView, EditorSurface {
 
     // MARK: 打字
 
+    override func becomeFirstResponder() -> Bool {
+        let isOn = super.becomeFirstResponder()
+        if isOn { editor.isWriting = true }
+        return isOn
+    }
+
+    override func resignFirstResponder() -> Bool {
+        let isOff = super.resignFirstResponder()
+        if isOff {
+            editor.isWriting = false
+            Task { await editor.save() }
+        }
+        return isOff
+    }
+
     override func insertNewline(_ sender: Any?) {
         if !editor.press(.enter) { super.insertNewline(sender) }
     }
@@ -153,11 +168,6 @@ final class PageView: NSTextView, EditorSurface {
 extension PageView: NSTextViewDelegate {
     func textDidChange(_ notification: Notification) { editor.textChanged() }
     func textViewDidChangeSelection(_ notification: Notification) { editor.selectionChanged() }
-    func textDidBeginEditing(_ notification: Notification) { editor.isWriting = true }
-    func textDidEndEditing(_ notification: Notification) {
-        editor.isWriting = false
-        Task { await editor.save() }
-    }
     func undoManager(for view: NSTextView) -> UndoManager? { editor.undoManager }
 }
 

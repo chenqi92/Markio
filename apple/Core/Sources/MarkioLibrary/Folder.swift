@@ -237,6 +237,15 @@ final class Folder: Sendable {
         }
     }
 
+    /// 真的删掉。只给内容别处已经有了的用，对不上就不删。
+    func remove(_ path: String, version: String) throws {
+        try change(path, from: path) { url in
+            guard let now = try contents(url, path) else { return }
+            guard Self.version(now) == version else { throw Changed(now: now) }
+            try FileManager.default.removeItem(at: url)
+        }
+    }
+
     // MARK: 回收站
 
     /// 放进 `.markio/回收站/<时间>/<原来的位置>`。

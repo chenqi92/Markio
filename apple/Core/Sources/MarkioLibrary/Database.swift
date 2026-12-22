@@ -12,8 +12,14 @@ final class Database: @unchecked Sendable {
         var message: String
         /// 文件坏了，只能扔掉重来。
         var isBroken: Bool { code & 0xff == SQLITE_CORRUPT || code & 0xff == SQLITE_NOTADB }
+        /// 过一会儿自己会好的，重新建也没用。
+        var isPassing: Bool { [SQLITE_BUSY, SQLITE_LOCKED, SQLITE_FULL, SQLITE_NOMEM, SQLITE_INTERRUPT].contains(code & 0xff) }
     }
 
+    private let url: URL
+    private let layout: Int
+    private let schema: String
+    private let isPrecious: Bool
     private let lock = NSRecursiveLock()
     private var handle: OpaquePointer?
     private var statements: [String: OpaquePointer] = [:]
@@ -31,30 +37,56 @@ final class Database: @unchecked Sendable {
         do {
             return try Database(url, layout: layout, schema: schema, isPrecious: true)
         } catch let failure as Failure where failure.isBroken {
-            let name = url.path(percentEncoded: false)
-            for suffix in ["", "-wal", "-shm"] where FileManager.default.fileExists(atPath: name + suffix) {
-                try FileManager.default.moveItem(atPath: name + suffix, toPath: "\(name).坏的-\(UUID().uuidString.prefix(8))\(suffix)")
-            }
+            try setAside(url)
             return try Database(url, layout: layout, schema: schema, isPrecious: true)
         }
     }
 
+    private static func setAside(_ url: URL) throws {
+        let (name, mark) = (url.path(percentEncoded: false), UUID().uuidString.prefix(8))
+        for suffix in ["", "-wal", "-shm"] where FileManager.default.fileExists(atPath: name + suffix) {
+            try FileManager.default.moveItem(atPath: name + suffix, toPath: "\(name).坏的-\(mark)\(suffix)")
+        }
+    }
+
     init(_ url: URL, layout: Int, schema: String, isPrecious: Bool = false) throws {
-        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_NOMUTEX
-        do {
-            let code = sqlite3_open_v2(url.path(percentEncoded: false), &handle, flags, nil)
-            guard code == SQLITE_OK else { throw failure(code) }
-            sqlite3_busy_timeout(handle, 5_000)
-            try script("PRAGMA journal_mode = WAL; PRAGMA synchronous = \(isPrecious ? "FULL" : "NORMAL");")
-            switch try rows("PRAGMA user_version", map: { $0.int(0) }).first {
-            case layout: break
-            case 0: try transaction { try script(schema + "; PRAGMA user_version = \(layout)") }
-            case let other: throw Failure(code: SQLITE_ERROR, message: "结构是第 \(other ?? -1) 版，这里只认第 \(layout) 版")
-            }
-        } catch {
+        (self.url, self.layout, self.schema, self.isPrecious) = (url, layout, schema, isPrecious)
+        do { try open() } catch {
             close()
             throw error
+        }
+    }
+
+    private func open() throws {
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_NOMUTEX
+        let code = sqlite3_open_v2(url.path(percentEncoded: false), &handle, flags, nil)
+        guard code == SQLITE_OK else { throw failure(code) }
+        sqlite3_busy_timeout(handle, 5_000)
+        try script("PRAGMA journal_mode = WAL; PRAGMA synchronous = \(isPrecious ? "FULL" : "NORMAL");")
+        switch try all("PRAGMA user_version", [], { $0.int(0) }).first {
+        case layout: break
+        case 0:
+            try script("BEGIN IMMEDIATE")
+            do { try script(schema + "; PRAGMA user_version = \(layout); COMMIT") } catch {
+                try? script("ROLLBACK")
+                throw error
+            }
+        case let other: throw Failure(code: SQLITE_ERROR, message: "结构是第 \(other ?? -1) 版，这里只认第 \(layout) 版")
+        }
+    }
+
+    /// 用着用着才发现坏了的，这一次算失败，换上新的给下一次用。
+    private func healing<T>(_ work: () throws -> T) throws -> T {
+        try lock.withLock {
+            do { return try work() } catch let failure as Failure where failure.isBroken && isPrecious && depth == 0 {
+                close()
+                do {
+                    try Self.setAside(url)
+                    try open()
+                } catch { close() }
+                throw failure
+            }
         }
     }
 
@@ -80,9 +112,9 @@ final class Database: @unchecked Sendable {
         if code != SQLITE_OK { throw failure(code) }
     }
 
-    func run(_ sql: String, _ values: (any Storable)?...) throws { _ = try all(sql, values) { _ in } }
+    func run(_ sql: String, _ values: (any Storable)?...) throws { _ = try healing { try all(sql, values) { _ in } } }
 
-    func rows<T>(_ sql: String, _ values: (any Storable)?..., map: (Row) throws -> T) throws -> [T] { try all(sql, values, map) }
+    func rows<T>(_ sql: String, _ values: (any Storable)?..., map: (Row) throws -> T) throws -> [T] { try healing { try all(sql, values, map) } }
 
     var lastID: Int { lock.withLock { Int(sqlite3_last_insert_rowid(handle)) } }
 
@@ -116,7 +148,7 @@ final class Database: @unchecked Sendable {
 
     /// 要么都成，要么都不算。套着用时只算最外面那一层。
     func transaction<T>(_ work: () throws -> T) throws -> T {
-        try lock.withLock {
+        try healing {
             depth += 1
             defer { depth -= 1 }
             if depth > 1 { return try work() }

@@ -32,22 +32,23 @@ final class AppModel {
     @ObservationIgnored private var listeners: [DocID: [UUID: () -> Void]] = [:]
     @ObservationIgnored private var hearing: Task<Void, Never>?
 
-    init(home: URL, device: String) throws {
-        library = try Library(home: home, device: device, secrets: Keychain())
+    init(home: URL, files: URL, device: String) throws {
+        library = try Library(home: home, files: files, device: device, secrets: Keychain())
         let events = library.events()
         hearing = Task { [weak self] in
             for await event in events { await self?.hear(event) }
         }
     }
 
-    static func open() throws -> AppModel { try AppModel(home: home, device: DeviceName.current) }
-
-    private static var home: URL {
+    /// 文档放在“文稿”里，在“文件”App 里也看得见；目录、历史这些放在后面。
+    static func open() throws -> AppModel {
         #if DEBUG
         // 界面测试带着准备好的资料来。
-        if let home = ProcessInfo.processInfo.environment["MARKIO_HOME"] { return URL(filePath: home, directoryHint: .isDirectory) }
+        if let home = ProcessInfo.processInfo.environment["MARKIO_HOME"].map({ URL(filePath: $0, directoryHint: .isDirectory) }) {
+            return try AppModel(home: home.appending(path: "home"), files: home.appending(path: "files"), device: DeviceName.current)
+        }
         #endif
-        return .applicationSupportDirectory.appending(path: "Markio", directoryHint: .isDirectory)
+        return try AppModel(home: .applicationSupportDirectory.appending(path: "Markio"), files: .documentsDirectory, device: DeviceName.current)
     }
 
     /// 第一次打开也有地方可写，不用先连什么。

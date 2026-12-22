@@ -78,6 +78,15 @@ private final class Desk {
         #expect(draft.text == "甲\n\n乙\n\n丙\n" && !draft.canUndo)
     }
 
+    @Test func 重音换了写法也算换了() {
+        let draft = Draft("Caf\u{e9} 茶\n")
+        let change = draft.replace(with: "Cafe\u{301} 茶\n")
+        #expect(change?.edits.map(\.range) == [3..<4])
+        #expect(Array(draft.text.utf16) == Array("Cafe\u{301} 茶\n".utf16))
+        _ = draft.undo()
+        #expect(Array(draft.text.utf16) == Array("Caf\u{e9} 茶\n".utf16))
+    }
+
     @Test func 随便改随便换随便撤_文字一直对得上() {
         var dice = Dice(11)
         for _ in 0..<120 {

@@ -99,9 +99,13 @@ public enum Links {
 
     /// 一张图片的引用：`![说明](相对路径)`。
     public static func picture(_ goal: String, from path: String, label: String = "") -> String {
+        // 一个码位一个码位地看：记号后面紧跟组合重音时，合起来是另一个字，记号却还是记号。
         let label = label.trimmed.reduce(into: "") { out, letter in
-            if "\\[]`*_$<".contains(letter) { out += "\\" }
-            out.append(letter.isNewline ? " " : letter)
+            if letter.isNewline { return out += " " }
+            for one in letter.unicodeScalars {
+                if "\\[]`*_$<".unicodeScalars.contains(one) { out += "\\" }
+                out.unicodeScalars.append(one)
+            }
         }
         return "![\(label)](\(destination(to: goal, from: path)))"
     }

@@ -82,7 +82,8 @@ public static class Links
         var output = new StringBuilder("![");
         foreach (var letter in Graphemes.Split(label.Trim()))
         {
-            if (letter.Length == 1 && "\\[]`*_$<".Contains(letter[0])) output.Append('\\');
+            // 记号后面紧跟组合重音时，合起来是另一个字，记号却还是记号。
+            if ("\\[]`*_$<".Contains(letter[0])) output.Append('\\');
             output.Append(letter[0] is '\n' or '\r' or '\v' or '\f' or '\x85' or '\u2028' or '\u2029' ? " " : letter);
         }
         return output.Append("](").Append(Destination(goal, from)).Append(')').ToString();

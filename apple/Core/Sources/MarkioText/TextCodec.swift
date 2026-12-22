@@ -49,9 +49,9 @@ public enum TextCodec {
         }
         if isBinary(data) { throw .binary }
         if let text = String(validating: data, as: UTF8.self) { return try decoded(text, .utf8) }
-        guard data.starts(with: [0x84, 0x31, 0x95, 0x33]) || Census(data).isChinese else { throw .unknownEncoding }
+        guard data.starts(with: chineseMark) || Census(data).isChinese else { throw .unknownEncoding }
         // 有几个字节组合解得开、写回去却是另一种写法，所以必须真的写一遍来比。
-        guard let text = String(data: data, encoding: .gb18030), text.data(using: .gb18030) == data else { throw .unknownEncoding }
+        guard let text = chinese(data), chinese(text) == data else { throw .unknownEncoding }
         return try decoded(text, .gb18030)
     }
 
@@ -62,11 +62,24 @@ public enum TextCodec {
         case .utf16LE: return Data(encoding.mark) + Data(text.utf16.flatMap { [UInt8(truncatingIfNeeded: $0), UInt8($0 >> 8)] })
         case .utf16BE: return Data(encoding.mark) + Data(text.utf16.flatMap { [UInt8($0 >> 8), UInt8(truncatingIfNeeded: $0)] })
         case .gb18030:
-            guard let data = text.data(using: .gb18030), String(data: data, encoding: .gb18030)?.utf8.elementsEqual(text.utf8) == true
+            guard let data = chinese(text), chinese(data)?.utf8.elementsEqual(text.utf8) == true
             else { throw .unencodable }
             return data
         }
     }
+
+    /// 苹果的系统会把开头的 BOM 悄悄去掉，写回去就少了四个字节，所以 BOM 自己管。
+    private static func chinese(_ data: Data) -> String? {
+        guard data.starts(with: chineseMark) else { return String(data: data, encoding: .gb18030) }
+        return String(data: data.dropFirst(chineseMark.count), encoding: .gb18030).map { "\u{FEFF}" + $0 }
+    }
+
+    private static func chinese(_ text: String) -> Data? {
+        guard text.unicodeScalars.first == "\u{FEFF}" else { return text.data(using: .gb18030) }
+        return String(text.unicodeScalars.dropFirst()).data(using: .gb18030).map { Data(chineseMark) + $0 }
+    }
+
+    private static let chineseMark: [UInt8] = [0x84, 0x31, 0x95, 0x33]
 
     /// 看起来是不是二进制文件。带 UTF-16 BOM 的文本不算。
     public static func isBinary(_ data: Data) -> Bool {

@@ -50,7 +50,7 @@ extension Step {
     static func between(_ old: [UInt16], _ new: [UInt16]) -> Step {
         let (a, b) = (lines(old), lines(new))
         var patches: [Patch] = []
-        for change in Merge.changes(a, b) {
+        for change in Diff.changes(a, b) {
             let (from, to) = (span(change.old, a, old.count), span(change.new, b, new.count))
             closely(String(units: old[from]), String(units: new[to]), at: from.lowerBound, &patches)
         }
@@ -80,13 +80,14 @@ extension Step {
 
     private static func closely(_ old: String, _ new: String, at start: Int, _ out: inout [Patch]) {
         let (a, b) = (Array(old), Array(new))
+        // 按字节比：é 的合写和拆写看上去一样，换了写法也是换了。
         var changes = a.isEmpty || b.isEmpty || max(a.count, b.count) > most
-            ? [Merge.Change(old: 0..<a.count, new: 0..<b.count)] : Merge.changes(a, b)
-        var merged: [Merge.Change] = []
+            ? [Diff.Change(old: 0..<a.count, new: 0..<b.count)] : Diff.changes(a.map { Array($0.utf16) }, b.map { Array($0.utf16) })
+        var merged: [Diff.Change] = []
         for change in changes {
             if let last = merged.last, change.old.lowerBound - last.old.upperBound < apart,
                 !a[last.old.upperBound..<change.old.lowerBound].contains(where: \.isNewline) {
-                merged[merged.count - 1] = Merge.Change(
+                merged[merged.count - 1] = Diff.Change(
                     old: last.old.lowerBound..<change.old.upperBound, new: last.new.lowerBound..<change.new.upperBound)
             } else {
                 merged.append(change)

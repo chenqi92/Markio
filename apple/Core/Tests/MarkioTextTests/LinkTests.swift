@@ -113,6 +113,7 @@ private func renamed(_ files: String, _ at: String, _ text: String, _ old: Strin
         #expect(Links.destination(to: "note:1.md", from: "茶.md") == "./note:1.md", "不然会被当成网址")
         #expect(Links.picture("手写/一 张.svg", from: "读书/茶.md") == "![](../手写/一%20张.svg)")
         #expect(Links.picture("a.png", from: "茶.md", label: "先[温]*杯*\n再投茶") == "![先\\[温\\]\\*杯\\* 再投茶](a.png)")
+        #expect(Links.picture("a.png", from: "茶.md", label: "[\u{301}\u{1FEF}").utf8.elementsEqual("![\\[\u{301}\u{1FEF}](a.png)".utf8), "记号带着重音照样转义，长得像反引号的不转")
         for goal in ["图/一 张(1)%20#?.png", "a`$|<b>.png", "it's \"x\".png", "a&amp;b.png", "a\\b.png".replacingOccurrences(of: "\\", with: "")] {
             let link = analyze(Links.picture(goal, from: "读书/茶.md", label: "*甲* [乙]")).links.first
             #expect(link?.target == "../" + goal && link?.label == "*甲* [乙]")

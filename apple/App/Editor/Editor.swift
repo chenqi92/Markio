@@ -303,12 +303,13 @@ final class Editor: NSObject {
     /// 附件放在这一篇旁边的“附件”里，引用照相对路径写，换别的软件打开也看得到。
     func insert(image: PlatformImage) {
         guard let (name, bytes) = image.file else { return }
-        Task { await insert(bytes, name: name, folder: "附件") }
+        Task { await model.attempt { try await attach(bytes, name: name, folder: "附件") } }
     }
 
-    func insert(_ bytes: Data, name: String, folder: String) async {
+    /// 先把文件放好，再在光标那里写上一行。
+    func attach(_ bytes: Data, name: String, folder: String) async throws {
         let folder = card.folder.isEmpty ? folder : card.folder + "/" + folder
-        guard let path = await model.attempt({ try await model.library.attach(bytes, name: name, folder: folder, in: card.place) }) else { return }
+        let path = try await model.library.attach(bytes, name: name, folder: folder, in: card.place)
         press(.insert(block: Links.picture(path, from: card.path)))
     }
 

@@ -76,36 +76,47 @@ struct PlaceMenu: View {
     }
 }
 
-struct AddPlaceMenu<Label: View>: View {
-    @ViewBuilder let label: Label
-    @Environment(AppModel.self) private var model
-    @State private var isPicking = false
-    @State private var form: RemoteForm.Kind?
+/// 要添加哪一种来源。
+enum AddingPlace: String, Identifiable { case folder, webdav, s3; var id: Self { self } }
 
-    init(@ViewBuilder label: () -> Label) { self.label = label() }
+/// 弹窗不能挂在菜单上：菜单一收，挂在上面的也跟着没了。用的地方要自己加 `addingPlace`。
+struct AddPlaceMenu<Label: View>: View {
+    @Binding var adding: AddingPlace?
+    @ViewBuilder let label: Label
 
     var body: some View {
         Menu {
-            Button("打开文件夹", systemImage: "folder") { isPicking = true }
-            Button("WebDAV", systemImage: "externaldrive.connected.to.line.below") { form = .webdav }
-            Button("S3", systemImage: "cylinder.split.1x2") { form = .s3 }
+            Button("打开文件夹", systemImage: "folder") { adding = .folder }
+            Button("WebDAV", systemImage: "externaldrive.connected.to.line.below") { adding = .webdav }
+            Button("S3", systemImage: "cylinder.split.1x2") { adding = .s3 }
         } label: { label }
         .menuIndicator(.hidden)
-        .fileImporter(isPresented: $isPicking, allowedContentTypes: [.folder]) { picked in
-            Task {
-                await model.attempt { _ = try await model.library.addFolder(picked.get(), name: nil) }
-                await model.attempt { try await model.refresh() }
-            }
-        }
-        .sheet(item: $form) { RemoteForm(kind: $0) }
     }
+}
+
+private struct PlaceAdder: ViewModifier {
+    @Binding var adding: AddingPlace?
+    @Environment(AppModel.self) private var model
+
+    func body(content: Content) -> some View {
+        content
+            .fileImporter(isPresented: .init { adding == .folder } set: { if !$0, adding == .folder { adding = nil } }, allowedContentTypes: [.folder]) { picked in
+                Task {
+                    await model.attempt { _ = try await model.library.addFolder(picked.get(), name: nil) }
+                    await model.attempt { try await model.refresh() }
+                }
+            }
+            .sheet(item: .init { adding == .folder ? nil : adding } set: { if $0 == nil { adding = nil } }) { RemoteForm(isS3: $0 == .s3) }
+    }
+}
+
+extension View {
+    func addingPlace(_ adding: Binding<AddingPlace?>) -> some View { modifier(PlaceAdder(adding: adding)) }
 }
 
 /// 连一个 WebDAV 或者 S3。连得上才加进来，连不上就说清楚差在哪里。
 struct RemoteForm: View {
-    enum Kind: String, Identifiable { case webdav, s3; var id: Self { self } }
-
-    let kind: Kind
+    let isS3: Bool
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @State private var name = ""
@@ -123,23 +134,23 @@ struct RemoteForm: View {
             Form {
                 Section {
                     TextField("名字", text: $name)
-                    TextField(kind == .webdav ? "地址，如 https://nas.local/dav/笔记" : "服务地址", text: $address).plainInput(isAddress: true)
+                    TextField(isS3 ? "服务地址" : "地址，如 https://nas.local/dav/笔记", text: $address).plainInput(isAddress: true)
                 }
                 Section {
-                    if kind == .s3 {
+                    if isS3 {
                         TextField("桶", text: $bucket).plainInput()
                         TextField("文件夹（可不填）", text: $prefix).plainInput()
                         TextField("区域", text: $region).plainInput()
                     }
-                    TextField(kind == .webdav ? "用户名" : "Access Key", text: $user).plainInput()
-                    SecureField(kind == .webdav ? "密码" : "Secret Key", text: $secret)
+                    TextField(isS3 ? "Access Key" : "用户名", text: $user).plainInput()
+                    SecureField(isS3 ? "Secret Key" : "密码", text: $secret)
                 }
                 if isPlain { Label("这个地址没有加密，密码会被同一网络里的人看到", systemImage: "lock.open").foregroundStyle(.orange) }
                 if let trouble { Label(trouble, systemImage: "exclamationmark.triangle").foregroundStyle(.red) }
             }
             .formStyle(.grouped)
             .disabled(trying != nil)
-            .navigationTitle(kind == .webdav ? "WebDAV" : "S3")
+            .navigationTitle(isS3 ? "S3" : "WebDAV")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
@@ -168,10 +179,8 @@ struct RemoteForm: View {
 
     private var origin: Place.Origin? {
         guard let url, !user.isEmpty else { return nil }
-        switch kind {
-        case .webdav: return .webdav(address: url, user: user)
-        case .s3: return bucket.isEmpty ? nil : .s3(endpoint: url, region: region, bucket: bucket, prefix: prefix, keyID: user)
-        }
+        guard isS3 else { return .webdav(address: url, user: user) }
+        return bucket.isEmpty ? nil : .s3(endpoint: url, region: region, bucket: bucket, prefix: prefix, keyID: user)
     }
 
     private func connect() {
@@ -179,7 +188,7 @@ struct RemoteForm: View {
         trouble = nil
         trying = Task {
             do {
-                let label = name.isEmpty ? (kind == .s3 ? bucket : url?.host() ?? "WebDAV") : name
+                let label = name.isEmpty ? (isS3 ? bucket : url?.host() ?? "WebDAV") : name
                 _ = try await model.library.addRemote(name: label, origin: origin, secret: secret)
                 await model.attempt { try await model.refresh() }
                 dismiss()

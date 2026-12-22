@@ -76,6 +76,12 @@ final class PageView: UITextView, EditorSurface {
         if isAtTop { contentOffset.y = -top } else if isFirstResponder { scrollRangeToVisible(selectedRange) }
     }
 
+    /// 末尾多留一截，最后一行能翻到屏幕中间来写。不能算在边距里：系统会连边距一起露出来，短文章的标题就被推到栏底下去了。
+    override var contentSize: CGSize {
+        get { super.contentSize }
+        set { super.contentSize = CGSize(width: newValue.width, height: newValue.height + max(96, bounds.height * 0.4)) }
+    }
+
     override func layoutSubviews() {
         fit()
         super.layoutSubviews()
@@ -86,7 +92,7 @@ final class PageView: UITextView, EditorSurface {
         let room = bounds.width - safeAreaInsets.left - safeAreaInsets.right
         let scale = UIFontMetrics.default.scaledValue(for: 100, compatibleWith: traitCollection) / 100
         let page = PageStyle(skin: editor.page.skin, room: room, isCompact: traitCollection.horizontalSizeClass == .compact, scale: scale)
-        let inset = UIEdgeInsets(top: page.top, left: page.margin, bottom: max(120, bounds.height * 0.4), right: page.margin)
+        let inset = UIEdgeInsets(top: page.top, left: page.margin, bottom: 24, right: page.margin)
         if inset != textContainerInset { textContainerInset = inset }
         editor.use(page)
     }

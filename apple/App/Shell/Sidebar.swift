@@ -6,6 +6,8 @@ struct Sidebar: View {
     @Environment(\.skin) private var skin
     @State private var isSetting = false
 
+    @State private var adding: AddingPlace?
+
     var body: some View {
         List {
             Section {
@@ -32,7 +34,7 @@ struct Sidebar: View {
                     }
                     .contextMenu { PlaceMenu(place: place) }
                 }
-                AddPlaceMenu { SideRow(name: "添加来源", isOn: false) { Image(systemName: "plus") } }.rowBackground(false, skin)
+                AddPlaceMenu(adding: $adding) { SideRow(name: "添加来源", isOn: false) { Image(systemName: "plus") } }.rowBackground(false, skin)
             } header: { header("来源") }
             if !model.tags.isEmpty {
                 Section {
@@ -45,6 +47,7 @@ struct Sidebar: View {
             }
         }
         .listStyle(.sidebar)
+        .addingPlace($adding)
         .buttonStyle(.plain)
         .scrollContentBackground(.hidden)
         .background(skin.color(.side).ignoresSafeArea())

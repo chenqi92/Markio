@@ -8,6 +8,8 @@ struct ShelfScreen: View {
     @State private var width: CGFloat = 0
     @State private var clash: DocCard?
 
+    @State private var adding: AddingPlace?
+
     private var isWide: Bool { width >= 760 }
     private var margin: CGFloat { width < 500 ? 20 : 32 }
 
@@ -26,13 +28,14 @@ struct ShelfScreen: View {
                 if !isWide {
                     Menu("更多", systemImage: "ellipsis") {
                         Button("今日笔记", systemImage: "calendar") { Task { await model.today() } }
-                        AddPlaceMenu { Label("添加来源", systemImage: "externaldrive.badge.plus") }
+                        AddPlaceMenu(adding: $adding) { Label("添加来源", systemImage: "externaldrive.badge.plus") }
                         Button("设置", systemImage: "gearshape") { isSetting = true }
                     }
                 }
                 #endif
             }
         }
+        .addingPlace($adding)
         .sheet(isPresented: $isSetting) { NavigationStack { SettingsScreen() } }
         .sheet(item: $clash) { ClashScreen(copy: $0) }
     }

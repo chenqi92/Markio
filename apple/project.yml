@@ -21,6 +21,12 @@ targets:
       # 各平台读同一份主题和封面，不另抄一份。
       - { path: ../design/themes, type: folder, buildPhase: resources }
       - { path: ../design/covers.json, buildPhase: resources }
+    info:
+      path: Generated/Info.plist
+      properties:
+        # 家里的 NAS 常常只有 http。填这种地址时，界面会说清楚密码没有加密。
+        NSAppTransportSecurity: { NSAllowsArbitraryLoads: true }
+        NSLocalNetworkUsageDescription: 连接你家里或公司网络里的 WebDAV、S3 存储，读写放在那里的文档。
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.welape.markio

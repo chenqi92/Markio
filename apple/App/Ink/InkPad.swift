@@ -10,7 +10,11 @@ struct InkPad: View {
     @Environment(\.skin) private var skin
     @Environment(\.dismiss) private var dismiss
     @State private var pad = InkPadModel()
+    /// 旧的那张没读出来就不许存，不然一张空白会盖掉它。
     @State private var isLoaded = false
+    @State private var isSaving = false
+    @State private var isLeaving = false
+    @State private var trouble: String?
 
     var body: some View {
         NavigationStack {
@@ -19,7 +23,10 @@ struct InkPad: View {
                 .background(skin.color(.page))
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
-                        Button("取消", systemImage: "xmark", role: .cancel) { dismiss() }
+                        Button("取消", systemImage: "xmark", role: .cancel) { if pad.isChanged { isLeaving = true } else { dismiss() } }
+                            .confirmationDialog("这张手写还没存", isPresented: $isLeaving) {
+                                Button("不要了", role: .destructive) { dismiss() }
+                            }
                     }
                     ToolbarItemGroup(placement: .primaryAction) {
                         Button("撤销", systemImage: "arrow.uturn.backward") { pad.canvas.undoManager?.undo() }.disabled(!pad.canUndo)
@@ -27,30 +34,50 @@ struct InkPad: View {
                         Button("手指也能写", systemImage: pad.usesFinger ? "hand.draw.fill" : "hand.draw") { pad.usesFinger.toggle() }
                     }
                     ToolbarItem(placement: .confirmationAction) {
-                        Button("完成", systemImage: "checkmark") { finish() }.disabled(!isLoaded || !pad.isChanged)
+                        Button("完成", systemImage: "checkmark") { finish() }.disabled(!isLoaded || !pad.isChanged || isSaving)
                     }
                 }
         }
-        .task {
-            if let path, let bytes = try? await editor.model.library.read(path, in: editor.card.place), let file = InkFile(svg: bytes) {
-                pad.load(file)
-            }
-            isLoaded = true
+        .task { await load() }
+        // 主界面的提示会被这一页挡住，所以这里自己有一个。
+        .alert("没做成", isPresented: .init { trouble != nil } set: { if !$0 { trouble = nil } }) {
+            Button("好") { if !isLoaded { dismiss() } }
+        } message: {
+            Text(trouble ?? "")
         }
         .interactiveDismissDisabled(pad.isChanged)
     }
 
-    private func finish() {
-        Task {
-            let file = await pad.file()
-            guard let svg = file.svg else { return }
-            if let path {
-                await editor.model.attempt { try await editor.model.library.write(svg, to: path, in: editor.card.place) }
-                editor.refreshPictures()
-            } else if !file.strokes.isEmpty {
-                await editor.insert(svg, name: "手写 \(Date.now.formatted(.iso8601.year().month().day())).svg", folder: "手写")
+    private func load() async {
+        guard let path else { return isLoaded = true }
+        do {
+            guard let file = InkFile(svg: try await editor.model.library.read(path, in: editor.card.place)) else {
+                return trouble = "这张图里没有能接着写的笔画"
             }
-            dismiss()
+            pad.load(file)
+            isLoaded = true
+        } catch {
+            trouble = error.localizedDescription
+        }
+    }
+
+    private func finish() {
+        isSaving = true
+        Task {
+            defer { isSaving = false }
+            do {
+                let file = await pad.file()
+                guard let svg = file.svg else { return trouble = "这张手写存不下来" }
+                if let path {
+                    try await editor.model.library.write(svg, to: path, in: editor.card.place)
+                    editor.refreshPictures()
+                } else if !file.strokes.isEmpty {
+                    try await editor.attach(svg, name: "手写 \(Date.now.formatted(.iso8601.year().month().day())).svg", folder: "手写")
+                }
+                dismiss()
+            } catch {
+                trouble = error.localizedDescription
+            }
         }
     }
 }

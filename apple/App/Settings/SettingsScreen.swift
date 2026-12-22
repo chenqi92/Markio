@@ -8,6 +8,8 @@ struct SettingsScreen: View {
     @AppStorage("skin") private var chosen = Skin.first
     @AppStorage("shade") private var shade = Shade.auto
 
+    @State private var adding: AddingPlace?
+
     var body: some View {
         Form {
             Section {
@@ -25,10 +27,11 @@ struct SettingsScreen: View {
                 ForEach(model.places) { place in
                     Menu { PlaceMenu(place: place) } label: { PlaceRow(place: place) }.buttonStyle(.plain)
                 }
-                AddPlaceMenu { Label("添加来源", systemImage: "plus") }
+                AddPlaceMenu(adding: $adding) { Label("添加来源", systemImage: "plus") }
             } header: { Text("来源") }.listRowBackground(skin.color(.page))
         }
         .formStyle(.grouped)
+        .addingPlace($adding)
         .scrollContentBackground(.hidden)
         .background(skin.color(.list).ignoresSafeArea())
         .navigationTitle("设置")

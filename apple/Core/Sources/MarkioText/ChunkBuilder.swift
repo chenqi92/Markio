@@ -31,7 +31,7 @@ struct ChunkBuilder {
                 at = Int(node.stop)
                 continue
             }
-            if add(node, isFirst: at > 0 && sketch.nodes[at - 1].kind == .item) { kept.append(at) }
+            if add(node, at: at, isFirst: at > 0 && sketch.nodes[at - 1].kind == .item) { kept.append(at) }
             at += 1
         }
         moved[at] = Int32(chunk.nodes.count)
@@ -56,7 +56,7 @@ struct ChunkBuilder {
     }
 
     /// `isFirst` 是列表项里的第一块。返回有没有留下。
-    private mutating func add(_ node: Node, isFirst: Bool) -> Bool {
+    private mutating func add(_ node: Node, at: Int, isFirst: Bool) -> Bool {
         // 提示块、脚注的 `from` 不是内容的位置。
         var segments = node.kind.holdsBlocks ? [] : sketch.segments[Int(node.from)..<max(Int(node.from), Int(node.to))]
         if node.kind.isLeaf, isHidden(node) {
@@ -64,7 +64,7 @@ struct ChunkBuilder {
             return true
         }
         switch node.kind {
-        case .code: code(node, segments)
+        case .code: code(node, at: at, segments)
         case .math: literal(add(.math, node), segments, trimsEnd: true)
         case .html: literal(add(.html, node), segments)
         case .paragraph where isFirst:
@@ -102,8 +102,10 @@ struct ChunkBuilder {
 
     // MARK: 照原样的内容
 
-    private mutating func code(_ node: Node, _ segments: ArraySlice<Segment>) {
-        guard fence < sketch.fences.count, sketch.nodes[sketch.fences[fence].node] == node else {
+    private mutating func code(_ node: Node, at: Int, _ segments: ArraySlice<Segment>) {
+        // 藏起来的围栏没有走到这里，也要数进去，不然后面的全会错位，账号块就认不出来了。
+        while fence < sketch.fences.count, sketch.fences[fence].node < at { fence += 1 }
+        guard fence < sketch.fences.count, sketch.fences[fence].node == at else {
             // 缩进出来的代码，结尾的空行不算。
             var segments = segments
             while let line = segments.last, text.skipBlanks(line.from, to: line.to) == line.to { segments.removeLast() }

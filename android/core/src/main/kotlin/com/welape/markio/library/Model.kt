@@ -1,0 +1,102 @@
+package com.welape.markio.library
+
+import com.welape.markio.text.Span
+import java.time.Instant
+import java.util.UUID
+
+typealias DocID = UUID
+typealias PlaceID = UUID
+
+/** 一处来源：一个文件夹，也许还和别处同步着。 */
+data class Place(val id: PlaceID, val name: String, val origin: Origin, /** 只看，不往原件写。 */ val isReadOnly: Boolean = false) {
+    sealed interface Origin {
+        /** 应用自己的文件夹，文件管理器里也看得见。 */
+        data object Own : Origin
+
+        /** 用户挑的文件夹：本机的、别家网盘的，只要系统的文件选择器里有。`tree` 是系统给的地址。 */
+        data class Folder(val tree: String) : Origin
+        data class WebDAV(val address: String, val user: String) : Origin
+        data class S3(val endpoint: String, val region: String, val bucket: String, val prefix: String, val keyID: String) : Origin
+    }
+}
+
+/** 一处来源这会儿怎么样。 */
+data class PlaceStatus(
+    val isSyncing: Boolean = false,
+    val isIndexing: Boolean = false,
+    val lastSynced: Instant? = null,
+    /** 没同步成的原因，一句能给人看的话。 */
+    val trouble: String? = null,
+    /** 对面少了一大批，等人确认是不是真删了：确认之前两边都不删。 */
+    val held: List<String> = emptyList(),
+)
+
+/** 列表和书架上的一篇。 */
+data class DocCard(
+    val id: DocID,
+    val place: PlaceID,
+    /** 在来源里的位置，用 `/` 隔开。 */
+    val path: String,
+    /** 标题，没有就是文件名。 */
+    val name: String,
+    /** 去掉标记的开头。 */
+    val excerpt: String,
+    val modified: Instant,
+    val opened: Instant? = null,
+    /** 去掉空白的字数。 */
+    val words: Int = 0,
+    /** 合不上时留下的另一份，`original` 是原来那一篇。 */
+    val original: DocID? = null,
+) {
+    /** 所在的文件夹，最外面是空的。 */
+    val folder: String get() = path.substringBeforeLast('/', "")
+    val file: String get() = path.substringAfterLast('/')
+}
+
+/** 搜到、引用到的一处。 */
+data class Found(
+    val card: DocCard,
+    /** 命中的那一段，`marks` 是要标出来的地方。 */
+    val snippet: String,
+    val marks: List<Span>,
+    /** 这一段在原文的哪里，跳过去用。只有题目对得上时没有。 */
+    val range: Span?,
+)
+
+data class TagCount(val name: String, val count: Int)
+
+data class Todo(val card: DocCard, val text: String, /** 方括号里那个字的位置。 */ val mark: Int)
+
+data class OldVersion(val id: Long, val date: Instant, val text: String)
+
+/** 打开的一篇：文字，和它对应磁盘上的哪一版。 */
+data class OpenedDoc(val card: DocCard, val text: String, val version: String)
+
+sealed interface SaveResult {
+    data class Written(val version: String) : SaveResult
+
+    /** 磁盘上已经是别处来的新内容。合好再存，绝不盖掉。 */
+    data class ChangedOnDisk(val text: String, val version: String) : SaveResult
+}
+
+sealed interface LibraryEvent {
+    /** 列表变了。 */
+    data class Docs(val place: PlaceID) : LibraryEvent
+    data class Status(val place: PlaceID) : LibraryEvent
+
+    /** 这一篇在别处被改过，正开着的要并进来。 */
+    data class Incoming(val doc: DocID) : LibraryEvent
+}
+
+/** 说得清楚的错误，`message` 直接给人看。 */
+class Trouble(val code: Code, override val message: String, cause: Throwable? = null) : Exception(message, cause) {
+    enum class Code { NotFound, Exists, InvalidName, NoPermission, ReadOnly, Offline, BadCredentials, BadServer, TooLarge, Unreadable, Other }
+}
+
+/** 放密码的地方。安卓上是系统的密钥库。 */
+interface SecretStore {
+    fun secret(name: String): String?
+
+    /** 空的就是删掉。 */
+    fun set(secret: String?, name: String)
+}

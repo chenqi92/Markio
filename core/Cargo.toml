@@ -1,0 +1,79 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/app",
+    "crates/base",
+    "crates/cli",
+    "crates/desk",
+    "crates/doc",
+    "crates/ffi",
+    "crates/ink",
+    "crates/sources",
+    "crates/sync",
+]
+
+[workspace.package]
+version = "2.0.0-alpha.0"
+edition = "2024"
+rust-version = "1.90"
+publish = false
+
+# 版本集中在这里定。新增依赖先看体积和许可证：核心要编进手机，服务端要跑在 NAS 上。
+# 网络加密只用 rustls 加 ring，不引入 openssl、native-tls、aws-lc。
+[workspace.dependencies]
+markio-app = { path = "crates/app" }
+markio-base = { path = "crates/base" }
+markio-desk = { path = "crates/desk" }
+markio-doc = { path = "crates/doc" }
+markio-index = { path = "crates/index" }
+markio-ink = { path = "crates/ink" }
+# 用到哪几种来源就开哪几种，手机上不必带着用不着的。
+markio-sources = { path = "crates/sources", default-features = false }
+markio-sync = { path = "crates/sync" }
+
+argon2 = "0.6"
+async-trait = "0.1"
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"] }
+base64 = "0.23"
+blake3 = "1.8"
+bytes = "1"
+clap = { version = "4", features = ["derive", "env"] }
+futures-util = { version = "0.3", default-features = false, features = ["std", "async-await"] }
+hmac = "0.13"
+httpdate = "1"
+ignore = "0.4"
+percent-encoding = "2"
+quick-xml = "0.43"
+rand = "0.10"
+regex-lite = "0.1"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+similar = "3"
+tempfile = "3"
+tokio = { version = "1", features = ["rt", "macros", "sync", "time", "fs", "io-util"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "ansi", "env-filter"] }
+ulid = { version = "3", features = ["serde"] }
+unicode-normalization = "0.1"
+unicode-segmentation = "1"
+url = "2"
+
+[workspace.lints.cargo]
+unused_workspace_dependencies = "allow"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+unused_must_use = "deny"
+
+[workspace.lints.clippy]
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "debuginfo"

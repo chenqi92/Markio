@@ -1,0 +1,31 @@
+[package]
+name = "markio-sync"
+description = "同步引擎：基线、三方合并、按版本写回，绝不因为没看见就删"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+markio-base.workspace = true
+markio-ink.workspace = true
+markio-sources.workspace = true
+bytes.workspace = true
+futures-util.workspace = true
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+similar.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+unicode-segmentation.workspace = true
+
+[dev-dependencies]
+async-trait.workspace = true
+markio-sources = { workspace = true, features = ["testing"] }
+rand.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
+
+[lints]
+workspace = true

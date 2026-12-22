@@ -1,0 +1,79 @@
+{
+  "about": "公开发布的页面。地址由上层决定，这里保证不透露内部的东西。",
+  "cases": [
+    {
+      "name": "注释不发布",
+      "text": "一<!-- 内部备注 -->二\n\n<!--\n还有这个\n-->",
+      "html": {"is": "<p>一二</p>"},
+      "public_html": {"is": "<p>一二</p>"}
+    },
+    {
+      "name": "看不到的链接只留作者写的字",
+      "text": "见 [[内部/名单|这里]]、[下一步](内部/计划.md \"内部计划\")、![合影](内部.png)",
+      "public_html": {
+        "is": "<p>见 <span class=\"mk-unavailable\">这里</span>、<span class=\"mk-unavailable\">下一步</span>、<span class=\"mk-unavailable\">合影</span></p>"
+      }
+    },
+    {
+      "name": "写出来的字就是内部的名字时换掉",
+      "text": "[[内部/名单]]、[计划](内部/计划.md)、[内部/计划.md](内部/计划.md)、![[内部.png]]",
+      "public_html": {
+        "is": "<p><span class=\"mk-unavailable\">未公开的内容</span>、<span class=\"mk-unavailable\">未公开的内容</span>、<span class=\"mk-unavailable\">未公开的内容</span>、<span class=\"mk-unavailable\"></span></p>"
+      }
+    },
+    {
+      "name": "找不到的和不许看的看起来一样",
+      "text": "[[没有]] [[内部]]",
+      "html": {
+        "is": "<p><span class=\"mk-missing\" data-target=\"没有\">没有</span> <span class=\"mk-hidden\" data-target=\"内部\">内部</span></p>"
+      },
+      "public_html": {
+        "is": "<p><span class=\"mk-unavailable\">未公开的内容</span> <span class=\"mk-unavailable\">未公开的内容</span></p>"
+      }
+    },
+    {
+      "name": "不透露文件夹名",
+      "text": "[[读书/茶经]]",
+      "html": {"is": "<p><a class=\"mk-link\" href=\"/读书/茶经\">读书/茶经</a></p>"},
+      "public_html": {"is": "<p><a class=\"mk-link\" href=\"/读书/茶经\">茶经</a></p>"}
+    },
+    {
+      "name": "标题的锚点照公开时显示的字算",
+      "text": "# 见 [[内部/名单]]\n\n[回去](#见-内部名单) [[#见 内部/名单|也行]]",
+      "public_html": {
+        "is": "<h1 id=\"见-未公开的内容\">见 <span class=\"mk-unavailable\">未公开的内容</span></h1>\n<p><a href=\"#见-未公开的内容\">回去</a> <a href=\"#见-未公开的内容\">也行</a></p>"
+      }
+    },
+    {
+      "name": "目录里照抄标题的跟着换",
+      "text": "- [见 内部/名单](#见-内部名单)\n- [[#见 内部/名单]]\n\n## 见 [[内部/名单]]",
+      "public_html": {
+        "is": "<ul>\n<li><a href=\"#见-未公开的内容\">见 未公开的内容</a></li>\n<li><a href=\"#见-未公开的内容\">见 未公开的内容</a></li>\n</ul>\n<h2 id=\"见-未公开的内容\">见 <span class=\"mk-unavailable\">未公开的内容</span></h2>"
+      }
+    },
+    {
+      "name": "图片的说明、提示块的标题里也不许有",
+      "text": "![见 [[内部/名单]]](合影.png)\n\n> [!note] 1. 见 [[内部/名单]]",
+      "public_html": {
+        "has": [
+          "<img src=\"/合影.png\" alt=\"见 未公开的内容\">",
+          "1. 见 <span class=\"mk-unavailable\">未公开的内容</span>"
+        ],
+        "lacks": ["名单"]
+      }
+    },
+    {
+      "name": "自己写的标签一样对待",
+      "text": "# <a href=\"内部/名单.md\">名单</a> <img src=\"内部/名单.png\" alt=\"名单\">",
+      "public_html": {
+        "is": "<h1 id=\"未公开的内容-\"><span class=\"mk-unavailable\">未公开的内容</span> <span class=\"mk-unavailable\"></span></h1>"
+      }
+    },
+    {
+      "name": "属性不发布",
+      "text": "---\nowner: 张三\n---\n正文",
+      "html": {"is": "<p>正文</p>"},
+      "public_html": {"is": "<p>正文</p>"}
+    }
+  ]
+}

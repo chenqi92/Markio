@@ -1,0 +1,29 @@
+{
+  "about": "脚注。编号按第一次引用的先后，内容集中放在末尾。",
+  "cases": [
+    {
+      "name": "编号和返回",
+      "text": "甲[^b]乙[^a]丙[^b]\n\n[^a]: 一\n[^b]: 二",
+      "analysis": {
+        "blocks": [
+          {"kind": "paragraph", "text": "甲乙丙"},
+          {"kind": "footnote", "text": "一"},
+          {"kind": "footnote", "text": "二"}
+        ]
+      },
+      "html": {
+        "is": "<p>甲<sup class=\"mk-footnote-ref\"><a href=\"#fn:1\" id=\"fnref:1\">1</a></sup>乙<sup class=\"mk-footnote-ref\"><a href=\"#fn:2\" id=\"fnref:2\">2</a></sup>丙<sup class=\"mk-footnote-ref\"><a href=\"#fn:1\" id=\"fnref:1:2\">1</a></sup></p>\n<section class=\"mk-footnotes\">\n<ol>\n<li id=\"fn:1\">二 <a class=\"mk-footnote-back\" href=\"#fnref:1\">\u21a9\ufe0e</a></li>\n<li id=\"fn:2\">一 <a class=\"mk-footnote-back\" href=\"#fnref:2\">\u21a9\ufe0e</a></li></ol></section>"
+      }
+    },
+    {"name": "没有定义的是普通文字", "text": "甲[^缺]", "html": {"is": "<p>甲[^缺]</p>"}},
+    {
+      "name": "没有用到的不显示，但里面的链接照样记着",
+      "text": "甲\n\n[^a]: 藏着 [[茶]]",
+      "analysis": {
+        "links": [{"kind": "wiki", "target": "茶", "anchor": null, "label": null, "span": "[[茶]]", "target_span": "茶"}],
+        "blocks": [{"kind": "paragraph", "text": "甲"}, {"kind": "footnote", "text": "藏着 茶"}]
+      },
+      "html": {"is": "<p>甲</p>"}
+    }
+  ]
+}

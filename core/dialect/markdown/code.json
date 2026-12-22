@@ -1,0 +1,33 @@
+{
+  "about": "代码块的附加说明，和用代码块写的图表。",
+  "cases": [
+    {
+      "name": "文件名和突出的行",
+      "text": "```js title=\"a b.js\" {2, 4-5}\nlet a\n```",
+      "html": {"is": "<pre data-title=\"a b.js\" data-lines=\"2,4-5\"><code class=\"language-js\">let a\n</code></pre>"}
+    },
+    {
+      "name": "图表",
+      "text": "```mermaid\ngraph TD\n  a-->b\n```",
+      "analysis": {"blocks": [{"kind": "diagram", "text": "graph TD\n  a-->b"}]},
+      "html": {
+        "is": "<div class=\"mk-diagram\" data-diagram=\"mermaid\" data-source=\"graph TD\n  a--&gt;b\"><pre>graph TD\n  a--&gt;b</pre></div>"
+      }
+    },
+    {
+      "name": "几种画图的叫法",
+      "text": "```dot\na\n```\n\n```puml\nb\n```\n\n```chart\nc\n```",
+      "html": {"has": ["data-diagram=\"graphviz\"", "data-diagram=\"plantuml\"", "data-diagram=\"chart\""]}
+    },
+    {
+      "name": "没写结尾的到文末为止",
+      "text": "```\n一\n\n# 不是标题",
+      "analysis": {"headings": [], "blocks": [{"kind": "code", "text": "一\n\n# 不是标题"}]}
+    },
+    {
+      "name": "代码里可以再写围栏",
+      "text": "````\n```\n[[x]]\n```\n````",
+      "analysis": {"links": [], "blocks": [{"kind": "code", "text": "```\n[[x]]\n```"}]}
+    }
+  ]
+}

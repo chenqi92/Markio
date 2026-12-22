@@ -1,0 +1,21 @@
+[package]
+name = "markio-ink"
+description = "手写：笔迹的保存格式、轮廓、擦除、合并和改稿手势，四端共用"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+markio-base.workspace = true
+base64.workspace = true
+libm = "0.2"
+quick-xml.workspace = true
+serde.workspace = true
+ulid.workspace = true
+
+[dev-dependencies]
+rand.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,19 @@
+[package]
+name = "markio-base"
+description = "错误、相对路径、内容哈希、时钟：所有 crate 共用的基础类型"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+blake3.workspace = true
+serde.workspace = true
+ulid.workspace = true
+unicode-normalization.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true

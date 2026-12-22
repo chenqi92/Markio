@@ -1,0 +1,41 @@
+{
+  "about": "文件的编码和换行。bytes 是十六进制；认得出的，再编码回去要逐字节相同。",
+  "cases": [
+    {"name": "UTF-8", "bytes": "e88cb60a", "text": "茶\n", "encoding": "utf8", "newline": "lf"},
+    {
+      "name": "带 BOM 的 UTF-8",
+      "bytes": "efbbbfe8 8cb60d0a",
+      "text": "茶\r\n",
+      "encoding": "utf8_bom",
+      "newline": "cr_lf"
+    },
+    {
+      "name": "UTF-16 LE",
+      "bytes": "fffe3683 3cd875df 0a00",
+      "text": "茶\ud83c\udf75\n",
+      "encoding": "utf16_le",
+      "newline": "lf"
+    },
+    {"name": "UTF-16 BE", "bytes": "feff8336 000d000a", "text": "茶\r\n", "encoding": "utf16_be", "newline": "cr_lf"},
+    {
+      "name": "GB18030",
+      "bytes": "bdf1ccec bac8b2e8 a3acc3f7 ccecd0b4 d7d6a1a3 0d0a",
+      "text": "今天喝茶，明天写字。\r\n",
+      "encoding": "gb18030",
+      "newline": "cr_lf"
+    },
+    {
+      "name": "换行混着用，原样留着",
+      "bytes": "610a620d 0a630d",
+      "text": "a\nb\r\nc\r",
+      "encoding": "utf8",
+      "newline": "mixed"
+    },
+    {"name": "空文件", "bytes": "", "text": "", "encoding": "utf8", "newline": "lf"},
+    {"name": "二进制文件", "bytes": "89504e47 0d0a1a0a 0000", "error": "unsupported", "binary": true},
+    {"name": "含空字节", "bytes": "61626300 646566", "error": "unsupported", "binary": true},
+    {"name": "西欧编码不猜", "bytes": "636166e9 206372e8 6d65", "error": "unsupported"},
+    {"name": "截断的 UTF-8", "bytes": "616263e8 8c", "error": "unsupported"},
+    {"name": "少一个字节的 UTF-16", "bytes": "fffe36", "error": "unsupported"}
+  ]
+}

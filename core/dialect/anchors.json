@@ -1,0 +1,18 @@
+{
+  "about": "标题的锚点，规则和 GitHub 一致。headings 是同一篇里依次出现的标题文字。",
+  "cases": [
+    {
+      "name": "中文保留，标点去掉，空格变连字符",
+      "headings": ["一之源", "Getting Started", "What's new?", "1.2 安装（可选）", "茶 & 水", "a_b 和 a-b", "C++ / C#", "Café"],
+      "anchors": ["一之源", "getting-started", "whats-new", "12-安装可选", "茶--水", "a_b-和-a-b", "c--c", "café"]
+    },
+    {
+      "name": "表情和圈码去掉",
+      "headings": ["\ud83c\udf75 茶", "① 准备", "第１章"],
+      "anchors": ["-茶", "-准备", "第１章"]
+    },
+    {"name": "重复的编号", "headings": ["用法", "用法", "用法"], "anchors": ["用法", "用法-1", "用法-2"]},
+    {"name": "编号避开本来就叫这个名字的", "headings": ["a-1", "a", "a"], "anchors": ["a-1", "a", "a-2"]},
+    {"name": "什么都不剩的从 -1 开始编", "headings": ["\ud83c\udf75", "！！"], "anchors": ["-1", "-2"]}
+  ]
+}

@@ -1,0 +1,51 @@
+{
+  "about": "任务。HTML 里的 data-task 是第几个，从 0 数起。",
+  "cases": [
+    {
+      "name": "各种列表符号",
+      "text": "- [ ] 一\n- [x] 二\n\n* [X] 三\n\n1. [ ] 四",
+      "analysis": {
+        "tasks": [
+          {"done": false, "text": "一", "span": "- [ ] 一", "mark": " "},
+          {"done": true, "text": "二", "span": "- [x] 二", "mark": "x"},
+          {"done": true, "text": "三", "span": "* [X] 三", "mark": "X"},
+          {"done": false, "text": "四", "span": "1. [ ] 四", "mark": " "}
+        ]
+      },
+      "html": {
+        "is": "<ul>\n<li class=\"mk-task\"><input type=\"checkbox\" data-task=\"0\" disabled=\"\"> 一</li>\n<li class=\"mk-task\"><input type=\"checkbox\" data-task=\"1\" checked=\"\" disabled=\"\"> 二</li>\n</ul>\n<ul>\n<li class=\"mk-task\"><input type=\"checkbox\" data-task=\"2\" checked=\"\" disabled=\"\"> 三</li>\n</ul>\n<ol>\n<li class=\"mk-task\"><input type=\"checkbox\" data-task=\"3\" disabled=\"\"> 四</li>\n</ol>"
+      },
+      "public_html": {"has": ["<li class=\"mk-task\"><input type=\"checkbox\" disabled=\"\"> 一</li>"], "lacks": ["data-task"]}
+    },
+    {
+      "name": "子任务的文字不算进上一级",
+      "text": "- [ ] 煮 **水**\n  - [x] 备炭\n- 普通",
+      "analysis": {
+        "tasks": [
+          {"done": false, "text": "煮 水", "span": "- [ ] 煮 **水**", "mark": " "},
+          {"done": true, "text": "备炭", "span": "- [x] 备炭", "mark": "x"}
+        ],
+        "blocks": [
+          {"kind": "list_item", "text": "煮 水"},
+          {"kind": "list_item", "text": "备炭"},
+          {"kind": "list_item", "text": "普通"}
+        ]
+      }
+    },
+    {
+      "name": "引用和提示块里的也算",
+      "text": "> - [ ] 一\n\n> [!todo]\n> - [x] 二",
+      "analysis": {
+        "tasks": [
+          {"done": false, "text": "一", "span": "- [ ] 一", "mark": " "},
+          {"done": true, "text": "二", "span": "- [x] 二", "mark": "x"}
+        ]
+      }
+    },
+    {
+      "name": "不算任务的",
+      "text": "[ ] 不在列表里\n\n- [] 没有空格\n- [ ]紧挨着\n- [y] 别的字\n- `[ ]` 代码\n\n```\n- [ ] 一\n```",
+      "analysis": {"tasks": []}
+    }
+  ]
+}

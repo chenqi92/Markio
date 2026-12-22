@@ -1,0 +1,25 @@
+[package]
+name = "markio-doc"
+description = "Markdown 方言：解析、属性、链接、渲染、最小改动的编辑"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+markio-base.workspace = true
+ammonia = "4"
+comrak = { version = "1.4", default-features = false }
+encoding_rs = "0.8"
+# 锚点规则按 Unicode 的字符分类来，标准库没有这个信息。comrak 本来就带着它。
+finl_unicode = { version = "1.4", default-features = false, features = ["categories"] }
+percent-encoding.workspace = true
+serde.workspace = true
+unicode-normalization.workspace = true
+
+[dev-dependencies]
+rand.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

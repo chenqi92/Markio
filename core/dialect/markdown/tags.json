@@ -1,0 +1,83 @@
+{
+  "about": "正文里的 #标签 和属性里的 tags。",
+  "cases": [
+    {
+      "name": "前面是空白、标点或行首",
+      "text": "#行首 会议 #设计 主题（#括号）、#顿号后，#todo-list #a_b",
+      "analysis": {
+        "tags": [
+          {"name": "行首", "span": "#行首"},
+          {"name": "设计", "span": "#设计"},
+          {"name": "括号", "span": "#括号"},
+          {"name": "顿号后", "span": "#顿号后"},
+          {"name": "todo-list", "span": "#todo-list"},
+          {"name": "a_b", "span": "#a_b"}
+        ]
+      }
+    },
+    {
+      "name": "层级",
+      "text": "#茶/煮水/二沸 #读书/ #a//b",
+      "analysis": {
+        "tags": [
+          {"name": "茶/煮水/二沸", "span": "#茶/煮水/二沸"},
+          {"name": "读书", "span": "#读书"},
+          {"name": "a", "span": "#a"}
+        ]
+      }
+    },
+    {
+      "name": "标题、列表、表格里的也算",
+      "text": "# 茶 #读书\n\n- #清单\n\n| #表格 |\n| - |\n\n> ==#高亮== **#粗体**",
+      "analysis": {
+        "tags": [
+          {"name": "读书", "span": "#读书"},
+          {"name": "清单", "span": "#清单"},
+          {"name": "表格", "span": "#表格"},
+          {"name": "高亮", "span": "#高亮"},
+          {"name": "粗体", "span": "#粗体"}
+        ]
+      }
+    },
+    {"name": "编号和颜色不算", "text": "#1 #2024 #3号楼 #fff #FF8800 #ff8800cc", "analysis": {"tags": []}},
+    {
+      "name": "前面紧挨着字的不算",
+      "text": "C# foo#bar foo@bar#design 茶#水 https://a.com/#top a=#b &#35;x",
+      "analysis": {"tags": []}
+    },
+    {"name": "标题的标记和转义不算", "text": "# 一\n\n##二\n\n\\#三\n\n## 四 {#custom-id}", "analysis": {"tags": []}},
+    {
+      "name": "点不能写进标签",
+      "text": "#design.com #v1.0。",
+      "analysis": {"tags": [{"name": "design", "span": "#design"}, {"name": "v1", "span": "#v1"}]}
+    },
+    {
+      "name": "链接的文字和目标里不算",
+      "text": "[#茶](a.md#水) [[笔记#标题|#显示]] ![#图](b.png)",
+      "analysis": {"tags": []}
+    },
+    {
+      "name": "属性里的在前，正文里的在后",
+      "text": "---\ntags: [茶, \"读书/笔记\", '#水']\n---\n#茶 #火",
+      "analysis": {
+        "tags": [
+          {"name": "茶", "span": "茶"},
+          {"name": "读书/笔记", "span": "读书/笔记"},
+          {"name": "水", "span": "#水"},
+          {"name": "茶", "span": "#茶"},
+          {"name": "火", "span": "#火"}
+        ]
+      }
+    },
+    {
+      "name": "属性里每项一行",
+      "text": "---\ntags:\n  - 茶\n  - machine learning # 注\n---\n",
+      "analysis": {"tags": [{"name": "茶", "span": "茶"}, {"name": "machine learning", "span": "machine learning"}]}
+    },
+    {
+      "name": "属性里逗号隔开",
+      "text": "---\ntags: 茶, 水，火\n---\n",
+      "analysis": {"tags": [{"name": "茶", "span": "茶"}, {"name": "水", "span": "水"}, {"name": "火", "span": "火"}]}
+    }
+  ]
+}

@@ -1,0 +1,59 @@
+[package]
+name = "markio-sources"
+description = "来源：本机文件夹、WebDAV、S3、Markio 服务端，共用一个接口和一套契约测试"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[features]
+default = ["webdav", "s3", "server"]
+server = ["dep:reqwest", "reqwest/json", "dep:serde_json", "dep:url"]
+webdav = [
+    "dep:reqwest",
+    "dep:quick-xml",
+    "dep:percent-encoding",
+    "dep:url",
+    "dep:httpdate",
+    "dep:base64",
+    "dep:rand",
+    "dep:md-5",
+    "dep:sha2",
+]
+# 超时、限流、大小上限、出错归类和 WebDAV 用同一份传输代码，在 src/webdav/http.rs。
+s3 = ["webdav", "dep:hmac"]
+# 内存来源（可注入故障）和契约测试，只给测试用。
+testing = []
+
+[dependencies]
+markio-base.workspace = true
+async-trait.workspace = true
+blake3.workspace = true
+bytes.workspace = true
+futures-util.workspace = true
+ignore.workspace = true
+serde.workspace = true
+tempfile.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+base64 = { workspace = true, optional = true }
+hmac = { workspace = true, optional = true }
+httpdate = { workspace = true, optional = true }
+# 摘要登录（Digest）到现在多数服务器仍只给 MD5。只用在登录算式里，不用来判断内容。
+md-5 = { version = "0.11", optional = true }
+percent-encoding = { workspace = true, optional = true }
+quick-xml = { workspace = true, optional = true }
+rand = { workspace = true, optional = true }
+reqwest = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
+sha2 = { workspace = true, optional = true }
+url = { workspace = true, optional = true }
+
+[dev-dependencies]
+markio-sources = { path = ".", features = ["testing"] }
+serde_json.workspace = true
+# net：测试里的小服务端要监听本机端口。
+tokio = { workspace = true, features = ["rt-multi-thread", "net"] }
+
+[lints]
+workspace = true

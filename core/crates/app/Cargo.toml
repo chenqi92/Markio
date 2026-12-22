@@ -1,0 +1,39 @@
+[package]
+name = "markio-app"
+description = "四端和命令行共用的一层：有哪些来源，文档怎么打开、保存、撤销，后台怎么同步"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+markio-base.workspace = true
+markio-doc.workspace = true
+markio-ink.workspace = true
+markio-sources = { workspace = true, features = ["server", "webdav", "s3"] }
+markio-sync.workspace = true
+bytes.workspace = true
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+similar.workspace = true
+tempfile.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+# 多设备的测试要对着真的服务端跑。
+markio-server = { path = "../../../server" }
+axum.workspace = true
+rand.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "net"] }
+# 借来源那边测试用的 WebDAV 和对象存储用，它们要这几样。
+base64.workspace = true
+hmac.workspace = true
+httpdate.workspace = true
+md-5 = "0.11"
+percent-encoding.workspace = true
+sha2.workspace = true
+
+[lints]
+workspace = true

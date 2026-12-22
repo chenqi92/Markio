@@ -1,0 +1,34 @@
+[package]
+name = "markio-cli"
+description = "Markio 的命令行：在没有图形界面的机器上同步一个文件夹"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "markio"
+path = "src/main.rs"
+
+[dependencies]
+markio-app.workspace = true
+markio-base.workspace = true
+markio-sync.workspace = true
+clap.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "signal"] }
+
+[dev-dependencies]
+markio-ink.workspace = true
+markio-sources = { workspace = true, features = ["webdav"] }
+rand.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["net", "process"] }
+# 借来源那边测试用的 WebDAV 服务器用，它要这几样。
+base64.workspace = true
+httpdate.workspace = true
+md-5 = "0.11"
+percent-encoding.workspace = true
+sha2.workspace = true
+
+[lints]
+workspace = true

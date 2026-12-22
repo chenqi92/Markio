@@ -1,0 +1,52 @@
+{
+  "about": "净化。脚本、事件属性、样式、危险的地址都出不来。",
+  "cases": [
+    {
+      "name": "脚本连内容一起去掉",
+      "text": "一<script>alert(1)</script>二\n\n<script>\nalert(1)\n</script>",
+      "html": {"is": "<p>一二</p>"}
+    },
+    {
+      "name": "事件属性和样式",
+      "text": "<b onclick=\"x\" style=\"color:red\">字</b> <img src=a.png onerror=x>",
+      "html": {"is": "<p><b>字</b> <img src=\"/a.png\" alt=\"\"></p>"}
+    },
+    {
+      "name": "危险的地址",
+      "text": "[x](javascript:x) [y](<data:text/html,z>) <a href=\"vbscript:x\">z</a> [w](file:///etc) ![v](data:image/svg+xml,x)",
+      "html": {
+        "is": "<p><span class=\"mk-blocked\">x</span> <span class=\"mk-blocked\">y</span> <span class=\"mk-blocked\">z</span> <span class=\"mk-blocked\">w</span> <span class=\"mk-blocked\">v</span></p>"
+      }
+    },
+    {
+      "name": "内嵌网页和表单",
+      "text": "<iframe src=\"https://a.com\"></iframe>\n<form action=\"x\"><input name=\"a\"></form>\n\n一 <embed src=x> <object data=x></object>二",
+      "html": {"lacks": ["<iframe", "<form", "<input", "<embed", "<object", "a.com"]}
+    },
+    {
+      "name": "画在页面里的 svg 和 math",
+      "text": "<svg onload=\"x\"><a href=\"javascript:x\">y</a></svg> <math><mtext><style></style></mtext></math>",
+      "html": {"lacks": ["<svg", "<math", "<style", "onload", "javascript"]}
+    },
+    {
+      "name": "没写结尾的标签影响不到后面",
+      "text": "<b>一\n\n二\n\n- 三</li></ul></div>\n- 四",
+      "html": {"is": "<p><b>一</b></p>\n<p>二</p>\n<ul>\n<li>三</li>\n<li>四</li>\n</ul>"}
+    },
+    {
+      "name": "不能冒充我们的类名和编号",
+      "text": "<div class=\"mk-callout\" id=\"x y\" data-task=\"0\">字</div>",
+      "html": {"is": "<div>字</div>"}
+    },
+    {
+      "name": "代码和标题里的标签",
+      "text": "`<script>` \n\n# <img src=x onerror=x>\n",
+      "html": {"has": ["<code>&lt;script&gt;</code>"], "lacks": ["<script", "onerror"]}
+    },
+    {
+      "name": "图片只放行位图",
+      "text": "![x](data:image/png;base64,AA==)",
+      "html": {"is": "<p><img src=\"data:image/png;base64,AA==\" alt=\"x\"></p>"}
+    }
+  ]
+}

@@ -1,0 +1,40 @@
+{
+  "about": "看起来像链接、标签，其实不算的地方。",
+  "cases": [
+    {
+      "name": "代码块里",
+      "text": "```\n# 假\n[[假]] #假 [a](b.md)\n- [ ] 假 https://a.com\n```",
+      "analysis": {"links": [], "tags": [], "tasks": [], "headings": []}
+    },
+    {
+      "name": "行内代码里",
+      "text": "`[[假]] #假 https://a.com` ``[a](b.md) ` #假``",
+      "analysis": {"links": [], "tags": [], "tasks": [], "headings": []}
+    },
+    {
+      "name": "注释里",
+      "text": "<!-- [[假]] #假 [a](b.md) -->\n\n一 <!-- [[假]] #假 --> 二",
+      "analysis": {"links": [], "tags": [], "tasks": [], "headings": []},
+      "html": {"is": "<p>一  二</p>"}
+    },
+    {
+      "name": "没写结尾的注释里",
+      "text": "<!-- 没关\n\n[[假]] #假",
+      "analysis": {"links": [], "tags": [], "tasks": [], "headings": []},
+      "html": {"is": ""}
+    },
+    {
+      "name": "HTML 属性里",
+      "text": "<span title=\"[[假]] #假\">真 [[茶]] #标签</span>",
+      "analysis": {
+        "links": [{"kind": "wiki", "target": "茶", "anchor": null, "label": null, "span": "[[茶]]", "target_span": "茶"}],
+        "tags": [{"name": "标签", "span": "#标签"}]
+      }
+    },
+    {
+      "name": "转义过的",
+      "text": "\\[[假]] \\#假 \\[a](b.md)",
+      "analysis": {"links": [], "tags": [], "tasks": [], "headings": []}
+    }
+  ]
+}

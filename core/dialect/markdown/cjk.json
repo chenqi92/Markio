@@ -1,0 +1,89 @@
+{
+  "about": "中文排版里和英文规则冲突的地方。",
+  "cases": [
+    {
+      "name": "强调可以挨着中文标点",
+      "text": "**重点。**下一句，他说**“好”**。*（注）*见下",
+      "html": {"is": "<p><strong>重点。</strong>下一句，他说<strong>“好”</strong>。<em>（注）</em>见下</p>"}
+    },
+    {
+      "name": "折行处不多出空格",
+      "text": "第一行，\n第二行\nabc\ndef",
+      "analysis": {"blocks": [{"kind": "paragraph", "text": "第一行，第二行 abc def"}]},
+      "html": {"is": "<p>第一行，第二行\nabc\ndef</p>"}
+    },
+    {
+      "name": "网址到中文为止",
+      "text": "见 https://example.com/a，再看 www.example.com。另有https://b.com/茶",
+      "analysis": {
+        "links": [
+          {
+            "kind": "auto",
+            "target": "https://example.com/a",
+            "anchor": null,
+            "label": null,
+            "span": "https://example.com/a",
+            "target_span": "https://example.com/a"
+          },
+          {
+            "kind": "auto",
+            "target": "http://www.example.com",
+            "anchor": null,
+            "label": null,
+            "span": "www.example.com",
+            "target_span": "www.example.com"
+          },
+          {
+            "kind": "auto",
+            "target": "https://b.com/",
+            "anchor": null,
+            "label": null,
+            "span": "https://b.com/",
+            "target_span": "https://b.com/"
+          }
+        ]
+      },
+      "html": {
+        "is": "<p>见 <a href=\"https://example.com/a\" rel=\"noopener noreferrer\">https://example.com/a</a>，再看 <a href=\"http://www.example.com\" rel=\"noopener noreferrer\">www.example.com</a>。另有<a href=\"https://b.com/\" rel=\"noopener noreferrer\">https://b.com/</a>茶</p>"
+      }
+    },
+    {
+      "name": "写在尖括号里的网址可以有中文",
+      "text": "<https://b.com/茶>",
+      "analysis": {
+        "links": [
+          {
+            "kind": "auto",
+            "target": "https://b.com/茶",
+            "anchor": null,
+            "label": null,
+            "span": "<https://b.com/茶>",
+            "target_span": "https://b.com/茶"
+          }
+        ]
+      }
+    },
+    {"name": "单个波浪线是范围，不是删除线", "text": "3~5 天，8~10 天", "html": {"is": "<p>3~5 天，8~10 天</p>"}},
+    {
+      "name": "前面不挨着字的单个波浪线还是删除线",
+      "text": "要 ~删掉~ 的",
+      "html": {"is": "<p>要 <del>删掉</del> 的</p>"}
+    },
+    {
+      "name": "高亮",
+      "text": "==重点==，x==1 and y==2",
+      "analysis": {"blocks": [{"kind": "paragraph", "text": "重点，x==1 and y==2"}]},
+      "html": {"is": "<p><mark>重点</mark>，x==1 and y==2</p>"}
+    },
+    {
+      "name": "高亮里可以有别的",
+      "text": "==**粗** [[茶]]==",
+      "html": {"is": "<p><mark><strong>粗</strong> <a class=\"mk-link\" href=\"/茶\">茶</a></mark></p>"}
+    },
+    {
+      "name": "全角括号里的链接",
+      "text": "（见[茶经](读书/茶经.md)）",
+      "html": {"is": "<p>（见<a class=\"mk-link\" href=\"/读书/茶经.md\">茶经</a>）</p>"}
+    }
+  ]
+}

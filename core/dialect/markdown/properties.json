@@ -1,0 +1,98 @@
+{
+  "about": "文档开头的 YAML 属性。",
+  "cases": [
+    {
+      "name": "各种值",
+      "text": "---\ntitle: 茶经校注\nauthor: \"陆羽\"\nyear: 780\ndraft: true\ntags: [茶, \"唐代\"]\naliases:\n  - 茶书\n  - 'Classic of Tea'\ndate: 2026-12-22\n---\n正文\n",
+      "analysis": {
+        "title": "茶经校注",
+        "front": {
+          "span": "---\ntitle: 茶经校注\nauthor: \"陆羽\"\nyear: 780\ndraft: true\ntags: [茶, \"唐代\"]\naliases:\n  - 茶书\n  - 'Classic of Tea'\ndate: 2026-12-22\n---",
+          "fields": [
+            {"key": "title", "value": "茶经校注", "span": "title: 茶经校注"},
+            {"key": "author", "value": "陆羽", "span": "author: \"陆羽\""},
+            {"key": "year", "value": 780, "span": "year: 780"},
+            {"key": "draft", "value": true, "span": "draft: true"},
+            {"key": "tags", "value": ["茶", "唐代"], "span": "tags: [茶, \"唐代\"]"},
+            {
+              "key": "aliases",
+              "value": ["茶书", "Classic of Tea"],
+              "span": "aliases:\n  - 茶书\n  - 'Classic of Tea'"
+            },
+            {"key": "date", "value": "2026-12-22", "span": "date: 2026-12-22"}
+          ]
+        },
+        "blocks": [{"kind": "paragraph", "text": "正文", "section": null}]
+      },
+      "aliases": ["茶书", "Classic of Tea"],
+      "html": {"is": "<p>正文</p>"}
+    },
+    {"name": "题目先看属性，再看一级标题", "text": "---\ntitle: 甲\n---\n# 乙", "analysis": {"title": "甲"}},
+    {"name": "题目可以是数字", "text": "---\ntitle: 2026\n---\n", "analysis": {"title": "2026"}},
+    {"name": "没有属性时取第一个一级标题", "text": "## 二级\n\n# 一 *级*\n\n# 另一个", "analysis": {"title": "一 级"}},
+    {"name": "都没有就是空的，由上层用文件名", "text": "## 二级\n\n正文", "analysis": {"title": null}},
+    {
+      "name": "没写结尾的不是属性",
+      "text": "---\ntitle: 茶\n正文",
+      "analysis": {"front": null, "title": null},
+      "html": {"is": "<hr>\n<p>title: 茶正文</p>"}
+    },
+    {"name": "不在最开头的不是属性", "text": "一\n\n---\ntags: [茶]\n---\n", "analysis": {"front": null, "tags": []}},
+    {
+      "name": "空的属性块",
+      "text": "---\n---\n正文",
+      "analysis": {"front": {"span": "---\n---", "fields": []}},
+      "html": {"is": "<p>正文</p>"}
+    },
+    {
+      "name": "看不懂的写法原样留着",
+      "text": "---\nauthor: {name: 陆羽}\nbook:\n  name: 茶经\n---\n",
+      "analysis": {
+        "front": {
+          "fields": [
+            {"key": "author", "value": {"raw": "{name: 陆羽}"}, "span": "author: {name: 陆羽}"},
+            {"key": "book", "value": {"raw": "  name: 茶经"}, "span": "book:\n  name: 茶经"}
+          ]
+        }
+      }
+    },
+    {
+      "name": "几行的文字",
+      "text": "---\nnote: |\n  一\n  二\nmore: >-\n  a\n  b\n---\n",
+      "analysis": {
+        "front": {
+          "fields": [
+            {"key": "note", "value": "一\n二", "span": "note: |\n  一\n  二"},
+            {"key": "more", "value": "a b", "span": "more: >-\n  a\n  b"}
+          ]
+        }
+      }
+    },
+    {
+      "name": "注释和引号里的井号",
+      "text": "---\n# 说明\na: 一 # 注\nb: \"二 # 不是注\"\nc: 三#不是注\n---\n",
+      "analysis": {
+        "front": {
+          "fields": [{"key": "a", "value": "一"}, {"key": "b", "value": "二 # 不是注"}, {"key": "c", "value": "三#不是注"}]
+        }
+      }
+    },
+    {"name": "别名可以写成一行", "text": "---\nalias: 茶书, Tea\n---\n", "aliases": ["茶书", "Tea"]},
+    {
+      "name": "属性也用 Windows 换行",
+      "text": "---\r\ntitle: 茶\r\ntags:\r\n  - 水\r\n---\r\n# 题\r\n",
+      "analysis": {
+        "title": "茶",
+        "tags": [{"name": "水", "span": "水"}],
+        "front": {
+          "span": "---\r\ntitle: 茶\r\ntags:\r\n  - 水\r\n---",
+          "fields": [
+            {"key": "title", "value": "茶", "span": "title: 茶"},
+            {"key": "tags", "value": ["水"], "span": "tags:\r\n  - 水"}
+          ]
+        }
+      },
+      "html": {"is": "<h1 id=\"题\">题</h1>"}
+    }
+  ]
+}

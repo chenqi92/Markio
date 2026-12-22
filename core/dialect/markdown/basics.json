@@ -1,0 +1,162 @@
+{
+  "about": "CommonMark 和 GFM 的基本写法。",
+  "cases": [
+    {
+      "name": "强调、行内代码和转义",
+      "text": "一段 *斜* 和 **粗**，`代码 <b>` 与 \\*星号\\*。",
+      "analysis": {
+        "blocks": [
+          {
+            "kind": "paragraph",
+            "text": "一段 斜 和 粗，代码 <b> 与 *星号*。",
+            "section": null,
+            "span": "一段 *斜* 和 **粗**，`代码 <b>` 与 \\*星号\\*。"
+          }
+        ]
+      },
+      "html": {"is": "<p>一段 <em>斜</em> 和 <strong>粗</strong>，<code>代码 &lt;b&gt;</code> 与 *星号*。</p>"}
+    },
+    {
+      "name": "标题的两种写法",
+      "text": "# 一 #\n\n二\n---\n\n### 三\n",
+      "analysis": {
+        "title": "一",
+        "headings": [
+          {"level": 1, "text": "一", "anchor": "一", "span": "# 一 #"},
+          {"level": 2, "text": "二", "anchor": "二", "span": "二\n---"},
+          {"level": 3, "text": "三", "anchor": "三", "span": "### 三"}
+        ]
+      },
+      "html": {"is": "<h1 id=\"一\">一</h1>\n<h2 id=\"二\">二</h2>\n<h3 id=\"三\">三</h3>"}
+    },
+    {
+      "name": "不是标题",
+      "text": "#没有空格\n\n\\# 转义\n\n    # 缩进的代码\n\n####### 七个",
+      "analysis": {"headings": [], "title": null}
+    },
+    {
+      "name": "标题里的标记不进文字和锚点",
+      "text": "## 用 `boil()` **煮** [水](水.md) 3.1\n",
+      "analysis": {
+        "headings": [
+          {
+            "level": 2,
+            "text": "用 boil() 煮 水 3.1",
+            "anchor": "用-boil-煮-水-31",
+            "span": "## 用 `boil()` **煮** [水](水.md) 3.1"
+          }
+        ]
+      },
+      "html": {
+        "is": "<h2 id=\"用-boil-煮-水-31\">用 <code>boil()</code> <strong>煮</strong> <a class=\"mk-link\" href=\"/水.md\">水</a> 3.1</h2>"
+      }
+    },
+    {
+      "name": "列表和编号",
+      "text": "- 一\n  1. 甲\n  2. 乙\n- 二\n\n3. 从三开始\n",
+      "analysis": {
+        "blocks": [
+          {"kind": "list_item", "text": "一"},
+          {"kind": "list_item", "text": "甲"},
+          {"kind": "list_item", "text": "乙"},
+          {"kind": "list_item", "text": "二"},
+          {"kind": "list_item", "text": "从三开始"}
+        ]
+      },
+      "html": {
+        "is": "<ul>\n<li>一\n<ol>\n<li>甲</li>\n<li>乙</li>\n</ol>\n</li>\n<li>二</li>\n</ul>\n<ol start=\"3\">\n<li>从三开始</li>\n</ol>"
+      }
+    },
+    {
+      "name": "有空行隔开的列表每项是段落",
+      "text": "- 一\n\n- 二",
+      "html": {"is": "<ul>\n<li>\n<p>一</p>\n</li>\n<li>\n<p>二</p>\n</li>\n</ul>"}
+    },
+    {
+      "name": "引用",
+      "text": "> 一\n> 二\n>\n> 三",
+      "analysis": {
+        "blocks": [{"kind": "quote", "text": "一二", "span": "一\n> 二"}, {"kind": "quote", "text": "三", "span": "三"}]
+      },
+      "html": {"is": "<blockquote>\n<p>一二</p>\n<p>三</p>\n</blockquote>"}
+    },
+    {
+      "name": "表格",
+      "text": "| 器 | 用途 |\n| :-- | --: |\n| 风炉 | 生火 |\n| 鍑 |\n",
+      "analysis": {"blocks": [{"kind": "table", "text": "器\t用途\n风炉\t生火\n鍑\t"}]},
+      "html": {
+        "is": "<table>\n<thead>\n<tr>\n<th align=\"left\">器</th>\n<th align=\"right\">用途</th>\n</tr></thead>\n<tbody>\n<tr>\n<td align=\"left\">风炉</td>\n<td align=\"right\">生火</td>\n</tr>\n<tr>\n<td align=\"left\">鍑</td>\n<td align=\"right\"></td>\n</tr>\n</tbody></table>"
+      }
+    },
+    {
+      "name": "表格里的竖线要转义",
+      "text": "| a \\| b | `c \\| d` |\n| - | - |\n",
+      "html": {"has": ["<th>a | b</th>", "<th><code>c | d</code></th>"]}
+    },
+    {
+      "name": "删除线",
+      "text": "~~旧~~新",
+      "analysis": {"blocks": [{"kind": "paragraph", "text": "旧新"}]},
+      "html": {"is": "<p><del>旧</del>新</p>"}
+    },
+    {"name": "分隔线", "text": "一\n\n---\n\n二", "html": {"is": "<p>一</p>\n<hr>\n<p>二</p>"}},
+    {
+      "name": "硬换行",
+      "text": "一  \n二\\\n三",
+      "analysis": {"blocks": [{"kind": "paragraph", "text": "一 二 三"}]},
+      "html": {"is": "<p>一<br>\n二<br>\n三</p>"}
+    },
+    {
+      "name": "实体",
+      "text": "&copy; &amp;lt; &#x8336;",
+      "analysis": {"blocks": [{"kind": "paragraph", "text": "© &lt; 茶"}]},
+      "html": {"is": "<p>© &amp;lt; 茶</p>"}
+    },
+    {
+      "name": "代码块",
+      "text": "```rust\nfn a() {}\n```\n\n    缩进 <b>\n",
+      "analysis": {"blocks": [{"kind": "code", "text": "fn a() {}"}, {"kind": "code", "text": "缩进 <b>"}]},
+      "html": {"is": "<pre><code class=\"language-rust\">fn a() {}\n</code></pre>\n<pre><code>缩进 &lt;b&gt;\n</code></pre>"}
+    },
+    {
+      "name": "直接写的 HTML",
+      "text": "<div align=\"center\">\n\n**居中**\n\n</div>\n\n一<kbd>Ctrl</kbd>二",
+      "html": {"is": "<div align=\"center\">\n<p><strong>居中</strong></p>\n</div>\n<p>一<kbd>Ctrl</kbd>二</p>"}
+    },
+    {
+      "name": "Windows 换行",
+      "text": "# 一\r\n\r\n- [ ] 二\r\n\r\n三\r\n四 [[茶]]\r\n",
+      "analysis": {
+        "headings": [{"level": 1, "text": "一", "anchor": "一", "span": "# 一"}],
+        "tasks": [{"done": false, "text": "二", "span": "- [ ] 二", "mark": " "}],
+        "links": [{"kind": "wiki", "target": "茶", "anchor": null, "label": null, "span": "[[茶]]", "target_span": "茶"}],
+        "blocks": [
+          {"kind": "heading", "text": "一", "span": "# 一"},
+          {"kind": "list_item", "text": "二"},
+          {"kind": "paragraph", "text": "三四 茶", "span": "三\r\n四 [[茶]]"}
+        ]
+      }
+    },
+    {
+      "name": "空文档",
+      "text": "",
+      "analysis": {"title": null, "front": null, "headings": [], "links": [], "tags": [], "tasks": [], "blocks": []},
+      "html": {"is": ""}
+    },
+    {"name": "只有空白", "text": "  \n\n\t\n", "analysis": {"blocks": []}, "html": {"is": ""}},
+    {
+      "name": "小节按标题划分，引用里的标题不影响外面",
+      "text": "开头\n\n# 一\n\n> ## 引用里\n> 乙\n\n丙",
+      "analysis": {
+        "title": "一",
+        "blocks": [
+          {"kind": "paragraph", "text": "开头", "section": null},
+          {"kind": "heading", "text": "一", "section": 0},
+          {"kind": "heading", "text": "引用里", "section": 1},
+          {"kind": "quote", "text": "乙", "section": 1},
+          {"kind": "paragraph", "text": "丙", "section": 0}
+        ]
+      }
+    }
+  ]
+}

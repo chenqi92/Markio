@@ -1,0 +1,32 @@
+[package]
+name = "markio-ffi"
+description = "给 Swift、Kotlin、C# 用的绑定。导出面要小：C# 的生成器跟得慢，每多一个函数就多一处要手工兜底"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+name = "markio"
+# staticlib 给苹果的 XCFramework，cdylib 给安卓、Windows，也给生成器读接口。
+crate-type = ["lib", "staticlib", "cdylib"]
+
+[features]
+bindgen = ["uniffi/cli"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+required-features = ["bindgen"]
+
+[dependencies]
+markio-app.workspace = true
+markio-base.workspace = true
+markio-doc.workspace = true
+markio-ink.workspace = true
+thiserror = "2"
+tokio = { workspace = true, features = ["rt-multi-thread"] }
+uniffi = "=0.32.2"
+
+[lints]
+workspace = true

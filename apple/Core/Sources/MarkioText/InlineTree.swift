@@ -14,7 +14,6 @@ extension InlineParser {
     mutating func emit(from: Int) {
         if marks.count > 1 { marks.sort { ($0.start, $1.end) < ($1.start, $0.end) } }
         var (cursor, piece, mark, entity, links) = (from, 0, 0, 0, 0)
-        var open: [(mark: Mark, node: Int)] = []
         while true {
             let stop = open.last?.mark.to ?? text.count
             let nextPiece = piece < pieces.count ? pieces[piece].start : .max

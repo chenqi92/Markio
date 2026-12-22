@@ -86,7 +86,7 @@ extension InlineParser {
     mutating func pairSigns(from bottom: Int) {
         guard lastSign >= bottom else { return }
         // 找过一次没有的，下次不再往前翻那么远。
-        var floors = [Int](repeating: bottom, count: 24)
+        for at in floors.indices { floors[at] = bottom }
         var closer = lastSign
         while signs[closer].before >= bottom { closer = signs[closer].before }
         while closer >= 0 {

@@ -29,6 +29,9 @@ struct InlineParser {
     var signs: [Sign] = []
     var lastSign = -1
     var brackets: [Bracket] = []
+    /// 每种记号往前找到哪里为止，和排树时还没走完的几层。放在外面是为了不必每段都要一次内存。
+    var floors = [Int](repeating: 0, count: 24)
+    var open: [(mark: Mark, node: Int)] = []
     /// 外面这几个方括号里面已经有链接了，不能再当链接。
     var deadBrackets = 0
     var entities: [(start: Int, end: Int, text: String)] = []

@@ -35,6 +35,7 @@ struct LookBuilder {
     private var rows: [Look.Row] = []
     /// 到这个下标为止都在链接的文字里，那里的井号不算标签。
     private var linkStop = 0
+    private var near = 0
 
     init(_ chunk: Chunk, _ text: Units) { (self.chunk, self.text) = (chunk, text) }
 
@@ -276,12 +277,17 @@ struct LookBuilder {
     }
 
     private mutating func mark(_ start: Int, _ end: Int, _ kind: PaintRun.Kind) {
-        for (row, range) in cut(start, end) { rows[row].line.runs.append(PaintRun(range: range, kind: kind)) }
+        guard start < end else { return }
+        for row in lines(start, end) {
+            if let range = cut(row, start, end) { rows[row].line.runs.append(PaintRun(range: range, kind: kind)) }
+        }
     }
 
     /// 光标不在 `from` 到 `to` 里就收起来。
     private mutating func hide(_ start: Int, _ end: Int, _ from: Int, _ to: Int) {
-        for (row, range) in cut(start, end) {
+        guard start < end else { return }
+        for row in lines(start, end) {
+            guard let range = cut(row, start, end) else { continue }
             rows[row].marks.append(Look.Mark(start: range.lowerBound, end: range.upperBound, from: from, to: to))
         }
     }
@@ -292,26 +298,26 @@ struct LookBuilder {
         rows[row].marks.append(Look.Mark(start: start - rows[row].start, end: end - rows[row].start, from: 1, to: 0))
     }
 
-    /// 按行切开，换行符不算：收起来以后两行会并成一行。
-    private func cut(_ start: Int, _ end: Int) -> [(row: Int, range: Range<Int>)] {
-        guard start < end else { return [] }
-        return lines(start, end).compactMap { row in
-            let (from, to) = (max(start, rows[row].start), min(end, rows[row].end))
-            return from < to ? (row, from - rows[row].start..<to - rows[row].start) : nil
-        }
+    /// 落在这一行里的一段，从行首数起。换行符不算：收起来以后两行会并成一行。
+    private func cut(_ row: Int, _ start: Int, _ end: Int) -> Range<Int>? {
+        let (from, to) = (max(start, rows[row].start), min(end, rows[row].end))
+        return from < to ? from - rows[row].start..<to - rows[row].start : nil
     }
 
-    private func line(at place: Int) -> Int {
+    private mutating func line(at place: Int) -> Int {
+        // 多半是从前往后问的，先看上次那一行。
+        if rows[near].start <= place, near + 1 == rows.count || rows[near + 1].start > place { return near }
         var (low, high) = (0, rows.count)
         while high - low > 1 {
             let middle = (low + high) / 2
             if rows[middle].start <= place { low = middle } else { high = middle }
         }
+        near = low
         return low
     }
 
     /// 碰到的几行，至少一行。
-    private func lines(_ start: Int, _ end: Int) -> Range<Int> {
+    private mutating func lines(_ start: Int, _ end: Int) -> Range<Int> {
         let first = line(at: start)
         var last = first
         while last + 1 < rows.count, rows[last + 1].start < end { last += 1 }

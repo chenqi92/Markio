@@ -1,0 +1,396 @@
+{
+  "about": "链接、图片和嵌入。target 是解码以后的，target_span 是原文里要替换的那几个字。",
+  "cases": [
+    {
+      "name": "双链",
+      "text": "[[茶]] [[读书/茶经#五之煮]] [[茶经|那本书]] [[茶经#五之煮|煮水]] [[#小结]]",
+      "analysis": {
+        "links": [
+          {"kind": "wiki", "target": "茶", "anchor": null, "label": null, "span": "[[茶]]", "target_span": "茶"},
+          {
+            "kind": "wiki",
+            "target": "读书/茶经",
+            "anchor": "五之煮",
+            "label": null,
+            "span": "[[读书/茶经#五之煮]]",
+            "target_span": "读书/茶经"
+          },
+          {
+            "kind": "wiki",
+            "target": "茶经",
+            "anchor": null,
+            "label": "那本书",
+            "span": "[[茶经|那本书]]",
+            "target_span": "茶经"
+          },
+          {
+            "kind": "wiki",
+            "target": "茶经",
+            "anchor": "五之煮",
+            "label": "煮水",
+            "span": "[[茶经#五之煮|煮水]]",
+            "target_span": "茶经"
+          },
+          {"kind": "wiki", "target": "", "anchor": "小结", "label": null, "span": "[[#小结]]", "target_span": ""}
+        ]
+      },
+      "html": {
+        "is": "<p><a class=\"mk-link\" href=\"/茶\">茶</a> <a class=\"mk-link\" href=\"/读书/茶经#五之煮\">读书/茶经 &gt; 五之煮</a> <a class=\"mk-link\" href=\"/茶经\">那本书</a> <a class=\"mk-link\" href=\"/茶经#五之煮\">煮水</a> <span class=\"mk-missing\" data-target=\"\">小结</span></p>"
+      }
+    },
+    {
+      "name": "双链两头的空格不算",
+      "text": "[[ Road map # Q2 | 产品 路线 ]]",
+      "analysis": {
+        "links": [
+          {
+            "kind": "wiki",
+            "target": "Road map",
+            "anchor": "Q2",
+            "label": "产品 路线",
+            "span": "[[ Road map # Q2 | 产品 路线 ]]",
+            "target_span": "Road map"
+          }
+        ]
+      }
+    },
+    {"name": "不成样子的双链是普通文字", "text": "[[]] [[ ]] [[|a]] [[#]] [[茶\n经]] [[茶", "analysis": {"links": []}},
+    {
+      "name": "表格里的双链",
+      "text": "| 书 |\n| --- |\n| [[茶经\\|那本书]] |\n",
+      "analysis": {
+        "links": [
+          {
+            "kind": "wiki",
+            "target": "茶经",
+            "anchor": null,
+            "label": "那本书",
+            "span": "[[茶经\\|那本书]]",
+            "target_span": "茶经"
+          }
+        ]
+      },
+      "html": {"has": ["<td><a class=\"mk-link\" href=\"/茶经\">那本书</a></td>"]}
+    },
+    {
+      "name": "嵌入的图片和文档",
+      "text": "![[图/茶.png|300]] ![[a.png|茶|300x200]] ![[茶经#一之源]]",
+      "analysis": {
+        "links": [
+          {
+            "kind": "embed",
+            "target": "图/茶.png",
+            "anchor": null,
+            "label": "300",
+            "span": "![[图/茶.png|300]]",
+            "target_span": "图/茶.png"
+          },
+          {
+            "kind": "embed",
+            "target": "a.png",
+            "anchor": null,
+            "label": "茶|300x200",
+            "span": "![[a.png|茶|300x200]]",
+            "target_span": "a.png"
+          },
+          {
+            "kind": "embed",
+            "target": "茶经",
+            "anchor": "一之源",
+            "label": null,
+            "span": "![[茶经#一之源]]",
+            "target_span": "茶经"
+          }
+        ]
+      },
+      "html": {
+        "is": "<p><img src=\"/图/茶.png\" alt=\"\" width=\"300\"> <img src=\"/a.png\" alt=\"茶\" width=\"300\" height=\"200\"> <a class=\"mk-link mk-embed\" href=\"/茶经#一之源\">茶经 &gt; 一之源</a></p>"
+      }
+    },
+    {
+      "name": "嵌入本文的一节",
+      "text": "## 小结\n\n![[#小结]]",
+      "analysis": {
+        "links": [{"kind": "embed", "target": "", "anchor": "小结", "label": null, "span": "![[#小结]]", "target_span": ""}]
+      },
+      "html": {"has": ["<a href=\"#小结\">小结</a>"]}
+    },
+    {
+      "name": "普通链接的几种目标",
+      "text": "[a](<带 空格.md> \"题\") [b](%E8%8C%B6.md) [c](f(1).md) [d](茶.md?raw=1#一之源) [e]()",
+      "analysis": {
+        "links": [
+          {
+            "kind": "markdown",
+            "target": "带 空格.md",
+            "anchor": null,
+            "label": "a",
+            "span": "[a](<带 空格.md> \"题\")",
+            "target_span": "带 空格.md"
+          },
+          {
+            "kind": "markdown",
+            "target": "茶.md",
+            "anchor": null,
+            "label": "b",
+            "span": "[b](%E8%8C%B6.md)",
+            "target_span": "%E8%8C%B6.md"
+          },
+          {
+            "kind": "markdown",
+            "target": "f(1).md",
+            "anchor": null,
+            "label": "c",
+            "span": "[c](f(1).md)",
+            "target_span": "f(1).md"
+          },
+          {
+            "kind": "markdown",
+            "target": "茶.md",
+            "anchor": "一之源",
+            "label": "d",
+            "span": "[d](茶.md?raw=1#一之源)",
+            "target_span": "茶.md"
+          },
+          {"kind": "markdown", "target": "", "anchor": null, "label": "e", "span": "[e]()", "target_span": ""}
+        ]
+      },
+      "html": {
+        "is": "<p><a title=\"题\" class=\"mk-link\" href=\"/带 空格.md\">a</a> <a class=\"mk-link\" href=\"/茶.md\">b</a> <a class=\"mk-link\" href=\"/f(1).md\">c</a> <a class=\"mk-link\" href=\"/茶.md#一之源\">d</a> <span class=\"mk-missing\" data-target=\"\">e</span></p>"
+      }
+    },
+    {
+      "name": "同一篇里的标题",
+      "text": "## 小 结\n\n[a](#小-结) [b](#%E5%B0%8F%20%E7%BB%93) [[#小 结|c]] [d](#没有这节)",
+      "analysis": {
+        "links": [
+          {
+            "kind": "markdown",
+            "target": "",
+            "anchor": "小-结",
+            "label": "a",
+            "span": "[a](#小-结)",
+            "target_span": ""
+          },
+          {
+            "kind": "markdown",
+            "target": "",
+            "anchor": "小 结",
+            "label": "b",
+            "span": "[b](#%E5%B0%8F%20%E7%BB%93)",
+            "target_span": ""
+          },
+          {"kind": "wiki", "target": "", "anchor": "小 结", "label": "c", "span": "[[#小 结|c]]", "target_span": ""},
+          {
+            "kind": "markdown",
+            "target": "",
+            "anchor": "没有这节",
+            "label": "d",
+            "span": "[d](#没有这节)",
+            "target_span": ""
+          }
+        ]
+      },
+      "html": {
+        "is": "<h2 id=\"小-结\">小 结</h2>\n<p><a href=\"#小-结\">a</a> <a href=\"#小-结\">b</a> <a href=\"#小-结\">c</a> <a href=\"#没有这节\">d</a></p>"
+      }
+    },
+    {
+      "name": "引用式链接，目标在定义那里",
+      "text": "[经][Book] [book] ![图][b]\n\n[BOOK]: ../读书/茶经.md \"陆羽\"\n[b]: <a b.png>\n",
+      "analysis": {
+        "links": [
+          {
+            "kind": "markdown",
+            "target": "../读书/茶经.md",
+            "anchor": null,
+            "label": "经",
+            "span": "[经][Book]",
+            "target_span": "../读书/茶经.md"
+          },
+          {
+            "kind": "markdown",
+            "target": "../读书/茶经.md",
+            "anchor": null,
+            "label": "book",
+            "span": "[book]",
+            "target_span": "../读书/茶经.md"
+          },
+          {
+            "kind": "image",
+            "target": "a b.png",
+            "anchor": null,
+            "label": "图",
+            "span": "![图][b]",
+            "target_span": "a b.png"
+          }
+        ],
+        "blocks": [{"kind": "paragraph", "text": "经 book 图"}]
+      },
+      "html": {
+        "is": "<p><a title=\"陆羽\" class=\"mk-link\" href=\"/../读书/茶经.md\">经</a> <a title=\"陆羽\" class=\"mk-link\" href=\"/../读书/茶经.md\">book</a> <img src=\"/a b.png\" alt=\"图\"></p>"
+      }
+    },
+    {
+      "name": "图片",
+      "text": "![茶碗](图/碗.png \"越州\") ![](b.png)",
+      "analysis": {
+        "links": [
+          {
+            "kind": "image",
+            "target": "图/碗.png",
+            "anchor": null,
+            "label": "茶碗",
+            "span": "![茶碗](图/碗.png \"越州\")",
+            "target_span": "图/碗.png"
+          },
+          {
+            "kind": "image",
+            "target": "b.png",
+            "anchor": null,
+            "label": null,
+            "span": "![](b.png)",
+            "target_span": "b.png"
+          }
+        ]
+      },
+      "html": {"is": "<p><img title=\"越州\" src=\"/图/碗.png\" alt=\"茶碗\"> <img src=\"/b.png\" alt=\"\"></p>"}
+    },
+    {
+      "name": "套着图片的链接",
+      "text": "[![图](a.png)](茶.md)",
+      "analysis": {
+        "links": [
+          {
+            "kind": "markdown",
+            "target": "茶.md",
+            "anchor": null,
+            "label": "图",
+            "span": "[![图](a.png)](茶.md)",
+            "target_span": "茶.md"
+          },
+          {
+            "kind": "image",
+            "target": "a.png",
+            "anchor": null,
+            "label": "图",
+            "span": "![图](a.png)",
+            "target_span": "a.png"
+          }
+        ]
+      },
+      "html": {"is": "<p><a class=\"mk-link\" href=\"/茶.md\"><img src=\"/a.png\" alt=\"图\"></a></p>"}
+    },
+    {
+      "name": "图片说明里再套图片，里面的不显示",
+      "text": "![甲 ![乙](b.png)](a.png)",
+      "analysis": {
+        "links": [
+          {
+            "kind": "image",
+            "target": "a.png",
+            "anchor": null,
+            "label": "甲 乙",
+            "span": "![甲 ![乙](b.png)](a.png)",
+            "target_span": "a.png"
+          },
+          {
+            "kind": "image",
+            "target": "b.png",
+            "anchor": null,
+            "label": null,
+            "span": "![乙](b.png)",
+            "target_span": "b.png"
+          }
+        ]
+      },
+      "html": {"is": "<p><img src=\"/a.png\" alt=\"甲 乙\"></p>"}
+    },
+    {
+      "name": "网址和邮箱",
+      "text": "[站](https://a.com/x?y=1#z) <https://a.com/#z> <a@b.com> c@d.com",
+      "analysis": {
+        "links": [
+          {
+            "kind": "markdown",
+            "target": "https://a.com/x?y=1",
+            "anchor": "z",
+            "label": "站",
+            "span": "[站](https://a.com/x?y=1#z)",
+            "target_span": "https://a.com/x?y=1"
+          },
+          {
+            "kind": "auto",
+            "target": "https://a.com/",
+            "anchor": "z",
+            "label": null,
+            "span": "<https://a.com/#z>",
+            "target_span": "https://a.com/"
+          },
+          {
+            "kind": "auto",
+            "target": "mailto:a@b.com",
+            "anchor": null,
+            "label": null,
+            "span": "<a@b.com>",
+            "target_span": "a@b.com"
+          },
+          {
+            "kind": "auto",
+            "target": "mailto:c@d.com",
+            "anchor": null,
+            "label": null,
+            "span": "c@d.com",
+            "target_span": "c@d.com"
+          }
+        ]
+      },
+      "html": {
+        "is": "<p><a href=\"https://a.com/x?y=1#z\" rel=\"noopener noreferrer\">站</a> <a href=\"https://a.com/#z\" rel=\"noopener noreferrer\">https://a.com/#z</a> <a href=\"mailto:a@b.com\" rel=\"noopener noreferrer\">a@b.com</a> <a href=\"mailto:c@d.com\" rel=\"noopener noreferrer\">c@d.com</a></p>"
+      }
+    },
+    {
+      "name": "直接写的 HTML 链接也算",
+      "text": "<a href=\"茶.md#源\">茶</a> <img src='图.png' alt=\"图\">",
+      "analysis": {
+        "links": [
+          {
+            "kind": "markdown",
+            "target": "茶.md",
+            "anchor": "源",
+            "label": null,
+            "span": "<a href=\"茶.md#源\">",
+            "target_span": "茶.md"
+          },
+          {
+            "kind": "image",
+            "target": "图.png",
+            "anchor": null,
+            "label": "图",
+            "span": "<img src='图.png' alt=\"图\">",
+            "target_span": "图.png"
+          }
+        ]
+      },
+      "html": {"is": "<p><a class=\"mk-link\" href=\"/茶.md#源\">茶</a> <img src=\"/图.png\" alt=\"图\"></p>"}
+    },
+    {
+      "name": "链接的文字里不能再套链接",
+      "text": "[见 [[茶]]](x.md)",
+      "analysis": {
+        "links": [{"kind": "wiki", "target": "茶", "anchor": null, "label": null, "span": "[[茶]]", "target_span": "茶"}]
+      },
+      "html": {"is": "<p>[见 <a class=\"mk-link\" href=\"/茶\">茶</a>](x.md)</p>"}
+    },
+    {
+      "name": "去不了的链接",
+      "text": "[[没有]] [x](内部.md) ![图](没有.png)",
+      "html": {
+        "is": "<p><span class=\"mk-missing\" data-target=\"没有\">没有</span> <span class=\"mk-hidden\" data-target=\"内部.md\">x</span> <span class=\"mk-missing\" data-target=\"没有.png\">图</span></p>"
+      },
+      "public_html": {
+        "is": "<p><span class=\"mk-unavailable\">未公开的内容</span> <span class=\"mk-unavailable\">x</span> <span class=\"mk-unavailable\">图</span></p>"
+      }
+    }
+  ]
+}

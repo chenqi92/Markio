@@ -1,0 +1,53 @@
+{
+  "about": "公式。HTML 里只放 TeX 原文，由界面去画。",
+  "cases": [
+    {
+      "name": "行内公式",
+      "text": "质能 $E=mc^2$ 方程，$$x^2$$ 居中",
+      "analysis": {"blocks": [{"kind": "paragraph", "text": "质能 E=mc^2 方程，x^2 居中"}]},
+      "html": {
+        "is": "<p>质能 <span class=\"mk-math\" data-tex=\"E=mc^2\">E=mc^2</span> 方程，<span class=\"mk-math mk-math-display\" data-tex=\"x^2\">x^2</span> 居中</p>"
+      }
+    },
+    {
+      "name": "钱不是公式",
+      "text": "$5 到 $10，卖 $3、$4；\\$5 和 \\$10；5$ 和 10$；USD$5-$10",
+      "html": {"is": "<p>$5 到 $10，卖 $3、$4；$5 和 $10；5$ 和 10$；USD$5-$10</p>"}
+    },
+    {
+      "name": "成块的公式",
+      "text": "$$\n\\int_0^1 x\\,dx\n$$",
+      "analysis": {"blocks": [{"kind": "math", "text": "\\int_0^1 x\\,dx", "span": "$$\n\\int_0^1 x\\,dx\n$$"}]},
+      "html": {"is": "<div class=\"mk-math mk-math-display\" data-tex=\"\\int_0^1 x\\,dx\">\\int_0^1 x\\,dx</div>"}
+    },
+    {
+      "name": "列表里的公式",
+      "text": "- 一\n\n  $$\n  x\n  $$",
+      "analysis": {"blocks": [{"kind": "list_item", "text": "一"}, {"kind": "math", "text": "x"}]},
+      "html": {"has": ["<div class=\"mk-math mk-math-display\" data-tex=\"x\">x</div>"]}
+    },
+    {
+      "name": "math 代码块也是公式",
+      "text": "```math\nx^2\n```",
+      "analysis": {"blocks": [{"kind": "math", "text": "x^2"}]},
+      "html": {"is": "<div class=\"mk-math mk-math-display\" data-tex=\"x^2\">x^2</div>"}
+    },
+    {
+      "name": "没写结尾的当普通文字，不吞掉后面",
+      "text": "$$\n没有结尾\n\n后面 **照常**",
+      "html": {"has": ["<strong>照常</strong>"], "lacks": ["mk-math"]}
+    },
+    {"name": "公式里的记号不算数", "text": "$a_1 [[b]] #c$", "analysis": {"links": [], "tags": []}},
+    {
+      "name": "代码里的美元符号不是公式",
+      "text": "`$x$`\n\n```\n$$\nx\n$$\n```",
+      "analysis": {"blocks": [{"kind": "paragraph", "text": "$x$"}, {"kind": "code", "text": "$$\nx\n$$"}]},
+      "html": {"lacks": ["mk-math"]}
+    },
+    {
+      "name": "特殊字符要转义",
+      "text": "$a<b \\& \"c\"$",
+      "html": {"is": "<p><span class=\"mk-math\" data-tex=\"a&lt;b \\&amp; &quot;c&quot;\">a&lt;b \\&amp; \"c\"</span></p>"}
+    }
+  ]
+}

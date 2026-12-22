@@ -1,0 +1,76 @@
+{
+  "about": "提示块。GitHub 和 Obsidian 的写法合成一种。",
+  "cases": [
+    {
+      "name": "GitHub 的写法",
+      "text": "> [!NOTE]\n> 水要活水。",
+      "analysis": {"blocks": [{"kind": "callout", "text": "水要活水。"}]},
+      "html": {
+        "is": "<div class=\"mk-callout\" data-callout=\"note\">\n<div class=\"mk-callout-title\">备注</div>\n<div class=\"mk-callout-body\">\n<p>水要活水。</p>\n</div></div>"
+      }
+    },
+    {
+      "name": "有标题、默认收起",
+      "text": "> [!tip]- 火候 **要紧**\n> 其火用炭。",
+      "analysis": {"blocks": [{"kind": "callout", "text": "火候 要紧"}, {"kind": "callout", "text": "其火用炭。"}]},
+      "html": {
+        "is": "<details class=\"mk-callout\" data-callout=\"tip\">\n<summary class=\"mk-callout-title\">火候 <strong>要紧</strong></summary>\n<div class=\"mk-callout-body\">\n<p>其火用炭。</p>\n</div></details>"
+      }
+    },
+    {
+      "name": "默认展开",
+      "text": "> [!Warning]+ 小心\n> 烫",
+      "html": {"has": ["<details class=\"mk-callout\" data-callout=\"warning\" open=\"\">"]}
+    },
+    {
+      "name": "同义的类型合成一种",
+      "text": "> [!hint]\n> a\n\n> [!error]\n> b\n\n> [!TLDR]\n> c\n\n> [!faq]\n> d",
+      "html": {
+        "has": ["data-callout=\"tip\"", "data-callout=\"danger\"", "data-callout=\"abstract\"", "data-callout=\"question\""]
+      }
+    },
+    {
+      "name": "不认识的类型留着原名",
+      "text": "> [!茶话] 聊聊\n> 喝茶",
+      "html": {"has": ["data-callout=\"茶话\"", ">聊聊</div>"]}
+    },
+    {
+      "name": "标题写成编号或列表的样子，仍然是标题",
+      "text": "> [!note] 1. 见 [[茶]]\n> 字\n\n> [!note] - [ ] #茶 *要紧*",
+      "analysis": {
+        "links": [{"kind": "wiki", "target": "茶", "anchor": null, "label": null, "span": "[[茶]]", "target_span": "茶"}],
+        "tags": [{"name": "茶", "span": "#茶"}],
+        "tasks": [],
+        "blocks": [
+          {"kind": "callout", "text": "1. 见 茶"},
+          {"kind": "callout", "text": "字"},
+          {"kind": "callout", "text": "- [ ] #茶 要紧"}
+        ]
+      },
+      "html": {
+        "has": [
+          "<div class=\"mk-callout-title\">1. 见 <a class=\"mk-link\" href=\"/茶\">茶</a></div>",
+          "<div class=\"mk-callout-title\">- [ ] #茶 <em>要紧</em></div>"
+        ],
+        "lacks": ["<li", "<input"]
+      }
+    },
+    {
+      "name": "标题前面空得再多也不是代码",
+      "text": "> [!note]      见 [[茶]]",
+      "analysis": {"blocks": [{"kind": "callout", "text": "见 茶"}]},
+      "html": {"has": ["<div class=\"mk-callout-title\">见 <a class=\"mk-link\" href=\"/茶\">茶</a></div>"]}
+    },
+    {
+      "name": "一层套一层",
+      "text": "> [!note]\n> 外\n>\n> > [!tip]\n> > 里",
+      "analysis": {"blocks": [{"kind": "callout", "text": "外"}, {"kind": "callout", "text": "里"}]},
+      "html": {"has": ["data-callout=\"note\"", "<div class=\"mk-callout\" data-callout=\"tip\">"]}
+    },
+    {
+      "name": "不是提示块",
+      "text": "> 普通引用 [!note]\n\n[!note] 不在引用里",
+      "html": {"is": "<blockquote>\n<p>普通引用 [!note]</p>\n</blockquote>\n<p>[!note] 不在引用里</p>"}
+    }
+  ]
+}

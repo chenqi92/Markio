@@ -1,0 +1,41 @@
+{
+  "id": "contrast", "name": "高对比", "world": "为看不清的人准备：粗线、反白选中、全部文字不低于 7 比 1",
+  "fonts": {
+    "text": ["-apple-system", "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei UI", "Inter", "Noto Sans SC", "sans-serif"],
+    "heading": ["-apple-system", "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei UI", "Inter", "Noto Sans SC", "sans-serif"],
+    "ui": ["-apple-system", "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei UI", "Inter", "Noto Sans SC", "sans-serif"],
+    "mono": ["ui-monospace", "SF Mono", "Cascadia Code", "JetBrains Mono", "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei UI", "Noto Sans SC", "monospace"]
+  },
+  "type": { "size": 19, "leading": 1.8, "measure": 34, "headingWeight": 800, "titleSize": 38, "tracking": 0, "rowSize": 18 },
+  "chrome": { "text": 16, "small": 15, "row": 40, "icon": 20, "line": 2, "side": 268, "list": 320 },
+  "shape": { "radius": 0, "radiusLarge": 0, "control": 40 },
+  "covers": ["#000000", "#000000", "#000000", "#000000", "#000000", "#000000"],
+  "coversDark": ["#ffffff", "#ffffff", "#ffffff", "#ffffff", "#ffffff", "#ffffff"],
+  "slots": { "surface": "plain", "title": "plain", "quote": "rule", "need": "tint", "link": "underline", "table": "grid", "cover": "block", "image": "plain", "bar": "plain", "list": "ruled", "msg": "outline", "note": "frame", "tint": "plain", "digits": "ui" },
+  "preview": { "scene": "write", "x": 342, "y": 44, "zoom": 0.8 },
+  "aaa": true,
+  "light": {
+    "desk": "#8c8c8c", "bar": "#ffffff", "barInk": "#000000", "barInk2": "#1f1f1f",
+    "side": "#ffffff", "sideInk": "#000000", "sideInk2": "#262626", "sideLine": "#000000", "sideWash": "#000000", "sideWashInk": "#ffffff",
+    "list": "#ffffff", "page": "#ffffff", "raised": "#ffffff", "sunk": "#f2f2f2",
+    "ink": "#000000", "ink2": "#1f1f1f", "ink3": "#333333", "heading": "#000000",
+    "line": "#000000", "edge": "#000000", "rule": "#000000",
+    "accent": "#000000", "onAccent": "#ffffff", "link": "#003a80", "wash": "#000000", "washInk": "#ffffff",
+    "mark": "#ffe100", "sel": "#ffe100", "syn": "#4d4d4d",
+    "need": "#8a0f00", "onNeed": "#ffffff", "needWash": "#fff3c4", "lamp": "#8a0f00", "ok": "#0a4f22", "bad": "#8a0000",
+    "coverPaper": "#ffffff", "coverInk": "#000000",
+    "k1": "#7d1500", "k2": "#0a4f22", "k3": "#003a80", "k4": "#523c00", "k5": "#333333"
+  },
+  "dark": {
+    "desk": "#3a3a3a", "bar": "#000000", "barInk": "#ffffff", "barInk2": "#e0e0e0",
+    "side": "#000000", "sideInk": "#ffffff", "sideInk2": "#dcdcdc", "sideLine": "#ffffff", "sideWash": "#ffe100", "sideWashInk": "#000000",
+    "list": "#000000", "page": "#000000", "raised": "#0d0d0d", "sunk": "#141414",
+    "ink": "#ffffff", "ink2": "#e6e6e6", "ink3": "#cfcfcf", "heading": "#ffffff",
+    "line": "#ffffff", "edge": "#ffffff", "rule": "#ffffff",
+    "accent": "#ffe100", "onAccent": "#000000", "link": "#9ad4ff", "wash": "#ffe100", "washInk": "#000000",
+    "mark": "#605400", "sel": "#605400", "syn": "#b0b0b0",
+    "need": "#ffb3a6", "onNeed": "#000000", "needWash": "#2a1410", "lamp": "#ffb3a6", "ok": "#8ff0a8", "bad": "#ffa19a",
+    "coverPaper": "#000000", "coverInk": "#ffffff",
+    "k1": "#ffb3a6", "k2": "#8ff0a8", "k3": "#9ad4ff", "k4": "#ffe066", "k5": "#cfcfcf"
+  }
+}

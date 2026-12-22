@@ -1,0 +1,134 @@
+{
+  "about": "最小改动。没提到的字节一个都不能变；do 是一个动作，result 是改完的全文，error 是应当拒绝的错误码。",
+  "cases": [
+    {
+      "name": "改一个字段，引号和注释都留着",
+      "text": "---\ntitle:  \"旧\"   # 注释\nyear: 760\ntags:\n  - '茶'\n  - '水'\n---\n正文\n",
+      "do": {"set_field": {"key": "title", "value": "新"}},
+      "result": "---\ntitle:  \"新\"   # 注释\nyear: 760\ntags:\n  - '茶'\n  - '水'\n---\n正文\n"
+    },
+    {
+      "name": "会读成别的意思的文字加引号",
+      "text": "---\ntitle:  \"旧\"   # 注释\nyear: 760\ntags:\n  - '茶'\n  - '水'\n---\n正文\n",
+      "do": {"set_field": {"key": "year", "value": "760"}},
+      "result": "---\ntitle:  \"旧\"   # 注释\nyear: \"760\"\ntags:\n  - '茶'\n  - '水'\n---\n正文\n"
+    },
+    {
+      "name": "值里有冒号和井号",
+      "text": "---\na: x\n---\n",
+      "do": {"set_field": {"key": "a", "value": "b: c #d"}},
+      "result": "---\na: \"b: c #d\"\n---\n"
+    },
+    {
+      "name": "列表加一项，照着别的项写",
+      "text": "---\ntitle:  \"旧\"   # 注释\nyear: 760\ntags:\n  - '茶'\n  - '水'\n---\n正文\n",
+      "do": {"set_field": {"key": "tags", "value": ["茶", "水", "火"]}},
+      "result": "---\ntitle:  \"旧\"   # 注释\nyear: 760\ntags:\n  - '茶'\n  - '水'\n  - '火'\n---\n正文\n"
+    },
+    {
+      "name": "列表去掉一项",
+      "text": "---\ntitle:  \"旧\"   # 注释\nyear: 760\ntags:\n  - '茶'\n  - '水'\n---\n正文\n",
+      "do": {"set_field": {"key": "tags", "value": ["水"]}},
+      "result": "---\ntitle:  \"旧\"   # 注释\nyear: 760\ntags:\n  - '水'\n---\n正文\n"
+    },
+    {
+      "name": "写在一行的列表还写在一行",
+      "text": "---\ntags: [茶, \"水\"]\n---\n",
+      "do": {"set_field": {"key": "tags", "value": ["茶", "水", "a, b"]}},
+      "result": "---\ntags: [茶, \"水\", \"a, b\"]\n---\n"
+    },
+    {
+      "name": "新字段加在最后",
+      "text": "---\ntitle:  \"旧\"   # 注释\nyear: 760\ntags:\n  - '茶'\n  - '水'\n---\n正文\n",
+      "do": {"set_field": {"key": "draft", "value": true}},
+      "result": "---\ntitle:  \"旧\"   # 注释\nyear: 760\ntags:\n  - '茶'\n  - '水'\ndraft: true\n---\n正文\n"
+    },
+    {
+      "name": "没有属性时在最前面加",
+      "text": "# 茶\n",
+      "do": {"set_field": {"key": "tags", "value": ["茶"]}},
+      "result": "---\ntags: [茶]\n---\n# 茶\n"
+    },
+    {
+      "name": "照着原来的换行符",
+      "text": "# 茶\r\n",
+      "do": {"set_field": {"key": "title", "value": "茶经"}},
+      "result": "---\r\ntitle: 茶经\r\n---\r\n# 茶\r\n"
+    },
+    {
+      "name": "值没变就不动",
+      "text": "---\ntitle:  \"旧\"   # 注释\nyear: 760\ntags:\n  - '茶'\n  - '水'\n---\n正文\n",
+      "do": {"set_field": {"key": "year", "value": 760}},
+      "result": "---\ntitle:  \"旧\"   # 注释\nyear: 760\ntags:\n  - '茶'\n  - '水'\n---\n正文\n"
+    },
+    {
+      "name": "删掉一个字段",
+      "text": "---\ntitle:  \"旧\"   # 注释\nyear: 760\ntags:\n  - '茶'\n  - '水'\n---\n正文\n",
+      "do": {"remove_field": {"key": "tags"}},
+      "result": "---\ntitle:  \"旧\"   # 注释\nyear: 760\n---\n正文\n"
+    },
+    {
+      "name": "删完就去掉整块属性",
+      "text": "---\na: 1\n---\n正文",
+      "do": {"remove_field": {"key": "a"}},
+      "result": "正文"
+    },
+    {"name": "删没有的字段", "text": "正文", "do": {"remove_field": {"key": "a"}}, "result": "正文"},
+    {"name": "字段名不能是空的", "text": "正文", "do": {"set_field": {"key": " ", "value": "x"}}, "error": "invalid"},
+    {
+      "name": "勾上任务",
+      "text": "- [ ] 一\r\n  - [X] 二\r\n",
+      "do": {"set_task": {"task": 0, "done": true}},
+      "result": "- [x] 一\r\n  - [X] 二\r\n"
+    },
+    {
+      "name": "取消任务",
+      "text": "- [ ] 一\r\n  - [X] 二\r\n",
+      "do": {"set_task": {"task": 1, "done": false}},
+      "result": "- [ ] 一\r\n  - [ ] 二\r\n"
+    },
+    {"name": "本来就勾上了", "text": "- [X] 二", "do": {"set_task": {"task": 0, "done": true}}, "result": "- [X] 二"},
+    {
+      "name": "改双链的目标，标题和显示文字留着",
+      "text": "见 [[茶#源|经]]。",
+      "do": {"set_link_target": {"link": 0, "target": "读书/水"}},
+      "result": "见 [[读书/水#源|经]]。"
+    },
+    {
+      "name": "改普通链接的目标",
+      "text": "[a](<b c.md> \"题\")",
+      "do": {"set_link_target": {"link": 0, "target": "d e.md"}},
+      "result": "[a](<d e.md> \"题\")"
+    },
+    {
+      "name": "空格要编码",
+      "text": "[a](b.md#x)",
+      "do": {"set_link_target": {"link": 0, "target": "d (e.md"}},
+      "result": "[a](d%20%28e.md#x)"
+    },
+    {
+      "name": "换成网址就不留原来的标题",
+      "text": "[a](b.md#x)",
+      "do": {"set_link_target": {"link": 0, "target": "https://a.com/?q=茶"}},
+      "result": "[a](https://a.com/?q=茶)"
+    },
+    {
+      "name": "引用式链接改定义",
+      "text": "[a][r]\n\n[r]: b.md '题'",
+      "do": {"set_link_target": {"link": 0, "target": "c.md"}},
+      "result": "[a][r]\n\n[r]: c.md '题'"
+    },
+    {
+      "name": "目标不能是空的",
+      "text": "[[茶]]",
+      "do": {"set_link_target": {"link": 0, "target": " "}},
+      "error": "invalid"
+    },
+    {
+      "name": "直接写的网址不能变成站内链接",
+      "text": "https://a.com",
+      "do": {"set_link_target": {"link": 0, "target": "茶.md"}},
+      "error": "unsupported"
+    }
+  ]
+}

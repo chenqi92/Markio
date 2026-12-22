@@ -1,59 +1,26 @@
-node_modules/
-dist/
-dist-ssr/
-dist-mas/
-src-tauri/target/
-src-tauri/gen/
-
-*.tsbuildinfo
-*.local
+.DS_Store
+.idea/
+.vscode/
+.claude
 *.log
-npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
-pnpm-debug.log*
-
 .env
 .env.*
 !.env.example
 
-# 内置网盘 OAuth 凭据（真实 key 绝不入库；example 模板可提交）
-src-tauri/credentials.env
+# 本地记录和草稿
+docs/v2/
+design/prototype/
+design/build-fonts.mjs
+design/sfnt.mjs
 
-.DS_Store
-.idea/
-.vscode/*
-!.vscode/extensions.json
-
-# Local design prototype / duplicate export snapshots.
-mdview/
-mdview-new/
-mv-view-ligth.png
-.claude
-
-# Tauri updater signing keypair (private key MUST NOT be committed)
-.tauri-keys/
-
-# Vite dev timestamp scratch files
-vite.config.ts.timestamp-*.mjs
-
-# 开发期日志（前后端汇总）
-dev-logs/
-
-# Playwright artifacts
-playwright-report/
-test-results/
-
-# Markio local vault caches
-.markio/
-
-# Performance fixtures — small ones tracked, big ones generated locally
-tests/fixtures/perf/1mb.md
-tests/fixtures/perf/5mb.md
-mdview-design
-
-# 本地 demo / 备忘录素材（含隐私），不入库
-store-assets/demo-vault/
-
-# macOS 直发打包输出（package-macos-direct.sh）
+# 旧版留在工作区里的东西
+node_modules/
+dist/
+dist-ssr/
+dist-mas/
 dist-direct/
+src-tauri/
+.tauri-keys/
+mdview*/
+dev-logs/
+store-assets/

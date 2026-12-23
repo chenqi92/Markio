@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -23,9 +24,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -52,6 +55,7 @@ import com.welape.markio.places.ClashSheet
 import com.welape.markio.places.HeldRow
 import com.welape.markio.places.PlaceRow
 import com.welape.markio.places.glyph
+import com.welape.markio.places.showsPlaces
 import com.welape.markio.shell.Action
 import com.welape.markio.shell.Screen
 
@@ -59,6 +63,7 @@ import com.welape.markio.shell.Screen
 fun ShelfScreen(model: AppModel) {
     var isMore by remember { mutableStateOf(false) }
     var clash by remember { mutableStateOf<DocCard?>(null) }
+    var showsAll by rememberSaveable { mutableStateOf(false) }
     Screen(
         "书架", under = Use.Page,
         actions = listOf(Action(Glyph.Add, "新建", model::newDoc), Action(Glyph.More, "更多") { isMore = true }),
@@ -69,7 +74,7 @@ fun ShelfScreen(model: AppModel) {
             val margin = if (maxWidth < 500.dp) 20.dp else 32.dp
             val count = ((maxWidth - margin * 2) / 150.dp).toInt().coerceIn(3, 6)
             LazyColumn(contentPadding = room) {
-                if (isWide) grid(model, margin, count, (this@BoxWithConstraints.maxWidth - margin * 2 + 32.dp) / count) else item("封面") { Strip(model, margin) }
+                if (isWide) grid(model, margin, count, (this@BoxWithConstraints.maxWidth - margin * 2 + 32.dp) / count, showsAll) { showsAll = !showsAll } else item("封面") { Strip(model, margin) }
                 val held = model.places.filter { !model.status[it.id]?.held.isNullOrEmpty() }
                 if (model.clashes.isNotEmpty() || held.isNotEmpty()) {
                     item("需要你") { SectionTitle("需要你", Modifier.padding(horizontal = margin).padding(top = 30.dp)) }
@@ -81,7 +86,7 @@ fun ShelfScreen(model: AppModel) {
                 if (isWide) item("两栏") {
                     Row(Modifier.padding(horizontal = margin).padding(top = 30.dp), Arrangement.spacedBy(56.dp)) {
                         Column(Modifier.weight(1f)) {
-                            SectionTitle("最近", Modifier.padding(bottom = 4.dp))
+                            if (model.docs.isNotEmpty()) SectionTitle("最近", Modifier.padding(bottom = 4.dp))
                             model.docs.take(10).forEachIndexed { at, card ->
                                 if (at > 0) Hairline()
                                 DocRow(model, card, showsExcerpt = true)
@@ -107,23 +112,46 @@ private fun LazyListScope.recent(model: AppModel, margin: Dp) {
     }
 }
 
-/** 一排封面立在架子上，架子两头一直伸到屏幕外面。 */
+/** 封面立在架子上，架子两头一直伸到屏幕外面。书多了放两层，封面小一点，一眼看得到六本。 */
 @Composable
 private fun Strip(model: AppModel, margin: Dp) {
-    Box(Modifier.padding(top = 20.dp)) {
-        Hairline(Modifier.offset(y = 126.dp * (CoverArt.HEIGHT / CoverArt.WIDTH)), Use.Edge)
-        LazyRow(contentPadding = PaddingValues(horizontal = margin - 14.dp)) {
-            items(model.books, Book::id) { Volume(model, it, 14.dp, Modifier.width(154.dp)) }
+    val isTall = model.books.size > 4
+    val gap = if (isTall) 9.dp else 14.dp
+    val each = if (isTall) 118.dp else 154.dp
+    val board = (each - gap * 2) * (CoverArt.HEIGHT / CoverArt.WIDTH)
+    Box(Modifier.padding(top = 20.dp).height(if (isTall) board * 2 + TIER + 32.dp else Dp.Unspecified)) {
+        Hairline(Modifier.offset(y = board), Use.Edge)
+        if (isTall) Hairline(Modifier.offset(y = board + TIER + board), Use.Edge)
+        // 新来的书排到前面时，还停在最左边。
+        LazyRow(contentPadding = PaddingValues(horizontal = margin - gap)) {
+            itemsIndexed(model.books.chunked(if (isTall) 2 else 1)) { _, pair ->
+                Column { for (book in pair) Volume(model, book, gap, Modifier.width(each).height(if (isTall) board + TIER else Dp.Unspecified)) }
+            }
         }
     }
 }
 
+/** 一层书底下写字的地方，连着上面那层到下面那层的空当。 */
+private val TIER = 52.dp
+
 /** 架子的板是一整条，从左到右，没放满的一层也到头。 */
-private fun LazyListScope.grid(model: AppModel, margin: Dp, count: Int, each: Dp) {
-    items(model.books.chunked(count), { it[0].id }) { row ->
+private fun LazyListScope.grid(model: AppModel, margin: Dp, count: Int, each: Dp, showsAll: Boolean, toggle: () -> Unit) {
+    // 书太多就先摆两层，不把“最近”挤到底下去。
+    val rows = model.books.chunked(count)
+    val isLong = rows.size > 2
+    // 不拿书当记号：新来的书排到前面时，列表还停在顶上。
+    items(if (isLong && !showsAll) rows.take(2) else rows) { row ->
         Box(Modifier.padding(horizontal = margin - 16.dp).padding(top = 20.dp).fillMaxWidth()) {
             Hairline(Modifier.offset(y = (each - 32.dp) * (CoverArt.HEIGHT / CoverArt.WIDTH)), Use.Edge)
             Row { for (book in row) Volume(model, book, 16.dp, Modifier.width(each)) }
+        }
+    }
+    if (isLong) item("全部") {
+        Row(Modifier.fillMaxWidth().padding(horizontal = margin - 12.dp).padding(top = 4.dp), Arrangement.End) {
+            Row(Modifier.clickable(role = Role.Button, onClick = toggle).height(48.dp).padding(horizontal = 12.dp), Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
+                Words(if (showsAll) "收起" else "全部 ${model.books.size} 本", style(Voice.Ui, 14f, 500, Use.Ink2))
+                Icon(Glyph.Next, Modifier.rotate(if (showsAll) -90f else 90f), size = 18.dp)
+            }
         }
     }
 }
@@ -141,7 +169,8 @@ private fun Volume(model: AppModel, book: Book, gap: Dp, modifier: Modifier) {
         Cover(book, Modifier.padding(horizontal = gap).fillMaxWidth().offset(y = lift))
         Row(Modifier.padding(horizontal = gap).padding(top = 10.dp).fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
             Words("${book.count} 篇", digits(13f, Use.Ink2))
-            model.placeOf(book.place)?.let { Icon(it.glyph, use = Use.Ink3, size = 16.dp) }
+            // 来源都一样时不用说在哪里。
+            if (model.showsPlaces) model.placeOf(book.place)?.let { Icon(it.glyph, use = Use.Ink3, size = 16.dp) }
         }
     }
 }

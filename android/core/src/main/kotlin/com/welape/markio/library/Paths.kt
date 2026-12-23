@@ -49,6 +49,14 @@ internal object Paths {
         return cut(plain.split(' ').filter { it.isNotEmpty() }.joinToString(" ").trimStart('.'), LONGEST).trim { it == '\t' || Character.isSpaceChar(it) }
     }
 
+    const val UNNAMED = "未命名"
+
+    /** 新建以后一直没起名字的。 */
+    fun isUnnamed(path: String): Boolean {
+        val rest = stem(path).takeIf { it.startsWith(UNNAMED) }?.substring(UNNAMED.length) ?: return false
+        return rest.isEmpty() || rest[0] == ' ' && rest.drop(1).all { it in '0'..'9' }
+    }
+
     /** 从尾上去掉几个字，直到装得下。一个字不会被切成两半。 */
     fun cut(text: String, most: Int): String {
         if (bytes(text) <= most) return text

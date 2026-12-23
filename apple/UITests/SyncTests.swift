@@ -20,7 +20,7 @@ final class SyncTests: XCTestCase {
         app.buttons["WebDAV"].firstMatch.tap()
         fill(app.textFields["名字"], "家里 NAS")
         fill(app.textFields.matching(NSPredicate(format: "placeholderValue BEGINSWITH '地址'")).firstMatch, server)
-        fill(app.textFields["用户名"], "me")
+        fill(app.textFields["用户名"], environment["DAV_USER"] ?? "markio")
         fill(app.secureTextFields["密码"], environment["DAV_PASSWORD"] ?? "secret")
         shoot("填好")
         app.buttons["连接"].firstMatch.tap()

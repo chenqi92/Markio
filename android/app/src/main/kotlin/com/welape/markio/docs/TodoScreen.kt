@@ -60,7 +60,7 @@ fun TodoScreen(model: AppModel) {
 @Composable
 private fun TodoRow(todo: Todo, done: () -> Unit, open: () -> Unit) {
     val now = look
-    Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 20.dp), verticalAlignment = Alignment.Top) {
         Box(Modifier.size(48.dp).clickable(role = Role.Checkbox, onClick = done).semantics { contentDescription = "做完了：${todo.text}" }, Alignment.Center) {
             Box(Modifier.size(20.dp).border(1.6.dp, now[Use.Edge], RoundedCornerShape(now.skin.shape.radius.coerceAtMost(5.dp))))
         }

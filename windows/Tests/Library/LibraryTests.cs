@@ -35,6 +35,37 @@ public class LibraryTests : LibraryBench
     }
 
     [Fact]
+    public async Task 没起名字的离开时收拾好()
+    {
+        var desk = await Desk(("买菜.md", "旧的"));
+        async Task<DocId> Write(string text)
+        {
+            var card = await desk.Library.Create(desk.Place, "", "未命名", "");
+            if (text.Length > 0) await desk.Library.Save(card.Id, text, (await desk.Library.Open(card.Id)).Version);
+            await desk.Library.Tidy(card.Id);
+            return card.Id;
+        }
+        await Write("");
+        Assert.Equal(["买菜.md"], await desk.All());
+        Assert.Empty(await desk.Library.Binned());
+        var id = await Write("\n买菜\n记得带袋子。");
+        Assert.Equal("买菜 2.md", (await desk.Library.Docs()).First(it => it.Id == id).Path);
+        await Write("# 冬至：吃/什么\n\n饺子");
+        await Write("- 先温杯。再投茶");
+        await Write("```\nlet a = 1\n```");
+        Assert.Equal(["买菜.md", "买菜 2.md", "冬至：吃 什么.md", "先温杯.md", "未命名.md"], (await desk.All()).ToHashSet());
+
+        // 起过名字的不动；写过又清空的也留着。
+        foreach (var (path, text) in new[] { ("先温杯.md", ""), ("未命名.md", " \n") })
+        {
+            var one = await desk.Id(path);
+            await desk.Library.Save(one, text, (await desk.Library.Open(one)).Version);
+            await desk.Library.Tidy(one);
+        }
+        Assert.Equal(5, (await desk.All()).Count);
+    }
+
+    [Fact]
     public async Task 磁盘上已经变了就不盖()
     {
         var desk = await Desk(("茶.md", "春茶"));

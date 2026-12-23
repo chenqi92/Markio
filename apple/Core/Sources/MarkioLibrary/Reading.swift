@@ -40,10 +40,24 @@ struct Reading: Sendable {
         excerpt = opening()
     }
 
+    /// 没起名字时拿什么当名字：标题，没有就是第一行的头一句。
+    static func opener(of text: String) -> String? {
+        let about = analyze(text)
+        if let title = about.title, !title.allSatisfy(\.isWhitespace) { return title }
+        guard let block = about.blocks.first(where: { shown.contains($0.kind) && !$0.text.allSatisfy(\.isWhitespace) }) else { return nil }
+        // 块里的换行已经并掉了，回到原文只取第一行。
+        let line = (text as NSString).substring(with: NSRange(block.range)).split(whereSeparator: \.isNewline).first.map { analyze(String($0)).blocks.first?.text ?? "" } ?? ""
+        let words = (line.isEmpty ? block.text : line).drop { $0.isWhitespace || stops.contains($0) }
+        return String(words.prefix { !stops.contains($0) }.prefix(30))
+    }
+
+    private static let stops = "。！？!?；;"
+    private static let shown: [Block.Kind] = [.paragraph, .listItem, .quote, .callout]
+
     /// 正文的开头。标题在列表上已经有了，代码和表格当摘要看不懂。
     private func opening() -> String {
         var out = ""
-        for block in blocks where [.paragraph, .listItem, .quote, .callout].contains(block.kind) {
+        for block in blocks where Self.shown.contains(block.kind) {
             let text = block.text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
             if text.isEmpty { continue }
             out += out.isEmpty ? text : " " + text

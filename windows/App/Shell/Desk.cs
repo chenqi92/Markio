@@ -46,6 +46,7 @@ internal sealed partial class Desk : Grid
         }
         isSideOpen = memory.ShowsSide;
         model.Moved += Moved;
+        model.Changed += First;
         SizeChanged += (_, _) => Fit();
         Keys();
         Moved();
@@ -54,6 +55,7 @@ internal sealed partial class Desk : Grid
     public void Leave()
     {
         model.Moved -= Moved;
+        model.Changed -= First;
         side.Leave();
         list?.Leave();
         editor?.Leave();
@@ -169,6 +171,13 @@ internal sealed partial class Desk : Grid
         var back = !isSplit ? Flat.Icon(Glyph.Back, "返回", () => model.Doc = null) : null;
         editor?.Bar.Fit([.. (isBare && !showsList ? [Toggle()] : Array.Empty<UIElement>()), .. (back is null ? Array.Empty<UIElement>() : [back])], true);
         SideButton(isDocked);
+        model.IsSplit = isSplit;
+        First();
+    }
+
+    private void First()
+    {
+        if (isSplit) model.ShowFirst();
     }
 
     private Flat? close;

@@ -37,6 +37,34 @@ class LibraryTest : Bench() {
     }
 
     @Test
+    fun 没起名字的离开时收拾好() = test {
+        val desk = desk("买菜.md" to "旧的")
+        suspend fun write(text: String): DocID {
+            val card = desk.library.create(desk.place, "", "未命名", "")
+            if (text.isNotEmpty()) desk.library.save(card.id, text, desk.library.open(card.id).version)
+            desk.library.tidy(card.id)
+            return card.id
+        }
+        write("")
+        assertEquals(listOf("买菜.md"), desk.paths())
+        assertTrue(desk.library.trashed(desk.place).isEmpty())
+        val id = write("\n买菜\n记得带袋子。")
+        assertEquals("买菜 2.md", desk.library.docs().first { it.id == id }.path)
+        write("# 冬至：吃/什么\n\n饺子")
+        write("- 先温杯。再投茶")
+        write("```\nlet a = 1\n```")
+        assertEquals(setOf("买菜.md", "买菜 2.md", "冬至：吃 什么.md", "先温杯.md", "未命名.md"), desk.paths().toSet())
+
+        // 起过名字的不动；写过又清空的也留着。
+        for ((path, text) in listOf("先温杯.md" to "", "未命名.md" to " \n")) {
+            val one = desk.card(path).id
+            desk.library.save(one, text, desk.library.open(one).version)
+            desk.library.tidy(one)
+        }
+        assertEquals(5, desk.paths().size)
+    }
+
+    @Test
     fun 磁盘上已经变了就不盖() = test {
         val desk = desk("茶.md" to "春茶")
         val id = desk.card("茶.md").id

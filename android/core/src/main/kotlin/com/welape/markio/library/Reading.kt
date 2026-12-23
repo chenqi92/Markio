@@ -76,6 +76,18 @@ internal class Reading(data: ByteArray) {
         /** 再大的只有名字，不进搜索。 */
         const val MOST_BYTES = 8 shl 20
         private const val LONGEST = 160
+        private const val STOPS = "。！？!?；;"
+
+        /** 没起名字时拿什么当名字：标题，没有就是第一行的头一句。 */
+        fun opener(text: String): String? {
+            val about = analyze(text)
+            about.title?.let { if (it.isNotBlank()) return it }
+            val block = about.blocks.firstOrNull { it.kind in shown && it.text.isNotBlank() } ?: return null
+            // 块里的换行已经并掉了，回到原文只取第一行。
+            val line = text.substring(block.range.start, block.range.end).lineSequence().first { it.isNotBlank() }.let { analyze(it).blocks.firstOrNull()?.text.orEmpty() }
+            val words = line.ifEmpty { block.text }.dropWhile { it.isWhitespace() || it in STOPS }.takeWhile { it !in STOPS }
+            return Graphemes.split(words).take(30).joinToString("")
+        }
         private val shown = setOf(Block.Kind.PARAGRAPH, Block.Kind.LIST_ITEM, Block.Kind.QUOTE, Block.Kind.CALLOUT)
 
         private fun count(text: String): Int {

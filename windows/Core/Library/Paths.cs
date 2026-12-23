@@ -90,6 +90,12 @@ internal static class Paths
         }
     }
 
+    public const string Unnamed = "未命名";
+
+    /// <summary>新建以后一直没起名字的。</summary>
+    public static bool IsUnnamed(string path) =>
+        Stem(path) is var stem && stem.StartsWith(Unnamed, StringComparison.Ordinal) && stem[Unnamed.Length..] is var rest && (rest.Length == 0 || rest[0] == ' ' && rest[1..].All(char.IsAsciiDigit));
+
     /// <summary><c>茶.md</c>、<c>茶 2.md</c>、<c>茶 3.md</c>……</summary>
     public static IEnumerable<string> Numbered(string path)
     {

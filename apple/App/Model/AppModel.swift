@@ -27,6 +27,11 @@ final class AppModel {
     var doc: DocID?
     /// 打开以后翻到哪里：搜索、反向链接点进来用。
     var place: Range<Int>?
+    /// 刚新建的那一篇，打开就能写，不用再点一下。
+    @ObservationIgnored var fresh: DocID?
+
+    /// 正在扔掉的，列表里还没来得及去掉。
+    @ObservationIgnored private var going: DocID?
 
     /// 正开着的编辑器各自关心自己那一篇。
     @ObservationIgnored private var listeners: [DocID: [UUID: () -> Void]] = [:]
@@ -126,6 +131,18 @@ final class AppModel {
         }
     }
 
+    /// 几个来源看着不一样时，才值得说一篇在哪里。
+    var showsPlaces: Bool { Set(places.map(\.symbol)).count > 1 }
+
+    /// 列表和正文并排时，选了一栏就先摆出第一篇，不留一大片空白。
+    func showFirst() {
+        guard doc == nil, let section else { return }
+        switch section {
+        case .all, .book, .place: if let first = docs(in: section).first(where: { $0.id != going }) { show(first.id) }
+        default: break
+        }
+    }
+
     // MARK: 做
 
     /// 在正看着的那个文集里新建一篇。
@@ -152,17 +169,24 @@ final class AppModel {
     private func create(in place: Place.ID, folder: String, name: String, text: String) async {
         let card = await attempt { try await library.create(in: place, folder: folder, name: name, text: text) }
         await attempt { try await refresh() }
-        if let card { show(card.id) }
+        guard let card else { return }
+        fresh = card.id
+        show(card.id)
     }
+
+    /// 写完离开了。没收拾成也不要紧，还是原来的样子。
+    func tidy(_ id: DocID) async { try? await library.tidy(id) }
 
     func goHome() { (doc, section) = (nil, .shelf) }
 
     func show(_ id: DocID, at range: Range<Int>? = nil) { (place, doc) = (range, id) }
 
     func trash(_ card: DocCard) async {
+        going = card.id
         if doc == card.id { doc = nil }
         await attempt { try await library.trash(card.id) }
         await attempt { try await refresh() }
+        going = nil
     }
 
     func move(_ card: DocCard, to path: String) async {

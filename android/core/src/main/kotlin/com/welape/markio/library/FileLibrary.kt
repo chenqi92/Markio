@@ -57,6 +57,7 @@ class FileLibrary internal constructor(home: File, files: File, device: String, 
     override suspend fun setAside(id: DocID, text: String) = writing { docs.setAside(id, text) }
     override suspend fun move(id: DocID, path: String) = writing { Moving(sites, id).run(path) }
     override suspend fun trash(id: DocID) = writing { docs.trash(id) }
+    override suspend fun tidy(id: DocID) = writing { docs.tidy(id) }
     override suspend fun binned() = seeing { docs.binned() }
     override suspend fun restore(one: Binned) = writing { docs.restore(one.path, one.place, one.date) }
     override suspend fun emptyBin() = writing { docs.emptyBin() }

@@ -37,7 +37,7 @@ internal sealed partial class BinView : IPane
 
     private Grid Row(Binned one)
     {
-        var place = model.Places.Count > 1 && model.PlaceOf(one.Place) is { } own ? Make.Icon(PlaceViews.Glyph(own), 16, Use.Ink3) : null;
+        var place = PlaceViews.Differ(model) && model.PlaceOf(one.Place) is { } own ? Make.Icon(PlaceViews.Glyph(own), 16, Use.Ink3) : null;
         var back = Flat.Icon(Glyph.Undo, "放回", () => model.Run(() => model.Library.Restore(one)), use: Use.Accent).Named($"放回：{one.Name}");
         var words = Make.Column(4, Make.Words(one.Name, Voice.Text, Worn.Skin.Type.RowSize, 600), one.Folder.Length == 0 ? null : Make.Words(one.Folder, Voice.Ui, 13, use: Use.Ink3));
         words.VerticalAlignment = VerticalAlignment.Center;

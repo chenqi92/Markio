@@ -7,6 +7,7 @@ struct ShelfScreen: View {
     @State private var isSetting = false
     @State private var width: CGFloat = 0
     @State private var clash: DocCard?
+    @State private var showsAll = false
 
     @State private var adding: AddingPlace?
 
@@ -15,7 +16,8 @@ struct ShelfScreen: View {
 
     var body: some View {
         ScrollView {
-            if model.isLoaded { content.padding(.top, 14).padding(.bottom, 48) }
+            // 总是撑满：里面还没东西时也不缩窄，不然量到的宽度是错的。
+            if model.isLoaded { content.padding(.top, 14).padding(.bottom, 48).frame(maxWidth: .infinity) }
         }
         .background(skin.color(.page).ignoresSafeArea())
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
@@ -51,7 +53,8 @@ struct ShelfScreen: View {
                 }
                 .padding(.horizontal, margin)
             } else {
-                strip
+                // 两层时底下已经空着一截。
+                strip.padding(.bottom, model.books.count > 4 ? -20 : 0)
                 VStack(spacing: 30) { needs; recent }.padding(.horizontal, margin)
             }
         }
@@ -59,14 +62,25 @@ struct ShelfScreen: View {
 
     // MARK: 封面
 
+    /// 书多了放两层，封面小一点，一眼看得到六本。
     private var strip: some View {
-        ScrollView(.horizontal) {
-            HStack(alignment: .bottom, spacing: 0) {
-                ForEach(model.books) { Volume(book: $0, gap: 14).frame(width: 154) }
+        let tiers = model.books.count > 4 ? 2 : 1, gap: CGFloat = tiers > 1 ? 9 : 14, each: CGFloat = tiers > 1 ? 118 : 154
+        // 每一层：封面，加上底下写字和空着的地方。
+        let board = (each - gap * 2) / CoverArt.size.width * CoverArt.size.height, tier = board + 52
+        let columns = stride(from: 0, to: model.books.count, by: tiers).map { Array(model.books[$0..<min($0 + tiers, model.books.count)]) }
+        return ScrollView(.horizontal) {
+            HStack(alignment: .top, spacing: 0) {
+                ForEach(columns, id: \.first?.id) { column in
+                    VStack(spacing: 0) {
+                        ForEach(column) { Volume(book: $0, gap: gap).frame(width: each, height: tiers > 1 ? tier : nil, alignment: .top) }
+                    }
+                }
             }
-            .padding(.horizontal, margin - 14)
+            .padding(.horizontal, margin - gap)
             // 架子两头一直伸到屏幕外面。
-            .background(alignment: .top) { Hairline(use: .edge).padding(.horizontal, -400).offset(y: 126 / CoverArt.size.width * CoverArt.size.height) }
+            .background(alignment: .top) {
+                ForEach(0..<tiers, id: \.self) { Hairline(use: .edge).padding(.horizontal, -400).offset(y: board + CGFloat($0) * tier) }
+            }
             .padding(.top, 6)
             .scrollTargetLayout()
         }
@@ -77,8 +91,10 @@ struct ShelfScreen: View {
     private var grid: some View {
         let count = max(3, min(6, Int((width - 2 * margin) / 150)))
         let rows = stride(from: 0, to: model.books.count, by: count).map { Array(model.books[$0..<min($0 + count, model.books.count)]) }
+        // 书太多就先摆两层，不把“最近”挤到底下去。
+        let isLong = rows.count > 2
         return VStack(spacing: 26) {
-            ForEach(rows, id: \.first?.id) { row in
+            ForEach(isLong && !showsAll ? Array(rows.prefix(2)) : rows, id: \.first?.id) { row in
                 HStack(alignment: .bottom, spacing: 0) {
                     ForEach(row) { Volume(book: $0, gap: 16) }
                     // 没放满的一层，架子照样到头。
@@ -86,6 +102,11 @@ struct ShelfScreen: View {
                         VStack(spacing: 0) { Hairline(use: .edge); Color.clear.frame(height: 26) }
                     }
                 }
+            }
+            if isLong {
+                Button(showsAll ? "收起" : "全部 \(model.books.count) 本", systemImage: showsAll ? "chevron.up" : "chevron.down") { withAnimation(.snappy) { showsAll.toggle() } }
+                    .labelStyle(Trailing()).themed(.ui, 14, weight: 500, .ink2).buttonStyle(.plain)
+                    .frame(maxWidth: .infinity, alignment: .trailing).padding(.horizontal, 16).padding(.vertical, -12)
             }
         }
         .padding(.horizontal, margin - 16)
@@ -96,7 +117,7 @@ struct ShelfScreen: View {
 
     private var recent: some View {
         VStack(spacing: 4) {
-            Text("最近").sectionTitle(skin)
+            if !model.docs.isEmpty { Text("最近").sectionTitle(skin) }
             ForEach(Array(model.docs.prefix(isWide ? 10 : 12).enumerated()), id: \.element.id) { index, card in
                 if index > 0 { Hairline() }
                 Button { model.show(card.id) } label: { DocRow(card: card, showsExcerpt: isWide) }.buttonStyle(.plain)
@@ -130,6 +151,13 @@ struct ShelfScreen: View {
     }
 }
 
+/// 小箭头放在字后面。
+private struct Trailing: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 5) { configuration.title; configuration.icon.imageScale(.small) }.frame(minHeight: 44).contentShape(.rect)
+    }
+}
+
 /// 立在架子上的一本，下面写着有几篇。
 private struct Volume: View {
     let book: Book
@@ -146,7 +174,8 @@ private struct Volume: View {
                 HStack {
                     Text("\(book.count) 篇").font(skin.digits(13)).foregroundStyle(skin.color(.ink2))
                     Spacer()
-                    if let place = model.place(book.place) {
+                    // 来源都一样时不用说在哪里。
+                    if model.showsPlaces, let place = model.place(book.place) {
                         Image(systemName: place.symbol).font(.system(size: 12)).foregroundStyle(skin.color(.ink3)).accessibilityHidden(true)
                     }
                 }

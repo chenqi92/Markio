@@ -7,6 +7,36 @@ public sealed record Book(string Id, PlaceId Place, string Folder, string Name, 
     /// <summary>封面上的大字。</summary>
     public string Glyph => Name.EnumerateRunes().FirstOrDefault(System.Text.Rune.IsLetterOrDigit) is { Value: > 0 } letter ? letter.ToString() : "记";
 
+    /// <summary>印在封面上分几行。几行差不多长，“帮助中心”分成两个两个，不把最后一个字单独留下。</summary>
+    /// <param name="room">一行放得下几个汉字。</param>
+    public string Lines(double room)
+    {
+        // 汉字一个一个断，西文整个词断。
+        const char Wide = '\u2E80';
+        var words = new List<string>();
+        foreach (var letter in Name)
+        {
+            if (words.Count > 0 && letter < Wide && words[^1][^1] is var end && end < Wide && end != ' ') words[^1] += letter;
+            else words.Add(letter.ToString());
+        }
+        List<string> Wrap(double room)
+        {
+            var (lines, used) = (new List<string> { "" }, 0.0);
+            foreach (var word in words)
+            {
+                var width = word.Sum(it => it < Wide ? 0.6 : 1);
+                if (used > 0 && used + width > room + 0.001) { lines.Add(""); used = 0; }
+                lines[^1] += word;
+                used += width;
+            }
+            return [.. lines.Select(it => it.Trim())];
+        }
+        var best = Wrap(room);
+        if (best.Count == 1) return Name;
+        for (var narrower = room - 0.25; narrower >= 1 && Wrap(narrower) is var next && next.Count == best.Count; narrower -= 0.25) best = next;
+        return string.Join("\n", best);
+    }
+
     public static string Of(DocCard card) => $"{card.Place}/{Top(card)}";
 
     private static string Top(DocCard card) => card.Path.IndexOf('/') is >= 0 and var at ? card.Path[..at] : "";

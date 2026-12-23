@@ -52,6 +52,9 @@ public interface ILibrary : IAsyncDisposable
     /// <summary>进这个来源的回收站，能还原。</summary>
     Task Trash(DocId id);
 
+    /// <summary>写完离开时收拾一下还叫“未命名”的：一个字都没写过就不留，写了的拿开头那句当名字。</summary>
+    Task Tidy(DocId id);
+
     /// <summary>各处的回收站里有什么，最近扔的在前。设成只看不改的来源放不回去，不列。</summary>
     Task<IReadOnlyList<Binned>> Binned();
     Task Restore(Binned one);

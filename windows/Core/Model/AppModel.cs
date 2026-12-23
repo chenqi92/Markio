@@ -108,6 +108,7 @@ public sealed class AppModel
                     var (docs, tags) = (await Library.Docs(), await Library.Tags());
                     (Places, Status, Docs, Tags) = (places, status, docs, tags);
                     Books = Book.Sort(docs, places, memory);
+                    if (docs.All(it => it.Id != going)) going = null;
                 });
                 Changed?.Invoke();
             }
@@ -223,6 +224,18 @@ public sealed class AppModel
     /// <summary>能挪到哪几个文集里：同一个来源的，自己在的那个除外。</summary>
     public IReadOnlyList<Book> Neighbors(DocCard card) => [.. Books.Where(it => it.Place == card.Place && it.Id != Book.Of(card))];
 
+    /// <summary>列表和正文并排时，选了一栏就先摆出第一篇，不留一大片空白。</summary>
+    public void ShowFirst()
+    {
+        if (doc is null && section is Section.All or Section.OfBook or Section.OfPlace && DocsOf(section).FirstOrDefault(it => it.Id != going) is { } first) Show(first.Id);
+    }
+
+    /// <summary>列表和正文正并排着，往回退就是两样一起离开。</summary>
+    public bool IsSplit { get; set; }
+
+    /// <summary>正在扔掉的，列表里还没来得及去掉。</summary>
+    private DocId? going;
+
     /// <summary>一篇的最后，光标放在这里直接就能接着写。</summary>
     private static readonly Span End = Span.At(int.MaxValue);
 
@@ -254,6 +267,19 @@ public sealed class AppModel
         if (card is not null) Show(card.Id, End);
     }
 
+    /// <summary>写完离开了。没收拾成也不要紧，还是原来的样子。</summary>
+    public async Task Tidy(DocId id)
+    {
+        try
+        {
+            await Library.Tidy(id);
+        }
+        catch (Exception)
+        {
+            // 下次离开时再试。
+        }
+    }
+
     public void Show(DocId id, Span? at = null)
     {
         Place = at;
@@ -263,11 +289,19 @@ public sealed class AppModel
 
     public void Trash(DocCard card)
     {
+        going = card.Id;
         if (doc == card.Id) Doc = null;
         Run(async () =>
         {
             await Finished();
-            await Library.Trash(card.Id);
+            try
+            {
+                await Library.Trash(card.Id);
+            }
+            catch (Trouble trouble) when (trouble.Code == TroubleCode.NotFound)
+            {
+                // 新建了没写就扔的，离开时已经收拾掉了。
+            }
         });
     }
 
@@ -291,7 +325,8 @@ public sealed class AppModel
     /// <summary>往回退一步。已经在最外面就返回假。</summary>
     public bool Back()
     {
-        if (doc is not null) Doc = null;
+        if (IsSplit && section != Section.Shelf.It) (Section, Doc) = (Section.Shelf.It, null);
+        else if (doc is not null) Doc = null;
         else if (section != Section.Shelf.It) Section = Section.Shelf.It;
         else return false;
         return true;

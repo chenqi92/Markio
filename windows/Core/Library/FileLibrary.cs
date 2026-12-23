@@ -99,6 +99,8 @@ public sealed class FileLibrary : ILibrary
 
     public Task Trash(DocId id) => Do(() => docs.Trash(id));
 
+    public Task Tidy(DocId id) => Do(() => docs.Tidy(id, path => new Moving(sites, keeper, lookup, id).Run(path)));
+
     public Task<IReadOnlyList<Binned>> Binned() => Do(docs.Binned);
 
     public Task Restore(Binned one) => Do(() => docs.Restore(one.Path, one.Place, one.Date));

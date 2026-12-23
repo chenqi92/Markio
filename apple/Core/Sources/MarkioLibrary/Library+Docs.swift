@@ -19,7 +19,7 @@ extension Library {
     public func create(in place: Place.ID, folder: String, name: String, text: String) async throws -> DocCard {
         let files = try writable(place)
         let name = Paths.clean(name)
-        let goal = try Paths.check(Paths.join(folder, (name.isEmpty ? "未命名" : name) + ".md"))
+        let goal = try Paths.check(Paths.join(folder, (name.isEmpty ? Paths.unnamed : name) + ".md"))
         let id = try await files.run { [records] files in
             let data = Data(text.utf8)
             return try records.note(files.add(data, at: goal), data, in: place, id: nil, files).id
@@ -164,6 +164,31 @@ extension Library {
             throw Trouble(.other, "名字改好了，但“\(first)”\(failed.count > 1 ? "等 \(failed.count) 篇" : "")里的链接没改成，还指着旧名字")
         }
         return count
+    }
+
+    /// 写完离开时收拾一下还叫“未命名”的：一个字都没写过就不留，写了的拿开头那句当名字。
+    public func tidy(_ id: DocID) async throws {
+        guard let row = records.catalog.row(id), Paths.isUnnamed(row.path) else { return }
+        let folder = try writable(row.place), data = try await folder.run { try $0.read(row.path) }
+        let isBlank = { (text: String) in text.allSatisfy(\.isWhitespace) }
+        guard let text = try? TextCodec.decode(data).text else { return }
+        if isBlank(text) {
+            // 写过又清空的留着，以前的字还找得回来。
+            guard try await history(of: id).allSatisfy({ isBlank($0.text) }) else { return }
+            try ledger(row.place)?.allow([row.path])
+            try await folder.run { [records] folder in
+                do { try folder.remove(row.path, version: Folder.version(data)) } catch is Folder.Changed { return }
+                records.forget(id)
+            }
+            return wrote(in: row.place)
+        }
+        guard let name = Reading.opener(of: text).map(Paths.clean), !name.isEmpty else { return }
+        for path in Paths.numbered(Paths.join(Paths.folder(row.path), "\(name).\(Paths.ext(row.path))")).prefix(99) {
+            do {
+                _ = try await move(id, to: path)
+                return
+            } catch let trouble as Trouble where trouble.code == .exists { continue }
+        }
     }
 
     /// 新名字按哪里都放得下的写，扩展名没写就用原来的。

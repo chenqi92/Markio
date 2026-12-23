@@ -38,6 +38,9 @@ interface Library {
     suspend fun move(id: DocID, path: String): Int
     suspend fun trash(id: DocID)
 
+    /** 写完离开时收拾一下还叫“未命名”的：一个字都没写过就不留，写了的拿开头那句当名字。 */
+    suspend fun tidy(id: DocID)
+
     /** 各处的回收站里有什么，最近扔的在前。设成只看不改的来源放不回去，不列。 */
     suspend fun binned(): List<Binned>
     suspend fun restore(one: Binned)

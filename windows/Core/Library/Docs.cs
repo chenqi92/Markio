@@ -24,7 +24,7 @@ internal sealed class Docs(Sites sites, Keeper keeper)
 
     /// <summary>名字撞了自动加编号。<paramref name="folder"/> 不在就建。</summary>
     public Task<DocCard> Create(PlaceId place, string folder, string name, string text) =>
-        Add(place, Paths.Join(folder, (Paths.Clean(name) is { Length: > 0 } clean ? clean : "未命名") + ".md"), text);
+        Add(place, Paths.Join(folder, (Paths.Clean(name) is { Length: > 0 } clean ? clean : Paths.Unnamed) + ".md"), text);
 
     /// <summary>和正写着的合不到一起，别处的那份放在旁边。</summary>
     public Task<DocCard> SetAside(DocId id, string text)
@@ -159,6 +159,49 @@ internal sealed class Docs(Sites sites, Keeper keeper)
         catch (CodecException)
         {
             return Encoding.UTF8.GetBytes(text);
+        }
+    }
+
+    /// <summary>写完离开时收拾一下还叫“未命名”的：一个字都没写过就不留，写了的拿开头那句当名字。</summary>
+    public async Task Tidy(DocId id, Func<string, Task> move)
+    {
+        if (Records.Shelf.Find(id) is not { } row) return;
+        if (!Paths.IsUnnamed(row.Path)) return;
+        var (records, files) = (Records, sites.Writable(row.Place));
+        var data = await files.Run(folder => folder.Read(row.Path));
+        if (Reading.TryDecode(data) is not { Text: var text }) return;
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            // 写过又清空的留着，以前的字还找得回来。
+            if (!History(id).All(old => string.IsNullOrWhiteSpace(old.Text))) return;
+            sites.Allow(row.Path, row.Place);
+            await files.Run(folder =>
+            {
+                try
+                {
+                    folder.Remove(row.Path, Digest.Version(data));
+                    records.Forget(id);
+                }
+                catch (Folder.Changed)
+                {
+                    // 刚好在别处写了字，那就留着。
+                }
+            });
+            Wrote(row.Place);
+            return;
+        }
+        if (Paths.Clean(Reading.Opener(text) ?? "") is not { Length: > 0 } name) return;
+        foreach (var goal in Paths.Numbered(Paths.Join(Paths.Folder(row.Path), $"{name}.{Paths.Extension(row.Path)}")).Take(99))
+        {
+            try
+            {
+                await move(goal);
+                return;
+            }
+            catch (Trouble trouble) when (trouble.Code == TroubleCode.Exists)
+            {
+                // 下一个编号。
+            }
         }
     }
 

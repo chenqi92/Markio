@@ -45,6 +45,8 @@ final class Editor: NSObject {
     /// 正开着的那张纸。界面换了一层，把它原样搬过去。
     @ObservationIgnored var sheet: PageView?
     #endif
+    /// 刚新建的，纸一铺好就把光标放到最后。
+    @ObservationIgnored var isFresh: Bool
     /// 点了链接。
     @ObservationIgnored var follow: (Goal) -> Void = { _ in }
     /// 点了一张手写，要接着写。
@@ -78,6 +80,8 @@ final class Editor: NSObject {
         draft = Draft(opened.text)
         saved = (opened.text, opened.version)
         pictures = Pictures(library: model.library, card: opened.card)
+        isFresh = model.fresh == opened.card.id
+        model.fresh = nil
         super.init()
         undoManager.isAble = { [draft] in $0 ? draft.canRedo : draft.canUndo }
         undoManager.go = { [weak self] in self?.step(redo: $0) }
@@ -90,6 +94,7 @@ final class Editor: NSObject {
     func close() async {
         saving?.cancel()
         await save()
+        if saved.text == draft.text { await model.tidy(doc) }
         if let ear { model.unlisten(doc, ear) }
         ear = nil
         #if os(iOS)

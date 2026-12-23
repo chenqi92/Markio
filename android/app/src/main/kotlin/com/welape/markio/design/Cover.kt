@@ -77,7 +77,10 @@ private fun BoxScope.CoverTitle(book: Book, color: Color, unit: Dp) {
             Print("%03d".format(book.count), unit, 9.3f, 500, on, Modifier.offset(unit * 11.3f, unit * 16.5f), Voice.Mono)
             Print(book.name, unit, 13.5f, 650, on, Modifier.align(Alignment.BottomStart).padding(unit * 11.5f, 0.dp, unit * 8, unit * 14))
         }
-        "cloth" -> Print(book.name, unit, if (book.name.length > 8) 14f else 19f, 800, paper, Modifier.padding(unit * 16, unit * 13, unit * 8, 0.dp), lines = 3)
+        "cloth" -> {
+            val size = if (book.name.length > 8) 14f else 19f
+            Print(book.lines(74.0 / size), unit, size, 800, paper, Modifier.padding(unit * 16, unit * 13, unit * 8, 0.dp), lines = 3)
+        }
         "block" -> {
             Print(book.glyph, unit, 52f, 800, ink, Modifier.offset(unit * 9, unit * 6))
             Print(book.name, unit, 15f, 700, ink, Modifier.align(Alignment.BottomStart).padding(unit * 11, 0.dp, unit * 8, unit * 10))

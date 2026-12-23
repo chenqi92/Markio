@@ -239,6 +239,17 @@ class PageView(context: Context, val editor: Editor) : EditText(context), Surfac
         if (isReady && editor != null) editor.selectionChanged()
     }
 
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        if (!editor.isFresh) return
+        editor.isFresh = false
+        post {
+            requestFocus()
+            setSelection(length())
+            context.getSystemService(InputMethodManager::class.java).showSoftInput(this, 0)
+        }
+    }
+
     override fun onFocusChanged(isFocused: Boolean, direction: Int, from: Rect?) {
         super.onFocusChanged(isFocused, direction, from)
         if (isReady) editor.write(isFocused)

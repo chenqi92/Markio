@@ -87,7 +87,8 @@ internal sealed partial class CoverView : Canvas
                 Put(book.Name, 11.5, high - 14 - 13.5 * 1.18, 80, 13.5, 650, on);
                 break;
             case "cloth":
-                Put(book.Name, 16, 13, 76, book.Name.Length > 8 ? 14 : 19, 800, paper, lines: 3);
+                var cloth = book.Name.Length > 8 ? 14 : 19;
+                Put(book.Lines(74.0 / cloth), 16, 13, 76, cloth, 800, paper, lines: 3);
                 break;
             case "block":
                 Put(book.Glyph, 9, 6, 88, 52, 800, ink);

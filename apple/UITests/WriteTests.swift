@@ -27,7 +27,9 @@ final class WriteTests: XCTestCase {
     private func newDoc() {
         app.buttons["新建"].firstMatch.tap()
         XCTAssertTrue(page.waitForExistence(timeout: 8))
-        page.tap()
+        // 光标已经在里面了，不用再点一下。
+        let isReady = expectation(for: NSPredicate(format: "hasKeyboardFocus == true"), evaluatedWith: page)
+        wait(for: [isReady], timeout: 5)
     }
 
     func testWelcome() {
@@ -63,6 +65,21 @@ final class WriteTests: XCTestCase {
         app.buttons["加粗"].tap()
         XCTAssertEqual(text, "**重点**")
         shoot("加粗")
+    }
+
+    /// 没起名字的，用第一句当名字；打开了没写的，不留下来。
+    func testNamesItself() throws {
+        guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("平板上不用退出来") }
+        newDoc()
+        page.typeText("买点番茄回来。晚上做牛腩")
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["买点番茄回来"].waitForExistence(timeout: 8))
+        newDoc()
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["最近"].waitForExistence(timeout: 5))
+        sleep(2)
+        XCTAssertFalse(app.staticTexts["未命名"].exists)
+        shoot("自己起名")
     }
 
     func testKeptAfterRelaunch() {

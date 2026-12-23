@@ -74,13 +74,28 @@ internal sealed class Reading
         }
     }
 
+    /// <summary>没起名字时拿什么当名字：标题，没有就是第一行的头一句。</summary>
+    public static string? Opener(string text)
+    {
+        const string Stops = "。！？!?；;";
+        var about = Analysis.Analyze(text);
+        if (!string.IsNullOrWhiteSpace(about.Title)) return about.Title;
+        if (about.Blocks.FirstOrDefault(it => IsShown(it.Kind) && !string.IsNullOrWhiteSpace(it.Text)) is not { } block) return null;
+        // 块里的换行已经并掉了，回到原文只取第一行。
+        var line = text[block.Range.Start..block.Range.End].Split('\n', '\r').First(it => !string.IsNullOrWhiteSpace(it));
+        var words = Analysis.Analyze(line).Blocks.FirstOrDefault()?.Text is { Length: > 0 } plain ? plain : block.Text;
+        return string.Concat(Graphemes.Split(string.Concat(words.SkipWhile(it => char.IsWhiteSpace(it) || Stops.Contains(it)).TakeWhile(it => !Stops.Contains(it)))).Take(30));
+    }
+
+    private static bool IsShown(BlockKind kind) => kind is BlockKind.Paragraph or BlockKind.ListItem or BlockKind.Quote or BlockKind.Callout;
+
     /// <summary>正文的开头。标题在列表上已经有了，代码和表格当摘要看不懂。</summary>
     private string Opening()
     {
         var (output, count) = (new StringBuilder(), 0);
         foreach (var block in Blocks)
         {
-            if (block.Kind is not (BlockKind.Paragraph or BlockKind.ListItem or BlockKind.Quote or BlockKind.Callout)) continue;
+            if (!IsShown(block.Kind)) continue;
             var text = string.Join(' ', Text.Words.SplitWhite(block.Text));
             if (text.Length == 0) continue;
             if (output.Length > 0) text = " " + text;

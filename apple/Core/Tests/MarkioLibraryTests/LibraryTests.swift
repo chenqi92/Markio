@@ -57,6 +57,33 @@ struct Desk {
         #expect(Set(try await desk.library.docs().map(\.id)).count == 3)
     }
 
+    @Test func 没起名字的离开时收拾好() async throws {
+        let desk = try await Desk(["买菜.md": "旧的"])
+        func write(_ text: String) async throws -> DocID {
+            let card = try await desk.library.create(in: desk.place, folder: "", name: "未命名", text: "")
+            if !text.isEmpty { try await desk.edit(card.path, text) }
+            try await desk.library.tidy(card.id)
+            return card.id
+        }
+        _ = try await write("")
+        #expect(try await desk.paths() == ["买菜.md"])
+        #expect(try await desk.library.trashed(in: desk.place).isEmpty)
+        let id = try await write("\n买菜\n记得带袋子。")
+        #expect(try await desk.library.card(id).path == "买菜 2.md")
+        _ = try await write("# 冬至：吃/什么\n\n饺子")
+        _ = try await write("- 先温杯。再投茶")
+        _ = try await write("```\nlet a = 1\n```")
+        #expect(Set(try await desk.paths()) == ["买菜.md", "买菜 2.md", "冬至：吃 什么.md", "先温杯.md", "未命名.md"])
+
+        // 起过名字的不动；写过又清空的也留着。
+        let own = try await desk.card("先温杯.md").id
+        try await desk.edit("先温杯.md", "")
+        try await desk.library.tidy(own)
+        try await desk.edit("未命名.md", " \n")
+        try await desk.library.tidy(try await desk.card("未命名.md").id)
+        #expect(try await desk.paths().count == 5)
+    }
+
     @Test func 磁盘上已经变了就不盖() async throws {
         let desk = try await Desk(["茶.md": "春茶"])
         let id = try await desk.card("茶.md").id

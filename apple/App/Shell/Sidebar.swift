@@ -25,7 +25,7 @@ struct Sidebar: View {
                         SideRow(name: book.name, count: book.count, isOn: model.section == .book(book.id)) { Spine(book: book) }
                     }
                 }
-            } header: { header("文集") }
+            } header: { if !model.books.isEmpty { header("文集") } }
             Section {
                 ForEach(model.places) { place in
                     link(.place(place.id)) {

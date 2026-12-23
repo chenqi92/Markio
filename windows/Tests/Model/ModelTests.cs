@@ -17,6 +17,14 @@ public class ModelTests : DesktopBench
     public void 时间说得像人话(string date, string want) =>
         Assert.Equal(want, DateTimeOffset.Parse(date).Short(DateTimeOffset.Parse("2026-12-23T10:01:00+08:00"), TimeZoneInfo.CreateCustomTimeZone("八区", TimeSpan.FromHours(8), null, null)));
 
+    [Theory]
+    [InlineData("帮助中心", "帮助\n中心")]
+    [InlineData("茶与水", "茶与水")]
+    [InlineData("家里的网络", "家里的\n网络")]
+    [InlineData("Travel notes", "Travel\nnotes")]
+    [InlineData("", "")]
+    public void 封面上的书名几行差不多长(string name, string want) => Assert.Equal(want, new Book("a", default!, "", name, 1, 0).Lines(74.0 / 19));
+
     [Fact]
     public void 第一次打开就有地方写() => Loop.Run(async () =>
     {
@@ -61,6 +69,30 @@ public class ModelTests : DesktopBench
         model.Section = new Section.OfBook(model.Books.Single(it => it.Name == "乙").Id);
         await model.NewDoc();
         Assert.StartsWith("乙/", model.Card(model.Doc!.Value)!.Path);
+    });
+
+    [Fact]
+    public void 选了一栏先摆出第一篇() => Loop.Run(async () =>
+    {
+        var desk = await Desk(("甲/一.md", "一"), ("甲/二.md", "二"), ("乙/三.md", "三"));
+        var model = new AppModel(desk.Library, new Memory()) { IsSplit = true };
+        await model.Refresh();
+        model.ShowFirst();
+        Assert.Null(model.Doc);
+        model.Section = new Section.OfBook(model.Books.Single(it => it.Name == "甲").Id);
+        model.ShowFirst();
+        var first = model.DocsOf(model.Section)[0];
+        Assert.Equal(first.Id, model.Doc);
+
+        // 扔掉正看着的，摆出来的是下一篇，不是它自己。
+        model.Trash(first);
+        model.ShowFirst();
+        Assert.Equal(model.DocsOf(model.Section)[1].Id, model.Doc);
+
+        // 并排着退一步就到书架，不会又把第一篇摆出来。
+        Assert.True(model.Back());
+        Assert.Equal((Section.Shelf.It, null), (model.Section, model.Doc));
+        Assert.False(model.Back());
     });
 
     [Fact]

@@ -100,6 +100,8 @@ public sealed class Editor
         saving?.Cancel();
         outlining?.Cancel();
         await Save();
+        // 没存成的留着原样，下次打开还认得。
+        if (saved.Text == Draft.Text) await Model.Tidy(Card.Id);
     }
 
     private Styler Styler => new(Page, ruler, Pictures.Of);

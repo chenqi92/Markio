@@ -56,6 +56,9 @@ class AppModel(val library: Library, private val memory: Memory, private val sco
     /** 打开以后翻到哪里：搜索、反向链接点进来用。 */
     var place: Span? = null
 
+    /** 刚新建的那一篇，打开就能写，不用再点一下。 */
+    var fresh: DocID? = null
+
     /** 正开着的编辑器各自关心自己那一篇。 */
     private val listeners = HashMap<DocID, MutableList<() -> Unit>>()
 
@@ -87,6 +90,7 @@ class AppModel(val library: Library, private val memory: Memory, private val sco
         this.docs = docs
         this.tags = tags
         books = Book.sort(docs, places, memory)
+        if (docs.none { it.id == going }) going = null
     }
 
     private suspend fun hear(event: LibraryEvent) {
@@ -147,6 +151,19 @@ class AppModel(val library: Library, private val memory: Memory, private val sco
         else -> docs
     }
 
+    /** 列表和正文并排时，选了一栏就先摆出第一篇，不留一大片空白。 */
+    fun showFirst() {
+        val now = section
+        if (doc != null || now != Section.All && now !is Section.OfBook && now !is Section.OfPlace) return
+        docs(now).firstOrNull { it.id != going }?.let { show(it.id) }
+    }
+
+    /** 列表和正文正并排着，往回退就是两样一起离开。 */
+    var isSplit = false
+
+    /** 正在扔掉的，列表里还没来得及去掉。 */
+    private var going: DocID? = null
+
     /** 在正看着的那个文集里新建一篇。 */
     fun newDoc() {
         val now = section
@@ -168,8 +185,17 @@ class AppModel(val library: Library, private val memory: Memory, private val sco
         scope.launch {
             val card = attempt { library.create(place, folder, name, text) }
             attempt { refresh() }
+            fresh = card?.id
             card?.let { show(it.id) }
         }
+    }
+
+    /** 写完离开了。没收拾成也不要紧，还是原来的样子。 */
+    suspend fun tidy(id: DocID) = try {
+        library.tidy(id)
+    } catch (stop: CancellationException) {
+        throw stop
+    } catch (_: Exception) {
     }
 
     fun show(id: DocID, at: Span? = null) {
@@ -178,6 +204,7 @@ class AppModel(val library: Library, private val memory: Memory, private val sco
     }
 
     fun trash(card: DocCard) {
+        going = card.id
         if (doc == card.id) doc = null
         run { library.trash(card.id) }
     }
@@ -193,6 +220,10 @@ class AppModel(val library: Library, private val memory: Memory, private val sco
     /** 往回退一步。已经在最外面就返回假，交给系统。 */
     fun back(): Boolean {
         when {
+            isSplit && section != Section.Shelf -> {
+                section = Section.Shelf
+                doc = null
+            }
             doc != null -> doc = null
             section != Section.Shelf -> section = Section.Shelf
             else -> return false

@@ -79,7 +79,11 @@ final class PageView: UITextView, EditorSurface {
     /// 开合屏幕时搬到新的一层里，键盘跟着过来。
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        guard window != nil, leftWriting.timeIntervalSinceNow > -1 else { return }
+        guard window != nil else { return }
+        if editor.isFresh {
+            editor.isFresh = false
+            selectedRange = NSRange(location: textStorage.length, length: 0)
+        } else if leftWriting.timeIntervalSinceNow <= -1 { return }
         leftWriting = .distantPast
         becomeFirstResponder()
     }

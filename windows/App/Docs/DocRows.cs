@@ -13,7 +13,7 @@ internal static class DocRows
     {
         var name = Make.Words(card.Name, Voice.Text, Worn.Skin.Type.RowSize, 600);
         var excerpt = showsExcerpt && card.Excerpt.Length > 0 ? Make.Words(card.Excerpt, Voice.Ui, 13, use: Use.Ink3) : null;
-        var place = model.Places.Count > 1 && model.PlaceOf(card.Place) is { } own ? Make.Icon(PlaceViews.Glyph(own), 16, Use.Ink3) : null;
+        var place = PlaceViews.Differ(model) && model.PlaceOf(card.Place) is { } own ? Make.Icon(PlaceViews.Glyph(own), 16, Use.Ink3) : null;
         var line = Make.Line("*,Auto,Auto,Auto", 12, Make.Column(4, name, excerpt), card.Original is null ? null : Copy(), place, Make.Digits(card.Modified.Short(), 13).With(it => (it.MinWidth, it.TextAlignment) = (68, TextAlignment.Right)));
         line.Padding = new Thickness(8, showsExcerpt ? 11 : 13, 8, showsExcerpt ? 11 : 13);
         return Open(model, card, line).With(it => it.Margin = new Thickness(-8, 0, -8, 0));
@@ -66,13 +66,13 @@ internal static class DocRows
     /// <summary>找到的一处，命中的字垫着荧光。</summary>
     public static Flat Hit(Found found, Action act)
     {
-        TextBlock? words = null;
-        if (found.Snippet.Length > 0)
-        {
-            words = Make.Words(found.Snippet, Voice.Ui, 13.5, use: Use.Ink2, leading: 1.55, lines: 3);
-            words.TextHighlighters.Add(Marked(found.Marks.Where(it => it.End <= found.Snippet.Length)));
-        }
-        var row = Make.Column(5, Make.Words(found.Card.Name, Voice.Text, Worn.Skin.Type.RowSize, 600), words);
+        // 命中的就是标题时，标在标题上，底下换成开头几句。
+        var isTitle = found.Snippet == found.Card.Name;
+        var name = Make.Words(found.Card.Name, Voice.Text, Worn.Skin.Type.RowSize, 600);
+        var below = isTitle ? found.Card.Excerpt : found.Snippet;
+        var words = below.Length > 0 ? Make.Words(below, Voice.Ui, 13.5, use: Use.Ink2, leading: 1.55, lines: isTitle ? 2 : 3) : null;
+        (isTitle ? name : words)?.TextHighlighters.Add(Marked(found.Marks.Where(it => it.End <= found.Snippet.Length)));
+        var row = Make.Column(5, name, words);
         row.Padding = new Thickness(12, 11, 12, 11);
         return new Flat(row, $"{found.Card.Name}：{found.Snippet}", act) { HorizontalAlignment = HorizontalAlignment.Stretch };
     }

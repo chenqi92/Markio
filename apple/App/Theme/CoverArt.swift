@@ -168,7 +168,8 @@ private struct CoverTitle: View {
                 .foregroundStyle(on).offset(x: unit * 11.3, y: unit * 16.5)
             place(.bottomLeading, x: 11.5, bottom: 14) { Text(book.name).font(font(13.5, 650)).foregroundStyle(on) }
         case "cloth":
-            Text(book.name).font(font(book.name.count > 8 ? 14 : 19, 800)).lineSpacing(0).lineLimit(3).foregroundStyle(paper)
+            let size: CGFloat = book.name.count > 8 ? 14 : 19
+            Text(book.lines(room: 74 / size)).font(font(size, 800)).lineSpacing(0).lineLimit(3).foregroundStyle(paper)
                 .padding(.leading, unit * 16).padding(.trailing, unit * 8).padding(.top, unit * 13)
         case "block":
             Text(book.glyph).font(font(52, 800)).foregroundStyle(ink).offset(x: unit * 9, y: unit * 6)

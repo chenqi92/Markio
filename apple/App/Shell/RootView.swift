@@ -123,7 +123,7 @@ private struct Desk: View {
                         if let doc = model.doc {
                             EditorScreen(doc: doc, back: isWide ? nil : { model.doc = nil }).id(doc)
                         } else if isWide {
-                            skin.color(.page).ignoresSafeArea()
+                            skin.color(.page).ignoresSafeArea().task(id: model.section) { model.showFirst() }
                         }
                     }
                 }

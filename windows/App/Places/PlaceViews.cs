@@ -14,6 +14,9 @@ internal static class PlaceViews
         _ => Design.Glyph.Folder,
     };
 
+    /// <summary>几个来源看着不一样时，才值得说一篇在哪里。</summary>
+    public static bool Differ(AppModel model) => model.Places.DistinctBy(Glyph).Count() > 1;
+
     public static Grid Row(AppModel model, Place place)
     {
         var name = Make.Row(10, Make.Words(place.Name, Voice.Ui, 14.5, 550), Mark(model.Status.GetValueOrDefault(place.Id)));

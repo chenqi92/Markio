@@ -13,6 +13,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 /** 界面和真的资料库接在一起：写下的字要真的到磁盘上，磁盘上改了界面要跟上。 */
 @RunWith(RobolectricTestRunner::class)
@@ -81,6 +82,44 @@ class WholeTest : OnScreen() {
         assertEquals(listOf("茶"), stage.model.docs.filter { it.folder == "喝的" }.map { it.name })
         assertTrue(stage.model.back())
         assertEquals(AppModel.Section.Shelf, stage.model.section)
+    }
+
+    @Test @Config(qualifiers = "w1280dp-h800dp-land-hdpi") fun wideDeskNeverStandsEmpty() {
+        val stage = stage()
+        stage.wait("载入") { stage.model.isLoaded && stage.model.docs.isNotEmpty() }
+        runBlocking { for (name in listOf("茶", "酒")) library.create(stage.model.places.first().id, "喝的", name, "# $name") }
+        stage.wait("两篇") { stage.model.docs.size == 3 }
+        stage.tap("文档")
+        stage.wait("摆出第一篇") { stage.model.doc == stage.model.docs.first().id }
+
+        // 扔掉正看着的，换成下一篇。
+        val (first, second) = stage.model.docs
+        stage.model.trash(first)
+        stage.wait("换成下一篇") { stage.model.doc == second.id && stage.model.docs.size == 2 }
+
+        // 往回一步就是书架，不会又把第一篇摆出来。
+        stage.model.back()
+        stage.pass(400)
+        assertEquals(AppModel.Section.Shelf to null, stage.model.section to stage.model.doc)
+        assertEquals(false, stage.model.back())
+    }
+
+    @Test fun unnamedDocTakesItsFirstSentence() {
+        val stage = stage()
+        stage.wait("载入") { stage.model.isLoaded && stage.model.docs.isNotEmpty() }
+        stage.model.newDoc()
+        stage.wait("新文档打开") { stage.model.doc != null && runCatching { stage.page }.isSuccess }
+        stage.page.setText("买点番茄回来。晚上做牛腩")
+        stage.pass(100)
+        stage.model.back()
+        stage.wait("用第一句起名") { docs().any { it.name == "买点番茄回来.md" } }
+
+        // 打开了没写，就不留下来。
+        stage.model.newDoc()
+        stage.wait("又打开一篇") { stage.model.doc != null && docs().any { it.name.startsWith("未命名") } }
+        stage.pass(100)
+        stage.model.back()
+        stage.wait("空的收走") { docs().none { it.name.startsWith("未命名") } }
     }
 
     @Test fun outsideEditShowsUpInTheOpenPage() {

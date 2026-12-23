@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -49,6 +51,10 @@ fun Desk(model: AppModel, width: Dp, editor: @Composable (DocID, (() -> Unit)?) 
     var isOpen by remember(isRoomy) { mutableStateOf(isRoomy) }
     val room = if (isRoomy && isOpen) width - SIDE else width
     val isSplit = room >= 640.dp && model.section != Section.Shelf
+    DisposableEffect(isSplit) {
+        model.isSplit = isSplit
+        onDispose { model.isSplit = false }
+    }
     fun go(section: Section) {
         model.section = section
         if (!isSplit || section == Section.Shelf) model.doc = null
@@ -67,7 +73,10 @@ fun Desk(model: AppModel, width: Dp, editor: @Composable (DocID, (() -> Unit)?) 
                 if (isSplit || doc == null) Box(if (isSplit) Modifier.width(if (room >= 900.dp) 310.dp else room * 0.4f) else Modifier.weight(1f)) { Middle(model) }
                 if (isSplit) Box(Modifier.width(1.dp).fillMaxHeight().background(look[Use.Line]))
                 if (doc != null) Box(Modifier.weight(1f)) { key(doc) { editor(doc, if (isSplit) null else ({ model.doc = null })) } }
-                else if (isSplit) Spacer(Modifier.weight(1f).fillMaxHeight().background(look[Use.Page]))
+                else if (isSplit) {
+                    Spacer(Modifier.weight(1f).fillMaxHeight().background(look[Use.Page]))
+                    LaunchedEffect(model.section, model.docs) { model.showFirst() }
+                }
             }
             AnimatedVisibility(!isRoomy && isOpen, enter = fadeIn(), exit = fadeOut()) {
                 Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.32f)).clickable(remember { MutableInteractionSource() }, null, onClickLabel = "收起侧栏") { isOpen = false })

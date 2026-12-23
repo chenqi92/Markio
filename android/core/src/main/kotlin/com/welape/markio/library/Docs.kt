@@ -15,7 +15,7 @@ internal class Docs(private val sites: Sites) {
 
     /** 名字撞了自动加编号。`folder` 不在就建。 */
     suspend fun create(place: PlaceID, folder: String, name: String, text: String): DocCard {
-        val goal = Paths.check(Paths.join(folder, Paths.clean(name).ifEmpty { "未命名" } + ".md"))
+        val goal = Paths.check(Paths.join(folder, Paths.clean(name).ifEmpty { Paths.UNNAMED } + ".md"))
         val data = utf8(text)
         val id = sites.writable(place).run { records.note(it.add(data, goal), data, place, null, it).id }
         binned.remove(id)
@@ -107,6 +107,37 @@ internal class Docs(private val sites: Sites) {
         TextCodec.encode(text, encoding)
     } catch (_: TextCodec.Failure) {
         utf8(text)
+    }
+
+    /** 写完离开时收拾一下还叫“未命名”的：一个字都没写过就不留，写了的拿开头那句当名字。 */
+    suspend fun tidy(id: DocID) {
+        val row = records.catalog.row(id)?.takeIf { Paths.isUnnamed(it.path) } ?: return
+        val folder = sites.writable(row.place)
+        val data = folder.run { it.read(row.path) }
+        val text = decoded(data)?.text ?: return
+        if (text.isBlank()) {
+            // 写过又清空的留着，以前的字还找得回来。
+            if (!history(id).all { it.text.isBlank() }) return
+            sites.allow(row.path, row.place)
+            folder.run {
+                try {
+                    it.remove(row.path, Digest.version(data))
+                    records.forget(id)
+                } catch (_: Folder.Changed) {
+                }
+            }
+            return wrote(row.place)
+        }
+        val name = Paths.clean(Reading.opener(text) ?: return).ifEmpty { return }
+        val path = Paths.join(Paths.folder(row.path), "$name.${Paths.ext(row.path)}")
+        for (goal in Paths.numbered(path).take(99)) {
+            try {
+                Moving(sites, id).run(goal)
+                return
+            } catch (trouble: Trouble) {
+                if (trouble.code != Trouble.Code.Exists) throw trouble
+            }
+        }
     }
 
     // 回收站和历史

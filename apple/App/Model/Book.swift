@@ -16,6 +16,33 @@ struct Book: Identifiable, Hashable {
     /// 封面上的大字。
     var glyph: String { String(name.first { $0.isLetter || $0.isNumber } ?? "记") }
 
+    /// 印在封面上分几行。几行差不多长，“帮助中心”分成两个两个，不把最后一个字单独留下。`room` 是一行放得下几个汉字。
+    func lines(room: Double) -> String {
+        // 汉字一个一个断，西文整个词断。
+        var words: [(text: String, width: Double)] = []
+        for letter in name {
+            let isWide = (letter.unicodeScalars.first?.value ?? 0) >= 0x2E80
+            if let last = words.last, !isWide, let end = last.text.last, end != " ", (end.unicodeScalars.first?.value ?? 0) < 0x2E80 {
+                words[words.count - 1] = (last.text + String(letter), last.width + 0.6)
+            } else {
+                words.append((String(letter), isWide ? 1 : 0.6))
+            }
+        }
+        func wrap(_ room: Double) -> [String] {
+            var lines = [""], used = 0.0
+            for word in words {
+                if used > 0, used + word.width > room + 0.001 { (lines, used) = (lines + [""], 0) }
+                lines[lines.count - 1] += word.text
+                used += word.width
+            }
+            return lines.map { $0.trimmingCharacters(in: .whitespaces) }
+        }
+        var best = wrap(room), narrower = room - 0.25
+        guard best.count > 1 else { return name }
+        while narrower >= 1, case let next = wrap(narrower), next.count == best.count { (best, narrower) = (next, narrower - 0.25) }
+        return best.joined(separator: "\n")
+    }
+
     static func id(of card: DocCard) -> ID { "\(card.place)/\(top(card))" }
 
     private static func top(_ card: DocCard) -> String {

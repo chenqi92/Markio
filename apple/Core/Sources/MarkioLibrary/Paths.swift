@@ -46,6 +46,14 @@ enum Paths {
         return out.trimmingCharacters(in: .whitespaces)
     }
 
+    /// 新建以后一直没起名字的。
+    static func isUnnamed(_ path: String) -> Bool {
+        let stem = stem(path)
+        return stem == unnamed || stem.hasPrefix(unnamed + " ") && stem.dropFirst(unnamed.count + 1).allSatisfy { $0.isASCII && $0.isNumber }
+    }
+
+    static let unnamed = "未命名"
+
     /// `茶.md`、`茶 2.md`、`茶 3.md`……
     static func numbered(_ path: String) -> some Sequence<String> {
         let (ext, stem) = (ext(path), stem(path))

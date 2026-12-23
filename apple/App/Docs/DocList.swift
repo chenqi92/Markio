@@ -22,7 +22,7 @@ struct DocRow: View {
                     .padding(.horizontal, 6).padding(.vertical, 2)
                     .overlay { RoundedRectangle(cornerRadius: min(skin.shape.radius, 5)).stroke(skin.color(.need), lineWidth: 1) }
             }
-            if model.places.count > 1, let place = model.place(card.place) {
+            if model.showsPlaces, let place = model.place(card.place) {
                 Image(systemName: place.symbol).font(.system(size: 13)).foregroundStyle(skin.color(.ink3)).accessibilityLabel(place.name)
             }
             Text(card.modified.short).font(skin.digits(13)).foregroundStyle(skin.color(.ink3)).lineLimit(1)
@@ -84,7 +84,7 @@ struct DocList: View {
                     .buttonStyle(.plain)
                     .listRowInsets(Self.insets)
                     .listRowBackground(background(card))
-                    .listRowSeparatorTint(skin.color(.line))
+                    .ruled(isFirst: card.id == cards.first?.id)
                     .contextMenu { DocMenu(card: card) { renaming = card } }
                     .swipeActions {
                         Button("删除", systemImage: "trash", role: .destructive) { Task { await model.trash(card) } }
@@ -158,4 +158,18 @@ private struct Renaming: ViewModifier {
 
 extension View {
     func renaming(_ card: Binding<DocCard?>) -> some View { modifier(Renaming(card: card)) }
+}
+
+/// 行和行之间画线的主题，线只画在两行中间，第一行上头没有。
+private struct Ruled: ViewModifier {
+    let isFirst: Bool
+    @Environment(\.skin) private var skin
+
+    func body(content: Content) -> some View {
+        content.listRowSeparatorTint(skin.color(.line)).listRowSeparator(isFirst ? .hidden : .automatic, edges: .top)
+    }
+}
+
+extension View {
+    func ruled(isFirst: Bool) -> some View { modifier(Ruled(isFirst: isFirst)) }
 }

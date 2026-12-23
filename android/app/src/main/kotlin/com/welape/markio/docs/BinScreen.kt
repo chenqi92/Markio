@@ -43,6 +43,7 @@ import com.welape.markio.model.AppModel
 import com.welape.markio.model.AppModel.Section
 import com.welape.markio.model.short
 import com.welape.markio.places.glyph
+import com.welape.markio.places.showsPlaces
 import com.welape.markio.shell.Action
 import com.welape.markio.shell.Screen
 
@@ -93,7 +94,7 @@ private fun BinRow(model: AppModel, one: Binned, restore: () -> Unit) {
             Words(one.name, style(Voice.Text, now.skin.type.rowSize, 550))
             if (one.folder.isNotEmpty()) Words(one.folder, style(Voice.Ui, 13f, use = Use.Ink3))
         }
-        if (model.places.size > 1) model.placeOf(one.place)?.let { Icon(it.glyph, use = Use.Ink3, size = 17.dp) }
+        if (model.showsPlaces) model.placeOf(one.place)?.let { Icon(it.glyph, use = Use.Ink3, size = 17.dp) }
         Words(one.date.short(), digits(13f))
         Box(Modifier.size(48.dp).clip(CircleShape).clickable(role = Role.Button, onClick = restore).semantics { contentDescription = "放回：${one.name}" }, Alignment.Center) {
             Icon(Glyph.Undo, use = Use.Accent, size = 22.dp)

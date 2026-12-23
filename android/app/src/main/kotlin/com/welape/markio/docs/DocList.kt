@@ -38,6 +38,7 @@ import com.welape.markio.model.AppModel
 import com.welape.markio.model.AppModel.Section
 import com.welape.markio.model.short
 import com.welape.markio.places.glyph
+import com.welape.markio.places.showsPlaces
 import com.welape.markio.shell.Action
 import com.welape.markio.shell.Choice
 import com.welape.markio.shell.NameDialog
@@ -55,7 +56,7 @@ fun DocRow(model: AppModel, card: DocCard, showsExcerpt: Boolean, modifier: Modi
             if (showsExcerpt && card.excerpt.isNotEmpty()) Words(card.excerpt, style(Voice.Ui, 13f, use = Use.Ink3))
         }
         if (card.original != null) Words("另一份", style(Voice.Ui, 12f, use = Use.Need), Modifier.border(1.dp, now[Use.Need], RoundedCornerShape(4.dp)).padding(6.dp, 2.dp))
-        if (model.places.size > 1) model.placeOf(card.place)?.let { Icon(it.glyph, use = Use.Ink3, size = 17.dp) }
+        if (model.showsPlaces) model.placeOf(card.place)?.let { Icon(it.glyph, use = Use.Ink3, size = 17.dp) }
         Words(card.modified.short(), digits(13f))
     }
 }

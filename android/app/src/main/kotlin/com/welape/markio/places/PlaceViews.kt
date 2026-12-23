@@ -2,7 +2,6 @@ package com.welape.markio.places
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -44,13 +43,17 @@ val Place.glyph
         is Place.Origin.S3 -> Glyph.Bucket
     }
 
+/** 几个来源看着不一样时，才值得说一篇在哪里。 */
+val AppModel.showsPlaces get() = places.distinctBy { it.glyph }.size > 1
+
 @Composable
 fun PlaceRow(model: AppModel, place: Place, modifier: Modifier = Modifier) =
     Row(modifier.fillMaxWidth().padding(vertical = 13.dp), Arrangement.spacedBy(11.dp), Alignment.CenterVertically) {
         Icon(place.glyph, size = 21.dp)
-        Words(place.name, style(Voice.Ui, 15f, 550), Modifier.weight(1f, fill = false))
-        PlaceMark(model.status[place.id])
-        Spacer(Modifier.weight(0.01f))
+        Row(Modifier.weight(1f), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+            Words(place.name, style(Voice.Ui, 15f, 550), Modifier.weight(1f, fill = false))
+            PlaceMark(model.status[place.id])
+        }
         Words("${model.docs(Section.OfPlace(place.id)).size} 篇", digits(13f))
     }
 

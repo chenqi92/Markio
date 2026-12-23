@@ -19,7 +19,43 @@ data class Book(
     /** 封面上的大字。 */
     val glyph get() = name.firstOrNull { it.isLetterOrDigit() }?.toString() ?: "记"
 
+    /** 印在封面上分几行。几行差不多长，“帮助中心”分成两个两个，不把最后一个字单独留下。`room` 是一行放得下几个汉字。 */
+    fun lines(room: Double): String {
+        // 汉字一个一个断，西文整个词断。
+        val words = mutableListOf<String>()
+        for (letter in name) {
+            val end = words.lastOrNull()?.last()
+            if (end != null && letter < WIDE && end < WIDE && end != ' ') words[words.lastIndex] += letter else words += "$letter"
+        }
+        fun wrap(room: Double): List<String> {
+            val lines = mutableListOf("")
+            var used = 0.0
+            for (word in words) {
+                val width = word.sumOf { if (it < WIDE) 0.6 else 1.0 }
+                if (used > 0 && used + width > room + 0.001) {
+                    lines += ""
+                    used = 0.0
+                }
+                lines[lines.lastIndex] += word
+                used += width
+            }
+            return lines.map { it.trim() }
+        }
+        var best = wrap(room)
+        if (best.size == 1) return name
+        var narrower = room - 0.25
+        while (narrower >= 1) {
+            val next = wrap(narrower)
+            if (next.size != best.size) break
+            best = next
+            narrower -= 0.25
+        }
+        return best.joinToString("\n")
+    }
+
     companion object {
+        private const val WIDE = '\u2E80'
+
         fun id(card: DocCard) = "${card.place}/${top(card)}"
 
         private fun top(card: DocCard) = card.path.substringBefore('/', "")

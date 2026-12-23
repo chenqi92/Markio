@@ -84,6 +84,14 @@ final class PageView: NSTextView, EditorSurface {
 
     override var undoManager: UndoManager? { editor?.undoManager }
 
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard let window, editor.isFresh else { return }
+        editor.isFresh = false
+        window.makeFirstResponder(self)
+        setSelectedRange(NSRange(location: textStorage?.length ?? 0, length: 0))
+    }
+
     // MARK: 版面
 
     override func setFrameSize(_ size: NSSize) {

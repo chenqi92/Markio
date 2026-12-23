@@ -12,7 +12,7 @@ struct BinScreen: View {
         List(all ?? []) { one in
             row(one)
                 .listRowBackground(Color.clear)
-                .listRowSeparatorTint(skin.color(.line))
+                .ruled(isFirst: one.id == all?.first?.id)
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
@@ -40,7 +40,7 @@ struct BinScreen: View {
                 if !one.folder.isEmpty { Text(one.folder).themed(.ui, 13, .ink3).lineLimit(1) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            if model.places.count > 1, let place = model.place(one.place) {
+            if model.showsPlaces, let place = model.place(one.place) {
                 Image(systemName: place.symbol).font(.system(size: 13)).foregroundStyle(skin.color(.ink3)).accessibilityLabel(place.name)
             }
             Text(one.date.short).font(skin.digits(13)).foregroundStyle(skin.color(.ink3)).lineLimit(1)

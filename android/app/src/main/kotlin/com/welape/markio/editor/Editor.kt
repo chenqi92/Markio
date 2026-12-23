@@ -84,6 +84,10 @@ class Editor(val model: AppModel, opened: OpenedDoc, page: PageStyle) {
             }
         }
 
+    /** 刚新建的，纸一铺好就把光标放到最后。 */
+    var isFresh = model.fresh == doc
+        .also { model.fresh = null }
+
     /** 点了链接。 */
     var follow: (Goal) -> Unit = {}
 
@@ -126,6 +130,7 @@ class Editor(val model: AppModel, opened: OpenedDoc, page: PageStyle) {
         deafen()
         saving?.cancel()
         save()
+        if (saved.text == draft.text) model.tidy(doc)
         scope.cancel()
     }
 

@@ -1,0 +1,69 @@
+# 构建机上跑：编译、测试，再打开走一遍最常用的几步，每步留一张图。结果放在 out/，要留给人下载的放在 out/keep/。
+$ErrorActionPreference = 'Stop'
+Set-Location "$PSScriptRoot/.."
+$out = (New-Item -ItemType Directory -Force out/keep).Parent.FullName
+$app = Join-Path $env:RUNNER_TEMP 'Markio'
+$bad = 0
+
+dotnet test windows/Tests/Markio.Tests.csproj --logger "trx;LogFileName=$out/测试.trx" 2>&1 | Tee-Object "$out/测试.txt"
+if ($LASTEXITCODE) { $bad = 1 }
+dotnet publish windows/App/Markio.App.csproj -c Release -r win-x64 -p:Platform=x64 -o $app 2>&1 | Tee-Object "$out/编译.txt"
+if ($LASTEXITCODE) { exit 1 }
+Compress-Archive "$app/*" "$out/keep/Markio-win-x64.zip" -Force
+
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms, System.Drawing
+Add-Type @'
+using System; using System.Runtime.InteropServices;
+public static class Mouse {
+    [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr context);
+    [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] public static extern void mouse_event(uint flags, int x, int y, int data, UIntPtr extra);
+    public static void Click(int x, int y) { SetCursorPos(x, y); mouse_event(2, 0, 0, 0, UIntPtr.Zero); mouse_event(4, 0, 0, 0, UIntPtr.Zero); }
+    public static void Wheel(int by) { mouse_event(0x800, 0, 0, by, UIntPtr.Zero); }
+}
+'@
+[void][Mouse]::SetProcessDpiAwarenessContext([IntPtr](-4))
+
+function Shot($name, $wait = 2) {
+    Start-Sleep $wait
+    $area = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+    $image = [System.Drawing.Bitmap]::new($area.Width, $area.Height)
+    $pen = [System.Drawing.Graphics]::FromImage($image)
+    $pen.CopyFromScreen($area.Location, [System.Drawing.Point]::Empty, $area.Size)
+    $image.Save("$out/$name.png"); $pen.Dispose(); $image.Dispose()
+    if ($script:run.HasExited) { throw "应用在“$name”之前没了" }
+}
+# 点名字是这几个字的东西；名字里有快捷键的，写开头就行。
+function Tap($name) {
+    $all = [System.Windows.Automation.AutomationElement]::RootElement.FindAll('Children', [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ProcessIdProperty, $run.Id))
+    foreach ($top in $all) {
+        foreach ($one in $top.FindAll('Descendants', [System.Windows.Automation.Condition]::TrueCondition)) {
+            $box = $one.Current.BoundingRectangle
+            if ($one.Current.Name.StartsWith($name) -and $box.Width -gt 0) { [Mouse]::Click($box.X + $box.Width / 2, $box.Y + $box.Height / 2); return }
+        }
+    }
+    throw "屏幕上没有“$name”"
+}
+function Keys($text) { [System.Windows.Forms.SendKeys]::SendWait($text); Start-Sleep -Milliseconds 300 }
+function Open { $script:run = Start-Process "$app/Markio.exe" -PassThru; Start-Sleep 6 }
+
+$start = Get-Date
+try {
+    Open; Shot 01-打开
+    Tap 从这里开始; Shot 02-欢迎
+    Tap 新建; Start-Sleep 2
+    Keys '{#} Tea{ENTER}'; Keys 'Warm the **pot** first.{ENTER}'; Keys '- leaves{ENTER}'; Keys 'water{ENTER}{ENTER}'
+    Keys '| a | b |+{ENTER}| --- | ---: |+{ENTER}| 1 | 22 |{ENTER}'; Shot 03-写了几行
+    Tap 排版; Shot 04-格式; Keys '{ESC}'
+    Tap 大纲和链接; Shot 05-大纲; Keys '{ESC}'
+    Tap 手写; Shot 06-手写; Keys '{ESC}'
+    Keys '^p'; Shot 07-打印 8; Keys '{ESC}'; Start-Sleep 2
+    Tap 设置; Shot 08-设置; Tap 稿纸; Shot 09-换主题; Keys '{ESC}'; Shot 10-稿纸
+    [void]$run.CloseMainWindow(); if (-not $run.WaitForExit(15000)) { throw '关不掉' }
+    Open; Tap Tea; Shot 11-写的还在 3
+    [void]$run.CloseMainWindow()
+}
+catch { Write-Output "::error::$_"; $_ | Out-File "$out/出错.txt"; $bad = 1; $run = $null; try { $run = Get-Process -Id $PID; Shot 99-出错 0 } catch {} }
+Get-WinEvent -FilterHashtable @{ LogName = 'Application'; StartTime = $start; Level = 2 } -ErrorAction SilentlyContinue | Format-List TimeCreated, ProviderName, Message | Out-File "$out/日志.txt"
+Get-ChildItem "$env:LOCALAPPDATA/Markio" -Recurse -ErrorAction SilentlyContinue | Select-Object FullName, Length | Out-File "$out/文件.txt"
+exit $bad

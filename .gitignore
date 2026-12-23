@@ -24,3 +24,6 @@ src-tauri/
 mdview*/
 dev-logs/
 store-assets/
+
+# 构建机上的结果
+/out/

@@ -64,7 +64,7 @@ i{font-style:normal}
 .rows .risky{margin:0;padding:0}
 .rows .risky[open]{flex-basis:100%}
 
-.desk .shelf{--gap:clamp(20px,3vw,40px);padding-top:8px}
+.desk .shelf{--gap:clamp(20px,3vw,40px);margin-top:-4px}
 .where{margin-bottom:14px}
 .where a{color:var(--link);display:inline-flex;gap:6px;align-items:center;overflow-wrap:anywhere}
 .docs li{border-bottom:var(--lw) solid var(--line)}
@@ -135,6 +135,8 @@ span.row{color:var(--ink3);cursor:default!important}
   .pane,.list,.know{overflow:visible;border:0}
   .bar,.pane .bar{padding:0 18px;min-height:54px}
   .is-list :is(.pane,.know){display:none}
+  .is-list .list li a[aria-current]{background:none;color:inherit}
+  .is-list .list [aria-current] small{color:var(--ink2)}
   .list .bar{position:sticky;top:0;background:var(--list);z-index:2}
   .list{min-height:calc(100vh - 66px)}
   .body,.pane>.msgs{padding:10px 18px 28px}

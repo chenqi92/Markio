@@ -34,7 +34,7 @@
 .main{padding-block:40px 80px}
 
 /* 书架：封面立在一条搁板上，书名写在搁板下面 */
-.shelf{--gap:clamp(20px,3vw,44px);display:grid;grid-template-columns:repeat(auto-fill,minmax(clamp(120px,30vw,158px),1fr));gap:34px var(--gap);overflow:hidden}
+.shelf{--gap:clamp(20px,3vw,44px);display:grid;grid-template-columns:repeat(auto-fill,minmax(clamp(120px,30vw,158px),1fr));gap:34px var(--gap);margin:-12px -10px;padding:12px 10px;overflow:hidden}
 .shelf a{display:block}
 .shelf .cover{transition:translate .22s cubic-bezier(.2,.7,.2,1);max-width:180px}
 .shelf a:hover .cover{translate:0 -6px}
@@ -101,7 +101,7 @@
 .main.talk{max-width:728px;margin-inline:auto;padding-inline:24px}
 .talk .when{margin:-1.2em 0 1.6em!important}
 .trying{flex:none;padding:3px 10px;border-radius:min(var(--r),9px);background:var(--need);color:var(--onNeed);font:600 var(--ui2)/1.6 var(--f-ui)}
-.talk h1{font:var(--hw) 26px/1.4 var(--f-heading);letter-spacing:var(--track);color:var(--heading);margin-bottom:22px;overflow-wrap:anywhere}
+.talk h1{text-wrap:balance;font:var(--hw) 26px/1.4 var(--f-heading);letter-spacing:var(--track);color:var(--heading);margin-bottom:22px;overflow-wrap:anywhere}
 .msgs{display:flex;flex-direction:column;gap:12px;font:16px/1.75 var(--f-text)}
 .msg{max-width:min(34em,88%);padding:10px 15px;border-radius:var(--R);background:var(--sunk);align-self:flex-start;overflow-wrap:anywhere}
 .msg.out{align-self:flex-end;background:var(--wash);color:var(--washInk)}

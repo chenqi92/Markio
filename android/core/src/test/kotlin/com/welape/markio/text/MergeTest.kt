@@ -17,6 +17,12 @@ class MergeTest {
         assertEquals("", merged("a", "", "a"))
     }
 
+    @Test fun 文末单独的回车后面不会多出换行() {
+        val base = "甲\n乙\n丙\n丁\n戊"
+        assertEquals("甲改\n乙\n丙\n丁\n戊\r", merged(base, "甲改\n乙\n丙\n丁\n戊", base + "\r"))
+        assertEquals("甲改\n乙\n丙\n丁\n戊\r", merged(base, base + "\r", "甲改\n乙\n丙\n丁\n戊"))
+    }
+
     @Test fun 改在不同地方都留下() {
         assertEquals("一改\n\n二\n\n三改\n", merged("一\n\n二\n\n三\n", "一改\n\n二\n\n三\n", "一\n\n二\n\n三改\n"))
         val old = "- [ ] 买茶\n- [ ] 换水\n- [ ] 记账\n"

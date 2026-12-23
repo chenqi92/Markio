@@ -99,6 +99,14 @@ class DraftTest {
         assertNull(Draft("😀").press(TextKey.Enter, Span.at(1)), "切开了一个字")
     }
 
+    @Test fun 重音换了写法也算换了() {
+        val draft = Draft("Caf\u00e9 茶\n")
+        assertEquals(listOf(Span(3, 4)), draft.replace("Cafe\u0301 茶\n")?.edits?.map { it.range })
+        assertEquals("Cafe\u0301 茶\n", draft.text)
+        draft.undo()
+        assertEquals("Caf\u00e9 茶\n", draft.text)
+    }
+
     @Test fun 随便改随便换随便撤_文字一直对得上() {
         val dice = Dice(11)
         repeat(120) {

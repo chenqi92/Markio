@@ -14,7 +14,7 @@ class Draft(text: String) {
     private var typed: Typed? = null
 
     /** 现在几点，单位是秒。测试里换成假的。 */
-    internal var clock: () -> Double = { System.nanoTime() / 1e9 }
+    var clock: () -> Double = { System.nanoTime() / 1e9 }
 
     /** 界面说过已经涂到屏幕上的，和刚给出去、还不知道涂了没有的。 */
     private var applied: Screen? = null
@@ -23,8 +23,8 @@ class Draft(text: String) {
 
     val text: String get() = known ?: document.string().also { known = it }
 
-    /** 屏幕上已经改了，来说一声。连着打的字合成一步撤销。 */
-    fun edit(range: Span, new: String) {
+    /** 屏幕上已经改了，来说一声。连着打的字合成一步撤销。`isSameWord` 是输入法还在改刚才那个词，想多久都算一步。 */
+    fun edit(range: Span, new: String, isSameWord: Boolean = false) {
         val start = range.start.coerceIn(0, document.count)
         val end = range.end.coerceIn(0, document.count)
         if (start == end && new.isEmpty()) return
@@ -32,7 +32,7 @@ class Draft(text: String) {
         change(listOf(patch))
         undone.clear()
         val now = clock()
-        val isSoon = typed?.let { now - it.time < PAUSE && it.caret in patch.at..patch.end } ?: false
+        val isSoon = typed?.let { (isSameWord || now - it.time < PAUSE) && it.caret in patch.at..patch.end } ?: false
         typed = Typed(now, start + new.length)
         val joined = if (isSoon) done.lastOrNull()?.join(patch) else null
         if (joined != null) done[done.size - 1] = joined else remember(Step(listOf(patch)))

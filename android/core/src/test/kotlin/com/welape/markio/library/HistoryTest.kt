@@ -1,0 +1,50 @@
+package com.welape.markio.library
+
+import java.time.Instant
+import java.util.UUID
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+class HistoryTest : Bench() {
+    private val start = Instant.parse("2026-12-22T00:00:00Z")
+
+    private fun history() = History(scratch().file("history.sqlite")).also { closeLater { it.close() } }
+
+    private fun ages(history: History, doc: UUID, now: Instant) = history.versions(doc).map { now.epochSecond - it.date.epochSecond }
+
+    @Test
+    fun 越久的留得越稀() {
+        val history = history()
+        val doc = UUID.randomUUID()
+        // 每二十秒存一次，写两个钟头。
+        val times = (0..360).map { start.plusSeconds(it * 20L) }
+        for ((at, time) in times.withIndex()) history.keep("第 $at 次", doc, time)
+        val ages = ages(history, doc, times.last())
+        assertEquals((0L until 120 step 20).toList(), ages.filter { it < 120 })
+        assertTrue(ages.count { it in 120 until 3600 } in 57..60, "$ages")
+        assertTrue(ages.count { it >= 3600 } in 6..8, "$ages")
+        // 三个月以后再写一次，早的都清掉，只剩这一份。
+        val later = start.plusSeconds(100L * 86_400)
+        history.keep("最后", doc, later)
+        assertEquals(listOf("最后"), history.versions(doc).map { it.text })
+    }
+
+    @Test
+    fun 同一段时间里留最长的() {
+        val history = history()
+        val doc = UUID.randomUUID()
+        val base = start.plusSeconds(60)
+        for ((at, text) in listOf("写了很长很长的一段", "误删", "误删以后又写").withIndex()) history.keep(text, doc, base.plusSeconds(at * 5L))
+        history.keep("后来", doc, base.plusSeconds(600))
+        assertEquals(listOf("后来", "写了很长很长的一段"), history.versions(doc).map { it.text })
+    }
+
+    @Test
+    fun 一样的空的太大的不留() {
+        val history = history()
+        val doc = UUID.randomUUID()
+        for (text in listOf("茶", "茶", "", "茶".repeat(2 shl 20))) history.keep(text, doc, start)
+        assertEquals(listOf("茶"), history.versions(doc).map { it.text })
+    }
+}

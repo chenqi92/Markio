@@ -111,6 +111,7 @@ class LinksTest {
         assertEquals("![](../手写/一%20张.svg)", Links.picture("手写/一 张.svg", "读书/茶.md"))
         assertEquals("![先\\[温\\]\\*杯\\* 再投茶](a.png)", Links.picture("a.png", "茶.md", "先[温]*杯*\n再投茶"))
         assertEquals("![\\_\u0301](a.png)", Links.picture("a.png", "茶.md", "_\u0301"), "标记后面跟着组合符号，照样要转义")
+        assertEquals("![\\[\u0301\u1FEF](a.png)", Links.picture("a.png", "茶.md", "[\u0301\u1FEF"), "长得像反引号的不转")
         for (goal in listOf("图/一 张(1)%20#?.png", "a`$|<b>.png", "it's \"x\".png", "a&amp;b.png", "ab.png")) {
             val link = analyze(Links.picture(goal, "读书/茶.md", "*甲* [乙]")).links.first()
             assertEquals("../$goal" to "*甲* [乙]", link.target to link.label)

@@ -118,6 +118,7 @@ extension View {
 struct RemoteForm: View {
     let isS3: Bool
     @Environment(AppModel.self) private var model
+    @Environment(\.skin) private var skin
     @Environment(\.dismiss) private var dismiss
     @State private var name = ""
     @State private var address = ""
@@ -132,23 +133,27 @@ struct RemoteForm: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section {
-                    TextField("名字", text: $name)
-                    TextField(isS3 ? "服务地址" : "地址，如 https://nas.local/dav/笔记", text: $address).plainInput(isAddress: true)
-                }
-                Section {
-                    if isS3 {
-                        TextField("桶", text: $bucket).plainInput()
-                        TextField("文件夹（可不填）", text: $prefix).plainInput()
-                        TextField("区域", text: $region).plainInput()
+                Group {
+                    Section {
+                        TextField("名字", text: $name)
+                        TextField(isS3 ? "服务地址" : "地址，如 https://nas.local/dav/笔记", text: $address).plainInput(isAddress: true)
                     }
-                    TextField(isS3 ? "Access Key" : "用户名", text: $user).plainInput()
-                    SecureField(isS3 ? "Secret Key" : "密码", text: $secret)
+                    Section {
+                        if isS3 {
+                            TextField("桶", text: $bucket).plainInput()
+                            TextField("文件夹（可不填）", text: $prefix).plainInput()
+                            TextField("区域", text: $region).plainInput()
+                        }
+                        TextField(isS3 ? "Access Key" : "用户名", text: $user).plainInput()
+                        SecureField(isS3 ? "Secret Key" : "密码", text: $secret)
+                    }
+                    if isPlain { Label("这个地址没有加密，密码会被同一网络里的人看到", systemImage: "lock.open") }
+                    if let trouble { Label(trouble, systemImage: "exclamationmark.triangle").foregroundStyle(skin.color(.bad)) }
                 }
-                if isPlain { Label("这个地址没有加密，密码会被同一网络里的人看到", systemImage: "lock.open").foregroundStyle(.orange) }
-                if let trouble { Label(trouble, systemImage: "exclamationmark.triangle").foregroundStyle(.red) }
+                .listRowBackground(skin.color(.page))
             }
             .formStyle(.grouped)
+            .listPaper(skin)
             .disabled(trying != nil)
             .navigationTitle(isS3 ? "S3" : "WebDAV")
             #if os(iOS)

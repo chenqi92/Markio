@@ -80,7 +80,7 @@ private struct EditorBody: View {
                 model.place = nil
             }
             .inspector(isPresented: $showsSide) {
-                EditorSide(editor: editor).inspectorColumnWidth(min: 240, ideal: 280, max: 360)
+                EditorSide(editor: editor, isShown: $showsSide).inspectorColumnWidth(min: 240, ideal: 280, max: 360)
             }
             .toolbar { tools }
             .sheet(isPresented: $showsHistory) { HistoryScreen(editor: editor) }
@@ -153,6 +153,10 @@ extension FocusedValues {
 /// 旁边那一栏：这一篇有哪些小节，谁提到了它。
 private struct EditorSide: View {
     let editor: Editor
+    @Binding var isShown: Bool
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var width
+    #endif
     @Environment(AppModel.self) private var model
     @Environment(\.skin) private var skin
     @State private var links: [Found] = []
@@ -162,24 +166,42 @@ private struct EditorSide: View {
             if !editor.headings.isEmpty {
                 Section("大纲") {
                     ForEach(Array(editor.headings.enumerated()), id: \.offset) { _, heading in
-                        Button { editor.reveal(heading) } label: {
+                        Button { leave { editor.reveal(heading) } } label: {
                             Text(heading.text).themed(.ui, 14.5, weight: heading.level == 1 ? 600 : 400).lineLimit(2)
                                 .padding(.leading, CGFloat(max(0, heading.level - 1)) * 14)
+                                .frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
                         }
                     }
                 }
+                .listRowBackground(skin.color(.page))
             }
             if !links.isEmpty {
                 Section("谁链接到这里") {
-                    ForEach(links) { link in Button { model.show(link.card.id, at: link.range) } label: { FoundRow(found: link) } }
+                    ForEach(links) { link in Button { leave { model.show(link.card.id, at: link.range) } } label: { FoundRow(found: link) } }
                 }
+                .listRowBackground(skin.color(.page))
             }
-            Section { LabeledContent("字数") { Text(editor.count, format: .number).monospacedDigit() } }
+            Section { LabeledContent("字数") { Text(editor.count, format: .number).monospacedDigit() } }.listRowBackground(skin.color(.page))
         }
         .buttonStyle(.plain)
-        .scrollContentBackground(.hidden)
-        .background(skin.color(.list))
+        .listPaper(skin)
+        #if os(iOS)
+        // 手机上从底下升起来，半屏，还看得见正文。
+        .contentMargins(.top, width == .compact ? 22 : nil, for: .scrollContent)
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+        #endif
         .task(id: editor.doc) { links = await model.attempt { try await model.library.backlinks(to: editor.doc) } ?? [] }
+    }
+}
+
+private extension EditorSide {
+    /// 手机上它盖着正文，点了就让开。
+    func leave(_ then: () -> Void) {
+        #if os(iOS)
+        if width == .compact { isShown = false }
+        #endif
+        then()
     }
 }
 
@@ -208,10 +230,12 @@ private struct HistoryScreen: View {
                 } label: {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(version.date.formatted(date: .abbreviated, time: .shortened)).monospacedDigit()
-                        Text("\(version.text.count { !$0.isWhitespace }) 字").font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
+                        Text("\(version.text.count { !$0.isWhitespace }) 字").font(.footnote.monospacedDigit()).foregroundStyle(skin.color(.ink2))
                     }
                 }
+                .listRowBackground(skin.color(.page))
             }
+            .listPaper(skin)
             .overlay { if versions?.isEmpty == true { ContentUnavailableView("还没有以前的版本", systemImage: "clock") } }
             .navigationTitle("以前的版本")
             #if os(iOS)

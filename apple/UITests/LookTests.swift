@@ -38,7 +38,7 @@ final class LookTests: XCTestCase {
     /// 打开一篇，写几个字。
     func testWrite() {
         XCTAssertTrue(app.staticTexts["最近"].waitForExistence(timeout: 15))
-        app.buttons.matching(NSPredicate(format: "label CONTAINS '前'")).firstMatch.tap()
+        app.buttons.matching(NSPredicate(format: "label CONTAINS '前' OR label CONTAINS '从这里开始'")).firstMatch.tap()
         let page = app.textViews["page"]
         XCTAssertTrue(page.waitForExistence(timeout: 10))
         shoot("打开")

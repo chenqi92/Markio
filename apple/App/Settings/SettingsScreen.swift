@@ -25,15 +25,14 @@ struct SettingsScreen: View {
             } header: { Text("主题") }.listRowBackground(skin.color(.page))
             Section {
                 ForEach(model.places) { place in
-                    Menu { PlaceMenu(place: place) } label: { PlaceRow(place: place) }.buttonStyle(.plain)
+                    Menu { PlaceMenu(place: place) } label: { PlaceRow(place: place).contentShape(.rect) }.buttonStyle(.plain)
                 }
-                AddPlaceMenu(adding: $adding) { Label("添加来源", systemImage: "plus") }
+                AddPlaceMenu(adding: $adding) { Label("添加来源", systemImage: "plus").frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect) }
             } header: { Text("来源") }.listRowBackground(skin.color(.page))
         }
         .formStyle(.grouped)
         .addingPlace($adding)
-        .scrollContentBackground(.hidden)
-        .background(skin.color(.list).ignoresSafeArea())
+        .listPaper(skin)
         .navigationTitle("设置")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)

@@ -38,6 +38,9 @@ extension View {
         modifier(ThemedText(voice: voice, size: size, weight: weight, use: use))
     }
 
+    /// 系统的列表和表单换成主题的底色。每一组自己再垫 `.page`。
+    func listPaper(_ skin: Skin) -> some View { scrollContentBackground(.hidden).background(skin.color(.list).ignoresSafeArea()) }
+
     /// 这一屏叫什么。和按钮同一行，用主题的标题字体，不另占一行。
     func screenTitle(_ title: String) -> some View { modifier(ScreenTitle(title: title)) }
 

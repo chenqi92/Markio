@@ -5,6 +5,7 @@ import (
 	"encoding/xml"
 	"errors"
 	"html/template"
+	"log"
 	"mime"
 	"net/http"
 	"net/url"
@@ -22,14 +23,16 @@ import (
 
 // view 是访客的一页要用的。
 type view struct {
-	Attributes           template.HTMLAttr
-	Style, Script        string
-	Base, Name           string
-	Title, Summary       string
-	Color                int
-	IsPrivate            bool
-	HasBox, Focus, Jump  bool
-	Question, Problem    string
+	Attributes          template.HTMLAttr
+	Style, Script       string
+	Base, Name          string
+	Title, Summary      string
+	Color               int
+	IsPrivate           bool
+	HasBox, Focus, Jump bool
+	Question, Problem   string
+	// Why 是为什么打不开，Back 是能回到哪里，空的是首页。
+	Why, Back            string
 	Cover                template.HTML
 	Books                []cover
 	Book                 *shelf.PublicBook
@@ -39,8 +42,10 @@ type view struct {
 	Answer               shelf.Answer
 	IsUnsure, CanAsk     bool
 	Thread               *talk.Thread
-	Asked                time.Time
-	Messages             []message
+	// Words 是没发出去的那几句，放回框里。
+	Words    string
+	Asked    time.Time
+	Messages []message
 }
 
 type cover struct {
@@ -75,7 +80,8 @@ func (s *Server) routeSite(mux *http.ServeMux) {
 	mux.HandleFunc("GET /feed", s.serveFeed)
 	mux.HandleFunc("GET /sitemap.xml", s.serveSitemap)
 	mux.HandleFunc("GET /robots.txt", func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte("User-agent: *\nDisallow: /ask\nDisallow: /q/\nDisallow: /desk\nDisallow: /dav\n\nSitemap: " + origin(r) + "/sitemap.xml\n"))
+		// 按开头比的，只写 /dav 会连叫 davinci 的文集一起挡住。
+		_, _ = w.Write([]byte("User-agent: *\nDisallow: /ask$\nDisallow: /ask?\nDisallow: /q/\nDisallow: /desk$\nDisallow: /desk/\nDisallow: /dav$\nDisallow: /dav/\n\nSitemap: " + origin(r) + "/sitemap.xml\n"))
 	})
 	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) { s.lost(w) })
 }
@@ -94,6 +100,19 @@ func (s *Server) lost(w http.ResponseWriter) {
 	it := s.view("没有这一页")
 	it.Problem, it.IsPrivate = "没有这一页", true
 	s.show(w, http.StatusNotFound, "lost", it)
+}
+
+// refuse 是别的网站替人按的按钮，没有照做。
+func (s *Server) refuse(w http.ResponseWriter, r *http.Request) {
+	it := s.view("没有收下")
+	it.Problem, it.Why, it.IsPrivate = "没有收下", "这次提交不像是从这个网站自己的页面上来的，什么都没有改。回到那一页再按一次。", true
+	switch path := r.URL.Path; {
+	case strings.HasPrefix(path, "/desk/"):
+		it.Back = "/desk/"
+	case path == "/ask" || strings.HasPrefix(path, "/q/"):
+		it.Back = path
+	}
+	s.show(w, http.StatusForbidden, "lost", it)
 }
 
 func (s *Server) coverOf(id string, book *shelf.PublicBook) template.HTML {
@@ -263,12 +282,21 @@ func (s *Server) ask(w http.ResponseWriter, r *http.Request, site *shelf.Site, b
 	question := cut(strings.TrimSpace(r.URL.Query().Get("q")), 200)
 	it := s.askView(question, site, base)
 	// 从自己的网页上问的才记，爬虫和外面的链接不算。
-	if base == "" && question != "" && it.Answer.Match != find.Clear && strings.HasPrefix(r.Referer(), origin(r)+"/") && s.asks.Take("miss "+visitor(r)) {
+	if base == "" && question != "" && it.Answer.Match != find.Clear && isFromHere(r) && s.asks.Take("miss "+visitor(r)) {
 		if err := s.talk.Miss(question); err != nil {
-			return
+			log.Print("没写到的问题没能记下来：", err)
 		}
 	}
 	s.show(w, http.StatusOK, "ask", it)
+}
+
+// isFromHere 看是不是从自己的网页上来的。用 http 明文打开局域网地址时浏览器不说，那就看是从哪一页来的。
+func isFromHere(r *http.Request) bool {
+	if from := r.Header.Get("Sec-Fetch-Site"); from != "" {
+		return from == "same-origin"
+	}
+	from, err := url.Parse(r.Referer())
+	return err == nil && from.Host != "" && from.Host == r.Host
 }
 
 func (s *Server) askView(question string, site *shelf.Site, base string) view {
@@ -302,6 +330,7 @@ func sayWhy(err error) string {
 	case errors.Is(err, talk.ErrFull):
 		return "现在收不下新的了。"
 	}
+	log.Print("没有存下来：", err)
 	return "没有存下来，过一会儿再试。"
 }
 
@@ -333,17 +362,17 @@ func (s *Server) takeQuestion(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) serveThread(w http.ResponseWriter, r *http.Request) {
-	s.thread(w, http.StatusOK, r.PathValue("id"), "")
+	s.thread(w, http.StatusOK, r.PathValue("id"), "", "")
 }
 
-func (s *Server) thread(w http.ResponseWriter, status int, id, problem string) {
+func (s *Server) thread(w http.ResponseWriter, status int, id, words, problem string) {
 	thread, err := s.talk.Visit(id)
 	if err != nil {
 		s.lost(w)
 		return
 	}
 	it := s.view(thread.Question)
-	it.Thread, it.IsPrivate, it.Problem, it.Messages = thread, true, problem, s.messages(thread)
+	it.Thread, it.IsPrivate, it.Words, it.Problem, it.Messages = thread, true, words, problem, s.messages(thread)
 	// 第一句就是题目时不再重复一遍。
 	if len(it.Messages) > 0 && it.Messages[0].Text == thread.Question {
 		it.Asked, it.Messages = it.Messages[0].Time, it.Messages[1:]
@@ -369,6 +398,11 @@ func (s *Server) messages(thread *talk.Thread) []message {
 func (s *Server) takeReply(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	if r.PostFormValue("do") == "solved" {
+		// 标成垃圾的，对方改不回来。
+		if it := s.talk.Find(id); it != nil && it.State == talk.Spam {
+			http.Redirect(w, r, "/q/"+id, http.StatusSeeOther)
+			return
+		}
 		if _, err := s.talk.SetState(id, talk.Solved); err != nil {
 			s.lost(w)
 			return
@@ -376,15 +410,16 @@ func (s *Server) takeReply(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/q/"+id, http.StatusSeeOther)
 		return
 	}
+	words := r.PostFormValue("text")
 	if !s.asks.Take(visitor(r)) {
-		s.thread(w, http.StatusTooManyRequests, id, tooMany)
+		s.thread(w, http.StatusTooManyRequests, id, words, tooMany)
 		return
 	}
-	if _, err := s.talk.Say(id, r.PostFormValue("text"), false); errors.Is(err, talk.ErrMissing) {
+	if _, err := s.talk.Say(id, words, false); errors.Is(err, talk.ErrMissing) {
 		s.lost(w)
 		return
 	} else if err != nil {
-		s.thread(w, http.StatusBadRequest, id, sayWhy(err))
+		s.thread(w, http.StatusBadRequest, id, words, sayWhy(err))
 		return
 	}
 	http.Redirect(w, r, "/q/"+id, http.StatusSeeOther)

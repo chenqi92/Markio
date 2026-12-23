@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/base32"
 	"errors"
+	"log"
 	"os"
 	"path/filepath"
 	"slices"
@@ -25,7 +26,12 @@ const (
 	// Answered 是回过了，等对方。
 	Answered State = "answered"
 	Solved   State = "solved"
+	// Spam 是站主标成垃圾的，存满了先清它们。
+	Spam State = "spam"
 )
+
+// rank 是先后：等着回的在前。存满了从最后面的清起。
+var rank = map[State]int{Waiting: 0, Answered: 1, Solved: 2, Spam: 3}
 
 // Message 是说的一句话。
 type Message struct {
@@ -91,35 +97,51 @@ var (
 type Desk struct {
 	folder string
 	now    func() time.Time
+	// most 是最多存几个问题。
+	most int
+	// unreadable 是打开时读不出来、跳过了的文件。
+	unreadable []string
 
 	mu      sync.RWMutex
 	threads map[string]*Thread
 	gaps    []Gap
 }
 
-// Open 读出存着的问题。
+// Open 读出存着的问题。读不出来的跳过，文件留在原处。
 func Open(folder string) (*Desk, error) {
-	d := &Desk{folder: folder, now: time.Now, threads: map[string]*Thread{}}
-	files, err := filepath.Glob(filepath.Join(folder, "talk", "*.json"))
-	if err != nil {
+	d := &Desk{folder: folder, now: time.Now, most: maxThreads, threads: map[string]*Thread{}}
+	files, err := os.ReadDir(filepath.Join(folder, "talk"))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
 	for _, file := range files {
+		if strings.HasPrefix(file.Name(), ".") || filepath.Ext(file.Name()) != ".json" {
+			continue
+		}
 		it := &Thread{}
-		if err := disk.Load(file, it); err != nil {
-			return nil, err
+		if err := disk.Load(d.file(file.Name()), it); err != nil || it.ID == "" || len(it.Messages) == 0 {
+			d.unreadable = append(d.unreadable, file.Name())
+			continue
 		}
-		if it.ID != "" && len(it.Messages) > 0 {
-			d.threads[it.ID] = it
-		}
+		d.threads[it.ID] = it
 	}
-	return d, disk.Load(d.gapFile(), &d.gaps)
+	return d, disk.Rescue(d.gapFile(), &d.gaps)
 }
+
+// Unreadable 是读不出来的几个文件，已经收拾掉的不算。
+func (d *Desk) Unreadable() []string {
+	return slices.DeleteFunc(slices.Clone(d.unreadable), func(name string) bool {
+		_, err := os.Stat(d.file(name))
+		return errors.Is(err, os.ErrNotExist)
+	})
+}
+
+func (d *Desk) file(name string) string { return filepath.Join(d.folder, "talk", name) }
 
 func (d *Desk) gapFile() string { return filepath.Join(d.folder, "gaps.json") }
 
 func (d *Desk) save(it *Thread) error {
-	return disk.Save(filepath.Join(d.folder, "talk", it.ID+".json"), it)
+	return disk.Save(d.file(it.ID+".json"), it)
 }
 
 func newID() string {
@@ -153,14 +175,32 @@ func (d *Desk) Ask(words string) (*Thread, error) {
 	it := &Thread{ID: newID(), Question: question, State: Waiting, Seen: now, Messages: []Message{{Text: words, Time: now}}}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if len(d.threads) >= maxThreads {
-		return nil, ErrFull
-	}
+	// 新的存好了才清旧的，磁盘满了也不会白丢一个。
 	if err := d.save(it); err != nil {
 		return nil, err
 	}
+	d.makeRoom()
 	d.threads[it.ID] = it
 	return it.clone(), nil
+}
+
+// makeRoom 存满了就清掉一个，不能因为有人灌水就谁都问不了。垃圾先走，再是解决了的，同样的里面早的先走。
+func (d *Desk) makeRoom() {
+	for len(d.threads) >= d.most {
+		var last *Thread
+		for _, it := range d.threads {
+			if last == nil || rank[it.State] > rank[last.State] || it.State == last.State && it.Updated().Before(last.Updated()) {
+				last = it
+			}
+		}
+		if err := d.remove(last.ID); err != nil {
+			log.Print("存满了，旧的清不掉：", err)
+			return
+		}
+		if last.State == Waiting {
+			log.Printf("存着的 %d 个问题都还没回，清掉了最早的 %s", d.most, last.ID)
+		}
+	}
 }
 
 func (d *Desk) change(id string, how func(*Thread) error) (*Thread, error) {
@@ -193,17 +233,19 @@ func (d *Desk) Say(id, words string, mine bool) (*Thread, error) {
 		}
 		now := d.now().UTC()
 		it.Messages = append(it.Messages, Message{mine, words, now})
-		it.State = Waiting
-		if mine {
+		switch {
+		case mine:
 			it.State = Answered
-		} else {
-			it.Seen = now
+			return nil
+		case it.State != Spam:
+			it.State = Waiting
 		}
+		it.Seen = now
 		return nil
 	})
 }
 
-// SetState 改成解决了，或者重新打开。
+// SetState 改成解决了、是垃圾，或者重新打开。
 func (d *Desk) SetState(id string, state State) (*Thread, error) {
 	return d.change(id, func(it *Thread) error {
 		if state == Waiting && it.Messages[len(it.Messages)-1].Mine {
@@ -245,7 +287,11 @@ func (d *Desk) Remove(id string) error {
 	if d.threads[id] == nil {
 		return ErrMissing
 	}
-	if err := os.Remove(filepath.Join(d.folder, "talk", id+".json")); err != nil && !errors.Is(err, os.ErrNotExist) {
+	return d.remove(id)
+}
+
+func (d *Desk) remove(id string) error {
+	if err := os.Remove(d.file(id + ".json")); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	delete(d.threads, id)
@@ -270,7 +316,6 @@ func (d *Desk) Threads() []*Thread {
 	for _, it := range d.threads {
 		out = append(out, it.clone())
 	}
-	rank := map[State]int{Waiting: 0, Answered: 1, Solved: 2}
 	slices.SortFunc(out, func(a, b *Thread) int {
 		if by := rank[a.State] - rank[b.State]; by != 0 {
 			return by

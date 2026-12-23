@@ -1,6 +1,10 @@
 package talk
 
 import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -61,6 +65,107 @@ func Test来回(t *testing.T) {
 	}
 }
 
+func Test坏了一个不连累别的(t *testing.T) {
+	folder := t.TempDir()
+	d, _ := Open(folder)
+	good, err := d.Ask("好的")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Miss("支持指纹解锁吗"); err != nil {
+		t.Fatal(err)
+	}
+	bad := filepath.Join(folder, "talk", "bad.json")
+	for name, content := range map[string]string{bad: `{"id":`, filepath.Join(folder, "talk", "empty.json"): `{}`, filepath.Join(folder, "gaps.json"): "[{"} {
+		if err := os.WriteFile(name, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if d, err = Open(folder); err != nil {
+		t.Fatal(err)
+	}
+	if len(d.Threads()) != 1 || d.Find(good.ID) == nil || len(d.Gaps()) != 0 {
+		t.Error("好的那个要在", d.Threads())
+	}
+	if got := d.Unreadable(); !slices.Equal(got, []string{"bad.json", "empty.json"}) {
+		t.Errorf("说不出是哪几个：%v", got)
+	}
+	if data, _ := os.ReadFile(bad); string(data) != `{"id":` {
+		t.Error("原来的要留着")
+	}
+	// 自己收拾掉以后就不再提。
+	if err := os.Remove(bad); err != nil {
+		t.Fatal(err)
+	}
+	if got := d.Unreadable(); !slices.Equal(got, []string{"empty.json"}) {
+		t.Errorf("还在说 %v", got)
+	}
+}
+
+func Test满了先清没用的(t *testing.T) {
+	d, _ := Open(t.TempDir())
+	clock := time.Date(2026, 12, 23, 8, 0, 0, 0, time.UTC)
+	d.now = func() time.Time { clock = clock.Add(time.Minute); return clock }
+	d.most = 6
+	names := map[string]string{}
+	ask := func(name string) {
+		t.Helper()
+		it, err := d.Ask(name)
+		if err != nil {
+			t.Fatalf("%s 没收下：%v", name, err)
+		}
+		names[name] = it.ID
+	}
+	set := func(name string, state State) {
+		t.Helper()
+		if _, err := d.SetState(names[name], state); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"等着回", "回过了", "先解决的", "后解决的", "先来的垃圾", "后来的垃圾"} {
+		ask(name)
+	}
+	if _, err := d.Say(names["回过了"], "这样", true); err != nil {
+		t.Fatal(err)
+	}
+	set("先解决的", Solved)
+	set("后解决的", Solved)
+	set("先来的垃圾", Spam)
+	set("后来的垃圾", Spam)
+	// 垃圾先走，再是早就解决了的，再是回过的，最后才是最早那个等着回的。
+	for i, gone := range []string{"先来的垃圾", "后来的垃圾", "先解决的", "后解决的", "回过了", "等着回"} {
+		ask(fmt.Sprintf("新来的 %d", i))
+		if d.Find(names[gone]) != nil {
+			t.Errorf("第 %d 个新来的，该清掉“%s”", i, gone)
+		}
+		if len(d.Threads()) != 6 {
+			t.Errorf("有 %d 个", len(d.Threads()))
+		}
+	}
+	if left, _ := filepath.Glob(filepath.Join(d.folder, "talk", "*.json")); len(left) != 6 {
+		t.Errorf("文件剩下 %d 个", len(left))
+	}
+}
+
+func Test标成垃圾(t *testing.T) {
+	d, _ := Open(t.TempDir())
+	junk, _ := d.Ask("加我微信")
+	good, _ := d.Ask("怎么同步")
+	if _, err := d.SetState(junk.ID, Spam); err != nil {
+		t.Fatal(err)
+	}
+	if d.Waiting() != 1 || d.Threads()[0].ID != good.ID {
+		t.Error("垃圾不算等着回的，排在最后")
+	}
+	// 他接着说也不会又冒到前面来，站主自己改回来才算。
+	if it, _ := d.Say(junk.ID, "在吗", false); it.State != Spam {
+		t.Errorf("%+v", it)
+	}
+	if it, _ := d.SetState(junk.ID, Waiting); it.State != Waiting {
+		t.Errorf("%+v", it)
+	}
+}
+
 func Test没写到的并在一起(t *testing.T) {
 	folder := t.TempDir()
 	d, _ := Open(folder)
@@ -90,5 +195,34 @@ func Test遮掉(t *testing.T) {
 		if got := Redact(from); got != to {
 			t.Errorf("%s 变成 %s", from, got)
 		}
+	}
+}
+
+// 磁盘满了，新的没存下来，旧的也不能白白清掉。
+func Test没收下就不清旧的(t *testing.T) {
+	folder := t.TempDir()
+	d, _ := Open(folder)
+	d.most = 2
+	for _, name := range []string{"一", "二"} {
+		if _, err := d.Ask(name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// 存问题的地方没有了，也建不出来：清得掉，存不进。
+	if err := os.Rename(filepath.Join(folder, "talk"), filepath.Join(folder, "挪走的")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(folder, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(folder, 0o700) })
+	if os.WriteFile(filepath.Join(folder, "试"), nil, 0o600) == nil {
+		t.Skip("什么都写得进的人试不出来")
+	}
+	if _, err := d.Ask("三"); err == nil {
+		t.Fatal("没存成要说")
+	}
+	if len(d.Threads()) != 2 {
+		t.Errorf("剩下 %d 个", len(d.Threads()))
 	}
 }

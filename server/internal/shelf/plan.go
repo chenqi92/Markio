@@ -1,7 +1,10 @@
 package shelf
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -20,6 +23,8 @@ const (
 	Same    State = "same"
 	Fresh   State = "fresh"
 	Changed State = "changed"
+	// Torn 是文档没变，公开的那一份坏了或者少了，更新一次就好。
+	Torn State = "torn"
 	// Gone 是库里已经没有了，更新以后网页上也没有。
 	Gone State = "gone"
 	// Held 是自己留着不公开的。
@@ -50,8 +55,10 @@ type Plan struct {
 	// Next 是公开以后的样子。
 	Next  *Book
 	blobs map[string][]byte
-	// dropped 是现在公开着、更新以后没有了的。
-	dropped int
+	// dropped 是现在公开着、更新以后没有了的，mended 是坏了、更新以后就好的附件。
+	dropped, mended int
+	// isPartial 是有的文件列得出来却没读到。
+	isPartial bool
 }
 
 // Count 是有几篇是这种情况。
@@ -65,10 +72,20 @@ func (p *Plan) Count(state State) (count int) {
 }
 
 // Changes 是更新以后会有几篇不一样。
-func (p *Plan) Changes() int { return p.Count(Fresh) + p.Count(Changed) + p.dropped }
+func (p *Plan) Changes() int {
+	return p.Count(Fresh) + p.Count(Changed) + p.Count(Torn) + p.dropped + p.mended
+}
 
 // Data 是还没存下来的一份内容，已经存下来的是空的。
 func (p *Plan) Data(hash string) []byte { return p.blobs[hash] }
+
+func (p *Plan) fresh(hash string) ([]byte, bool) {
+	if p == nil {
+		return nil, false
+	}
+	data, there := p.blobs[hash]
+	return data, there
+}
 
 // Pictures 是跟着公开的图片。
 func (p *Plan) Pictures() []Asset {
@@ -100,7 +117,7 @@ func (s *Shelf) PlanWith(folder string, held []string) (*Plan, error) {
 	if err != nil {
 		return nil, err
 	}
-	return s.planWith(files, folder, held)
+	return s.planWith(files, folder, held, nil)
 }
 
 func (s *Shelf) plan(files []File, folder string) (*Plan, error) {
@@ -108,18 +125,27 @@ func (s *Shelf) plan(files []File, folder string) (*Plan, error) {
 	if so := s.Book(folder); so != nil {
 		held = so.Held
 	}
-	return s.planWith(files, folder, held)
+	return s.planWith(files, folder, held, s.lostMarks(files))
 }
 
 // maxAsset 是一个附件最大多大，再大的不跟着公开。
 const maxAsset = 100 << 20
 
-func (s *Shelf) planWith(files []File, folder string, held []string) (*Plan, error) {
+// planWith 里的 lost 是原来留着、现在找不到了的几篇，新冒出来的和它们像，就接着留。
+func (s *Shelf) planWith(files []File, folder string, held []string, lost map[string][]uint32) (*Plan, error) {
 	so := s.Book(folder)
-	plan := &Plan{Folder: folder, Next: &Book{Folder: folder}, blobs: map[string][]byte{}}
+	// 留着的整张名单照抄，眼下不在的也记着：回来的时候少记了一篇，自动公开就把它放出去了。
+	plan := &Plan{Folder: folder, Next: &Book{Folder: folder, Held: slices.Clone(held), Marks: map[string][]uint32{}}, blobs: map[string][]byte{}}
 	former := map[string]*Article{}
+	var shown []Asset
 	if so != nil {
 		plan.Next.Slug, plan.Next.Auto = so.Slug, so.Auto
+		shown = so.Assets
+		for path, mark := range so.Marks {
+			if slices.Contains(held, path) {
+				plan.Next.Marks[path] = mark
+			}
+		}
 		for i := range so.Articles {
 			former[so.Articles[i].Path] = &so.Articles[i]
 		}
@@ -138,14 +164,27 @@ func (s *Shelf) planWith(files []File, folder string, held []string) (*Plan, err
 		targets []string
 	}
 	var drafts []draft
+	// found 是认出来了的，原来的名字不用再记。
+	var found []string
 	for _, file := range files {
 		if topOf(file.Path) != folder || !text.IsDoc(file.Path) {
 			continue
 		}
 		item := Item{Path: file.Path, Title: text.Stem(file.Path), Group: groupOf(file.Path)}
+		was, isHeld := former[file.Path], slices.Contains(held, file.Path)
 		data, err := s.library.read(file.Path)
 		if err != nil {
-			// 刚才还在，转眼被别处删了或者改了名，下次再看。
+			// 刚被别处删了，或者硬盘一时不听使唤，下次再看。还在却读不出来的先照公开着的样子，不然地址也跟着丢。
+			plan.isPartial = true
+			switch {
+			case isHeld:
+				item.State = Held
+				plan.Items = append(plan.Items, item)
+			case was != nil && !errors.Is(err, fs.ErrNotExist):
+				item.Title, item.State = was.Title, Same
+				plan.Items = append(plan.Items, item)
+				drafts = append(drafts, draft{article: *was, targets: slices.Sorted(maps.Values(was.Links))})
+			}
 			continue
 		}
 		source, err := text.Decode(data)
@@ -159,13 +198,22 @@ func (s *Shelf) planWith(files []File, folder string, held []string) (*Plan, err
 		if analysis.Title != "" {
 			item.Title = analysis.Title
 		}
-		was := former[file.Path]
+		body := []byte(cleanDoc(doc))
+		if was == nil && !isHeld && len(lost) > 0 && renamed(former, sizes, hashOf(body)) == nil {
+			if old := closest(lost, markOf(source)); old != "" {
+				isHeld = true
+				plan.Next.Held = append(plan.Next.Held, file.Path)
+				found = append(found, old)
+			}
+		}
+		if isHeld {
+			plan.Next.Marks[file.Path] = markOf(source)
+		}
 		switch {
 		case isWithheld(doc.Front):
 			item.State = Draft
-		case slices.Contains(held, file.Path):
+		case isHeld:
 			item.State = Held
-			plan.Next.Held = append(plan.Next.Held, file.Path)
 		}
 		if item.State != "" {
 			if was != nil {
@@ -174,7 +222,6 @@ func (s *Shelf) planWith(files []File, folder string, held []string) (*Plan, err
 			plan.Items = append(plan.Items, item)
 			continue
 		}
-		body := []byte(cleanDoc(doc))
 		one := draft{article: Article{Path: file.Path, Title: item.Title, Hash: hashOf(body), Time: file.Time.UTC().Truncate(time.Second), Links: map[string]string{}}, wanted: doc.Front.String("slug")}
 		plan.blobs[one.article.Hash] = body
 		if value, err := strconv.ParseFloat(doc.Front.String("order"), 64); err == nil {
@@ -199,16 +246,23 @@ func (s *Shelf) planWith(files []File, folder string, held []string) (*Plan, err
 		if was != nil {
 			item.State = Changed
 			if was.Hash == one.article.Hash {
-				one.article.Time = was.Time
-				if was.Title == one.article.Title && was.Path == file.Path {
+				one.article.Time, one.article.Day = was.Time, was.Day
+				switch {
+				case s.isTorn(was.Hash):
+					item.State = Torn
+				case was.Title == one.article.Title && was.Path == file.Path:
 					item.State = Same
 				}
 			}
-		} else if date, ok := dateOf(doc.Front); ok {
-			one.article.Time = date
+		} else if date, day, ok := dateOf(doc.Front); ok {
+			one.article.Time, one.article.Day = date, day
 		}
 		plan.Items = append(plan.Items, item)
 		drafts = append(drafts, one)
+	}
+	plan.Next.Held = slices.DeleteFunc(plan.Next.Held, func(path string) bool { return slices.Contains(found, path) })
+	for _, path := range found {
+		delete(plan.Next.Marks, path)
 	}
 	for path, was := range former {
 		if _, there := sizes[path]; !there && !slices.ContainsFunc(drafts, func(it draft) bool { return it.article.Slug == was.Slug }) {
@@ -240,9 +294,7 @@ func (s *Shelf) planWith(files []File, folder string, held []string) (*Plan, err
 					lost++
 					continue
 				}
-				if err := s.addAsset(plan, target); err != nil {
-					return nil, err
-				}
+				s.addAsset(plan, target, shown)
 			}
 		}
 		if lost > 0 {
@@ -254,10 +306,15 @@ func (s *Shelf) planWith(files []File, folder string, held []string) (*Plan, err
 	return plan, nil
 }
 
-func (s *Shelf) addAsset(plan *Plan, path string) error {
+// addAsset 带上一个附件。shown 是现在公开着的那些，读不到的先照旧。
+func (s *Shelf) addAsset(plan *Plan, path string, shown []Asset) {
 	data, err := s.library.read(path)
 	if err != nil {
-		return nil
+		plan.isPartial = true
+		if i := slices.IndexFunc(shown, func(it Asset) bool { return it.Path == path }); i >= 0 {
+			plan.Next.Assets = append(plan.Next.Assets, shown[i])
+		}
+		return
 	}
 	if isPicture(path) {
 		data = cleanPicture(data)
@@ -266,9 +323,11 @@ func (s *Shelf) addAsset(plan *Plan, path string) error {
 	if isPicture(path) {
 		it.Width, it.Height = pictureSize(data)
 	}
+	if s.isTorn(it.Hash) {
+		plan.mended++
+	}
 	plan.blobs[it.Hash] = data
 	plan.Next.Assets = append(plan.Next.Assets, it)
-	return nil
 }
 
 // publicPaths 是别的文集里公开了的文章。
@@ -332,16 +391,20 @@ func isWithheld(front *text.Front) bool {
 	return front.String("draft") == "true"
 }
 
-func dateOf(front *text.Front) (time.Time, bool) {
+// dateOf 是作者写在开头的时间。没写时区的只当成那一天，day 就是它。
+func dateOf(front *text.Front) (date time.Time, day string, ok bool) {
 	for _, name := range []string{"updated", "date"} {
 		value := front.String(name)
-		for _, layout := range []string{time.RFC3339, "2006-01-02 15:04:05", "2006-01-02 15:04", "2006-01-02", "2006/1/2", "2006-1-2"} {
+		if date, err := time.Parse(time.RFC3339, value); err == nil {
+			return date.UTC(), "", true
+		}
+		for _, layout := range []string{"2006-01-02 15:04:05", "2006-01-02 15:04", time.DateOnly, "2006/1/2", "2006-1-2"} {
 			if date, err := time.Parse(layout, value); err == nil {
-				return date.UTC(), true
+				return date, date.Format(time.DateOnly), true
 			}
 		}
 	}
-	return time.Time{}, false
+	return time.Time{}, "", false
 }
 
 // Slug 是写在网址里的名字：汉字照用，空格换成连字符，网址里有别的意思的符号去掉。

@@ -29,6 +29,10 @@
 .list [aria-current] small{color:inherit}
 i{font-style:normal}
 .you{color:var(--need);font-weight:600}
+.troubles li{color:var(--bad);line-height:1.7;padding-bottom:12px;overflow-wrap:anywhere}
+.troubles a{color:var(--link);margin-left:8px}
+.list .troubles{padding:0 20px 4px}
+.list .troubles li a{display:inline;padding:0}
 .none{padding:10px 20px;color:var(--ink2);line-height:2.4}
 .pane{display:flex;flex-direction:column;background:var(--page);overflow:auto}
 .pane .bar{padding:0 32px;position:sticky;top:0;background:var(--page);z-index:2}
@@ -49,9 +53,12 @@ i{font-style:normal}
 .card .btn{margin-top:12px}
 .write{display:grid;gap:10px;justify-items:start;margin-top:8px}
 .pick select{appearance:none;min-height:max(36px,2.6em);padding:0 34px 0 13px;border:0;border-radius:min(var(--r),10px);background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%23888' stroke-width='1.5'%3E%3Cpath d='m3 4.500 3 3 3-3'/%3E%3C/svg%3E") right 11px center/12px no-repeat,var(--raised);box-shadow:inset 0 0 0 var(--lw) var(--edge);max-width:200px;text-overflow:ellipsis}
+.pair .pick select{max-width:100%}
 .done{display:flex;gap:7px;color:var(--ok);line-height:1.6;align-items:baseline}
 .done .ic{translate:0 4px}
+.junk{margin-top:auto;padding-top:14px}
 .risky{margin-top:auto;padding-top:14px}
+.junk+.risky{margin-top:0;padding-top:0}
 .risky summary{color:var(--bad);display:inline-block;padding:6px 0}
 .risky form{display:grid;gap:10px;justify-items:start;padding-top:4px}
 .risky p{color:var(--ink2)}

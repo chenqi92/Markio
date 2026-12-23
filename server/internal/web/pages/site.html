@@ -6,7 +6,7 @@
 <title>{{.Title}}</title>
 {{with .Summary}}<meta name="description" content="{{.}}">
 {{end}}{{if .IsPrivate}}<meta name="robots" content="noindex">
-<meta name="referrer" content="no-referrer">
+<meta name="referrer" content="same-origin">
 {{else}}<link rel="alternate" type="application/atom+xml" href="{{.Base}}/feed" title="{{.Name}}">
 {{end}}<link rel="icon" href="/favicon.ico">
 <link rel="stylesheet" href="{{.Style}}">
@@ -39,7 +39,7 @@
 {{with .Intro}}<div class="doc">{{.}}</div>{{end}}
 </div>{{.Cover}}</div></div>
 <main class="main">{{with .Book}}{{template "contents" .}}{{else}}{{if .Books}}<ul class="shelf">{{range .Books}}<li><a href="{{.URL}}">{{.Cover}}<p><span>{{.Name}}</span><small>{{.Count}} 篇</small></p></a></li>{{end}}</ul>
-<section class="more recent"><h2>最近更新</h2><ul>{{range .Recent}}<li><a href="{{.URL}}"><span>{{.Title}}</span><time datetime="{{.Time.Format "2006-01-02"}}">{{day .Time}}</time></a></li>{{end}}</ul></section>{{else}}<p class="empty">这里还没有文章。</p>{{end}}{{end}}</main>
+<section class="more recent"><h2>最近更新</h2><ul>{{range .Recent}}<li><a href="{{.URL}}"><span>{{.Title}}</span>{{day .}}</a></li>{{end}}</ul></section>{{else}}<p class="empty">这里还没有文章。</p>{{end}}{{end}}</main>
 </body></html>{{end}}
 
 {{define "book"}}{{template "head" .}}<body>
@@ -55,7 +55,7 @@
 <a class="skip" href="#article">到正文</a>
 {{template "top" .}}
 <main class="main read">
-<article id="article"><div class="doc">{{.Before}}<p class="when"><a href="{{.Page.Book.URL}}">{{.Page.Book.Name}}</a><time datetime="{{.Page.Time.Format "2006-01-02"}}">{{day .Page.Time}}</time>更新</p>
+<article id="article"><div class="doc">{{.Before}}<p class="when"><a href="{{.Page.Book.URL}}">{{.Page.Book.Name}}</a>{{day .Page}}更新</p>
 {{.After}}</div>
 <nav class="pager" aria-label="前后两篇">{{with .Page.Prev}}<a rel="prev" href="{{.URL}}">{{icon "back"}}{{.Title}}</a>{{end}}{{with .Page.Next}}<a rel="next" href="{{.URL}}">{{.Title}}{{icon "arrow"}}</a>{{end}}</nav>
 </article>
@@ -78,7 +78,7 @@
 <div class="hero"><div><div>
 {{template "box" .}}
 {{if .Question}}{{if .Answer.Quotes}}{{if .IsUnsure}}<p class="lead">这几篇可能有关。</p>{{end}}
-{{range .Answer.Quotes}}<section class="quote"><h2><a href="{{.URL}}">{{.Page.Title}}</a><small>{{with .Section}}{{.}}{{else}}{{day .Page.Time}}更新{{end}}</small></h2><p>{{range .Parts}}{{if .IsHit}}<mark>{{.Text}}</mark>{{else}}{{.Text}}{{end}}{{end}}</p></section>{{end}}
+{{range .Answer.Quotes}}<section class="quote"><h2><a href="{{.URL}}">{{.Page.Title}}</a><small>{{with .Section}}{{.}}{{else}}{{day .Page}}更新{{end}}</small></h2><p>{{range .Parts}}{{if .IsHit}}<mark>{{.Text}}</mark>{{else}}{{.Text}}{{end}}{{end}}</p></section>{{end}}
 {{else}}<p class="lead">还没有文章写到这个。</p>{{end}}{{end}}
 {{if .CanAsk}}{{if and .Answer.Quotes (not .Problem)}}<details class="ask"><summary class="btn ghost">没解决，提问</summary>{{template "askform" .}}</details>{{else}}<div class="ask">{{template "askform" .}}</div>{{end}}{{end}}
 </div></div></div>
@@ -89,12 +89,12 @@
 {{template "top" .}}
 <main class="main talk">
 <h1>{{.Thread.Question}}</h1>
-{{if not .Asked.IsZero}}<p class="when"><time datetime="{{.Asked.Format "2006-01-02T15:04:05Z07:00"}}">{{moment .Asked}}</time></p>{{end}}
-<div class="msgs">{{range .Messages}}<div class="msg{{if not .Mine}} out{{end}}">{{if .Mine}}<div class="doc">{{.HTML}}</div>{{else}}<p>{{.Text}}</p>{{end}}<small>{{if .Mine}}{{$.Name}}，{{end}}<time datetime="{{.Time.Format "2006-01-02T15:04:05Z07:00"}}">{{moment .Time}}</time></small></div>{{end}}</div>
-<div class="state">{{if eq .Thread.State "waiting"}}<span>回复会出现在这一页，收好这个地址。</span><button class="btn ghost" data-copy hidden>复制地址</button>{{else if eq .Thread.State "solved"}}<span>已经解决了。</span>{{else}}<form method="post"><input type="hidden" name="do" value="solved"><button class="btn ghost">解决了</button></form>{{end}}</div>
+{{if not .Asked.IsZero}}<p class="when">{{moment .Asked}}</p>{{end}}
+<div class="msgs">{{range .Messages}}<div class="msg{{if not .Mine}} out{{end}}">{{if .Mine}}<div class="doc">{{.HTML}}</div>{{else}}<p>{{.Text}}</p>{{end}}<small>{{if .Mine}}{{$.Name}}，{{end}}{{moment .Time}}</small></div>{{end}}</div>
+<div class="state">{{if or (eq .Thread.State "waiting") (eq .Thread.State "spam")}}<span>回复会出现在这一页，收好这个地址。</span><button class="btn ghost" data-copy hidden>复制地址</button>{{else if eq .Thread.State "solved"}}<span>已经解决了。</span>{{else}}<form method="post"><input type="hidden" name="do" value="solved"><button class="btn ghost">解决了</button></form>{{end}}</div>
 <form class="ask" method="post">
 {{with .Problem}}<p class="say" role="alert">{{.}}</p>{{end}}
-<textarea class="field" name="text" aria-label="接着说" placeholder="接着说" required maxlength="4000"></textarea>
+<textarea class="field" name="text" aria-label="接着说" placeholder="接着说" required maxlength="4000">{{.Words}}</textarea>
 <button class="btn">发送</button>
 </form>
 </main>
@@ -102,5 +102,5 @@
 
 {{define "lost"}}{{template "head" .}}<body>
 {{template "top" .}}
-<main class="main talk"><h1>{{.Problem}}</h1><p class="empty"><a class="btn ghost" href="{{.Base}}/">回到首页</a></p></main>
+<main class="main talk"><h1>{{.Problem}}</h1>{{with .Why}}<p class="lead">{{.}}</p>{{end}}<p class="empty">{{if .Back}}<a class="btn ghost" href="{{.Back}}">回到那一页</a>{{else}}<a class="btn ghost" href="{{.Base}}/">回到首页</a>{{end}}</p></main>
 </body></html>{{end}}

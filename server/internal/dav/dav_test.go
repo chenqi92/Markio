@@ -15,9 +15,10 @@ import (
 )
 
 type client struct {
-	t      *testing.T
-	base   string
-	folder string
+	t       *testing.T
+	base    string
+	folder  string
+	handler *Handler
 }
 
 func open(t *testing.T) client {
@@ -27,9 +28,10 @@ func open(t *testing.T) client {
 	if err != nil {
 		t.Fatal(err)
 	}
-	server := httptest.NewServer(&Handler{Root: root, Prefix: "/dav"})
+	handler := &Handler{Root: root, Prefix: "/dav"}
+	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
-	return client{t, server.URL + "/dav/", folder}
+	return client{t, server.URL + "/dav/", folder, handler}
 }
 
 func (c client) send(method, name, body string, headers ...string) (int, http.Header, string) {
@@ -57,6 +59,15 @@ func (c client) expect(want int, method, name, body string, headers ...string) (
 		c.t.Errorf("%s %s %v 得到 %d，应为 %d", method, name, headers, status, want)
 	}
 	return header, data
+}
+
+// tag 是目录里给的标记。
+func (c client) tag(name string) string {
+	c.t.Helper()
+	_, list := c.expect(207, "PROPFIND", name, "", "Depth", "0")
+	_, rest, _ := strings.Cut(list, "<D:getetag>")
+	it, _, _ := strings.Cut(rest, "</D:getetag>")
+	return strings.ReplaceAll(it, "&#34;", `"`)
 }
 
 func Test读写(t *testing.T) {

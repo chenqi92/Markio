@@ -21,14 +21,16 @@
 </form></main>
 </body></html>{{end}}
 
+{{define "troubles"}}{{with .Troubles}}<ul class="troubles" role="alert">{{range .}}<li>{{.Text}}{{if .URL}}<a href="{{.URL}}">{{.Link}}</a>{{end}}</li>{{end}}</ul>{{end}}{{end}}
+
 {{define "questions"}}{{template "head" .}}<body class="desk{{if .Thread}} has-thread{{end}}{{if .IsList}} is-list{{end}}" data-desk>
 {{template "side" .}}
 <div class="list"><header class="bar"><h1>问题</h1></header>
-{{if .Threads}}<ul>{{range .Threads}}<li><a href="/desk/questions/{{.ID}}"{{if $.Thread}}{{if eq .ID $.Thread.ID}} aria-current="page"{{end}}{{end}}><b>{{.Question}}</b><small>{{if eq .State "waiting"}}<i class="you">等你回</i>{{else if eq .State "answered"}}等对方{{else}}已解决{{end}}，{{ago .Updated}}</small></a></li>{{end}}</ul>{{else}}<p class="none">还没有人提问。</p>{{end}}
+{{template "troubles" .}}{{if .Threads}}<ul>{{range .Threads}}<li><a href="/desk/questions/{{.ID}}"{{if $.Thread}}{{if eq .ID $.Thread.ID}} aria-current="page"{{end}}{{end}}><b>{{.Question}}</b><small>{{if eq .State "waiting"}}<i class="you">等你回</i>{{else if eq .State "answered"}}等对方{{else if eq .State "spam"}}垃圾{{else}}已解决{{end}}，{{ago .Updated}}</small></a></li>{{end}}</ul>{{else}}<p class="none">还没有人提问。</p>{{end}}
 </div>
 {{if .Thread}}<main class="pane">
 <header class="bar"><a class="ib back" href="/desk/questions" aria-label="全部问题">{{icon "back"}}</a><h1>{{.Thread.Question}}</h1>
-<form method="post" action="/desk/questions/{{.Thread.ID}}" class="acts">{{if eq .Thread.State "solved"}}<button class="btn ghost" name="do" value="open">重新打开</button>{{else}}<button class="btn ghost" name="do" value="solved">{{icon "check"}}已解决</button>{{end}}</form></header>
+<form method="post" action="/desk/questions/{{.Thread.ID}}" class="acts">{{if or (eq .Thread.State "solved") (eq .Thread.State "spam")}}<button class="btn ghost" name="do" value="open">重新打开</button>{{else}}<button class="btn ghost" name="do" value="solved">{{icon "check"}}已解决</button>{{end}}</form></header>
 <div class="msgs">{{range .Messages}}<div class="msg{{if .Mine}} out{{end}}">{{if .Mine}}<div class="doc">{{.HTML}}</div>{{else}}<p>{{.Text}}</p>{{end}}<small>{{moment .Time}}</small></div>{{end}}</div>
 <form class="reply" method="post" action="/desk/questions/{{.Thread.ID}}" id="reply">
 {{with .Problem}}<p class="say" role="alert">{{.}}</p>{{end}}
@@ -40,6 +42,7 @@
 {{if .Refs}}<h2>写过的</h2>{{range .Refs}}<section class="card"><h3><a href="{{.URL}}" target="_blank">{{.Page.Title}}</a></h3><p>{{range .Parts}}{{if .IsHit}}<mark>{{.Text}}</mark>{{else}}{{.Text}}{{end}}{{end}}</p><button class="btn ghost" data-insert="{{.Link}}" hidden>放进回复</button></section>{{end}}{{end}}
 {{if .Thread.Doc}}<p class="done">{{icon "check"}}写成了“{{stem .Thread.Doc}}”，是草稿，写好以后去掉 draft 再公开。</p>
 {{else}}<form method="post" action="/desk/questions/{{.Thread.ID}}" class="write"><h2>写成文章</h2>{{template "folders" .}}<button class="btn ghost" name="do" value="write">起一篇草稿</button></form>{{end}}
+{{if ne .Thread.State "spam"}}<form method="post" action="/desk/questions/{{.Thread.ID}}" class="junk"><button class="btn ghost" name="do" value="spam">标成垃圾</button></form>{{end}}
 <details class="risky"><summary>删掉这个问题</summary><form method="post" action="/desk/questions/{{.Thread.ID}}"><p>来回的话都会删掉，找不回来。</p><button class="btn risk" name="do" value="remove">删掉</button></form></details>
 </aside>{{else}}<main class="pane"></main>{{end}}
 </body></html>{{end}}
@@ -58,7 +61,7 @@
 {{define "books"}}{{template "head" .}}<body class="desk wide" data-desk>
 {{template "side" .}}
 <main class="pane"><header class="bar"><h1>文集</h1></header>
-<div class="body">{{if .Volumes}}<ul class="shelf">{{range .Volumes}}<li><a href="/desk/book?folder={{.Folder}}">{{.Cover}}<p><span>{{.Name}}</span><small>{{if not .Book}}没公开{{else if .Changes}}<i class="you">{{.Changes}} 处改动</i>{{else}}已公开{{end}}</small></p></a></li>{{end}}</ul>
+<div class="body">{{template "troubles" .}}{{if .Volumes}}<ul class="shelf">{{range .Volumes}}<li><a href="/desk/book?folder={{.Folder}}">{{.Cover}}<p><span>{{.Name}}</span><small>{{if not .Book}}没公开{{else if .Changes}}<i class="you">{{.Changes}} 处改动</i>{{else}}已公开{{end}}</small></p></a></li>{{end}}</ul>
 {{else}}<div class="none"><p>文档库还是空的。</p><p><a class="btn" href="/desk/devices">连上一台设备</a></p></div>{{end}}</div></main>
 </body></html>{{end}}
 
@@ -74,7 +77,7 @@
 {{if eq .State "gone"}}<span class="row"><i></i><b>{{.Title}}</b><small>库里没有了</small></span>
 {{else if eq .State "draft"}}<span class="row"><i></i><b>{{.Title}}</b><small>写着不公开</small></span>
 {{else if eq .State "broken"}}<span class="row"><i></i><b>{{.Title}}</b><small>认不出编码</small></span>
-{{else}}<label class="row"><input type="hidden" name="listed" value="{{.Path}}"><input type="checkbox" name="doc" value="{{.Path}}"{{if ne .State "held"}} checked{{end}}><b>{{.Title}}</b>{{if $.Volume.Book}}{{if eq .State "fresh"}}<small class="you">新写的</small>{{else if eq .State "changed"}}<small class="you">改过</small>{{end}}{{end}}</label>{{end}}</li>{{end}}</ul></fieldset>{{end}}
+{{else}}<label class="row"><input type="hidden" name="listed" value="{{.Path}}"><input type="checkbox" name="doc" value="{{.Path}}"{{if ne .State "held"}} checked{{end}}><b>{{.Title}}</b>{{if $.Volume.Book}}{{if eq .State "fresh"}}<small class="you">新写的</small>{{else if eq .State "changed"}}<small class="you">改过</small>{{else if eq .State "torn"}}<small class="you">存着的那份坏了</small>{{end}}{{end}}</label>{{end}}</li>{{end}}</ul></fieldset>{{end}}
 </div></form></main>
 <aside class="know">
 {{.Volume.Cover}}
@@ -92,7 +95,8 @@
 <header class="bar"><h1>外观</h1><div class="acts"><button class="btn">保存</button></div></header>
 <div class="body">
 <div class="pair"><label><span>网站的名字</span><input class="field" name="name" value="{{.Set.Name}}" maxlength="40" required></label>
-<label><span>没放进文件夹的文档叫</span><input class="field" name="loose" value="{{.Set.Loose}}" maxlength="40" required></label></div>
+<label><span>没放进文件夹的文档叫</span><input class="field" name="loose" value="{{.Set.Loose}}" maxlength="40" required></label>
+<label class="pick"><span>时间按哪里的算</span><select name="zone">{{range .Zones}}<option value="{{.ID}}"{{if .IsOn}} selected{{end}}>{{.Name}}</option>{{end}}</select></label></div>
 <label class="switch"><input type="checkbox" name="open"{{if not .Set.Closed}} checked{{end}}><span>访客可以提问</span></label>
 <fieldset class="tries"><legend class="sr">主题</legend>{{range .Skins}}<label class="try" data-try="{{.ID}}"><input type="radio" name="skin" value="{{.ID}}"{{if .IsOn}} checked{{end}}>
 <span class="mini" aria-hidden="true"><span class="t"></span><span class="p"><b>{{$.Set.Name}}</b><i></i><i></i><i></i></span>{{.Cover}}</span>

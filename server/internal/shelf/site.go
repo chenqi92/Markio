@@ -2,7 +2,9 @@ package shelf
 
 import (
 	"html/template"
+	"maps"
 	"net/url"
+	"os"
 	"path"
 	"slices"
 	"strings"
@@ -16,6 +18,8 @@ import (
 // Site 是访客看到的整个网站，建好以后不再变，换一版就整个换掉。
 type Site struct {
 	Volumes []*PublicBook
+	// Torn 是坏了、少了，没能放上来的几份。
+	Torn []Tear
 
 	pages    map[string]*Page
 	assets   map[string]*Asset
@@ -23,6 +27,11 @@ type Site struct {
 	finder   *find.Finder
 	// catalog 是公开了的文章的名单，站主在回复里写 `[[名字]]` 时用。
 	catalog *text.Catalog
+}
+
+// Tear 是公开的那几份里坏了的一份。
+type Tear struct {
+	Folder, Path string
 }
 
 // PublicBook 是网站上的一个文集。
@@ -45,11 +54,13 @@ type Group struct {
 
 // Page 是网站上的一篇。
 type Page struct {
-	Book        *PublicBook
-	Path, Slug  string
-	Title, URL  string
-	Group       string
-	Time        time.Time
+	Book       *PublicBook
+	Path, Slug string
+	Title, URL string
+	Group      string
+	Time       time.Time
+	// Day 是作者自己写的那一天，没写是空的，看 Time。
+	Day         string
 	HTML        template.HTML
 	HasTitle    bool
 	Contents    []text.Heading
@@ -74,22 +85,36 @@ type Options struct {
 	Code  func(language, source string) (string, bool)
 }
 
-// Build 用公开的那几份内容建网站。extra 是还没存下来的内容，预览时用。
-func (s *Shelf) Build(books []*Book, extra *Plan, options Options) (*Site, error) {
+// Build 用公开的那几份内容建网站。extra 是还没存下来的内容，预览时用。坏了、少了的跳过，不连累别的。
+func (s *Shelf) Build(books []*Book, extra *Plan, options Options) *Site {
 	site := &Site{pages: map[string]*Page{}, assets: map[string]*Asset{}, catalog: &text.Catalog{}}
-	drafts := map[*Page]*draft{}
+	drafts, torn := map[*Page]*draft{}, map[string]bool{}
 	for _, book := range books {
 		public := &PublicBook{Folder: book.Folder, Name: book.Folder, Slug: book.Slug, URL: options.Base + "/" + url.PathEscape(book.Slug) + "/", Color: s.Color(book.Folder), bySlug: map[string]*Page{}}
 		if public.Name == "" {
 			public.Name = options.Loose
 		}
-		for i := range book.Assets {
-			site.assets[book.Assets[i].Path] = &book.Assets[i]
+		tear := func(path, hash string) {
+			site.Torn = append(site.Torn, Tear{book.Folder, path})
+			torn[hash] = true
 		}
 		for i := range book.Articles {
 			it := &book.Articles[i]
-			page := &Page{Book: public, Path: it.Path, Slug: it.Slug, Title: it.Title, URL: public.URL + url.PathEscape(it.Slug), Group: groupOf(it.Path), Time: it.Time}
-			drafts[page], site.pages[it.Path] = &draft{article: it}, page
+			data, isFresh := extra.fresh(it.Hash)
+			source := string(data)
+			if !isFresh {
+				var err error
+				if source, err = s.Text(it.Hash); err != nil {
+					tear(it.Path, it.Hash)
+					continue
+				}
+			}
+			page := &Page{Book: public, Path: it.Path, Slug: it.Slug, Title: it.Title, URL: public.URL + url.PathEscape(it.Slug), Group: groupOf(it.Path), Time: it.Time, Day: it.Day}
+			// 以前公开的没有单独记，正好是零点的就是只写了日子的。
+			if page.Day == "" && it.Time.Equal(it.Time.Truncate(24*time.Hour)) {
+				page.Day = it.Time.UTC().Format(time.DateOnly)
+			}
+			drafts[page], site.pages[it.Path] = &draft{article: it, source: source}, page
 			public.bySlug[it.Slug] = page
 			for _, former := range it.Former {
 				if public.bySlug[former] == nil {
@@ -113,20 +138,28 @@ func (s *Shelf) Build(books []*Book, extra *Plan, options Options) (*Site, error
 				page.Prev, public.Pages[i-1].Next = public.Pages[i-1], page
 			}
 		}
+		for i := range book.Assets {
+			it := &book.Assets[i]
+			if _, isFresh := extra.fresh(it.Hash); !isFresh {
+				if info, err := os.Stat(s.blob(it.Hash)); err != nil || info.Size() != it.Size {
+					tear(it.Path, it.Hash)
+					continue
+				}
+			}
+			site.assets[it.Path] = it
+		}
 		site.Volumes = append(site.Volumes, public)
 	}
+	if extra == nil {
+		// 又坏了几份的，自动公开的要重新看一趟才补得上。
+		s.mu.Lock()
+		if !maps.Equal(s.torn, torn) {
+			s.torn, s.seen = torn, nil
+		}
+		s.mu.Unlock()
+	}
 	for page, it := range drafts {
-		source := ""
-		if extra != nil {
-			source = string(extra.blobs[it.article.Hash])
-		}
-		if source == "" {
-			var err error
-			if source, err = s.Text(it.article.Hash); err != nil {
-				return nil, err
-			}
-		}
-		it.open(site, page, source, options)
+		it.open(site, page, options)
 	}
 	// 题目都定了，才能写别处指过来的链接。
 	for _, book := range site.Volumes {
@@ -143,7 +176,7 @@ func (s *Shelf) Build(books []*Book, extra *Plan, options Options) (*Site, error
 		passages[i] = it.it
 	}
 	site.finder = find.New(passages)
-	return site, nil
+	return site
 }
 
 func isIntro(file string) bool {
@@ -164,13 +197,14 @@ func (b *PublicBook) all() []*Page {
 // draft 是正在变成网页的一篇。
 type draft struct {
 	article  *Article
+	source   string
 	doc      *text.Document
 	analysis *text.Analysis
 	options  render.Options
 }
 
-func (d *draft) open(site *Site, page *Page, source string, options Options) {
-	d.doc = text.Parse(source)
+func (d *draft) open(site *Site, page *Page, options Options) {
+	d.doc = text.Parse(d.source)
 	d.analysis = d.doc.Analyze()
 	d.options = render.Options{
 		Public: true, Scroll: true, Math: options.Math, Code: options.Code,

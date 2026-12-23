@@ -9,11 +9,7 @@ import (
 
 func (d desk) site() *Site {
 	d.t.Helper()
-	site, err := d.Build(d.Public(), nil, Options{Loose: "随手记"})
-	if err != nil {
-		d.t.Fatal(err)
-	}
-	return site
+	return d.Build(d.Public(), nil, Options{Loose: "随手记"})
 }
 
 func Test网站(t *testing.T) {

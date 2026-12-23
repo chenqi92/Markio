@@ -41,6 +41,8 @@ type Settings struct {
 	Loose string `json:"loose"`
 	// Closed 是不收新问题。
 	Closed bool `json:"closed,omitempty"`
+	// Zone 是网页上的时间按哪里的算，空的跟服务器。
+	Zone string `json:"zone,omitempty"`
 }
 
 // Server 是整个服务端。
@@ -57,8 +59,10 @@ type Server struct {
 	// preview 是站主正在看的、还没公开的样子。
 	preview *preview
 
-	site atomic.Pointer[shelf.Site]
-	look atomic.Pointer[look]
+	// building 让后建好的网站一定是新的那一版。
+	building sync.Mutex
+	site     atomic.Pointer[shelf.Site]
+	look     atomic.Pointer[look]
 	// stirred 在库里有东西变了以后有一个。
 	stirred chan struct{}
 
@@ -83,20 +87,17 @@ func Open(library *shelf.Library, folder string) (*Server, error) {
 		folder: folder, shelf: books, talk: questions, keys: owner, settings: Settings{Name: "Markio", Skin: skin.All()[0].ID, Loose: "随手记"}, stirred: make(chan struct{}, 1),
 		asks: keys.NewLimit(12, 10*time.Minute), logins: keys.NewLimit(8, 5*time.Minute), devices: keys.NewLimit(20, 5*time.Minute),
 	}
-	if err := disk.Load(s.settingsFile(), &s.settings); err != nil {
+	if err := disk.Rescue(s.settingsFile(), &s.settings); err != nil {
 		return nil, err
 	}
 	s.sync = &dav.Handler{Root: library.Root(), Prefix: "/dav", Changed: s.stir}
-	s.pages = template.Must(template.New("").Funcs(template.FuncMap{"icon": icon, "day": day, "moment": moment, "ago": ago, "size": sizeOf, "stem": titleOf}).ParseFS(files, "pages/*.html"))
+	s.pages = template.Must(template.New("").Funcs(template.FuncMap{"icon": icon, "day": s.dayOf, "moment": s.momentOf, "ago": s.agoOf, "size": sizeOf, "stem": titleOf}).ParseFS(files, "pages/*.html"))
 	s.dress()
-	if err := s.rebuild(); err != nil {
-		return nil, err
+	s.rebuild()
+	books.OnChange(s.rebuild)
+	for _, it := range s.troubles() {
+		log.Print(it.Text)
 	}
-	books.OnChange(func() {
-		if err := s.rebuild(); err != nil {
-			log.Print("网页没能更新：", err)
-		}
-	})
 	return s, nil
 }
 
@@ -121,20 +122,18 @@ func (s *Server) change(how func(*Settings)) error {
 		return err
 	}
 	s.dress()
-	return s.rebuild()
+	s.rebuild()
+	return nil
 }
 
 func (s *Server) options(base string) shelf.Options {
 	return shelf.Options{Base: base, Loose: s.current().Loose, Math: tex.MathML, Code: hue.Paint}
 }
 
-func (s *Server) rebuild() error {
-	site, err := s.shelf.Build(s.shelf.Public(), nil, s.options(""))
-	if err != nil {
-		return err
-	}
-	s.site.Store(site)
-	return nil
+func (s *Server) rebuild() {
+	s.building.Lock()
+	defer s.building.Unlock()
+	s.site.Store(s.shelf.Build(s.shelf.Public(), nil, s.options("")))
 }
 
 func (s *Server) stir() {
@@ -144,11 +143,18 @@ func (s *Server) stir() {
 	}
 }
 
-// Watch 盯着文档库，打开了自动公开的文集跟着更新。同步进来的几秒以后就更新，在别处改的隔一分钟看一次。
+// Watch 盯着文档库，打开了自动公开的文集跟着更新。同步进来的几秒以后就更新，在别处改的隔一分钟看一次。回收站每天收拾一遍。
 func (s *Server) Watch(stop <-chan struct{}) {
 	tick := time.NewTicker(time.Minute)
 	defer tick.Stop()
+	var swept time.Time
 	for {
+		if time.Since(swept) > 24*time.Hour {
+			swept = time.Now()
+			if err := s.sync.Sweep(); err != nil {
+				log.Print("回收站没收拾完：", err)
+			}
+		}
 		select {
 		case <-stop:
 			return
@@ -185,6 +191,7 @@ type asset struct {
 // look 是眼下的样子。地址里带着内容的编号，浏览器可以一直留着。
 type look struct {
 	skin                *skin.Skin
+	zone                *time.Location
 	attributes          template.HTMLAttr
 	style, desk, script string
 	files               map[string]asset
@@ -199,7 +206,7 @@ func read(name string) string {
 }
 
 func (s *Server) dress() {
-	it := &look{skin: skin.Find(s.current().Skin), files: map[string]asset{}}
+	it := &look{skin: skin.Find(s.current().Skin), zone: zoneOf(s.current().Zone), files: map[string]asset{}}
 	var attributes strings.Builder
 	for name, value := range it.skin.Attributes() {
 		fmt.Fprintf(&attributes, ` %s="%s"`, name, template.HTMLEscapeString(value))
@@ -253,8 +260,9 @@ func (s *Server) Handler() http.Handler {
 		_, _ = w.Write(skin.Icon())
 	})
 	// 别的网站上的表单不能替站主按按钮。
-	guarded := http.NewCrossOriginProtection().Handler(site)
-	browsing := squeeze(secure(guarded))
+	guard := http.NewCrossOriginProtection()
+	guard.SetDenyHandler(http.HandlerFunc(s.refuse))
+	browsing := squeeze(secure(guard.Handler(site)))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		defer func() {
 			if problem := recover(); problem != nil && problem != http.ErrAbortHandler {
@@ -298,14 +306,25 @@ func visitor(r *http.Request) string {
 		return r.RemoteAddr
 	}
 	direct, err := netip.ParseAddr(host)
-	if err != nil || !direct.IsLoopback() && !direct.IsPrivate() {
+	if err != nil {
 		return host
+	}
+	if direct = direct.Unmap(); !direct.IsLoopback() && !direct.IsPrivate() {
+		return household(direct)
 	}
 	hops := strings.Split(r.Header.Get("X-Forwarded-For"), ",")
 	if from, err := netip.ParseAddr(strings.TrimSpace(hops[len(hops)-1])); err == nil {
+		return household(from)
+	}
+	return household(direct)
+}
+
+// household 是算次数时的一个人。IPv6 一家分到一整段地址，换个尾巴就是新的，要按前 64 位算。
+func household(from netip.Addr) string {
+	if from = from.Unmap().WithZone(""); from.Is4() {
 		return from.String()
 	}
-	return host
+	return netip.PrefixFrom(from, 64).Masked().String()
 }
 
 func isSecure(r *http.Request) bool {

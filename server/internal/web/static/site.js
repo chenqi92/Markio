@@ -52,6 +52,16 @@
     input.addEventListener("blur", () => setTimeout(close, 150));
   }
 
+  // 带钟点的时间换成看的人自己这里的。只写了日子的照原样。写法和 words.go 一样
+  const day = (t, now) => `${t.getFullYear() === now.getFullYear() ? "" : `${t.getFullYear()} 年 `}${t.getMonth() + 1} 月 ${t.getDate()} 日`;
+  const noon = (t) => Date.UTC(t.getFullYear(), t.getMonth(), t.getDate());
+  for (const it of $$("time[data-as]")) {
+    const t = new Date(it.dateTime), now = new Date();
+    if (isNaN(t)) continue;
+    const past = (noon(now) - noon(t)) / 864e5, clock = [t.getHours(), t.getMinutes()].map((n) => String(n).padStart(2, "0")).join(":");
+    it.textContent = it.dataset.as === "day" ? day(t, now) : `${["今天", "昨天"][past] ?? day(t, now)} ${clock}`;
+  }
+
   // 复制
   const copy = async (words, from) => {
     try { await navigator.clipboard.writeText(words); } catch {

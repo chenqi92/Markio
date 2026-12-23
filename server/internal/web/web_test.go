@@ -256,7 +256,7 @@ func Test提问和回复(t *testing.T) {
 	if !strings.Contains(page.body, "&lt;b&gt;墨水屏") || strings.Contains(page.body, "<b>墨水屏") {
 		t.Error("访客写的标签没有当成普通的字")
 	}
-	if !strings.Contains(page.body, `content="noindex"`) || !strings.Contains(page.body, `content="no-referrer"`) {
+	if !strings.Contains(page.body, `content="noindex"`) || !strings.Contains(page.body, `name="referrer" content="same-origin"`) {
 		t.Error("私人的地址可能传出去")
 	}
 	desk := "/desk/questions/" + strings.TrimPrefix(at, "/q/")
@@ -472,7 +472,10 @@ func Test每套主题的每一页(t *testing.T) {
 func Test从哪里来(t *testing.T) {
 	for _, it := range []struct{ remote, forwarded, want string }{
 		{"203.0.113.9:1000", "198.51.100.1", "203.0.113.9"}, {"127.0.0.1:1000", "198.51.100.1", "198.51.100.1"}, {"10.0.0.2:1", "1.1.1.1, 198.51.100.7", "198.51.100.7"},
-		{"127.0.0.1:1000", "", "127.0.0.1"}, {"127.0.0.1:1000", "乱写的", "127.0.0.1"}, {"[::1]:9", "2001:db8::1", "2001:db8::1"},
+		{"127.0.0.1:1000", "", "127.0.0.1"}, {"127.0.0.1:1000", "乱写的", "127.0.0.1"},
+		// 一家人拿到的是一整段地址，换个尾巴还是同一家。
+		{"[::1]:9", "2001:db8::1", "2001:db8::/64"}, {"[::1]:9", "2001:db8::ffff:1", "2001:db8::/64"}, {"[2001:db8:0:1::5]:9", "", "2001:db8:0:1::/64"},
+		{"[fe80::1%eth0]:9", "", "fe80::/64"}, {"[::ffff:203.0.113.9]:9", "198.51.100.1", "203.0.113.9"}, {"127.0.0.1:1", "::ffff:198.51.100.7", "198.51.100.7"},
 	} {
 		r := &http.Request{RemoteAddr: it.remote, Header: http.Header{}}
 		r.Header.Set("X-Forwarded-For", it.forwarded)
@@ -510,8 +513,7 @@ func Test重新打开还在(t *testing.T) {
 func Test大小和日子(t *testing.T) {
 	now := time.Now()
 	for _, it := range []struct{ got, want string }{
-		{sizeOf(12), "12 字节"}, {sizeOf(12345), "12 KB"}, {sizeOf(12345678), "12.3 MB"}, {ago(now), "刚刚"}, {ago(now.Add(-3 * time.Hour)), "3 小时前"},
-		{day(time.Date(2020, 3, 4, 0, 0, 0, 0, time.Local)), "2020 年 3 月 4 日"}, {moment(now), "今天 " + now.Format("15:04")}, {moment(now.AddDate(0, 0, -1)), "昨天 " + now.Format("15:04")},
+		{sizeOf(12), "12 字节"}, {sizeOf(12345), "12 KB"}, {sizeOf(12345678), "12.3 MB"}, {ago(now, now), "刚刚"}, {ago(now.Add(-3*time.Hour), now), "3 小时前"},
 	} {
 		if it.got != it.want {
 			t.Errorf("得到 %s，应是 %s", it.got, it.want)

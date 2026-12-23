@@ -18,6 +18,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -30,7 +31,10 @@ type Handler struct {
 	Changed func()
 
 	// mu 让看条件和动手之间插不进别的写。
-	mu sync.RWMutex
+	mu  sync.RWMutex
+	now func() time.Time
+	// kept 是哪个文件上一次盖掉前留过一份是什么时候。
+	kept map[string]time.Time
 }
 
 const allowed = "OPTIONS, GET, HEAD, PUT, DELETE, MOVE, MKCOL, PROPFIND"
@@ -91,9 +95,14 @@ func (h *Handler) place(address string) (string, bool) {
 	return path.Join(".", strings.Join(parts, "/")), true
 }
 
+// isMissing 是没有这个文件。上面哪一级其实是个文件的，也算没有。
+func isMissing(err error) bool {
+	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
+}
+
 func statusOf(err error) int {
 	switch {
-	case errors.Is(err, fs.ErrNotExist):
+	case isMissing(err):
 		return http.StatusNotFound
 	case errors.Is(err, fs.ErrPermission):
 		return http.StatusForbidden
@@ -142,7 +151,7 @@ func meets(r *http.Request, info fs.FileInfo) bool {
 
 func (h *Handler) stat(name string) (fs.FileInfo, error) {
 	info, err := h.Root.Stat(name)
-	if errors.Is(err, fs.ErrNotExist) {
+	if isMissing(err) {
 		return nil, nil
 	}
 	return info, err
@@ -187,8 +196,8 @@ func (h *Handler) put(w http.ResponseWriter, r *http.Request, name string) int {
 	// 条件明摆着不成立的，不用等传完。
 	if so, err := h.stat(name); err != nil {
 		return statusOf(err)
-	} else if !meets(r, so) {
-		return http.StatusPreconditionFailed
+	} else if status := h.refuses(r, name, so); status != 0 {
+		return status
 	}
 	draft := path.Join(folder, drafts+newName())
 	if err := h.receive(draft, r); err != nil {
@@ -202,22 +211,15 @@ func (h *Handler) put(w http.ResponseWriter, r *http.Request, name string) int {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	so, err := h.stat(name)
-	switch {
-	case err != nil:
-	case so != nil && so.IsDir():
+	if err == nil && so != nil && so.IsDir() {
 		err = fs.ErrPermission
-	case !meets(r, so):
-		_ = h.Root.Remove(draft)
-		return http.StatusPreconditionFailed
-	}
-	if err == nil && so != nil {
-		// 有的硬盘时间记得粗，紧接着写两次会是同一个时刻，标记就分不出来了。
-		if now, stat := h.Root.Stat(draft); stat == nil && !now.ModTime().After(so.ModTime()) {
-			_ = h.Root.Chtimes(draft, time.Time{}, so.ModTime().Add(time.Millisecond))
-		}
 	}
 	if err == nil {
-		err = h.Root.Rename(draft, name)
+		if status := h.refuses(r, name, so); status != 0 {
+			_ = h.Root.Remove(draft)
+			return status
+		}
+		err = h.replace(draft, name, so, knows(r))
 	}
 	if err != nil {
 		_ = h.Root.Remove(draft)
@@ -233,6 +235,26 @@ func (h *Handler) put(w http.ResponseWriter, r *http.Request, name string) int {
 		return http.StatusCreated
 	}
 	return http.StatusNoContent
+}
+
+// replace 把一个文件换到 name 上。there 是那里现在的，先留一份再盖掉，没有就是空的。
+func (h *Handler) replace(from, name string, there fs.FileInfo, isKnown bool) error {
+	if there == nil {
+		return h.Root.Rename(from, name)
+	}
+	kept, err := h.keep(name, there, isKnown)
+	if err != nil {
+		return err
+	}
+	// 有的硬盘时间记得粗，紧接着写两次会是同一个时刻，标记就分不出来了。搬过来的旧文件，日子照旧。
+	if now, err := h.Root.Stat(from); err == nil && (tagOf(now) == tagOf(there) || isPassing(from) && !now.ModTime().After(there.ModTime())) {
+		_ = h.Root.Chtimes(from, time.Time{}, there.ModTime().Add(time.Millisecond))
+	}
+	err = h.Root.Rename(from, name)
+	if err != nil && kept != "" {
+		_ = h.Root.Remove(kept)
+	}
+	return err
 }
 
 func (h *Handler) receive(draft string, r *http.Request) error {
@@ -271,10 +293,11 @@ func (h *Handler) delete(r *http.Request, name string) int {
 		return statusOf(err)
 	case so == nil:
 		return http.StatusNotFound
-	case !meets(r, so):
-		return http.StatusPreconditionFailed
 	}
-	if err := h.Root.RemoveAll(name); err != nil {
+	if status := h.refuses(r, name, so); status != 0 {
+		return status
+	}
+	if _, err := h.discard(name, so); err != nil {
 		return statusOf(err)
 	}
 	return http.StatusNoContent
@@ -291,7 +314,10 @@ func (h *Handler) mkcol(r *http.Request, name string) int {
 	} else if so != nil {
 		return http.StatusMethodNotAllowed
 	}
-	if err := h.Root.Mkdir(name, 0o755); errors.Is(err, fs.ErrNotExist) {
+	if status := h.refuses(r, name, nil); status != 0 {
+		return status
+	}
+	if err := h.Root.Mkdir(name, 0o755); isMissing(err) {
 		return http.StatusConflict
 	} else if err != nil {
 		return statusOf(err)
@@ -308,7 +334,8 @@ func (h *Handler) move(r *http.Request, name string) int {
 		return http.StatusBadGateway
 	}
 	to, ok := h.place(address.Path)
-	if !ok || name == "." || to == "." || strings.HasPrefix(to+"/", name+"/") && to != name {
+	// 搬进自己里面，或者盖到自己上面那一级，都会把自己弄没。
+	if !ok || name == "." || to == "." || to != name && (strings.HasPrefix(to, name+"/") || strings.HasPrefix(name, to+"/")) {
 		return http.StatusForbidden
 	}
 	h.mu.Lock()
@@ -320,8 +347,8 @@ func (h *Handler) move(r *http.Request, name string) int {
 	if so == nil {
 		return http.StatusNotFound
 	}
-	if !meets(r, so) {
-		return http.StatusPreconditionFailed
+	if status := h.refuses(r, name, so); status != 0 {
+		return status
 	}
 	if info, err := h.Root.Stat(path.Dir(to)); err != nil || !info.IsDir() {
 		return http.StatusConflict
@@ -330,24 +357,33 @@ func (h *Handler) move(r *http.Request, name string) int {
 	if err != nil {
 		return statusOf(err)
 	}
-	// 只改大小写时，不分大小写的硬盘上看到的是它自己。
-	if there != nil && !os.SameFile(so, there) {
-		if strings.EqualFold(r.Header.Get("Overwrite"), "F") {
-			return http.StatusPreconditionFailed
+	if there == nil {
+		if err := h.Root.Rename(name, to); err != nil {
+			return statusOf(err)
 		}
-		if there.IsDir() || so.IsDir() {
-			if err := h.Root.RemoveAll(to); err != nil {
-				return statusOf(err)
+		return http.StatusCreated
+	}
+	// 只改大小写时，不分大小写的硬盘上看到的是它自己。
+	switch isSelf := os.SameFile(so, there); {
+	case !isSelf && strings.EqualFold(r.Header.Get("Overwrite"), "F"):
+		return http.StatusPreconditionFailed
+	case !isSelf && (there.IsDir() || so.IsDir()):
+		var kept string
+		if kept, err = h.discard(to, there); err == nil {
+			// 没搬成的，把原来的放回去。
+			if err = h.Root.Rename(name, to); err != nil && kept != "" {
+				_ = h.Root.Rename(kept, to)
 			}
 		}
+	case !isSelf:
+		err = h.replace(name, to, there, knows(r))
+	default:
+		err = h.Root.Rename(name, to)
 	}
-	if err := h.Root.Rename(name, to); err != nil {
+	if err != nil {
 		return statusOf(err)
 	}
-	if there != nil {
-		return http.StatusNoContent
-	}
-	return http.StatusCreated
+	return http.StatusNoContent
 }
 
 func (h *Handler) propfind(w http.ResponseWriter, r *http.Request, name string) int {

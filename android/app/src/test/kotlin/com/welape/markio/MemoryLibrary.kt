@@ -55,6 +55,9 @@ open class MemoryLibrary : Library {
     override suspend fun setAside(id: DocID, text: String) = put(files.getValue(id).card.path.removeSuffix(".md") + "（冲突）.md", text).card
     override suspend fun move(id: DocID, path: String) = 0
     override suspend fun trash(id: DocID) { files.remove(id) }
+    override suspend fun binned() = emptyList<Binned>()
+    override suspend fun restore(one: Binned) = Unit
+    override suspend fun emptyBin() = Unit
     override suspend fun history(id: DocID) = emptyList<OldVersion>()
     override suspend fun settle(copy: DocID, keepCopy: Boolean) = Unit
     override suspend fun attach(data: ByteArray, name: String, folder: String, place: PlaceID) = "$folder/$name".also { bytes[it] = data }

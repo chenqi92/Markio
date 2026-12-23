@@ -52,9 +52,12 @@ public interface ILibrary : IAsyncDisposable
     /// <summary>进这个来源的回收站，能还原。</summary>
     Task Trash(DocId id);
 
-    /// <summary>回收站里有什么，最近扔的在前。</summary>
-    Task<IReadOnlyList<Binned>> Trashed(PlaceId place);
-    Task Restore(string path, PlaceId place);
+    /// <summary>各处的回收站里有什么，最近扔的在前。设成只看不改的来源放不回去，不列。</summary>
+    Task<IReadOnlyList<Binned>> Binned();
+    Task Restore(Binned one);
+
+    /// <summary>真的删掉，找不回来了。</summary>
+    Task EmptyBin();
     Task<IReadOnlyList<OldVersion>> History(DocId id);
 
     /// <summary>两份合不上的，留下一份的文字作原件，另一份进回收站。</summary>

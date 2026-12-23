@@ -29,6 +29,7 @@ struct ShelfScreen: View {
                     Menu("更多", systemImage: "ellipsis") {
                         Button("今日笔记", systemImage: "calendar") { Task { await model.today() } }
                         AddPlaceMenu(adding: $adding) { Label("添加来源", systemImage: "externaldrive.badge.plus") }
+                        Button("回收站", systemImage: "trash") { model.section = .bin }
                         Button("设置", systemImage: "gearshape") { isSetting = true }
                     }
                 }

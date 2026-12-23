@@ -42,25 +42,58 @@ internal sealed partial class Folder
 
     private string Trashed(DateTime date, string path) => Full($"{TrashFolder}/{date.ToString(Moment, CultureInfo.InvariantCulture)}/{path}");
 
+    public sealed record Thrown(string Path, DateTimeOffset Date);
+
     /// <summary>最近扔的在前。</summary>
-    public List<Binned> Trashed()
+    public List<Thrown> Trashed()
     {
-        var home = Full(TrashFolder);
-        if (!Directory.Exists(home)) return [];
-        var days = new List<(string Name, DateTimeOffset Date)>();
-        foreach (var name in Directory.EnumerateDirectories(home).Select(folder => Path.GetFileName(folder)))
-        {
-            if (DateTimeOffset.TryParseExact(name, Moment, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var date)) days.Add((name, date));
-        }
-        return [.. days.OrderByDescending(day => day.Date).SelectMany(day =>
-            new Folder(Path.Combine(home, day.Name), hasWindowsRules).List().Items.Select(item => item.Path).Order(Paths.Sorting)
-                .Select(path => new Binned(path, day.Date)))];
+        return [.. Days(Full(TrashFolder)).OrderByDescending(day => day.Date).SelectMany(day =>
+            new Folder(day.Full, hasWindowsRules).List().Items.Select(item => item.Path).Order(Paths.Sorting)
+                .Select(path => new Thrown(path, day.Date)))];
     }
 
-    /// <summary>同一个位置扔过几次的，先还最近的。原来的位置有别的了就编号。返回放回了哪里。</summary>
-    public string Restore(string path)
+    /// <summary>扔掉的那篇里写的标题。</summary>
+    public string? TitleOf(Thrown one)
     {
-        var found = Trashed().Find(one => Paths.Same(one.Path, path)) ?? throw new Trouble(TroubleCode.NotFound, $"回收站里没有“{path}”");
+        if (!Paths.IsDoc(one.Path)) return null;
+        try
+        {
+            return new Reading(File.ReadAllBytes(Trashed(one.Date.UtcDateTime, one.Path))).Title;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    private static List<(string Full, DateTimeOffset Date)> Days(string home)
+    {
+        var days = new List<(string, DateTimeOffset)>();
+        if (!Directory.Exists(home)) return days;
+        foreach (var folder in Directory.EnumerateDirectories(home))
+        {
+            if (DateTimeOffset.TryParseExact(Path.GetFileName(folder), Moment, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var date)) days.Add((folder, date));
+        }
+        return days;
+    }
+
+    /// <summary>回收站里的全部真的删掉。</summary>
+    public void EmptyTrash() => Change(TrashFolder, home =>
+    {
+        foreach (var (day, _) in Days(home))
+        {
+            // 只读的文件不去掉那个记号删不了。链接只删链接自己，不跟进去。
+            var inside = new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint };
+            foreach (var file in Directory.EnumerateFiles(day, "*", inside)) File.SetAttributes(file, FileAttributes.Normal);
+            Directory.Delete(day, recursive: true);
+        }
+        return true;
+    });
+
+    /// <summary>同一个位置扔过几次的，没说哪一次就还最近的。原来的位置有别的了就编号。返回放回了哪里。</summary>
+    public string Restore(string path, DateTimeOffset? date = null)
+    {
+        var found = Trashed().Find(one => Paths.Same(one.Path, path) && (date is null || one.Date == date)) ?? throw new Trouble(TroubleCode.NotFound, $"回收站里没有“{path}”");
         var source = Trashed(found.Date.UtcDateTime, found.Path);
         foreach (var name in Paths.Numbered(path))
         {

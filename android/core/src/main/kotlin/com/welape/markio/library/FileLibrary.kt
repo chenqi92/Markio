@@ -57,13 +57,15 @@ class FileLibrary internal constructor(home: File, files: File, device: String, 
     override suspend fun setAside(id: DocID, text: String) = writing { docs.setAside(id, text) }
     override suspend fun move(id: DocID, path: String) = writing { Moving(sites, id).run(path) }
     override suspend fun trash(id: DocID) = writing { docs.trash(id) }
+    override suspend fun binned() = seeing { docs.binned() }
+    override suspend fun restore(one: Binned) = writing { docs.restore(one.path, one.place, one.date) }
+    override suspend fun emptyBin() = writing { docs.emptyBin() }
     override suspend fun history(id: DocID) = seeing { docs.history(id) }
     override suspend fun settle(copy: DocID, keepCopy: Boolean) = writing { docs.settle(copy, keepCopy) }
     override suspend fun attach(data: ByteArray, name: String, folder: String, place: PlaceID) = writing { docs.attach(data, name, folder, place) }
     override suspend fun write(data: ByteArray, path: String, place: PlaceID) = writing { docs.write(data, path, place) }
     override suspend fun read(path: String, place: PlaceID) = seeing { docs.read(path, place) }
 
-    /** 回收站里有什么，最近扔的在前。 */
     internal suspend fun trashed(place: PlaceID) = seeing { docs.trashed(place) }
     internal suspend fun restore(path: String, place: PlaceID) = writing { docs.restore(path, place) }
 

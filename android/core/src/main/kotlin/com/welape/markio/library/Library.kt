@@ -37,6 +37,13 @@ interface Library {
     /** 改名、挪地方，连着的链接一起改。返回改了几篇。 */
     suspend fun move(id: DocID, path: String): Int
     suspend fun trash(id: DocID)
+
+    /** 各处的回收站里有什么，最近扔的在前。设成只看不改的来源放不回去，不列。 */
+    suspend fun binned(): List<Binned>
+    suspend fun restore(one: Binned)
+
+    /** 真的删掉，找不回来了。 */
+    suspend fun emptyBin()
     suspend fun history(id: DocID): List<OldVersion>
     suspend fun settle(copy: DocID, keepCopy: Boolean)
     suspend fun attach(data: ByteArray, name: String, folder: String, place: PlaceID): String

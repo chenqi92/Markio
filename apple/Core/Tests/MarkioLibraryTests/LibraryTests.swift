@@ -177,6 +177,33 @@ struct Desk {
         #expect(desk.folder.text("喝的/茶.md") == "春茶一两")
     }
 
+    /// 同一个位置扔过两次，挑哪一次就还哪一次。
+    @Test func 回收站里挑一个放回去剩下的清空() async throws {
+        let desk = try await Desk(["茶.md": "春茶", "图/杯.png": "杯"])
+        for text in ["春茶", "# 秋茶二两"] {
+            if text != "春茶" { _ = try await desk.library.create(in: desk.place, folder: "", name: "茶", text: text) }
+            try await desk.library.trash(desk.card("茶.md").id)
+        }
+        try Folder(desk.folder.url).trash("图/杯.png", date: .now - 60)
+        let all = await desk.library.binned()
+        #expect(all.map(\.name) == ["秋茶二两", "茶", "杯.png"])
+        #expect(all.map(\.folder) == ["", "", "图"])
+        try await desk.library.restore(all[1])
+        #expect(desk.folder.text("茶.md") == "春茶")
+        #expect(await desk.library.binned() == [all[0], all[2]])
+        await #expect(throws: Trouble.self) { try await desk.library.restore(all[1]) }
+
+        try await desk.library.setReadOnly(true, place: desk.place)
+        #expect(await desk.library.binned().isEmpty)
+        try await desk.library.emptyBin()
+        try await desk.library.setReadOnly(false, place: desk.place)
+        #expect(await desk.library.binned().count == 2)
+        try await desk.library.emptyBin()
+        #expect(await desk.library.binned().isEmpty)
+        #expect(desk.folder.all() == ["茶.md": "春茶"])
+        try await desk.library.emptyBin()
+    }
+
     @Test(arguments: [true, false]) func 合不上的两份选一份(_ keepCopy: Bool) async throws {
         let name = Library.clashName(for: "喝的/茶.md", device: "书房")
         let desk = try await Desk(["喝的/茶.md": "对面的", "喝的/\(name).md": "这边的"])

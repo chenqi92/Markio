@@ -67,6 +67,15 @@ data class TagCount(val name: String, val count: Int)
 
 data class Todo(val card: DocCard, val text: String, /** 方括号里那个字的位置。 */ val mark: Int)
 
+/** 扔进回收站的一个文件。[path] 是它原来的位置，[title] 是文档里写的标题。 */
+data class Binned(val place: PlaceID, val path: String, val date: Instant, val title: String? = null) {
+    val isDoc get() = Paths.isDoc(path)
+
+    /** 文档叫标题，没写就叫文件名，不带扩展名。图片这些带着。 */
+    val name get() = title ?: if (isDoc) Paths.stem(path) else Paths.name(path)
+    val folder get() = Paths.folder(path)
+}
+
 data class OldVersion(val id: Long, val date: Instant, val text: String)
 
 /** 打开的一篇：文字，和它对应磁盘上的哪一版。 */

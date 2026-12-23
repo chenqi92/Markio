@@ -3,6 +3,7 @@ package com.welape.markio
 import com.welape.markio.library.FileLibrary
 import com.welape.markio.library.SecretStore
 import com.welape.markio.library.Trees
+import com.welape.markio.model.AppModel
 import java.io.File
 import kotlin.io.path.createTempDirectory
 import kotlin.test.AfterTest
@@ -54,6 +55,32 @@ class WholeTest : OnScreen() {
         again.wait("再打开") { again.model.docs.any { it.name == "茶" } }
         assertEquals(listOf("买茶"), runBlocking { library.todos(10) }.map { it.text }.filter { it == "买茶" })
         assertTrue(runBlocking { library.search("温杯", 5) }.isNotEmpty())
+    }
+
+    @Test fun deletedDocComesBackFromTheBin() {
+        val stage = stage()
+        stage.wait("欢迎的那一篇") { stage.model.isLoaded && stage.model.docs.isNotEmpty() }
+        val place = stage.model.places.first().id
+        runBlocking { for (name in listOf("茶", "酒")) library.create(place, "喝的", name, "# $name") }
+        stage.wait("两篇") { stage.model.docs.count { it.folder == "喝的" } == 2 }
+        val tea = stage.model.docs.first { it.name == "茶" }
+        for (card in stage.model.docs.filter { it.folder == "喝的" }) stage.model.trash(card)
+        stage.wait("删掉") { stage.model.docs.none { it.folder == "喝的" } }
+
+        stage.tap("更多")
+        stage.tap("回收站")
+        stage.wait("列出来") { stage.isShowing("放回：酒") }
+        stage.shoot("回收站")
+        stage.tap("放回：茶")
+        stage.wait("放回来") { stage.model.docs.any { it.id == tea.id } && !stage.isShowing("放回：茶") }
+
+        stage.tap("清空")
+        stage.shoot("清空回收站")
+        stage.tap("清空")
+        stage.wait("清空") { stage.isShowing("回收站是空的") }
+        assertEquals(listOf("茶"), stage.model.docs.filter { it.folder == "喝的" }.map { it.name })
+        assertTrue(stage.model.back())
+        assertEquals(AppModel.Section.Shelf, stage.model.section)
     }
 
     @Test fun outsideEditShowsUpInTheOpenPage() {

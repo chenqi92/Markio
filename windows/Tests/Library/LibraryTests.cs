@@ -176,6 +176,35 @@ public class LibraryTests : LibraryBench
         Assert.Equal("春茶一两", desk.Folder.Text("喝的/茶.md"));
     }
 
+    /// <summary>同一个位置扔过两次，挑哪一次就还哪一次。</summary>
+    [Fact]
+    public async Task 回收站里挑一个放回去剩下的清空()
+    {
+        var desk = await Desk(("茶.md", "春茶"), ("图/杯.png", "杯"));
+        await desk.Library.Trash(await desk.Id("茶.md"));
+        await desk.Library.Create(desk.Place, "", "茶", "# 秋茶二两");
+        await desk.Library.Trash(await desk.Id("茶.md"));
+        new Folder(desk.Folder.Root).Trash("图/杯.png", date: DateTimeOffset.Now.AddMinutes(-1));
+        var all = await desk.Library.Binned();
+        Assert.Equal(["秋茶二两", "茶", "杯.png"], all.Select(one => one.Name));
+        Assert.Equal(["", "", "图"], all.Select(one => one.Folder));
+        await desk.Library.Restore(all[1]);
+        Assert.Equal("春茶", desk.Folder.Text("茶.md"));
+        Assert.Equal([all[0], all[2]], await desk.Library.Binned());
+        await Refuses(() => desk.Library.Restore(all[1]));
+
+        await desk.Library.SetReadOnly(desk.Place, true);
+        Assert.Empty(await desk.Library.Binned());
+        await desk.Library.EmptyBin();
+        await desk.Library.SetReadOnly(desk.Place, false);
+        Assert.Equal(2, (await desk.Library.Binned()).Count);
+        File.SetAttributes(desk.Folder.File($".markio/回收站/{all[0].Date.UtcDateTime:yyyyMMdd-HHmmss}/茶.md"), FileAttributes.ReadOnly);
+        await desk.Library.EmptyBin();
+        Assert.Empty(await desk.Library.Binned());
+        Assert.Equal(KeyValuePair.Create("茶.md", "春茶"), Assert.Single(desk.Folder.All()));
+        await desk.Library.EmptyBin();
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

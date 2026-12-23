@@ -228,23 +228,33 @@ internal class Folder(private val tree: Tree, private val spare: Spare? = null) 
     private fun slot(path: String, date: Instant): String =
         generateSequence(date) { it.plusSeconds(1) }.map { "$TRASH/${time.format(it)}/$path" }.first { tree.look(it) == null }
 
-    data class Binned(val path: String, val date: Instant)
+    data class Trashed(val path: String, val date: Instant)
 
     /** 最近扔的在前。 */
-    fun trashed(): List<Binned> {
+    fun trashed(): List<Trashed> {
         val days = try {
             tree.list(TRASH).map { it.name }
         } catch (_: Trouble) {
             return emptyList()
         }
         return days.mapNotNull(::date).sortedDescending().flatMap { date ->
-            walk("$TRASH/${time.format(date)}").items.map { Binned(it.path, date) }.sortedBy { it.path }
+            walk("$TRASH/${time.format(date)}").items.map { Trashed(it.path, date) }.sortedBy { it.path }
         }
     }
 
-    /** 同一个位置扔过几次的，先还最近的。原来的位置有别的了就编号。返回放回了哪里。 */
-    fun restore(path: String): String = lock.write {
-        val found = trashed().firstOrNull { it.path == path } ?: throw Trouble(Trouble.Code.NotFound, "回收站里没有“$path”")
+    /** 扔掉的那篇里写的标题。 */
+    fun trashedTitle(one: Trashed): String? = if (!Paths.isDoc(one.path)) null else try {
+        Reading(tree.read("$TRASH/${time.format(one.date)}/${one.path}")).title
+    } catch (_: Trouble) {
+        null
+    }
+
+    /** 回收站里的全部真的删掉。 */
+    fun emptyTrash(): Unit = lock.write { names(TRASH).filter { date(it) != null }.forEach { tree.remove("$TRASH/$it") } }
+
+    /** 同一个位置扔过几次的，没说哪一次就还最近的。原来的位置有别的了就编号。返回放回了哪里。 */
+    fun restore(path: String, date: Instant? = null): String = lock.write {
+        val found = trashed().firstOrNull { it.path == path && (date == null || it.date == date) } ?: throw Trouble(Trouble.Code.NotFound, "回收站里没有“$path”")
         val name = Paths.numbered(path).first { tree.look(it) == null }
         taking(name) { tree.move("$TRASH/${time.format(found.date)}/$path", name) }
         name

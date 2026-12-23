@@ -19,6 +19,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.welape.markio.docs.BinScreen
 import com.welape.markio.docs.DocList
 import com.welape.markio.docs.SearchScreen
 import com.welape.markio.docs.TodoScreen
@@ -42,6 +43,7 @@ fun Phone(model: AppModel, editor: @Composable (DocID, (() -> Unit)?) -> Unit) =
             Section.Shelf -> ShelfScreen(model)
             Section.Todos -> TodoScreen(model)
             Section.Search -> SearchScreen(model)
+            Section.Bin -> BinScreen(model)
             else -> DocList(model, step.section)
         }
     }
@@ -60,7 +62,7 @@ private data class Step(val section: Section, val doc: DocID?) {
     /** 走进去几层，决定从哪边滑进来。 */
     val depth = when {
         doc != null -> 2
-        section is Section.OfBook || section is Section.OfPlace || section is Section.OfTag -> 1
+        section is Section.OfBook || section is Section.OfPlace || section is Section.OfTag || section == Section.Bin -> 1
         else -> 0
     }
 }

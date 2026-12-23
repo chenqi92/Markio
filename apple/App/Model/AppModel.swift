@@ -8,7 +8,7 @@ import Observation
 final class AppModel {
     /// 侧栏里选中的一项，手机上是当前这一页。
     enum Section: Hashable {
-        case shelf, all, todos, search
+        case shelf, all, todos, search, bin
         case book(Book.ID), place(Place.ID), tag(String)
     }
 

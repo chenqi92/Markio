@@ -102,6 +102,7 @@ internal sealed partial class Desk : Grid
                 Section.Shelf => new ShelfView(model, adder),
                 Section.Todos => new TodoView(model),
                 Section.Search => new SearchView(model),
+                Section.Bin => new BinView(model),
                 _ => new DocList(model, shown),
             };
             middle.Child = list.Body;

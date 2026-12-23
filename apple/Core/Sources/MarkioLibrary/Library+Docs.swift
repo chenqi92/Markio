@@ -215,12 +215,31 @@ extension Library {
         wrote(in: row.place)
     }
 
-    public func trashed(in place: Place.ID) async throws -> [(path: String, date: Date)] { try await folder(place).run { try $0.trashed() } }
+    /// 各处的回收站里有什么，最近扔的在前。设成只看不改的来源放不回去，不列。
+    public func binned() async -> [Binned] {
+        var out = [Binned]()
+        for place in places where !place.isReadOnly {
+            // 这一处暂时打不开，别处的照样看得见。
+            out += (try? await folder(place.id).run { folder in
+                try folder.trashed().map { Binned(place: place.id, path: $0.path, date: $0.date, title: folder.trashedTitle($0.path, date: $0.date)) }
+            }) ?? []
+        }
+        return out.enumerated().sorted { ($1.element.date.timeIntervalSinceReferenceDate, $0.offset) < ($0.element.date.timeIntervalSinceReferenceDate, $1.offset) }.map(\.element)
+    }
 
-    public func restore(_ path: String, in place: Place.ID) async throws {
+    public func restore(_ one: Binned) async throws { try await restore(one.path, in: one.place, date: one.date) }
+
+    /// 真的删掉，找不回来了。
+    public func emptyBin() async throws {
+        for place in places where !place.isReadOnly { try await folder(place.id).run { try $0.emptyTrash() } }
+    }
+
+    func trashed(in place: Place.ID) async throws -> [(path: String, date: Date)] { try await folder(place).run { try $0.trashed() } }
+
+    func restore(_ path: String, in place: Place.ID, date: Date? = nil) async throws {
         let ledger = try ledger(place)
         let id = try await writable(place).run { [records] folder -> DocID? in
-            let goal = try folder.restore(path)
+            let goal = try folder.restore(path, date: date)
             try? ledger?.disallow(goal)
             guard Paths.isDoc(goal) else {
                 records.catalog.addOther(goal, in: place)

@@ -30,6 +30,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.welape.markio.design.Use
 import com.welape.markio.design.look
+import com.welape.markio.docs.BinScreen
 import com.welape.markio.docs.DocList
 import com.welape.markio.docs.SearchScreen
 import com.welape.markio.docs.TodoScreen
@@ -83,6 +84,7 @@ private fun Middle(model: AppModel) = when (val section = model.section) {
     Section.Shelf -> ShelfScreen(model)
     Section.Todos -> TodoScreen(model)
     Section.Search -> SearchScreen(model)
+    Section.Bin -> BinScreen(model)
     else -> key(section) { DocList(model, section) }
 }
 

@@ -1,6 +1,7 @@
 package com.welape.markio.library
 
 import java.io.File
+import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -176,6 +177,33 @@ class LibraryTest : Bench() {
         assertEquals(id, desk.card("喝的/茶.md").id)
         desk.edit("喝的/茶.md", "春茶一两")
         assertEquals("春茶一两", desk.folder.text("喝的/茶.md"))
+    }
+
+    /** 同一个位置扔过两次，挑哪一次就还哪一次。 */
+    @Test
+    fun 回收站里挑一个放回去剩下的清空() = test {
+        val desk = desk("茶.md" to "春茶", "图/杯.png" to "杯")
+        desk.library.trash(desk.card("茶.md").id)
+        desk.library.create(desk.place, "", "茶", "# 秋茶二两")
+        desk.library.trash(desk.card("茶.md").id)
+        Folder(DiskTree(desk.folder.root.toPath())).trash("图/杯.png", date = Instant.now().minusSeconds(60))
+        val all = desk.library.binned()
+        assertEquals(listOf("秋茶二两", "茶", "杯.png"), all.map { it.name })
+        assertEquals(listOf("", "", "图"), all.map { it.folder })
+        desk.library.restore(all[1])
+        assertEquals("春茶", desk.folder.text("茶.md"))
+        assertEquals(listOf(all[0], all[2]), desk.library.binned())
+        throws<Trouble> { desk.library.restore(all[1]) }
+
+        desk.library.setReadOnly(desk.place, true)
+        assertEquals(emptyList(), desk.library.binned())
+        desk.library.emptyBin()
+        desk.library.setReadOnly(desk.place, false)
+        assertEquals(2, desk.library.binned().size)
+        desk.library.emptyBin()
+        assertEquals(emptyList(), desk.library.binned())
+        assertEquals(mapOf("茶.md" to "春茶"), desk.folder.all())
+        desk.library.emptyBin()
     }
 
     @Test

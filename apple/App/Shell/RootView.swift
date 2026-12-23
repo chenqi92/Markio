@@ -64,6 +64,7 @@ private struct PhoneTabs: View {
         NavigationStack(path: .init(get: { own == page ? path : [] }, set: { if own == page { go(to: $0) } })) {
             root().navigationDestination(for: Step.self) { step in
                 switch step {
+                case .section(.bin): BinScreen()
                 case let .section(section): DocList(section: section)
                 // 写的时候不留底栏，整屏都给字。
                 case let .doc(id): EditorScreen(doc: id).toolbarVisibility(.hidden, for: .tabBar)
@@ -78,7 +79,7 @@ private struct PhoneTabs: View {
         var steps: [Step] = []
         if let section = model.section {
             switch section {
-            case .book, .place, .tag: steps.append(.section(section))
+            case .book, .place, .tag, .bin: steps.append(.section(section))
             default: break
             }
         }
@@ -133,6 +134,7 @@ private struct Desk: View {
         case .shelf: ShelfScreen()
         case .todos: TodoScreen()
         case .search: SearchScreen()
+        case .bin: BinScreen()
         case let section: DocList(section: section).id(section)
         }
     }

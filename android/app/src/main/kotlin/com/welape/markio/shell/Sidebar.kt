@@ -66,6 +66,7 @@ fun Sidebar(model: AppModel, modifier: Modifier = Modifier, go: (Section) -> Uni
             item(name) { SideRow(name, now == section, { go(section) }, { Icon(glyph, use = it, size = 20.dp) }) }
         }
         item("今日笔记") { SideRow("今日笔记", false, model::today, { Icon(Glyph.Today, use = it, size = 20.dp) }) }
+        item("回收站") { SideRow("回收站", now == Section.Bin, { go(Section.Bin) }, { Icon(Glyph.Bin, use = it, size = 20.dp) }) }
         item("设置") { SideRow("设置", false, { isSetting = true }, { Icon(Glyph.Settings, use = it, size = 20.dp) }) }
         if (model.books.isNotEmpty()) item("文集") { SideTitle("文集") }
         items(model.books, { "书" + it.id }) { book ->

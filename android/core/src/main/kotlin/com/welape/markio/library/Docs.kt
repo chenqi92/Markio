@@ -2,6 +2,7 @@ package com.welape.markio.library
 
 import com.welape.markio.text.Links
 import com.welape.markio.text.TextCodec
+import java.time.Instant
 
 /** 文档和附件。每一步都先动文件，再记账。 */
 internal class Docs(private val sites: Sites) {
@@ -128,12 +129,26 @@ internal class Docs(private val sites: Sites) {
         wrote(row.place)
     }
 
-    suspend fun trashed(place: PlaceID): List<Folder.Binned> = sites.folder(place).run { it.trashed() }
+    suspend fun trashed(place: PlaceID): List<Folder.Trashed> = sites.folder(place).run { it.trashed() }
 
-    suspend fun restore(path: String, place: PlaceID) {
+    /** 设成只看不改的来源放不回去，不列。 */
+    suspend fun binned(): List<Binned> = sites.places.filter { !it.isReadOnly }.flatMap { place ->
+        try {
+            sites.folder(place.id).run { folder -> folder.trashed().map { Binned(place.id, it.path, it.date, folder.trashedTitle(it)) } }
+        } catch (_: Trouble) {
+            // 这一处暂时打不开，别处的照样看得见。
+            emptyList()
+        }
+    }.sortedByDescending { it.date }
+
+    suspend fun emptyBin() {
+        for (place in sites.places) if (!place.isReadOnly) sites.folder(place.id).run { it.emptyTrash() }
+    }
+
+    suspend fun restore(path: String, place: PlaceID, date: Instant? = null) {
         val ledger = sites.ledger(place)
         val id = sites.writable(place).run { folder ->
-            val goal = folder.restore(path)
+            val goal = folder.restore(path, date)
             passing { ledger?.disallow(goal) }
             if (Paths.isDoc(goal)) records.note(goal, folder.read(goal), place, null, folder).id else null.also { records.catalog.addOther(goal, place) }
         }

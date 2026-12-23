@@ -48,7 +48,7 @@ interface Tree {
     /** 改名、挪地方。那里已经有东西就抛 `Exists`；只改大小写的不算。系统不会挪的，先抄过去、抄全了再删原来的。 */
     fun move(from: String, to: String)
 
-    /** 真的删掉一个文件。 */
+    /** 真的删掉一个文件；是文件夹就连里面的一起。软链接只删链接自己。 */
     fun remove(path: String)
 
     companion object {

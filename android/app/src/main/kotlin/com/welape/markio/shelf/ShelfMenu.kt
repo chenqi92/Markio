@@ -25,6 +25,7 @@ fun ShelfMenu(model: AppModel, isOpen: Boolean, close: () -> Unit) {
     DropdownMenu(isOpen, close) {
         Choice("今日笔记", Glyph.Today) { close(); model.today() }
         Choice("添加来源", Glyph.Drive) { close(); isAdding = true }
+        Choice("回收站", Glyph.Bin) { close(); model.section = AppModel.Section.Bin }
         Choice("设置", Glyph.Settings) { close(); isSetting = true }
     }
     DropdownMenu(isAdding, { isAdding = false }) { PlaceKinds { isAdding = false; adder(it) } }

@@ -31,6 +31,7 @@ class AppModel(val library: Library, private val memory: Memory, private val sco
         data object All : Section
         data object Todos : Section
         data object Search : Section
+        data object Bin : Section
         data class OfBook(val id: String) : Section
         data class OfPlace(val id: PlaceID) : Section
         data class OfTag(val name: String) : Section

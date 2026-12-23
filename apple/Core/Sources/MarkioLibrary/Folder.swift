@@ -320,9 +320,15 @@ final class Folder: Sendable {
             }
     }
 
-    /// 同一个位置扔过几次的，先还最近的。原来的位置有别的了就编号。返回放回了哪里。
-    func restore(_ path: String) throws -> String {
-        guard let found = try trashed().first(where: { $0.path == path }) else { throw Trouble(.notFound, "回收站里没有“\(path)”") }
+    /// 扔掉的那篇里写的标题。
+    func trashedTitle(_ path: String, date: Date) -> String? {
+        guard Paths.isDoc(path), let data = try? Data(contentsOf: root.appending(path: "\(Self.trashName)/\(Self.trashName(date))/\(path)")) else { return nil }
+        return Reading(data).title
+    }
+
+    /// 同一个位置扔过几次的，没说哪一次就还最近的。原来的位置有别的了就编号。返回放回了哪里。
+    func restore(_ path: String, date: Date? = nil) throws -> String {
+        guard let found = try trashed().first(where: { $0.path == path && (date == nil || $0.date == date) }) else { throw Trouble(.notFound, "回收站里没有“\(path)”") }
         let source = root.appending(path: "\(Self.trashName)/\(Self.trashName(found.date))/\(path)")
         return try writing.withLock {
             for name in Paths.numbered(path) where Self.look(file(name)) == nil {
@@ -333,6 +339,14 @@ final class Folder: Sendable {
                 return name
             }
             throw Trouble(.exists, "“\(path)”放不回去")
+        }
+    }
+
+    /// 回收站里的全部真的删掉。
+    func emptyTrash() throws {
+        try change(Self.trashName) { home in
+            let days = (try? FileManager.default.contentsOfDirectory(atPath: home.path(percentEncoded: false))) ?? []
+            for day in days where Self.trashDate(day) != nil { try FileManager.default.removeItem(at: home.appending(path: day)) }
         }
     }
 

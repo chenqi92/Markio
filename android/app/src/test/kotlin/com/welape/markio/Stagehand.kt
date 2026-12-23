@@ -105,12 +105,16 @@ class Stagehand(skin: String = "native", isDark: Boolean = false, val shelf: Lib
 
     /** 点一下写着 `words` 的那个，或者念出来是 `words` 的。弹出来的菜单、抽屉里也找。 */
     fun tap(words: String) {
-        val nodes = windows().flatMap(::roots).flatMap { it.semanticsOwner.getAllSemanticsNodes(mergingEnabled = true) }
+        val nodes = nodes()
         val node = nodes.lastOrNull { it.says(words) && SemanticsActions.OnClick in it.config }
             ?: error("没有“$words”。有的是：${nodes.flatMap { it.words() }.distinct()}")
         node.config[SemanticsActions.OnClick].action!!.invoke()
         pass(600)
     }
+
+    fun isShowing(words: String) = nodes().any { it.says(words) }
+
+    private fun nodes() = windows().flatMap(::roots).flatMap { it.semanticsOwner.getAllSemanticsNodes(mergingEnabled = true) }
 
     private fun SemanticsNode.words() = config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() +
         config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text }

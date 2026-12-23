@@ -106,6 +106,26 @@ public struct OldVersion: Identifiable, Hashable, Sendable {
     public init(id: Int, date: Date, text: String) { (self.id, self.date, self.text) = (id, date, text) }
 }
 
+/// 扔进回收站的一个文件。
+public struct Binned: Identifiable, Hashable, Sendable {
+    public var place: Place.ID
+    /// 原来的位置。
+    public var path: String
+    public var date: Date
+    /// 文档里写的标题。
+    public var title: String?
+    public var id: Self { self }
+
+    public init(place: Place.ID, path: String, date: Date, title: String? = nil) {
+        (self.place, self.path, self.date, self.title) = (place, path, date, title)
+    }
+
+    public var isDoc: Bool { Paths.isDoc(path) }
+    /// 文档叫标题，没写就叫文件名，不带扩展名。图片这些带着。
+    public var name: String { title ?? (isDoc ? Paths.stem(path) : Paths.name(path)) }
+    public var folder: String { Paths.folder(path) }
+}
+
 /// 打开的一篇：文字，和它对应磁盘上的哪一版。
 public struct OpenedDoc: Sendable {
     public var card: DocCard

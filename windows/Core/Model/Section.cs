@@ -13,6 +13,8 @@ public abstract record Section
 
     public sealed record Search : Section { public static readonly Search It = new(); }
 
+    public sealed record Bin : Section { public static readonly Bin It = new(); }
+
     public sealed record OfBook(string Id) : Section;
 
     public sealed record OfPlace(PlaceId Id) : Section;

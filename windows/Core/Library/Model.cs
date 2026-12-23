@@ -70,8 +70,16 @@ public sealed record OldVersion(long Id, DateTimeOffset Date, string Text);
 /// <summary>打开的一篇：文字，和它对应磁盘上的哪一版。</summary>
 public sealed record OpenedDoc(DocCard Card, string Text, string Version);
 
-/// <summary>扔进回收站的一个文件，<paramref name="Path"/> 是它原来的位置。</summary>
-public sealed record Binned(string Path, DateTimeOffset Date);
+/// <summary>扔进回收站的一个文件，<paramref name="Path"/> 是它原来的位置，<paramref name="Title"/> 是文档里写的标题。</summary>
+public sealed record Binned(PlaceId Place, string Path, DateTimeOffset Date, string? Title = null)
+{
+    public bool IsDoc => Paths.IsDoc(Path);
+
+    /// <summary>文档叫标题，没写就叫文件名，不带扩展名。图片这些带着。</summary>
+    public string Name => Title ?? (IsDoc ? Paths.Stem(Path) : Paths.Name(Path));
+
+    public string Folder => Paths.Folder(Path);
+}
 
 public abstract record SaveResult
 {

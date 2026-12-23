@@ -187,14 +187,36 @@ internal sealed class Docs(Sites sites, Keeper keeper)
         Wrote(row.Place);
     }
 
-    public async Task<IReadOnlyList<Binned>> Trashed(PlaceId place) => await sites.FolderOf(place).Run(folder => folder.Trashed());
+    public Task<List<Folder.Thrown>> Trashed(PlaceId place) => sites.FolderOf(place).Run(folder => folder.Trashed());
 
-    public async Task Restore(string path, PlaceId place)
+    public async Task<IReadOnlyList<Binned>> Binned()
+    {
+        var all = new List<Binned>();
+        foreach (var place in sites.Places.Where(place => !place.IsReadOnly))
+        {
+            try
+            {
+                all.AddRange(await sites.FolderOf(place.Id).Run(folder => folder.Trashed().ConvertAll(one => new Binned(place.Id, one.Path, one.Date, folder.TitleOf(one)))));
+            }
+            catch (Exception error) when (error is Trouble or IOException or UnauthorizedAccessException)
+            {
+                // 这一处暂时打不开，别处的照样看得见。
+            }
+        }
+        return [.. all.OrderByDescending(one => one.Date)];
+    }
+
+    public async Task EmptyBin()
+    {
+        foreach (var place in sites.Places.Where(place => !place.IsReadOnly).ToList()) await sites.FolderOf(place.Id).Run(folder => folder.EmptyTrash());
+    }
+
+    public async Task Restore(string path, PlaceId place, DateTimeOffset? date)
     {
         var (ledger, records) = (sites.LedgerOf(place), Records);
         var id = await sites.Writable(place).Run(folder =>
         {
-            var goal = folder.Restore(path);
+            var goal = folder.Restore(path, date);
             Passing.Try(() => ledger?.Disallow(goal));
             if (Paths.IsDoc(goal)) return records.Note(goal, folder.Read(goal), place, null, folder).Id;
             records.Shelf.AddOther(goal, place);

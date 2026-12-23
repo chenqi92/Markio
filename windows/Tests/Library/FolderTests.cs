@@ -89,7 +89,7 @@ public class FolderTests : Bench
         disk.Put("新的", "读书/茶.md");
         folder.Trash("读书/茶.md", date: date);
         Assert.Empty(disk.All());
-        Assert.Equal([new Binned("读书/茶.md", date.AddSeconds(1)), new Binned("读书/茶.md", date)], folder.Trashed());
+        Assert.Equal([new Folder.Thrown("读书/茶.md", date.AddSeconds(1)), new Folder.Thrown("读书/茶.md", date)], folder.Trashed());
         // 几个平台放在同一个地方。
         Assert.Equal("旧的", disk.Text(".markio/回收站/19700101-001640/读书/茶.md"));
         // 先还最近扔的。

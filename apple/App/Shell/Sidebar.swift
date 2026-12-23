@@ -17,6 +17,7 @@ struct Sidebar: View {
                 row("书架", "books.vertical", .shelf)
                 row("文档", "doc.text", .all)
                 row("待办", "checklist", .todos)
+                row("回收站", "trash", .bin)
             }
             Section {
                 ForEach(model.books) { book in

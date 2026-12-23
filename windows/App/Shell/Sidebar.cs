@@ -53,6 +53,7 @@ internal sealed partial class Sidebar : Grid
         Go("书架", Glyph.Shelf, Section.Shelf.It);
         Go("文档", Glyph.Doc, Section.All.It);
         Go("待办", Glyph.Todo, Section.Todos.It);
+        Go("回收站", Glyph.Bin, Section.Bin.It);
         Put("设置", Icon(Glyph.Settings), false, openSettings);
         if (model.Books.Count > 0) Title("文集");
         foreach (var book in model.Books) Open(book.Name, _ => Spine(book), new Section.OfBook(book.Id), book.Count);

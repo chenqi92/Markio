@@ -99,9 +99,15 @@ public sealed class FileLibrary : ILibrary
 
     public Task Trash(DocId id) => Do(() => docs.Trash(id));
 
-    public Task<IReadOnlyList<Binned>> Trashed(PlaceId place) => Do(() => docs.Trashed(place));
+    public Task<IReadOnlyList<Binned>> Binned() => Do(docs.Binned);
 
-    public Task Restore(string path, PlaceId place) => Do(() => docs.Restore(path, place));
+    public Task Restore(Binned one) => Do(() => docs.Restore(one.Path, one.Place, one.Date));
+
+    public Task EmptyBin() => Do(docs.EmptyBin);
+
+    internal Task<List<Folder.Thrown>> Trashed(PlaceId place) => Do(() => docs.Trashed(place));
+
+    internal Task Restore(string path, PlaceId place) => Do(() => docs.Restore(path, place, null));
 
     public Task<IReadOnlyList<OldVersion>> History(DocId id) => Do(() => docs.History(id));
 

@@ -56,7 +56,12 @@ class DiskTree(private val root: Path) : Tree {
         }
     }
 
-    override fun remove(path: String) = guard(path) { Files.delete(it) }
+    override fun remove(path: String) = guard(path) { delete(it) }
+
+    private fun delete(file: Path) {
+        if (Files.isDirectory(file, NOFOLLOW_LINKS)) Files.newDirectoryStream(file).use { it.forEach(::delete) }
+        Files.delete(file)
+    }
 
     /** 只改大小写。不分大小写的盘上直接改会什么都不发生，要绕一下；中间断了也只是名字怪一点，不会当成草稿清掉。 */
     private fun recase(old: Path, new: Path) {

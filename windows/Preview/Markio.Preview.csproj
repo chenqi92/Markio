@@ -1,0 +1,25 @@
+<Project Sdk="Uno.Sdk/7.0.22">
+  <!--
+    不是产品，只用来看：借 Uno 在 Linux 和 Mac 上把 ../App 的界面跑起来。
+    Windows 上发出去的是 ../App，用的是系统自己的 WinUI。
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-desktop</TargetFramework>
+    <UnoSingleProject>true</UnoSingleProject>
+    <AssemblyName>Markio.Preview</AssemblyName>
+    <RootNamespace>Markio.Ui</RootNamespace>
+    <EnableDefaultPageItems>false</EnableDefaultPageItems>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <!-- 它把好些已经能用的接口也标成没实现。 -->
+    <NoWarn>$(NoWarn);Uno0001</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../Core/Library/Aliases.cs" Link="Aliases.cs" />
+    <Compile Include="../App/**/*.cs" Exclude="../App/System/**;../App/bin/**;../App/obj/**" LinkBase="App" />
+    <ProjectReference Include="../Core/Markio.Core.csproj" />
+    <Content Include="../../design/themes/*.json" LinkBase="design/themes" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../design/covers.json" Link="design/covers.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

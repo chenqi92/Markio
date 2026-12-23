@@ -1,0 +1,37 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    界面全用 C# 写，没有 XAML：在哪个系统上都能检查类型，打包和运行要在 Windows 上。
+    同一份代码由 ../Preview 在 Linux 上跑起来看画面。
+  -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows10.0.26100.0</TargetFramework>
+    <TargetPlatformMinVersion>10.0.19041.0</TargetPlatformMinVersion>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <Platforms>x64;ARM64</Platforms>
+    <Platform Condition="'$(Platform)' == '' or '$(Platform)' == 'AnyCPU'">x64</Platform>
+    <RuntimeIdentifier Condition="'$(Platform)' == 'ARM64'">win-arm64</RuntimeIdentifier>
+    <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">win-x64</RuntimeIdentifier>
+    <AssemblyName>Markio</AssemblyName>
+    <RootNamespace>Markio.Ui</RootNamespace>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Markio.ico</ApplicationIcon>
+    <UseWinUI>true</UseWinUI>
+    <WindowsPackageType>None</WindowsPackageType>
+    <WindowsAppSDKSelfContained Condition="'$(WindowsAppSDKSelfContained)' == ''">true</WindowsAppSDKSelfContained>
+    <EnableDefaultPageItems>false</EnableDefaultPageItems>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../Core/Library/Aliases.cs" Link="Aliases.cs" />
+    <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.7.2" />
+    <ProjectReference Include="../Core/Markio.Core.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <Content Include="../../design/themes/*.json" LinkBase="design/themes" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../design/covers.json" Link="design/covers.json" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Markio.ico" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

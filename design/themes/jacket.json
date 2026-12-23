@@ -12,7 +12,7 @@
   "shape": { "radius": 6, "radiusLarge": 10, "control": 30 },
   "covers": ["#2c6f5e", "#a2552a", "#27506f", "#9b3646", "#7a6612", "#4d5a66"],
   "coversDark": ["#1f5447", "#7d4120", "#1f405a", "#7a2b38", "#5f500f", "#3d4752"],
-  "slots": { "surface": "plain", "title": "band", "quote": "rule", "need": "tint", "link": "color", "table": "plain", "cover": "cloth", "image": "plain", "bar": "cloth", "list": "rows", "msg": "fill", "note": "card", "tint": "book", "digits": "ui" },
+  "slots": { "surface": "plain", "title": "band", "quote": "rule", "need": "tint", "link": "underline", "table": "plain", "cover": "cloth", "image": "plain", "bar": "cloth", "list": "rows", "msg": "fill", "note": "card", "tint": "book", "digits": "ui" },
   "preview": { "scene": "write", "x": 304, "y": 30, "zoom": 0.8 },
   "light": {
     "desk": "#b9b9b9", "bar": "#ffffff", "barInk": "#161616", "barInk2": "#565656",

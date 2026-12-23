@@ -1,0 +1,169 @@
+using Markio.Design;
+using Markio.Text;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+
+namespace Markio.Ui;
+
+/// <summary>书架：一层层立着的文集，底下是需要你拿主意的、最近写的、各个来源。</summary>
+internal sealed partial class ShelfView : IPane
+{
+    private readonly AppModel model;
+    private readonly Grid body = new() { Background = Worn.Brush(Use.Page) };
+    private readonly StackPanel column = new() { Margin = new Thickness(0, Bar.Tall, 0, 48) };
+    private readonly StackPanel side = new() { Spacing = 34 };
+    private readonly Grid line = Make.Line("*,300", 56);
+    private readonly Part shelves = new(), needs = new(), recent = new(), sources = new();
+    private bool? isWide;
+    private double width;
+
+    public Bar Bar { get; }
+    public UIElement Body => body;
+
+    public ShelfView(AppModel model, AddPlace adder)
+    {
+        this.model = model;
+        Bar = new Bar("书架", Flat.Icon(Glyph.Add, "新建（Ctrl+N）", () => _ = model.NewDoc()));
+        body.Children.Add(Rows.Scroll(column));
+        body.Children.Add(Bar);
+        body.SizeChanged += (_, args) =>
+        {
+            if (Math.Abs(args.NewSize.Width - width) < 1) return;
+            width = args.NewSize.Width;
+            Build();
+        };
+        model.Changed += Build;
+        model.StatusChanged += Build;
+        _ = adder;
+    }
+
+    public void Leave()
+    {
+        model.Changed -= Build;
+        model.StatusChanged -= Build;
+    }
+
+    private void Build()
+    {
+        if (width <= 0 || !model.IsLoaded) return;
+        var margin = width < 520 ? 20.0 : 36;
+        Lay(width >= 760, margin);
+        Values<Book> books = [.. model.Books];
+        Values<Place> places = [.. model.Places];
+        Values<PlaceStatus?> status = [.. places.Select(it => model.Status.GetValueOrDefault(it.Id))];
+        Values<DocCard> cards = [.. model.Docs.Take(isWide == true ? 10 : 12)];
+        Values<DocCard> clashes = [.. model.Clashes];
+        shelves.Show((width, books, places), () => Shelves(margin));
+        needs.Show((clashes, places, status), Needs);
+        recent.Show((isWide, cards, (Values<string>)[.. cards.Select(it => it.Modified.Short())], places), () => Recent(cards, showsExcerpt: isWide == true));
+        sources.Show((books, places, status), Sources);
+    }
+
+    /// <summary>宽的时候两栏：左边最近写的，右边要管的事；窄了排成一列。</summary>
+    private void Lay(bool wide, double margin)
+    {
+        foreach (var part in (FrameworkElement[])[line, needs, recent, sources]) part.Margin = new Thickness(0);
+        foreach (var part in wide ? (FrameworkElement[])[line] : [needs, recent, sources]) part.Margin = new Thickness(margin, 34, margin, 0);
+        if (wide == isWide) return;
+        isWide = wide;
+        foreach (var panel in (Panel[])[column, line, side]) panel.Children.Clear();
+        column.Children.Add(shelves);
+        if (!wide)
+        {
+            foreach (var part in (Part[])[needs, recent, sources]) column.Children.Add(part);
+            return;
+        }
+        side.Children.Add(needs);
+        side.Children.Add(sources);
+        Grid.SetColumn(side, 1);
+        line.Children.Add(recent);
+        line.Children.Add(side);
+        column.Children.Add(line);
+    }
+
+    /// <summary>架子的板是一整条，从左到右，没放满的一层也到头。</summary>
+    private StackPanel Shelves(double margin)
+    {
+        var all = new StackPanel();
+        const double gap = 30;
+        var room = width - margin * 2 + gap;
+        var count = Math.Clamp((int)(room / 158), 2, 8);
+        var each = Math.Min(150, Math.Floor(room / count - gap));
+        var step = (room - gap - each) / Math.Max(1, count - 1);
+        foreach (var books in model.Books.Chunk(count))
+        {
+            var floor = new Canvas { Height = Math.Round(each * CoverArt.Height / CoverArt.Width) + 42, Margin = new Thickness(0, 14, 0, 0) };
+            var board = Make.Hairline(Use.Edge);
+            board.Width = width - (margin - 16) * 2;
+            Canvas.SetLeft(board, margin - 16);
+            Canvas.SetTop(board, Math.Round(each * CoverArt.Height / CoverArt.Width));
+            floor.Children.Add(board);
+            for (var at = 0; at < books.Length; at++)
+            {
+                var volume = Volume(books[at], each);
+                Canvas.SetLeft(volume, Math.Round(margin + at * step));
+                floor.Children.Add(volume);
+            }
+            all.Children.Add(floor);
+        }
+        return all;
+    }
+
+    /// <summary>立在架子上的一本，下面写着有几篇。指上去抽出来一点。</summary>
+    private Flat Volume(Book book, double each)
+    {
+        var lift = new TranslateTransform();
+        var cover = new Grid { RenderTransform = lift, Children = { new CoverView(book, each) }, Shadow = new ThemeShadow(), Translation = new System.Numerics.Vector3(0, 0, 10) };
+        var place = model.PlaceOf(book.Place);
+        var foot = Make.Line("*,Auto", 8, Make.Digits($"{book.Count} 篇", 13, Use.Ink2), place is null ? null : Make.Icon(PlaceViews.Glyph(place), 16, Use.Ink3));
+        foot.Margin = new Thickness(0, 12, 0, 0);
+        var volume = new Flat(Make.Column(0, cover, foot), $"{book.Name}，{book.Count} 篇", () => model.Section = new Section.OfBook(book.Id)) { Width = each, Foreground = Worn.Brush(Tone.Black.Faded(0)) };
+        volume.PointerEntered += (_, _) => lift.Y = -5;
+        volume.PointerExited += (_, _) => lift.Y = 0;
+        return volume;
+    }
+
+    private StackPanel? Needs()
+    {
+        var rows = new List<UIElement>();
+        foreach (var copy in model.Clashes) rows.Add(NeedRow(Glyph.Clash, $"《{model.ClashName(copy)}》两边都改过", () => _ = ClashDialog.Show(body.XamlRoot, model, copy)));
+        foreach (var place in model.Held)
+        {
+            rows.Add(NeedRow(Glyph.Trouble, $"“{place.Name}”少了 {model.Status[place.Id].Held.Count} 篇，是你删的吗？", () => _ = PlaceViews.AskHeld(body.XamlRoot, model, place)));
+        }
+        return rows.Count == 0 ? null : Make.Column(0, [Make.Section("需要你").With(it => it.Margin = new Thickness(0, 0, 0, 6)), .. rows]);
+    }
+
+    private static Flat NeedRow(Glyph glyph, string title, Action act)
+    {
+        var line = Make.Line("22,*,20", 12, Make.Icon(glyph, 21, Use.Need), Make.Words(title, Voice.Ui, 14.5, 550, leading: 1.4, lines: 2), Make.Icon(Glyph.Next, 19, Use.Ink3));
+        line.Padding = new Thickness(8, 11, 4, 11);
+        return new Flat(line, title, act) { Margin = new Thickness(-8, 0, -4, 0), HorizontalAlignment = HorizontalAlignment.Stretch };
+    }
+
+    private StackPanel Recent(IReadOnlyList<DocCard> cards, bool showsExcerpt)
+    {
+        var rows = new List<UIElement>();
+        foreach (var card in cards)
+        {
+            if (rows.Count > 0) rows.Add(Make.Hairline());
+            rows.Add(DocRows.Line(model, card, showsExcerpt));
+        }
+        return Make.Column(0, [rows.Count == 0 ? null : Make.Section("最近").With(it => it.Margin = new Thickness(0, 0, 0, 6)), .. rows]);
+    }
+
+    private StackPanel Sources()
+    {
+        var rows = new List<UIElement>();
+        foreach (var place in model.Places)
+        {
+            if (rows.Count > 0) rows.Add(Make.Hairline());
+            var row = new Flat(PlaceViews.Row(model, place), place.Name, () => model.Section = new Section.OfPlace(place.Id)) { Margin = new Thickness(-8, 0, -8, 0), HorizontalAlignment = HorizontalAlignment.Stretch };
+            Menus.Context(row, () => PlaceViews.Menu(model, place, body.XamlRoot));
+            rows.Add(row);
+        }
+        return Make.Column(0, [Make.Section("来源").With(it => it.Margin = new Thickness(0, 0, 0, 6)), .. rows]);
+    }
+}

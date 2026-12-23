@@ -1,0 +1,55 @@
+using Markio.Writing;
+using Microsoft.UI.Xaml.Media.Imaging;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices.WindowsRuntime;
+using Windows.Storage.Streams;
+
+namespace Markio.Ui.Editing;
+
+/// <summary>把图片文件变成屏幕上能画的。</summary>
+internal static class Images
+{
+    /// <summary>挑图片的时候认哪几种。</summary>
+    public static readonly string[] Kinds = [".jpg", ".jpeg", ".png", ".gif", ".webp", ".heic", ".bmp", ".tif", ".tiff"];
+
+    /// <summary>别的软件都认得的几种，原样放进去。</summary>
+    private static readonly HashSet<string> kept = new(StringComparer.OrdinalIgnoreCase) { ".jpg", ".jpeg", ".png", ".gif", ".webp" };
+
+    /// <summary>解一次就留着，这张图不用了跟着没。</summary>
+    private static readonly ConditionalWeakTable<Pictures.Sight, BitmapImage> known = [];
+
+    public static BitmapImage Of(Pictures.Sight sight) => known.GetValue(sight, it =>
+    {
+        var image = new BitmapImage();
+        Fill(image, it.Data);
+        return image;
+    });
+
+    private static async void Fill(BitmapImage image, byte[] data)
+    {
+        try
+        {
+            using var stream = new InMemoryRandomAccessStream();
+            await stream.WriteAsync(data.AsBuffer());
+            stream.Seek(0);
+            await image.SetSourceAsync(stream);
+        }
+        catch (Exception)
+        {
+            // 大小量得出来，内容却解不开：留着空白，不影响别的字。
+        }
+    }
+
+    public static bool IsImage(string path) => Kinds.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>挑来的、拖进来的图，放在这一篇旁边的“附件”里。少见的几种换成 PNG，别的软件才打得开。</summary>
+    public static async Task Attach(Editor editor, string path)
+    {
+        var data = await File.ReadAllBytesAsync(path);
+        var kind = Path.GetExtension(path).ToLowerInvariant();
+        if (!kept.Contains(kind)) (data, kind) = (await Platform.Png(data), ".png");
+        await Attach(editor, data, kind);
+    }
+
+    public static Task Attach(Editor editor, byte[] data, string kind) => editor.Attach(data, $"图片 {DateTime.Now:yyyy-MM-dd HHmmss}{kind}", "附件");
+}

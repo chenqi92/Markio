@@ -134,9 +134,6 @@ func encoded(_ path: String) -> String {
 // MARK: 真的走网络
 
 final class Web: NSObject, Transport, URLSessionDataDelegate, @unchecked Sendable {
-    /// 再大的不收，免得把内存撑满。
-    static let mostBytes = 512 << 20
-
     private struct Waiting {
         var done: CheckedContinuation<HTTPReply, any Error>
         var body = Data()
@@ -147,8 +144,11 @@ final class Web: NSObject, Transport, URLSessionDataDelegate, @unchecked Sendabl
     /// 还没登记上就已经取消了的。
     private var dropped: Set<Int> = []
     private var session: URLSession!
+    /// 再大的不收，免得把内存撑满。
+    private let most: Int
 
-    init(timeout: TimeInterval = 30) {
+    init(timeout: TimeInterval = 30, most: Int = 512 << 20) {
+        self.most = most
         super.init()
         let settings = URLSessionConfiguration.ephemeral
         settings.timeoutIntervalForRequest = timeout
@@ -196,12 +196,28 @@ final class Web: NSObject, Transport, URLSessionDataDelegate, @unchecked Sendabl
         completionHandler(nil)
     }
 
+    /// 一开头就说了太大的，一个字节都不用收。
+    func urlSession(
+        _: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
+        completionHandler: @escaping @Sendable (URLSession.ResponseDisposition) -> Void
+    ) {
+        if response.expectedContentLength > most { refuse(dataTask) }
+        completionHandler(response.expectedContentLength > most ? .cancel : .allow)
+    }
+
     func urlSession(_: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
         let size = lock.withLock {
             waiting[dataTask.taskIdentifier]?.body.append(data)
             return waiting[dataTask.taskIdentifier]?.body.count ?? 0
         }
-        if size > Self.mostBytes { dataTask.cancel() }
+        if size > most { refuse(dataTask) }
+    }
+
+    /// 只放弃这一个。不能让人当成是整趟同步被取消了。
+    private func refuse(_ task: URLSessionTask) {
+        let ended = lock.withLock { waiting.removeValue(forKey: task.taskIdentifier) }
+        task.cancel()
+        ended?.done.resume(throwing: Trouble(.tooLarge, "对面的文件太大，这台设备放不下"))
     }
 
     func urlSession(_: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {

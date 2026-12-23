@@ -57,6 +57,31 @@ import Testing
         web.close()
     }
 
+    /// 以前这样会被当成取消，整趟同步悄悄停下，谁也不说。
+    @Test func 太大的只放弃那一个还要说一声() async throws {
+        let dav = FakeDAV()
+        dav.put(String(repeating: "长", count: 40_000), "大.md")
+        dav.put("小", "小.md")
+        let door = try Doorway(dav)
+        defer { door.stop() }
+        let base = Scratch(), web = Web(timeout: 5, most: 50_000)
+        let library = try Library(home: base.url, device: "书房", secrets: Secrets(), transport: web)
+        let place = try await library.addRemote(name: "家里", origin: .webdav(address: home(door), user: "小陈"), secret: "密码").id
+        try? await library.refresh(place)
+        #expect(try await library.read("小.md", in: place) == Data("小".utf8))
+        #expect(await library.status(of: place).trouble?.contains("太大") == true)
+        #expect(dav.all["大.md"]?.count == 40_000)
+    }
+
+    @Test func 密码不许写在地址里() async throws {
+        let base = Scratch()
+        let library = try Library(home: base.url, device: "书房", secrets: Secrets())
+        let address = URL(string: "http://me:secret@127.0.0.1:9/dav")!
+        await #expect(throws: Trouble.self) { try await library.addRemote(name: "家里", origin: .webdav(address: address, user: "me"), secret: "x") }
+        let kept = FileManager.default.enumerator(at: base.url, includingPropertiesForKeys: nil)!.compactMap { try? Data(contentsOf: $0 as! URL) }
+        #expect(kept.allSatisfy { $0.range(of: Data("secret".utf8)) == nil })
+    }
+
     @Test func 跳到别处不带账号写的不跟过去() async throws {
         let (dav, elsewhere) = (FakeDAV(), FakeDAV())
         dav.put("原来的", "一.md")

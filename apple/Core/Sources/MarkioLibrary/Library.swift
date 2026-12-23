@@ -112,6 +112,8 @@ public actor Library {
     /// 先连上试一遍（能列、能写、认得版本），不行就说清楚哪里不行。
     public func addRemote(name: String, origin: Place.Origin, secret: String) async throws -> Place {
         guard let remote = origin.remote(secret: secret, transport: transport) else { throw Trouble(.badServer, "没有填服务器地址") }
+        // 名单是明文存的，密码只能进钥匙串。
+        if let address = origin.server, address.user() != nil || address.password() != nil { throw Trouble(.badServer, "账号和密码不要写在地址里，请单独填") }
         let same = { [transport] (entry: Roster.Entry) in entry.place.origin.remote(secret: "", transport: transport)?.identity == remote.identity }
         let name = try label(name)
         let traits: RemoteTraits

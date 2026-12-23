@@ -97,6 +97,14 @@ extension Remote {
 
 extension Place.Origin {
     /// 本机的、“文件”里的没有另一头。
+    var server: URL? {
+        switch self {
+        case .folder: nil
+        case let .webdav(address, _): address
+        case let .s3(endpoint, _, _, _, _): endpoint
+        }
+    }
+
     func remote(secret: String, transport: any Transport) -> (any Remote)? {
         switch self {
         case .folder: nil

@@ -187,13 +187,12 @@ private struct HistoryScreen: View {
     @Environment(\.skin) private var skin
     @Environment(\.dismiss) private var dismiss
     @State private var versions: [OldVersion]?
-    @State private var chosen: OldVersion.ID?
 
     var body: some View {
         NavigationStack {
             List(versions ?? []) { version in
                 NavigationLink {
-                    ScrollView { Text(version.text).themed(.text, 15).lineSpacing(6).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(22) }
+                    ScrollView { Compared(text: version.text, other: editor.draft.text).padding(22) }
                         .background(skin.color(.page))
                         .navigationTitle(version.date.short)
                         .toolbar {

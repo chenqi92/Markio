@@ -28,6 +28,13 @@ private let markdown = [
         }
     }
 
+    @Test func 哪里不一样() throws {
+        for item in try Cases("compare.json", ["old", "new", "marks"]).all {
+            let new = try Array(item.text("new").utf16)
+            #expect(try Compare.marks(from: item.text("old"), to: item.text("new")).map { String(decoding: new[$0], as: UTF16.self) } == item["marks"]?.strings, "\(item.name)")
+        }
+    }
+
     @Test func 链接指到哪里() throws {
         for item in try Cases("resolve.json", ["files", "aliases", "from", "targets"]).all {
             let files = try item.catalog(), from = try item.text("from")

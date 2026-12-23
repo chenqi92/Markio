@@ -19,7 +19,7 @@ public class DialectTests
         var found = Directory.GetFiles(Path.Combine(Case.Folder, "markdown"), "*.json").Select(Path.GetFileNameWithoutExtension).Order(StringComparer.Ordinal);
         Assert.Equal(Markdown, found);
         var others = Directory.GetFiles(Case.Folder, "*.json").Select(Path.GetFileNameWithoutExtension).Order(StringComparer.Ordinal);
-        Assert.Equal(["anchors", "edit", "encoding", "rename", "resolve"], others);
+        Assert.Equal(["anchors", "compare", "edit", "encoding", "rename", "resolve"], others);
     }
 
     /// <summary><c>html</c> 和 <c>public_html</c> 是渲染器的事，这里不看。</summary>
@@ -43,6 +43,16 @@ public class DialectTests
         {
             var anchors = new Anchors();
             Assert.Equal(Case.Strings(item["anchors"]), Case.Strings(item["headings"]).Select(anchors.Assign));
+        }
+    }
+
+    [Fact]
+    public void 哪里不一样()
+    {
+        foreach (var item in Case.Load("compare.json", "old", "new", "marks"))
+        {
+            var now = item.Text("new");
+            Assert.Equal(Case.Strings(item["marks"]), Compare.Marks(item.Text("old"), now).Select(span => now[span.Start..span.End]));
         }
     }
 

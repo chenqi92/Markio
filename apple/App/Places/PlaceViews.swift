@@ -249,9 +249,9 @@ struct ClashScreen: View {
             Group {
                 if width >= 620 {
                     HStack(spacing: 0) {
-                        sheet("原来的", texts?.original ?? "")
+                        sheet("原来的", texts?.original, texts?.copy)
                         skin.color(.line).frame(width: 1)
-                        sheet("另一份", texts?.copy ?? "")
+                        sheet("另一份", texts?.copy, texts?.original)
                     }
                 } else {
                     VStack(spacing: 0) {
@@ -260,14 +260,14 @@ struct ClashScreen: View {
                             Text("另一份").tag(true)
                         }
                         .pickerStyle(.segmented).labelsHidden().padding()
-                        sheet(nil, (showsCopy ? texts?.copy : texts?.original) ?? "")
+                        if showsCopy { sheet(nil, texts?.copy, texts?.original) } else { sheet(nil, texts?.original, texts?.copy) }
                     }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
             .background(skin.color(.page))
-            .navigationTitle(copy.name)
+            .navigationTitle(model.clashName(copy))
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
@@ -292,11 +292,11 @@ struct ClashScreen: View {
         #endif
     }
 
-    private func sheet(_ title: String?, _ text: String) -> some View {
+    private func sheet(_ title: String?, _ text: String?, _ other: String?) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 if let title { Text(title).themed(.ui, 13, weight: 550, .ink2) }
-                Text(text).themed(.text, 15).lineSpacing(6).textSelection(.enabled)
+                if let text, let other { Compared(text: text, other: other) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(22)

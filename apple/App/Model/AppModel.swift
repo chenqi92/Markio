@@ -109,6 +109,9 @@ final class AppModel {
     // MARK: 取
 
     func card(_ id: DocID) -> DocCard? { docs.first { $0.id == id } }
+
+    /// 合不上的另一份，原来那篇叫什么。
+    func clashName(_ copy: DocCard) -> String { copy.original.flatMap(card)?.name ?? copy.name }
     func place(_ id: Place.ID) -> Place? { places.first { $0.id == id } }
     func book(_ id: Book.ID) -> Book? { books.first { $0.id == id } }
 

@@ -153,7 +153,7 @@ public static class Merge
         if (IsBlank(mine)) return theirs;
         if (IsBlank(theirs)) return mine;
         if (IsBlank(old)) return Both(mine, theirs);
-        var (before, own, their) = (Cut(old), Cut(mine), Cut(theirs));
+        var (before, own, their) = (Pieces(string.Join('\n', old)), Pieces(string.Join('\n', mine)), Pieces(string.Join('\n', theirs)));
         // 改掉一大半的已经是另一句话，逐词拼出来不通。
         if (Kept(before, own).Count * 2 < before.Count || Kept(before, their).Count * 2 < before.Count) return null;
         return Weave(before, own, their, touching: true, SettleWords) is { } merged ? Lines(string.Concat(merged)) : null;
@@ -182,10 +182,10 @@ public static class Merge
     }
 
     /// <summary>字母数字连着的算一个词，其余一个字算一个。</summary>
-    private static List<string> Cut(List<string> lines)
+    internal static List<string> Pieces(string text)
     {
         var (output, word) = (new List<string>(), new StringBuilder());
-        foreach (var letter in Graphemes.Split(string.Join('\n', lines)))
+        foreach (var letter in Graphemes.Split(text))
         {
             if (letter.Length == 1 && Ascii.IsAlphanumeric(letter[0]))
             {

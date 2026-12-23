@@ -109,7 +109,7 @@ struct ShelfScreen: View {
             VStack(spacing: 4) {
                 Text("需要你").sectionTitle(skin)
                 ForEach(model.clashes) { copy in
-                    NeedRow(symbol: "doc.on.doc", title: "《\(copy.name)》两边都改过") { clash = copy }
+                    NeedRow(symbol: "doc.on.doc", title: "《\(model.clashName(copy))》两边都改过") { clash = copy }
                 }
                 ForEach(held) { HeldRow(place: $0) }
             }

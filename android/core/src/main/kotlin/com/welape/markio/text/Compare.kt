@@ -1,0 +1,45 @@
+package com.welape.markio.text
+
+/** 两份放在一起给人看，哪里不一样。 */
+object Compare {
+    /** `new` 里要标出来的几段。改动小的只标改过的词，改掉一大半的整行标，只差空白和换行的不标。 */
+    fun marks(old: String, new: String): List<Span> {
+        val was = old.split('\n')
+        val now = new.split('\n')
+        val starts = now.runningFold(0) { at, line -> at + line.length + 1 }
+        val out = ArrayList<Span>()
+        for (change in Merge.changes(was, now)) {
+            if (change.new.isEmpty) continue
+            val after = now.subList(change.new.start, change.new.end).joinToString("\n")
+            val before = was.subList(change.old.start, change.old.end).joinToString("\n")
+            for (part in parts(before, after)) solid(after, part).mapTo(out) { it.shifted(starts[change.new.start]) }
+        }
+        return out
+    }
+
+    /** 这几行里改过的，位置从这几行开头算起。 */
+    private fun parts(old: String, new: String): List<Span> {
+        val was = Merge.words(old)
+        val now = Merge.words(new)
+        val changes = Merge.changes(was, now)
+        val kept = now.size - changes.sumOf { it.new.length }
+        if (kept * 2 < maxOf(was.size, now.size)) return listOf(Span(0, new.length))
+        val starts = now.runningFold(0) { at, word -> at + word.length }
+        return changes.map { Span(starts[it.new.start], starts[it.new.end]) }
+    }
+
+    /** 一行一段，两头的空白去掉，剩不下字的不要。 */
+    private fun solid(text: String, range: Span): List<Span> {
+        val out = ArrayList<Span>()
+        var at = range.start
+        while (at < range.end) {
+            val end = text.indexOf('\n', at).takeIf { it in 0 until range.end } ?: range.end
+            val first = (at until end).firstOrNull { text[it] !in BLANK }
+            if (first != null) out += Span(first, (at until end).last { text[it] !in BLANK } + 1)
+            at = end + 1
+        }
+        return out
+    }
+
+    private const val BLANK = "\t\r \u3000"
+}

@@ -43,6 +43,13 @@ class DialectTest {
         report()
     }
 
+    @Test fun 哪里不一样() {
+        for (item in cases("compare.json", setOf("old", "new", "marks"))) {
+            check(item.name, item["marks"], Compare.marks(item.text("old"), item.text("new")).map { item.text("new").substring(it.start, it.end) })
+        }
+        report()
+    }
+
     @Test fun 链接指到哪里() {
         for (item in cases("resolve.json", setOf("files", "aliases", "from", "targets"))) {
             val files = item.catalog()

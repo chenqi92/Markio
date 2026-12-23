@@ -18,18 +18,20 @@ internal sealed partial class BinView : IPane
     public BinView(AppModel model)
     {
         this.model = model;
-        clear = Flat.Icon(Glyph.Bin, "清空", Ask).With(it => it.IsEnabled = false);
+        clear = Flat.Icon(Glyph.Bin, "清空", () => _ = model.Attempt(Ask)).With(it => it.IsEnabled = false);
         pane = new ListPane(new Bar("回收站", clear));
-        model.Changed += Fetch;
-        Fetch();
+        model.Changed += Look;
+        Look();
     }
 
-    public void Leave() => model.Changed -= Fetch;
+    public void Leave() => model.Changed -= Look;
 
-    private async void Fetch()
+    private void Look() => _ = model.Attempt(Fetch);
+
+    private async Task Fetch()
     {
-        if (!model.IsLoaded || await model.Attempt(model.Library.Binned) is not { } now) return;
-        all = now;
+        if (!model.IsLoaded) return;
+        all = await model.Library.Binned();
         clear.IsEnabled = all.Count > 0;
         if (all.Count == 0) pane.Show(Make.Empty(Glyph.Bin, "回收站是空的"));
         else pane.Show([.. all.Select((one, at) => new Rows.Item((one, one.Date.Short(), at == 0), () => ListPane.Row(Row(one), at == 0)))]);
@@ -46,10 +48,8 @@ internal sealed partial class BinView : IPane
         return row;
     }
 
-    private async void Ask()
+    private async Task Ask()
     {
-        var dialog = Menus.Dialog(pane.XamlRoot, "清空回收站？", Make.Words($"{all.Count} 个文件，删掉就找不回来了。", Voice.Ui, 14, use: Use.Ink2, lines: 2));
-        (dialog.PrimaryButtonText, dialog.CloseButtonText, dialog.DefaultButton) = ("清空", "取消", ContentDialogButton.Close);
-        if (await dialog.ShowAsync() == ContentDialogResult.Primary) model.Run(model.Library.EmptyBin);
+        if (await Menus.Ask(pane.XamlRoot, "清空回收站？", $"{all.Count} 个文件，删掉就找不回来了。", "清空")) model.Run(model.Library.EmptyBin);
     }
 }

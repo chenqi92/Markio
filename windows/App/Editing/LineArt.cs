@@ -304,7 +304,7 @@ internal sealed class LineArt(Editor editor, Canvas below, Canvas above, Places 
         var words = editor.Draft.Text.Substring(at, place.Row.Length).Trim();
         var button = new Flat(box, isDone ? $"去掉勾：{words}" : $"做完了：{words}", () => Check(at))
         {
-            Width = side + spare * 2, Height = side + spare * 2, CornerRadius = corner, IsTabStop = false, AllowFocusOnInteraction = false,
+            Width = side + spare * 2, Height = side + spare * 2, CornerRadius = corner, IsTabStop = false, AllowFocusOnInteraction = false, IsHitTestVisible = !editor.IsLocked,
         };
         over.Put(button, start - Size * 0.5 - side - spare, Math.Round(middle - side / 2) - spare);
     }
@@ -318,7 +318,10 @@ internal sealed class LineArt(Editor editor, Canvas below, Canvas above, Places 
             case { Ink: { } ink } sight:
                 var paper = new Canvas { Width = picture.Width, Height = picture.Height, Background = Worn.Brush(Tone.White.Faded(0)) };
                 foreach (var stroke in InkPaint.Of(ink, page.Look, picture.Width / Math.Max(1, sight.Width))) paper.Children.Add(stroke);
-                over.Put(new Flat(paper, "手写，点开接着写", () => OpenInk(picture.Target)) { Width = picture.Width, Height = picture.Height, IsTabStop = false, AllowFocusOnInteraction = false }, left, top);
+                over.Put(new Flat(paper, editor.IsLocked ? "手写" : "手写，点开接着写", () => OpenInk(picture.Target))
+                {
+                    Width = picture.Width, Height = picture.Height, IsTabStop = false, AllowFocusOnInteraction = false, IsHitTestVisible = !editor.IsLocked,
+                }, left, top);
                 return;
             case { } sight:
                 over.Put(new Border { Width = picture.Width, Height = picture.Height, CornerRadius = corner, IsHitTestVisible = false, Background = new ImageBrush { ImageSource = Images.Of(sight), Stretch = Stretch.Fill } }, left, top)

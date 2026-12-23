@@ -3,7 +3,7 @@ using System.Text;
 namespace Markio.Tests.Library;
 
 /// <summary>进程里的 WebDAV 服务器。脾气可以调：认不认版本条件、给不给标记、能不能换名字。</summary>
-internal sealed class FakeDav(FakeDav.Manner? given = null, Func<DateTimeOffset>? now = null) : IFakeServer
+internal sealed class FakeDav(FakeDav.Manner? given = null, Func<DateTimeOffset>? now = null) : ILooseServer
 {
     public sealed record Manner
     {
@@ -108,6 +108,7 @@ internal sealed class FakeDav(FakeDav.Manner? given = null, Func<DateTimeOffset>
             switch (fault)
             {
                 case Fault.Lost: throw Fault.Broken();
+                case Fault.Silent: throw Fault.Late();
                 case Fault.Cut when ask.Method == "PUT":
                     if (PathOf(ask.Url) is { } torn && (Mood.Tears || torn.Contains(".markio-tmp")) && ask.Body is { } body && Allows(ask, torn)) Put(body[..(body.Length / 2)], torn);
                     throw Fault.Broken();

@@ -1,11 +1,15 @@
 namespace Markio;
 
-public enum TroubleCode { NotFound, Exists, InvalidName, NoPermission, ReadOnly, Offline, BadCredentials, BadServer, TooLarge, Unreadable, Other }
+/// <summary>是哪一种错。<c>Offline</c> 是根本连不上，<c>Slow</c> 是连上了，等很久也没有回应。</summary>
+public enum TroubleCode { NotFound, Exists, InvalidName, NoPermission, ReadOnly, Offline, Slow, BadCredentials, BadServer, TooLarge, Unreadable, Other }
 
 /// <summary>说得清楚的错误，<see cref="Exception.Message"/> 直接给人看。</summary>
 public sealed class Trouble(TroubleCode code, string message, Exception? cause = null) : Exception(message, cause)
 {
     public TroubleCode Code => code;
+
+    /// <summary>对面够不着，不是哪个文件的事。</summary>
+    internal bool IsAway => code is TroubleCode.Offline or TroubleCode.Slow;
 
     /// <summary>系统的错误换成能给人看的一句。</summary>
     internal static Trouble Of(Exception error, string what) => error switch

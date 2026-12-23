@@ -15,7 +15,7 @@ internal static class ClashDialog
         UIElement Side(string name, string text, string other)
         {
             var side = new Grid { RowSpacing = 10, RowDefinitions = { new RowDefinition { Height = GridLength.Auto }, new RowDefinition() }, Children = { Make.Words(name, Voice.Ui, 13.5, 600, Use.Ink2) } };
-            var body = Compared.Of(text, other);
+            var body = Compared.Of(model, text, other);
             Grid.SetRow(body, 1);
             side.Children.Add(body);
             return side;
@@ -27,7 +27,7 @@ internal static class ClashDialog
         dialog.Resources["ContentDialogMaxHeight"] = high + 220;
         (dialog.PrimaryButtonText, dialog.SecondaryButtonText, dialog.CloseButtonText) = ("留原来的", "留另一份", "以后再说");
         dialog.DefaultButton = ContentDialogButton.None;
-        var answer = await dialog.ShowAsync();
+        var answer = await Menus.Show(dialog);
         if (answer != ContentDialogResult.None) model.Run(() => model.Library.Settle(copy.Id, keepCopy: answer == ContentDialogResult.Secondary));
     }
 }

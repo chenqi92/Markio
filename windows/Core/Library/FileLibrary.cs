@@ -73,6 +73,12 @@ public sealed class FileLibrary : ILibrary
 
     public Task<Place> AddRemote(string name, Origin origin, string secret) => Do(() => joining.Remote(name, origin, secret));
 
+    public Task Reconnect(PlaceId place, Origin origin, string? secret) => Do(() => joining.Reconnect(place, origin, secret));
+
+    public Task<Overlap> Overlap(PlaceId place, string path) => Do(() => joining.Overlap(place, path));
+
+    public Task Relocate(PlaceId place, string path) => Do(() => joining.Relocate(place, path));
+
     public Task Rename(PlaceId place, string name) => Do(() => joining.Rename(place, name));
 
     public Task SetReadOnly(PlaceId place, bool isReadOnly) => Do(() => joining.SetReadOnly(place, isReadOnly));
@@ -80,6 +86,8 @@ public sealed class FileLibrary : ILibrary
     public Task Remove(PlaceId place) => Do(() => joining.Remove(place));
 
     public Task Refresh(PlaceId place) => Do(() => keeper.Refresh(place));
+
+    public Task<int> Unsent(PlaceId place) => Do(() => keeper.Unsent(place));
 
     public Task AnswerHeld(PlaceId place, bool isGone) => Do(() => keeper.AnswerHeld(place, isGone));
 
@@ -92,6 +100,14 @@ public sealed class FileLibrary : ILibrary
     public Task<OpenedDoc> Open(DocId id) => Do(() => docs.Open(id));
 
     public Task<SaveResult> Save(DocId id, string text, string version) => Do(() => docs.Save(id, text, version));
+
+    public Task<IReadOnlyList<Rescue>> Rescues() => Do(() => sites.Rescues.All);
+
+    public Task Keep(Rescue one) => Do(() => docs.Keep(one));
+
+    public Task Discard(DocId id) => Do(() => docs.Discard(id));
+
+    public Task<DocCard> Rebuild(Rescue one, PlaceId place) => Do(() => docs.Rebuild(one, place));
 
     public Task<DocCard> SetAside(DocId id, string text) => Do(() => docs.SetAside(id, text));
 
@@ -135,21 +151,28 @@ public sealed class FileLibrary : ILibrary
 
     public Task<IReadOnlyList<DocCard>> Docs(string tag) => Do(() => lookup.Docs(tag));
 
-    public Task<IReadOnlyList<Todo>> Todos(int limit = 200) => Do(() => lookup.Todos(limit));
+    public Task<IReadOnlyList<Todo>> Todos() => Do(() => lookup.Todos());
 
     // 跟上外面的变化
 
-    public async void Start()
+    public void Start() => Quietly(keeper.Start);
+
+    public void Wake() => Quietly(keeper.Wake);
+
+    private async void Quietly(Action work)
     {
         try
         {
-            await Do(keeper.Start);
+            await Do(work);
         }
         catch (Trouble)
         {
             // 打不开的，界面取列表时会说原因。
         }
     }
+
+    /// <summary>等不及了只是不再等：传着的那一趟照样走完。</summary>
+    public Task Flush(TimeSpan? most = null) => Crowd.Ended(Do(keeper.Flush).WaitAsync(most ?? Timeout.InfiniteTimeSpan));
 
     public Task Stop() => Do(keeper.Stop);
 

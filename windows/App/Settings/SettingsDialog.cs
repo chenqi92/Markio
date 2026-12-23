@@ -1,4 +1,5 @@
 using Markio.Design;
+using Markio.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
@@ -15,36 +16,46 @@ internal static class SettingsDialog
         dialog.Resources["ContentDialogMaxWidth"] = 680.0;
         dialog.CloseButtonText = "好";
         dialog.DefaultButton = ContentDialogButton.Close;
-        // 换主题要把界面重搭一遍，对话框也得换新的，先收起来再开。
+        // 换主题要把界面重搭一遍，对话框也得换新的，先关上再开。
         var isAgain = false;
         void Then(Action act)
         {
             isAgain = true;
-            dialog.Hide();
+            Menus.Close(dialog);
             act();
         }
-        void Build()
+        var sources = new Part();
+        column.Children.Add(Make.Section("主题"));
+        column.Children.Add(Skins(wardrobe, skin => Then(() => wardrobe.Wear(skin))));
+        column.Children.Add(Shades(wardrobe, shade => Then(() => wardrobe.Light(shade))));
+        column.Children.Add(Make.Section("来源").With(it => it.Margin = new Thickness(0, 28, 0, 6)));
+        column.Children.Add(sources);
+        var add = Make.Line("21,*", 11, Make.Icon(Glyph.Add, 20, Use.Accent), Make.Words("添加来源", Voice.Ui, 14.5, 550, Use.Accent));
+        add.Padding = new Thickness(8, 12, 8, 12);
+        column.Children.Add(new Flat(add, "添加来源", () => { }) { Margin = new Thickness(-8, 0, -8, 0), HorizontalAlignment = HorizontalAlignment.Stretch }.With(adder.Attach));
+        // 只重搭来源，没变就不搭：焦点在的那一行要是没了，它会跑到对话框底下去。
+        void Build() => sources.Show((Values<(Place, int)>)[.. model.Places.Select(it => (it, model.DocsOf(new Section.OfPlace(it.Id)).Count))], () =>
         {
-            column.Children.Clear();
-            column.Children.Add(Make.Section("主题"));
-            column.Children.Add(Skins(wardrobe, skin => Then(() => wardrobe.Wear(skin))));
-            column.Children.Add(Shades(wardrobe, shade => Then(() => wardrobe.Light(shade))));
-            column.Children.Add(Make.Section("来源").With(it => it.Margin = new Thickness(0, 28, 0, 6)));
+            var rows = new StackPanel();
             foreach (var place in model.Places)
             {
                 var row = new Flat(PlaceViews.Row(model, place), place.Name, () => { }) { Margin = new Thickness(-8, 0, -8, 0), HorizontalAlignment = HorizontalAlignment.Stretch };
-                row.Click += (_, _) => PlaceViews.Menu(model, place, root).ShowAt(row);
-                column.Children.Add(row);
-                column.Children.Add(Make.Hairline());
+                row.Click += (_, _) => PlaceViews.Menu(model, adder, place, root).ShowAt(row);
+                rows.Children.Add(row);
+                rows.Children.Add(Make.Hairline());
             }
-            var add = Make.Line("21,*", 11, Make.Icon(Glyph.Add, 20, Use.Accent), Make.Words("添加来源", Voice.Ui, 14.5, 550, Use.Accent));
-            add.Padding = new Thickness(8, 12, 8, 12);
-            column.Children.Add(new Flat(add, "添加来源", () => { }) { Margin = new Thickness(-8, 0, -8, 0), HorizontalAlignment = HorizontalAlignment.Stretch }.With(adder.Attach));
-        }
-        model.Changed += Build;
+            return rows;
+        });
         Build();
-        await dialog.ShowAsync();
-        model.Changed -= Build;
+        model.Changed += Build;
+        try
+        {
+            await Menus.Show(dialog);
+        }
+        finally
+        {
+            model.Changed -= Build;
+        }
         if (isAgain) await Show(root, model, wardrobe, adder);
     }
 

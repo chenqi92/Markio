@@ -10,7 +10,7 @@ internal sealed partial class DocList : IPane
     private readonly AppModel model;
     private readonly Section section;
     private readonly ListPane pane;
-    private IReadOnlyList<DocCard>? cards;
+    private readonly Flat add;
     private DocId? on;
 
     public Bar Bar => pane.Bar;
@@ -19,29 +19,17 @@ internal sealed partial class DocList : IPane
     public DocList(AppModel model, Section section)
     {
         (this.model, this.section) = (model, section);
-        pane = new ListPane(new Bar("", Flat.Icon(Glyph.Add, "新建（Ctrl+N）", () => _ = model.NewDoc())));
-        model.Changed += Fetch;
+        add = Flat.Icon(Glyph.Add, "新建（Ctrl+N）", () => _ = model.Attempt(model.NewDoc));
+        pane = new ListPane(new Bar("", add));
+        model.Changed += Build;
         model.Moved += Choose;
-        Fetch();
+        Build();
     }
 
     public void Leave()
     {
-        model.Changed -= Fetch;
+        model.Changed -= Build;
         model.Moved -= Choose;
-    }
-
-    private async void Fetch()
-    {
-        Bar.Title = section switch
-        {
-            Section.OfBook book => model.BookOf(book.Id)?.Name ?? "",
-            Section.OfPlace place => model.PlaceOf(place.Id)?.Name ?? "",
-            Section.OfTag tag => "#" + tag.Name,
-            _ => "文档",
-        };
-        cards = section is Section.OfTag own ? await model.Attempt(() => model.Library.Docs(own.Name)) : model.DocsOf(section);
-        Build();
     }
 
     private void Choose()
@@ -51,8 +39,18 @@ internal sealed partial class DocList : IPane
 
     private void Build()
     {
-        if (!model.IsLoaded || cards is null) return;
+        Bar.Title = section switch
+        {
+            Section.OfBook book => model.BookOf(book.Id)?.Name ?? "",
+            Section.OfPlace place => model.PlaceOf(place.Id)?.Name ?? "",
+            Section.OfTag tag => "#" + tag.Name,
+            _ => "文档",
+        };
+        add.Visibility = model.CanCreate(section) ? Visibility.Visible : Visibility.Collapsed;
         on = model.Doc;
+        // 标签里有哪几篇要现问，问到之前先空着。
+        if (!model.IsReady(section)) return;
+        var cards = model.DocsOf(section);
         if (cards.Count == 0) pane.Show(Make.Empty(Glyph.Doc, "还没有文档"));
         else pane.Show([.. cards.Select((card, at) => DocRows.Item(model, card, card.Id == on, isFirst: at == 0))]);
     }

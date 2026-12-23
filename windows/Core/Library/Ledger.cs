@@ -9,7 +9,11 @@ internal sealed class Ledger(string file) : IDisposable
     /// 两边上次说好的一篇。对面的 <paramref name="Version"/> 那一版就是 <paramref name="Hash"/> 这份内容，而且本地已经包含它。
     /// </summary>
     /// <param name="There">对面的名字。只有重音字母的拼法可能和 <paramref name="Path"/> 不同。</param>
-    public sealed record Base(string Path, string There, string Hash, RemoteVersion Version);
+    public sealed record Base(string Path, string There, string Hash, RemoteVersion Version)
+    {
+        /// <summary>对面还是说好的那一版。说不准的不算，要读出来比过才知道。</summary>
+        public bool IsAt(RemoteFile file) => Version.IsSame(file.Version) && Version.IsSettled && There == file.Path;
+    }
 
     /// <summary>写过去、还没把握的一次。</summary>
     /// <param name="Before">写之前对面的内容，新建的没有。</param>
@@ -98,9 +102,13 @@ internal sealed class Ledger(string file) : IDisposable
         });
     }
 
-    public void Forget(string path) => db.Transaction(() =>
+    /// <summary>几千篇一起忘的，一次落盘。一篇一次要好几十秒。</summary>
+    public void Forget(params IEnumerable<string> paths) => db.Transaction(() =>
     {
-        foreach (var table in (string[])["bases", "sent", "allowed", "leaving"]) db.Run($"DELETE FROM {table} WHERE path = ?1", Key(path));
+        foreach (var path in paths)
+        {
+            foreach (var table in (string[])["bases", "sent", "allowed", "leaving"]) db.Run($"DELETE FROM {table} WHERE path = ?1", Key(path));
+        }
     });
 
     // 写过去的

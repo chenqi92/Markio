@@ -25,7 +25,7 @@ internal static class HistoryDialog
         void Choose(OldVersion version)
         {
             chosen = version;
-            paper.Child = Compared.Of(version.Text, editor.Draft.Text);
+            paper.Child = Compared.Of(editor.Model, version.Text, editor.Draft.Text);
             foreach (var row in list.Children.OfType<Flat>()) row.Background = Worn.Brush(ReferenceEquals(row.Tag, version) ? Worn.Look[Use.Wash] : Tone.White.Faded(0));
         }
         foreach (var version in versions)
@@ -37,8 +37,8 @@ internal static class HistoryDialog
         if (versions.Count > 0)
         {
             Choose(versions[0]);
-            dialog.PrimaryButtonText = "放回这一版";
+            if (!editor.IsLocked) dialog.PrimaryButtonText = "放回这一版";
         }
-        if (await dialog.ShowAsync() == ContentDialogResult.Primary && chosen is not null) editor.Replace(chosen.Text);
+        if (await Menus.Show(dialog) == ContentDialogResult.Primary && chosen is not null) editor.Replace(chosen.Text);
     }
 }

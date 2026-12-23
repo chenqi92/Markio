@@ -19,24 +19,27 @@ public interface ISurface
 
     /// <summary>翻到这里，看得见。</summary>
     void Show(Span range);
+
+    /// <summary>最上面露着的是原文哪一处。换样子时靠它，新的一页翻到同一行。</summary>
+    int Top => 0;
+
+    /// <summary>把这一处摆到最上面。</summary>
+    void Turn(int top) { }
 }
 
 /// <summary>一篇正开着的文档。文字以 <see cref="Draft"/> 为准，屏幕上改了什么就告诉它，它说怎么涂就怎么涂。只在界面线程上用。</summary>
-public sealed class Editor
+public sealed partial class Editor
 {
-    private readonly record struct Saved(string Text, string Version);
-
     private readonly Action deafen;
-    private readonly SemaphoreSlim writing = new(1, 1);
     private readonly IRuler ruler;
     private ISurface? surface;
     /// <summary>纸还没铺好就要翻到这里。</summary>
-    private Span? waiting;
+    private (Span Range, bool IsSection)? waiting;
 
-    /// <summary>磁盘上的是哪一版，它的文字是什么。别处改过时，拿它当两边的起点。</summary>
-    private Saved saved;
-    private CancellationTokenSource? saving, outlining;
-    private bool isClosed;
+    /// <summary>纸撤走了，选着哪里、最上面是哪里先记着，等新的一张来接。</summary>
+    private (Span Select, int Top)? left;
+    private CancellationTokenSource? outlining;
+    private bool isClosed, isFocused, isComposing, wasLocked;
 
     /// <summary>屏幕上涂的是哪一次，那时光标在哪里。</summary>
     private int ticket;
@@ -56,62 +59,103 @@ public sealed class Editor
     public string? Linking { get; private set; }
 
     /// <summary>正在写，光标在这里。</summary>
-    public bool IsWriting { get; private set; }
+    public bool IsWriting => isFocused && !IsLocked;
 
-    /// <summary>输入法里还有没定下来的字，这时候不许换掉屏幕上的字。</summary>
-    public bool IsComposing { get; set; }
+    /// <summary>来源是只看不改的，写不了。写法、撤销、勾待办、插图这时候都不管用，选字、查找、点链接照常。</summary>
+    public bool IsLocked => !Model.CanWrite(Card.Place);
 
-    /// <summary>能不能撤销、正在连哪一篇、大纲，这些变了。</summary>
+    /// <summary>输入法里还有没定下来的字，这时候不许换掉屏幕上的字，也不存。</summary>
+    public bool IsComposing
+    {
+        get => isComposing;
+        set
+        {
+            if (isComposing == value) return;
+            isComposing = value;
+            if (!value && !isClosed && !IsSaved) ScheduleSave();
+        }
+    }
+
+    /// <summary>能不能撤销、正在连哪一篇、大纲、存进去没有、锁没锁上，这些变了。</summary>
     public event Action? Changed;
 
     public Editor(AppModel model, OpenedDoc opened, PageStyle page, IRuler ruler)
     {
         (Model, Card, Page, this.ruler) = (model, opened.Card, page, ruler);
         Doc = opened.Card.Id;
-        Draft = new Draft(opened.Text);
+        // 上次没存进去的，接着那时候写。
+        var rescue = opened.Rescue;
+        Draft = new Draft(rescue?.Text ?? opened.Text);
         Count = opened.Card.Words;
-        saved = new Saved(opened.Text, opened.Version);
+        saved = new Saved(rescue?.Base ?? opened.Text, rescue?.Version ?? opened.Version);
+        IsKept = hasRescue = rescue is not null;
+        wasLocked = IsLocked;
         Pictures = new Pictures(model.Library, opened.Card, () => Page.Width);
         Pictures.Arrived += FitPicture;
-        deafen = model.Listen(Doc, () => _ = CatchUp());
+        deafen = model.Listen(Doc, () => _ = model.Attempt(CatchUp));
+        model.Changed += Look;
+        model.Hold(this);
         Outline();
+        if (rescue is not null) _ = model.Attempt(() => Resume(opened));
     }
 
+    /// <summary>铺到这张纸上。换样子时，旧纸上选着的、翻到的地方也跟过来。</summary>
     public void Attach(ISurface now)
     {
         surface = now;
-        Redo();
-        if (waiting is not { } range) return;
+        var before = left;
+        (left, IsLoose) = (null, false);
+        Redo(before?.Select);
+        if (before is { Top: var top }) surface.Turn(top);
+        if (waiting is not { } place) return;
         waiting = null;
-        Reveal(range);
+        Reveal(place.Range, place.IsSection);
+    }
+
+    /// <summary>纸撤走了，等着新的一张来接，见 <see cref="AppModel.Edit"/>。</summary>
+    internal bool IsLoose { get; private set; }
+
+    /// <summary>
+    /// 换样子：这张纸不要了，这一篇还开着，文字、撤销都在。新的一页用 <see cref="AppModel.Edit"/> 接过去，再 <see cref="Attach(ISurface)"/>。
+    /// </summary>
+    public void Detach()
+    {
+        if (isClosed) return;
+        Leave();
+        IsLoose = true;
+        _ = Save();
+    }
+
+    private void Leave()
+    {
+        if (surface is not null) left = (surface.Selection, surface.Top);
+        surface = null;
+        // 旧纸不会再说拼音打完了。
+        isComposing = false;
+    }
+
+    /// <summary>锁上或者打开了。</summary>
+    private void Look()
+    {
+        if (IsLocked == wasLocked) return;
+        wasLocked = !wasLocked;
+        Repaint();
+        if (!wasLocked && !IsSaved) _ = Save();
+        Changed?.Invoke();
     }
 
     /// <summary>改了名字、挪了地方。</summary>
     public void Note(DocCard card) => Card = card;
 
-    /// <summary>关掉之前把最后几个字存好。</summary>
-    public async Task Close()
-    {
-        if (isClosed) return;
-        isClosed = true;
-        surface = null;
-        IsComposing = false;
-        deafen();
-        saving?.Cancel();
-        outlining?.Cancel();
-        await Save();
-        // 没存成的留着原样，下次打开还认得。
-        if (saved.Text == Draft.Text) await Model.Tidy(Card.Id);
-    }
-
     private Styler Styler => new(Page, ruler, Pictures.Of);
 
     // 从头摆好
 
-    private void Redo()
+    /// <param name="chosen">选着哪里。不说就是纸上现在选着的。</param>
+    private void Redo(Span? chosen = null)
     {
         if (surface is null) return;
-        var (text, select) = (Draft.Text, surface.Selection);
+        var (text, select) = (Draft.Text, chosen ?? surface.Selection);
         select = new Span(Math.Min(select.Start, text.Length), Math.Min(select.End, text.Length));
         var paint = Draft.Paint(0, IsWriting ? select : null);
         ticket = paint.Ticket;
@@ -137,11 +181,20 @@ public sealed class Editor
 
     // 屏幕上改了什么
 
+    /// <summary>已经撤走的那张纸后来的动静，不算数。</summary>
+    private bool IsOld(ISurface? from) => surface is null || from is not null && from != surface;
+
     /// <summary>屏幕上现在是 <paramref name="now"/> 这些字，和原文比一比，把变了的那一段记下来。</summary>
-    public void Heard(string now)
+    /// <param name="from">哪张纸说的。换过样子以后，旧纸说的不听。</param>
+    public void Heard(string now, ISurface? from = null)
     {
         var old = Draft.Text;
-        if (now == old) return;
+        if (now == old || IsOld(from)) return;
+        if (IsLocked)
+        {
+            Redo();
+            return;
+        }
         var most = Math.Min(old.Length, now.Length);
         var head = old.AsSpan().CommonPrefixLength(now);
         // 连着几个一样的字，中间插一个，从前面数和从后面数都行；照光标来，撤销的时候停得对。
@@ -160,12 +213,16 @@ public sealed class Editor
         ScheduleSave();
     }
 
-    public void SelectionChanged() => Repaint();
-
-    public void Write(bool isWriting)
+    public void SelectionChanged(ISurface? from = null)
     {
-        if (isWriting == IsWriting) return;
-        IsWriting = isWriting;
+        if (!IsOld(from)) Repaint();
+    }
+
+    /// <summary>光标进来了、出去了。</summary>
+    public void Write(bool isWriting, ISurface? from = null)
+    {
+        if (isWriting == isFocused || IsOld(from)) return;
+        isFocused = isWriting;
         Repaint();
         Changed?.Invoke();
         if (!isWriting) _ = Save();
@@ -176,7 +233,7 @@ public sealed class Editor
     /// <summary>回车、退格、加粗这一类。返回假就照系统平常的来。<paramref name="place"/> 说的是别处而不是光标那里。</summary>
     public bool Press(TextKey key, int? place = null)
     {
-        if (surface is null || Draft.Press(key, place is { } at ? Span.At(at) : surface.Selection) is not { } change) return false;
+        if (IsLocked || Draft.Press(key, place is { } at ? Span.At(at) : Chosen) is not { } change) return false;
         Apply(place is null ? change : change with { Select = null });
         ScheduleSave();
         return true;
@@ -188,16 +245,16 @@ public sealed class Editor
     /// <summary>粘贴、拖进来的字。</summary>
     public void Insert(string words)
     {
-        if (surface is null) return;
+        if (surface is null || IsLocked) return;
         var (range, clean) = (surface.Selection, words.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n'));
         Draft.Edit(range, clean);
         Apply(new TextChange([new TextEdit(range, clean)], Span.At(range.Start + clean.Length)));
         ScheduleSave();
     }
 
-    public void Undo() => Step(Draft.Undo());
+    public void Undo() => Step(IsLocked ? null : Draft.Undo());
 
-    public void RedoStep() => Step(Draft.Redo());
+    public void RedoStep() => Step(IsLocked ? null : Draft.Redo());
 
     private void Step(TextChange? change)
     {
@@ -210,7 +267,7 @@ public sealed class Editor
     /// <summary>放回旧版本。</summary>
     public void Replace(string text)
     {
-        if (Draft.Replace(text) is not { } change) return;
+        if (IsLocked || Draft.Replace(text) is not { } change) return;
         Apply(change);
         ScheduleSave();
     }
@@ -218,7 +275,7 @@ public sealed class Editor
     /// <summary>把正打着的 <c>[[…</c> 换成连到这一篇的链接。</summary>
     public void Link(DocCard card)
     {
-        if (surface is null || Linking is not { } words) return;
+        if (surface is null || IsLocked || Linking is not { } words) return;
         var end = surface.Selection.Start;
         var rest = string.CompareOrdinal(Draft.Text, end, "]]", 0, 2) == 0 ? 2 : 0;
         var edit = new TextEdit(new Span(end - words.Length, end + rest), Path.GetFileNameWithoutExtension(card.File) + "]]");
@@ -227,30 +284,45 @@ public sealed class Editor
         ScheduleSave();
     }
 
-    /// <summary>翻到这个标题。</summary>
+    /// <summary>翻到这一节。没有这一节就不动。大纲要过一会儿才有，所以现找。</summary>
     public void Reveal(string? anchor)
     {
-        if (anchor is not null && Links.Heading(anchor, Headings) is { } at) Reveal(Span.At(Headings[at].Range.Start));
+        if (string.IsNullOrEmpty(anchor)) return;
+        var headings = Analysis.Analyze(Draft.Text).Headings;
+        if (Links.Heading(anchor, headings) is { } at) Reveal(Span.At(headings[at].Range.Start), isSection: true);
+    }
+
+    /// <summary>从搜索、待办、指到某一节的链接点进来的，翻到那里。返回是不是说过要翻到哪里。纸还没铺好也可以叫，铺好了再翻。</summary>
+    public bool Arrive()
+    {
+        var (place, anchor) = (Model.Place, Model.Anchor);
+        (Model.Place, Model.Anchor) = (null, null);
+        if (place is { } range) Reveal(range);
+        else Reveal(anchor);
+        return place is not null || anchor is not null;
     }
 
     /// <summary>翻到这一处，光标也过去。</summary>
-    public void Reveal(Span range)
+    /// <param name="isSection">去的是一节的开头，摆到最上面，底下整节都看得见；别的看得见就行。</param>
+    public void Reveal(Span range, bool isSection = false)
     {
         if (surface is null)
         {
-            waiting = range;
+            waiting = (range, isSection);
             return;
         }
         var most = Draft.Text.Length;
         var here = new Span(Math.Min(range.Start, most), Math.Min(range.End, most));
         surface.Rewrite([], Span.At(here.Start));
-        surface.Show(here);
+        if (isSection) surface.Turn(here.Start);
+        else surface.Show(here);
     }
 
     private void Apply(TextChange change)
     {
         // 没说选中哪里，光标就跟着原来的字走。
-        var select = change.Select ?? change.Edits.Aggregate(surface?.Selection ?? default, Follow);
+        var select = change.Select ?? change.Edits.Aggregate(Chosen, Follow);
+        if (left is { } before) left = (select, change.Edits.Aggregate(Span.At(before.Top), Follow).Start);
         var text = Draft.Text;
         if (change.Edits.Count == 1) Sheet.Edit(change.Edits[0].Range, change.Edits[0].Text.Length, text);
         else if (change.Edits.Count > 1) ticket = 0;
@@ -261,6 +333,9 @@ public sealed class Editor
         if (change.Select is { IsEmpty: true } caret) typedAt = caret.Start;
         Repaint();
     }
+
+    /// <summary>选着哪里。纸撤走了，就是撤走那时候选着的。</summary>
+    private Span Chosen => surface?.Selection ?? left?.Select ?? default;
 
     /// <summary>前面的字多了少了，选区跟着挪；选中的字被换掉了，就停在换过的后面。</summary>
     private static Span Follow(Span span, TextEdit edit)
@@ -339,96 +414,9 @@ public sealed class Editor
     {
         var path = await Model.Library.Attach(data, name, Card.Folder.Length == 0 ? folder : $"{Card.Folder}/{folder}", Card.Place);
         Press(TextKey.Insert(Links.Picture(path, Card.Path)));
+        // 写着写着这一页关了，没有人再来存。
+        if (surface is null) await Save();
         return path;
-    }
-
-    // 存
-
-    private async void ScheduleSave()
-    {
-        Changed?.Invoke();
-        Outline();
-        saving?.Cancel();
-        var mine = saving = new CancellationTokenSource();
-        try
-        {
-            await Task.Delay(800, mine.Token);
-        }
-        catch (TaskCanceledException)
-        {
-            return;
-        }
-        // 存到一半不许被下一次打字取消。
-        await Save();
-    }
-
-    /// <summary>一次只存一份，存的时候又写了字就接着再存。</summary>
-    public async Task Save()
-    {
-        await writing.WaitAsync();
-        try
-        {
-            await Model.Attempt(async () =>
-            {
-                while (Draft.Text != saved.Text)
-                {
-                    var text = Draft.Text;
-                    switch (await Model.Library.Save(Doc, text, saved.Version))
-                    {
-                        case SaveResult.Written written:
-                            saved = new Saved(text, written.Version);
-                            break;
-                        // 正打着拼音，这时候把字换了，输入法就乱了。
-                        case SaveResult.ChangedOnDisk when IsComposing:
-                            return;
-                        case SaveResult.ChangedOnDisk disk:
-                            await TakeIn(disk.Text, disk.Version);
-                            break;
-                    }
-                }
-            });
-        }
-        finally
-        {
-            writing.Release();
-        }
-        if (!isClosed && IsComposing && Draft.Text != saved.Text) ScheduleSave();
-    }
-
-    /// <summary>别处改过这一篇，并进来。</summary>
-    private async Task CatchUp()
-    {
-        Pictures.Forget();
-        while (IsComposing) await Task.Delay(300);
-        await writing.WaitAsync();
-        try
-        {
-            if (isClosed) return;
-            await Model.Attempt(async () =>
-            {
-                var fresh = await Model.Library.Open(Doc);
-                Card = fresh.Card;
-                if (fresh.Version != saved.Version) await TakeIn(fresh.Text, fresh.Version);
-            });
-        }
-        finally
-        {
-            writing.Release();
-        }
-        ScheduleSave();
-    }
-
-    /// <summary>两边改的合成一份。合不到一起，我写的留在这里，别处的另存一份，两份都在。</summary>
-    private async Task TakeIn(string theirs, string version)
-    {
-        if (Merge.Text(saved.Text, Draft.Text, theirs) is { } merged)
-        {
-            saved = new Saved(theirs, version);
-            if (Draft.Replace(merged) is { } change) Apply(change);
-            return;
-        }
-        await Model.Library.SetAside(Doc, theirs);
-        saved = new Saved(theirs, version);
     }
 
     private async void Outline()

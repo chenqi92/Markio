@@ -150,7 +150,13 @@ public class SearchTests : LibraryBench
         var todos = await desk.Library.Todos();
         Assert.Equal(["买茶", "泡茶"], todos.Select(todo => todo.Text));
         Assert.All(todos, todo => Assert.Equal("[ ]", text[(todo.Mark - 1)..(todo.Mark + 2)]));
-        Assert.Single(await desk.Library.Todos(1));
+    }
+
+    [Fact]
+    public async Task 待办再多也不悄悄截掉()
+    {
+        var desk = await Desk(("甲.md", string.Concat(Enumerable.Range(1, 260).Select(it => $"- [ ] 第 {it} 件\n"))));
+        Assert.Equal(Enumerable.Range(1, 260).Select(it => $"第 {it} 件"), (await desk.Library.Todos()).Select(todo => todo.Text));
     }
 
     [Fact]

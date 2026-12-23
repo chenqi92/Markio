@@ -97,6 +97,41 @@ internal sealed partial class Folder
         return true;
     });
 
+    /// <summary>里面的刚被拿走。空了的文件夹一级一级往上收掉，还有东西的不动。</summary>
+    public void Tidy(string folder)
+    {
+        lock (writing)
+        {
+            for (var at = folder; at.Length > 0 && Drop(at); at = Paths.Folder(at))
+            {
+            }
+        }
+
+        bool Drop(string path)
+        {
+            try
+            {
+                var it = new DirectoryInfo(Full(path));
+                var rest = it.EnumerateFileSystemInfos("*", Everything).ToList();
+                if (rest.Exists(info => Disk.IsFolder(info) || Disk.IsLink(info) || !Skipped.IsLitter(info.Name))) return false;
+                foreach (var info in rest)
+                {
+                    info.Attributes = FileAttributes.Normal;
+                    info.Delete();
+                }
+                // 换过图标的文件夹带着只读的记号，不去掉删不了。
+                if (it.Attributes.HasFlag(FileAttributes.ReadOnly)) it.Attributes &= ~FileAttributes.ReadOnly;
+                it.Delete();
+                return true;
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or Trouble)
+            {
+                // 收不掉就留着，多一个空文件夹不碍事。
+                return false;
+            }
+        }
+    }
+
     // 底下的几步
 
     private T Change<T>(string path, Func<string, T> work)

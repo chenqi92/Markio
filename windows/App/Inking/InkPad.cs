@@ -1,6 +1,5 @@
 using Markio.Design;
 using Markio.Handwriting;
-using Markio.Writing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
@@ -8,22 +7,22 @@ using Windows.System;
 
 namespace Markio.Ui;
 
-/// <summary>写一张手写。走开就存，和写字一样，不用想着存没存。</summary>
+/// <summary>写一张手写。走开就存，和写字一样，不用想着存没存。换主题时纸重搭，<see cref="Sheet"/> 交给新的接着写。</summary>
 internal sealed partial class InkPad : Grid
 {
     private readonly Action close;
-    private readonly InkSheet sheet;
+    private readonly AppModel model;
     private readonly StackPanel pens = new() { Orientation = Orientation.Horizontal, Spacing = 2 };
     private readonly Flat undo, redo;
     private bool isLeaving;
 
-    private InkBoard Board => sheet.Board;
+    public InkSheet Sheet { get; }
 
-    /// <param name="path">已经有的那一张，空的就是新的一张。</param>
-    public InkPad(Editor editor, string? path, Action close)
+    private InkBoard Board => Sheet.Board;
+
+    public InkPad(AppModel model, InkSheet sheet, Action close)
     {
-        this.close = close;
-        sheet = new InkSheet(editor, path);
+        (this.model, Sheet, this.close) = (model, sheet, close);
         Background = Worn.Brush(Use.Page);
         undo = Flat.Icon(Glyph.Undo, "撤销（Ctrl+Z）", Board.Undo);
         redo = Flat.Icon(Glyph.Redo, "重做（Ctrl+Y）", Board.Redo);
@@ -46,23 +45,39 @@ internal sealed partial class InkPad : Grid
         KeyboardAccelerators.Add(Menus.Key(VirtualKey.Escape, default, Leave));
         Board.Changed += Pens;
         Pens();
-        Loaded += async (_, _) =>
+        Loaded += (_, _) =>
         {
             canvas.Focus(FocusState.Programmatic);
-            if (!await sheet.Load()) close();
+            _ = model.Attempt(Load);
         };
-        // 不管怎么走的，都存一份：换了一篇、关了窗口。
-        Unloaded += (_, _) => editor.Model.Finish(sheet.Save);
+        // 不管怎么走的，都存一份：换了一篇、换了主题、关了窗口。
+        Unloaded += (_, _) =>
+        {
+            Board.Changed -= Pens;
+            canvas.Leave();
+            model.Finish(sheet.Save);
+        };
+    }
+
+    private async Task Load()
+    {
+        if (!Sheet.IsLoaded && !await Sheet.Load()) close();
     }
 
     /// <summary>存不下来就不关，笔画还都在。</summary>
-    private async void Leave()
+    private void Leave() => _ = model.Attempt(async () =>
     {
         if (isLeaving) return;
         isLeaving = true;
-        if (await sheet.Save()) close();
-        isLeaving = false;
-    }
+        try
+        {
+            if (await Sheet.Save()) close();
+        }
+        finally
+        {
+            isLeaving = false;
+        }
+    });
 
     private void Pens()
     {

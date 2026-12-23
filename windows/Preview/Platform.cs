@@ -3,6 +3,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using Windows.Graphics;
 
 namespace Markio.Ui;
 
@@ -63,6 +64,16 @@ internal static class Platform
     };
 
     public static void Extend(Window window, FrameworkElement grip, FrameworkElement root)
+    {
+    }
+
+    public static RectInt32 Room(RectInt32 place) => place;
+
+    public static void Front(Window window)
+    {
+    }
+
+    public static void Hide(Window window)
     {
     }
 

@@ -5,8 +5,10 @@ namespace Markio.Ui;
 public static class Program
 {
     [STAThread]
-    public static void Main()
+    public static void Main(string[] words)
     {
+        using var only = OnlyOne.Enter(Platform.Home, words, _ => MarkioApp.Call(), TimeSpan.FromSeconds(10)).GetAwaiter().GetResult();
+        if (only is null) return;
         Fill().GetAwaiter().GetResult();
         Wear();
         UnoPlatformHostBuilder.Create().App(() => new MarkioApp()).UseX11().UseMacOS().Build().Run();

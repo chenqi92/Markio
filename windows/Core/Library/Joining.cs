@@ -23,19 +23,82 @@ internal sealed class Joining(Sites sites, Keeper keeper)
     /// <summary>用户选的文件夹。</summary>
     public async Task<Place> Picked(string path, string? name)
     {
-        var picked = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+        var picked = Plain(path);
+        CheckApart(picked);
         var real = Real(picked);
-        foreach (var place in sites.Places)
-        {
-            var there = Real(sites.FolderOf(place.Id).Root);
-            if (there.Equals(real, Comparison)) throw new Trouble(TroubleCode.Exists, $"已经加过了，就是“{place.Name}”");
-            if (IsInside(there, real) || IsInside(real, there)) throw new Trouble(TroubleCode.Exists, $"和“{place.Name}”是套在一起的两个文件夹，同一篇会出现两次");
-        }
         var old = sites.Left.FirstOrDefault(entry => entry.Place.Origin is Origin.Folder folder && Real(folder.Path).Equals(real, Comparison));
         var label = Label(name ?? (Path.GetFileName(picked) is { Length: > 0 } own ? own : picked.TrimEnd('\\', '/')));
         // 看得到才加进来。
         await new Folder(picked).Run(folder => folder.Peek());
         return Join(new Roster.Entry(new Place(old?.Place.Id ?? Guid.NewGuid(), label, new Origin.Folder(picked))));
+    }
+
+    private static string Plain(string path) => Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+
+    /// <summary>和别的来源不能是同一个文件夹，也不能套着。</summary>
+    /// <param name="own">正要换地方的那一处，不和自己比。</param>
+    private void CheckApart(string picked, PlaceId? own = null)
+    {
+        var real = Real(picked);
+        foreach (var place in sites.Places)
+        {
+            if (place.Id == own) continue;
+            var there = Real(sites.FolderOf(place.Id).Root);
+            if (there.Equals(real, Comparison)) throw new Trouble(TroubleCode.Exists, $"已经加过了，就是“{place.Name}”");
+            if (IsInside(there, real) || IsInside(real, there)) throw new Trouble(TroubleCode.Exists, $"和“{place.Name}”是套在一起的两个文件夹，同一篇会出现两次");
+        }
+    }
+
+    /// <summary>换到这个文件夹的话，原来的文档里有几篇在那里找得到。</summary>
+    public async Task<Overlap> Overlap(PlaceId place, string path)
+    {
+        var goal = Goal(place, path);
+        var known = sites.Records.Shelf.Rows(place).Keys.ToList();
+        return new Overlap(await new Folder(goal).Run(folder =>
+        {
+            folder.Peek();
+            return folder.Count(known);
+        }), known.Count);
+    }
+
+    /// <summary>文件夹挪了地方，重新指给它。还是原来那一处，以前的版本都还在。</summary>
+    public async Task Relocate(PlaceId place, string path)
+    {
+        var goal = Goal(place, path);
+        // 看得到才换过去。
+        await new Folder(goal).Run(folder => folder.Peek());
+        await Swap(place, () => sites.Change(sites.Place(place) with { Origin = new Origin.Folder(goal) }));
+    }
+
+    private string Goal(PlaceId place, string path)
+    {
+        var about = sites.Place(place);
+        if (about.Origin is not Origin.Folder) throw new Trouble(TroubleCode.Other, $"“{about.Name}”不是选来的文件夹");
+        var goal = Plain(path);
+        CheckApart(goal, place);
+        return goal;
+    }
+
+    /// <summary>手上的停稳了再换。换的时候别的都不许开始，不然新旧两边会同时动同一批文件。</summary>
+    private async Task Swap(PlaceId place, Action work)
+    {
+        var site = sites.Site(place);
+        if (site.IsSwapping) throw new Trouble(TroubleCode.Other, $"“{sites.Place(place).Name}”正在换，稍等一下");
+        site.IsSwapping = true;
+        try
+        {
+            await site.Rest();
+            // 停的这会儿也可能被断开了。
+            if (sites.Find(place) != site) throw Sites.Unknown();
+            work();
+            sites.Update(place, _ => new PlaceStatus { LastSynced = site.Ledger is { } ledger ? Sites.LastSynced(ledger) : null });
+        }
+        finally
+        {
+            (site.Folder, site.Engine, site.IsSurveyed, site.IsSwapping) = (null, null, false, false);
+            if (sites.Find(place) == site) keeper.Mind(place);
+        }
+        sites.Hub.DocsChanged(place);
     }
 
     private static StringComparison Comparison => OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
@@ -58,20 +121,10 @@ internal sealed class Joining(Sites sites, Keeper keeper)
     /// <summary>先连上试一遍（能列、能写、认得版本），不行就说清楚哪里不行。</summary>
     public async Task<Place> Remote(string name, Origin origin, string secret)
     {
-        var remote = sites.Remote(origin, secret) ?? throw new Trouble(TroubleCode.BadServer, "没有填服务器地址");
         var label = Label(name);
-        RemoteTraits traits;
-        try
-        {
-            traits = await remote.Probe(isWriting: true, CancellationToken.None);
-        }
-        catch (Refused refused)
-        {
-            throw refused.Trouble;
-        }
-        // 试的这会儿也可能又点了一次。
-        if (sites.Places.Find(IsSame) is { } there) throw new Trouble(TroubleCode.Exists, $"已经连着了，就是“{there.Name}”");
-        var id = sites.Left.FirstOrDefault(entry => IsSame(entry.Place))?.Place.Id ?? Guid.NewGuid();
+        var (remote, traits) = await Probed(origin, secret, isWriting: true);
+        CheckFree(remote);
+        var id = sites.Left.FirstOrDefault(entry => IsAt(entry.Place, remote))?.Place.Id ?? Guid.NewGuid();
         sites.SetSecret(secret, id);
         using (var ledger = sites.OpenLedger(id))
         {
@@ -79,8 +132,48 @@ internal sealed class Joining(Sites sites, Keeper keeper)
             ledger.Traits = traits;
         }
         return Join(new Roster.Entry(new Place(id, label, origin)));
+    }
 
-        bool IsSame(Place place) => sites.Remote(place.Origin, "")?.Identity == remote.Identity;
+    /// <summary>改地址、换密码。不成就还是老样子。</summary>
+    /// <param name="secret">空着就用原来的。</param>
+    public async Task Reconnect(PlaceId place, Origin origin, string? secret)
+    {
+        var about = sites.Place(place);
+        if (!sites.IsRemote(place)) throw new Trouble(TroubleCode.Other, $"“{about.Name}”不是连着服务器的");
+        var key = (secret is { Length: > 0 } ? secret : sites.Secret(place)) ?? throw new Trouble(TroubleCode.BadCredentials, "要填密码");
+        var (remote, traits) = await Probed(origin, key, isWriting: !about.IsReadOnly);
+        CheckFree(remote, place);
+        await Swap(place, () =>
+        {
+            sites.SetSecret(key, place);
+            sites.Change(sites.Place(place) with { Origin = origin });
+            var ledger = sites.LedgerOf(place)!;
+            // 换到了别处，以前说好的就都不算数，两边重新对一遍。
+            ledger.Belong(remote.Identity);
+            if (!about.IsReadOnly) ledger.Traits = traits;
+            sites.Site(place).Written++;
+        });
+    }
+
+    private async Task<(IRemote, RemoteTraits)> Probed(Origin origin, string secret, bool isWriting)
+    {
+        var remote = sites.Remote(origin, secret) ?? throw new Trouble(TroubleCode.BadServer, "没有填服务器地址");
+        try
+        {
+            return (remote, await remote.Probe(isWriting, CancellationToken.None));
+        }
+        catch (Refused refused)
+        {
+            throw refused.Trouble;
+        }
+    }
+
+    private bool IsAt(Place place, IRemote remote) => sites.Remote(place.Origin, "")?.Identity == remote.Identity;
+
+    /// <summary>试的这会儿也可能又点了一次，连上以后才看。</summary>
+    private void CheckFree(IRemote remote, PlaceId? own = null)
+    {
+        if (sites.Places.Find(place => place.Id != own && IsAt(place, remote)) is { } there) throw new Trouble(TroubleCode.Exists, $"已经连着了，就是“{there.Name}”");
     }
 
     public void Rename(PlaceId place, string name)

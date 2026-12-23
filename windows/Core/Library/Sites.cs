@@ -17,6 +17,9 @@ internal sealed record Pace
 
     /// <summary>挡不住同时写的服务器，写完隔这么久回头核实一次。</summary>
     public TimeSpan Recheck { get; init; } = Engine.Crossing + TimeSpan.FromSeconds(1);
+
+    /// <summary>刚叫醒过，这么久之内不再从头来。</summary>
+    public TimeSpan Doze { get; init; } = TimeSpan.FromSeconds(10);
 }
 
 /// <summary>一处来源正在用的东西。</summary>
@@ -29,6 +32,17 @@ internal sealed class Site
 
     /// <summary>打开应用以后看过一遍了，名单是全的。</summary>
     public bool IsSurveyed { get; set; }
+
+    /// <summary>应用里写过几次，<see cref="Sent"/> 是传成的那一趟算到了第几次。</summary>
+    public int Written { get; set; }
+    public int Sent { get; set; }
+    public bool IsDirty => Written > Sent;
+
+    /// <summary>正换到别的地方去，这会儿不看也不同步。</summary>
+    public bool IsSwapping { get; set; }
+
+    /// <summary>密码不对，在等人来填。</summary>
+    public bool IsLockedOut => Status.Kind == TroubleCode.BadCredentials;
     public Turns Surveys { get; } = new();
     public Turns Syncs { get; } = new();
     public List<Chore> Minding { get; } = [];
@@ -36,11 +50,18 @@ internal sealed class Site
     public Chore? Recheck { get; set; }
     public FolderWatch? Watch { get; set; }
 
+    /// <summary>不再隔一会儿看一眼。正看着、传着的不打断。</summary>
+    public void Doze()
+    {
+        foreach (var chore in Minding) chore.Cancel();
+        Minding.Clear();
+    }
+
     /// <summary>全停下来，等手上的收好尾。</summary>
     public async Task Rest()
     {
         List<Chore> all = [.. Minding, .. new[] { Waiting, Recheck }.OfType<Chore>()];
-        Minding.Clear();
+        Doze();
         (Waiting, Recheck) = (null, null);
         foreach (var chore in all) chore.Cancel();
         await Task.WhenAll(Syncs.Stop(), Surveys.Stop());
@@ -61,6 +82,7 @@ internal sealed class Sites(string home, string files, string device, ISecretSto
     // 第一次用到才打开，建资料库的那一下多半在画界面的线程上。
     private Roster? roster;
     private Records? records;
+    private Rescues? rescues;
     private Dictionary<PlaceId, Site>? all;
 
     public Lane Lane { get; } = new();
@@ -69,6 +91,8 @@ internal sealed class Sites(string home, string files, string device, ISecretSto
     public string Device => device;
 
     public Records Records => records ??= new Records(home);
+
+    public Rescues Rescues => rescues ??= new Rescues(Path.Combine(home, "drafts"));
 
     private Roster Roster => roster ??= new Roster(home, files);
 
@@ -154,12 +178,13 @@ internal sealed class Sites(string home, string files, string device, ISecretSto
         if (!IsRemote(place)) return null;
         if (site.Ledger is { } ready) return ready;
         var ledger = site.Ledger = OpenLedger(place);
-        if (long.TryParse(ledger.Fact(Synced), CultureInfo.InvariantCulture, out var last))
-        {
-            Update(place, status => status with { LastSynced = DateTimeOffset.FromUnixTimeMilliseconds(last) });
-        }
+        if (LastSynced(ledger) is { } last) Update(place, status => status with { LastSynced = last });
         return ledger;
     }
+
+    /// <summary>上次同步成是什么时候。换了服务器的不算。</summary>
+    public static DateTimeOffset? LastSynced(Ledger ledger) =>
+        long.TryParse(ledger.Fact(Synced), CultureInfo.InvariantCulture, out var last) ? DateTimeOffset.FromUnixTimeMilliseconds(last) : null;
 
     public Ledger OpenLedger(PlaceId place) => new(Path.Combine(home, "sync", $"{place}.sqlite"));
 
@@ -177,15 +202,29 @@ internal sealed class Sites(string home, string files, string device, ISecretSto
         if (site.Engine is { } ready) return ready;
         var about = Place(place);
         var ledger = LedgerOf(place) ?? throw Unknown();
-        var secret = secrets.Secret(SecretName(place)) ?? throw new Trouble(TroubleCode.BadCredentials, $"这台电脑上没有“{about.Name}”的密码，请断开以后重新连一次");
+        var secret = Secret(place) ?? throw new Trouble(TroubleCode.BadCredentials, $"这台电脑上没有“{about.Name}”的密码，重新填一次就好");
         var remote = Remote(about.Origin, secret) ?? throw Unknown();
         var records = Records;
         return site.Engine = new Engine(FolderOf(place), remote, ledger, device)
         {
             IsWriting = !about.IsReadOnly,
             Keep = (path, old) => records.Keep(old, path, place),
+            Progress = (done, all) => Tell(place, done, all),
         };
     }
+
+    /// <summary>做到第几件了。几件的不说；几千件的时候，一件说一次也太吵。</summary>
+    private void Tell(PlaceId place, int done, int all)
+    {
+        if (all < 10 || done != all && done % Math.Max(1, all / 100) != 0) return;
+        _ = Lane.Run(() =>
+        {
+            Update(place, status => status with { Progress = new Progress(done, all) });
+            return Task.CompletedTask;
+        });
+    }
+
+    public string? Secret(PlaceId place) => secrets.Secret(SecretName(place));
 
     public void SetSecret(string? secret, PlaceId place) => secrets.Set(SecretName(place), secret);
 

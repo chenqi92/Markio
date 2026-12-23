@@ -23,7 +23,7 @@ internal sealed partial class Engine
     private async Task<Outcome> Follow(Item item, Ledger.Base old, string local, RemoteFile file, Pass pass, CancellationToken cancel)
     {
         var (outcome, agreed, hash) = (new Outcome(), old, item.Hash);
-        if (!old.Version.IsSame(file.Version) || !old.Version.IsSettled || old.There != file.Path)
+        if (!old.IsAt(file))
         {
             var (theirs, version) = await remote.Read(file.Path, file.Version, cancel);
             (agreed, hash) = Absorb(item, local, file.Path, theirs, version, pass, outcome);
@@ -130,6 +130,7 @@ internal sealed partial class Engine
         // 先忘掉再扔。反过来的话断在中间，后来同名的新文件会被当成是从这一篇改出来的。
         ledger.Forget(item.Path);
         folder.Trash(local, agreed.Hash);
+        folder.Tidy(Paths.Folder(local));
         return new Outcome { Pulled = item.Path, DidWork = true };
     }
 

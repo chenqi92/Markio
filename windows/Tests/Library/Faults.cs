@@ -6,6 +6,9 @@ internal abstract record Fault
     /// <summary>没到对面。</summary>
     public sealed record Lost : Fault;
 
+    /// <summary>连上了，等很久也没有回应。</summary>
+    public sealed record Silent : Fault;
+
     /// <summary>对面做完了，回应丢了。</summary>
     public sealed record ReplyLost : Fault;
 
@@ -24,6 +27,8 @@ internal abstract record Fault
     public sealed record Status(int Code) : Fault;
 
     public static Trouble Broken() => new(TroubleCode.Offline, "断了");
+
+    public static Trouble Late() => new(TroubleCode.Slow, "等了很久，服务器没有回应");
 
     public static HttpReply Page() => new(200, HttpAsk.Table(("content-type", "text/html")), "<html><body>请登录</body></html>".Bytes());
 }
@@ -44,4 +49,15 @@ internal interface IFakeServer : ITransport
 
     /// <summary>这一个是不是在列目录。</summary>
     bool IsList(HttpAsk ask);
+}
+
+/// <summary>进程里的，能绕过请求直接动里面的东西。</summary>
+internal interface ILooseServer : IFakeServer
+{
+    /// <summary>别的程序直接在服务器上改。</summary>
+    void Put(string text, string path);
+
+    void Delete(string path);
+
+    void ForgetRequests();
 }

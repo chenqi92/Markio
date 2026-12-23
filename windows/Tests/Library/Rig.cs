@@ -9,6 +9,9 @@ internal sealed class Rig(IFakeServer server) : IDisposable
 
     /// <summary>换下来之前留过的底。</summary>
     public List<string> Kept { get; } = [];
+
+    /// <summary>报过的进度：做完第几件，一共几件。</summary>
+    public List<(int Done, int All)> Steps { get; } = [];
     public IFakeServer Server => server;
     public Folder Folder => new(Disk.Root);
 
@@ -18,12 +21,15 @@ internal sealed class Rig(IFakeServer server) : IDisposable
         Books.Dispose();
     }
 
+    /// <summary>翻开同步记录看一眼，用完要关。</summary>
+    public Ledger Ledger() => new(Books.File("同步.sqlite"));
+
     public async Task<Engine.Report> Sync(IRemote? remote = null, ITransport? over = null, bool isApproving = false)
     {
-        using var ledger = new Ledger(Books.File("同步.sqlite"));
+        using var ledger = Ledger();
         var engine = new Engine(Folder, remote ?? server.Over(over ?? server), ledger, "书房")
         {
-            Width = 1, Now = Clock.Now, Keep = (_, old) => Kept.Add(old.Text()),
+            Width = 1, Now = Clock.Now, Keep = (_, old) => Kept.Add(old.Text()), Progress = (done, all) => Steps.Add((done, all)),
         };
         var report = await engine.Run();
         if (isApproving) engine.Approve(report.Held);
@@ -71,7 +77,7 @@ public abstract class Bench : IDisposable
     private protected static Dictionary<string, string> Six { get; } = Enumerable.Range(0, 6).ToDictionary(at => $"{at}.md", at => $"第 {at} 篇", Paths.It);
 
     /// <summary>两种服务器都要试的时候用。</summary>
-    private protected static IFakeServer Either(int kind) => kind == 0 ? new FakeDav() : new FakeS3();
+    private protected static ILooseServer Either(int kind) => kind == 0 ? new FakeDav() : new FakeS3();
 
     public void Dispose()
     {

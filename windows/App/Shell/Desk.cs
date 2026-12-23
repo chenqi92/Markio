@@ -13,7 +13,6 @@ internal sealed partial class Desk : Grid
 {
     private readonly MainWindow window;
     private readonly AppModel model;
-    private readonly Wardrobe wardrobe;
     private readonly IMemory memory;
     private readonly AddPlace adder;
     private readonly Sidebar side;
@@ -23,13 +22,14 @@ internal sealed partial class Desk : Grid
     private IPane? list;
     private EditorView? editor;
     private Section? shown;
+    private EditorView.Baton baton;
     private bool isRoomy, isSideOpen, isSplit;
 
-    public Desk(MainWindow window, AppModel model, Wardrobe wardrobe, IMemory memory)
+    /// <param name="baton">换样子时，上一张桌子交过来的。</param>
+    public Desk(MainWindow window, AppModel model, IMemory memory, AddPlace adder, EditorView.Baton baton)
     {
-        (this.window, this.model, this.wardrobe, this.memory) = (window, model, wardrobe, memory);
-        adder = new AddPlace(window, model);
-        side = new Sidebar(model, adder, Go, OpenSettings) { Width = Sidebar.Wide, HorizontalAlignment = HorizontalAlignment.Left, RenderTransform = slide };
+        (this.window, this.model, this.memory, this.adder, this.baton) = (window, model, memory, adder, baton);
+        side = new Sidebar(model, adder, Go, window.OpenSettings) { Width = Sidebar.Wide, HorizontalAlignment = HorizontalAlignment.Left, RenderTransform = slide };
         veil = new Border { Background = Worn.Brush(Tone.Black.Faded(0.32)), Visibility = Visibility.Collapsed };
         veil.Tapped += (_, _) => ShowSide(false);
         page.Background = Worn.Brush(Use.Page);
@@ -52,38 +52,58 @@ internal sealed partial class Desk : Grid
         Moved();
     }
 
+    /// <summary>撤走，正写着的那一篇也关上。</summary>
     public void Leave()
+    {
+        editor?.Leave();
+        Depart();
+    }
+
+    /// <summary>换样子：桌子撤走，正写着的那一篇还开着，交给新的一张。</summary>
+    public EditorView.Baton Detach()
+    {
+        var left = editor?.Detach() ?? default;
+        Depart();
+        return left;
+    }
+
+    private void Depart()
     {
         model.Moved -= Moved;
         model.Changed -= First;
         side.Leave();
         list?.Leave();
-        editor?.Leave();
         (list, editor) = (null, null);
     }
 
     public void Save() => editor?.Save();
+
+    public bool IsWriting => editor?.IsWriting == true;
+
+    /// <summary>光标放回纸上。</summary>
+    public void Write() => editor?.Write();
+
+    /// <summary>写着的手写先放进文章里，没放成返回假。</summary>
+    public Task<bool> PutInk() => editor?.PutInk() ?? Task.FromResult(true);
 
     private void Keys()
     {
         const VirtualKeyModifiers ctrl = VirtualKeyModifiers.Control, shift = VirtualKeyModifiers.Shift, alt = VirtualKeyModifiers.Menu;
         void On(VirtualKey key, VirtualKeyModifiers with, Action act) => KeyboardAccelerators.Add(Menus.Key(key, with, act));
         KeyboardAcceleratorPlacementMode = Microsoft.UI.Xaml.Input.KeyboardAcceleratorPlacementMode.Hidden;
-        On(VirtualKey.N, ctrl, () => _ = model.NewDoc());
-        On(VirtualKey.T, ctrl | shift, () => _ = model.Today());
+        On(VirtualKey.N, ctrl, () => _ = model.Attempt(model.NewDoc));
+        On(VirtualKey.T, ctrl | shift, () => _ = model.Attempt(model.Today));
         On(VirtualKey.F, ctrl | shift, () => Go(Section.Search.It));
         On(VirtualKey.Number1, ctrl, () => Go(Section.Shelf.It));
         On(VirtualKey.Number2, ctrl, () => Go(Section.All.It));
         On(VirtualKey.Number3, ctrl, () => Go(Section.Todos.It));
         On(VirtualKey.S, ctrl, Save);
         On(VirtualKey.P, ctrl, () => editor?.Print());
-        On((VirtualKey)0xBC, ctrl, OpenSettings);
+        On((VirtualKey)0xBC, ctrl, window.OpenSettings);
         On((VirtualKey)0xDC, ctrl, () => ShowSide(!isSideOpen));
         On(VirtualKey.Left, alt, () => model.Back());
         On(VirtualKey.GoBack, default, () => model.Back());
     }
-
-    private async void OpenSettings() => await SettingsDialog.Show(XamlRoot, model, wardrobe, adder);
 
     private void Go(Section section)
     {
@@ -113,7 +133,8 @@ internal sealed partial class Desk : Grid
         if (editor?.Id != model.Doc)
         {
             editor?.Leave();
-            editor = model.Doc is { } id ? new EditorView(window, model, id) : null;
+            editor = model.Doc is { } id ? new EditorView(window, model, id, baton) : null;
+            baton = default;
             page.Child = editor?.Body;
         }
         else editor?.Reveal();

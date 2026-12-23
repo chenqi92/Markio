@@ -100,6 +100,7 @@ internal sealed partial class Engine
         try
         {
             folder.Move(local, file.Path);
+            folder.Tidy(Paths.Folder(local));
         }
         catch (Exception error) when (error is Trouble or Folder.Changed)
         {

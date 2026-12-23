@@ -47,7 +47,7 @@ internal sealed partial class WebDav
         {
             // 最外面都列不出来，或者账号不对、网断了，别的也不用问了。
             var trouble = Trouble.Of(error, "文件夹");
-            if (trouble.Code is TroubleCode.Offline or TroubleCode.BadCredentials) throw trouble;
+            if (trouble.IsAway || trouble.Code == TroubleCode.BadCredentials) throw trouble;
             return (new Level(folder), trouble.Message);
         }
     }
@@ -69,7 +69,7 @@ internal sealed partial class WebDav
         {
             if (parts.Count != own.Parts.Count + 1 || !parts.Take(own.Parts.Count).SequenceEqual(own.Parts, Paths.It)) continue;
             var name = parts[^1];
-            if (Paths.IsHidden(name) || name.Contains('/')) continue;
+            if (Skipped.Hides(name) || name.Contains('/')) continue;
             var path = Paths.Join(folder, name);
             if (!Paths.IsSound(name)) level.Unclear[path] = $"“{name}”这个名字放不进文件夹";
             else if (!entry.IsFine) level.Unclear[path] = $"服务器没说清楚（{entry.Status}）";

@@ -129,4 +129,5 @@ internal static class Remotes
 [JsonSourceGenerationOptions(WriteIndented = true, RespectNullableAnnotations = true, RespectRequiredConstructorParameters = true)]
 [JsonSerializable(typeof(RemoteTraits))]
 [JsonSerializable(typeof(Roster.Page))]
+[JsonSerializable(typeof(Rescue))]
 internal sealed partial class Shapes : JsonSerializerContext;

@@ -13,16 +13,36 @@ internal sealed partial class Engine
         public string? Hash { get; set; }
         public RemoteFile? Remote { get; set; }
 
+        /// <summary>本地什么时候写的。</summary>
+        public DateTimeOffset? Written { get; set; }
+
         /// <summary>有一边没看清楚，这一趟不管它。</summary>
         public bool IsUnclear { get; set; }
 
         public bool IsRemoval => Base is not null && (Local is null || Remote is null);
+
+        /// <summary>只是把对面的取进来，本地没有要传的。</summary>
+        private bool IsTaking => Remote is not null && (Local is null || Base is not null && Hash == Base.Hash);
+
+        public Stage Stage => IsRemoval ? Stage.Removing : Paths.IsDoc(path) ? Stage.Docs : IsTaking ? Stage.Taking : Stage.Sending;
+
+        /// <summary>两边哪一份更新，按那一份的时间。</summary>
+        public DateTimeOffset Touched => Written is { } here && (Remote?.Version.Modified is not { } there || here > there) ? here : Remote?.Version.Modified ?? DateTimeOffset.MinValue;
     }
+
+    /// <summary>
+    /// 附件先传出去，再传引用它们的文档，别处看到时图已经在了。取进来的反过来：先看得到字，大文件慢慢来。最后才删。
+    /// </summary>
+    private enum Stage { Sending, Docs, Taking, Removing }
 
     /// <summary>把说好的、本地、对面三份名单里同一篇放到一起。有一边没看清楚的不管。</summary>
     private List<Item> Pair(Dictionary<string, Ledger.Base> bases, Folder.Listing local, RemoteListing there, Pass pass, Report report)
     {
         var items = Paths.Table<Item>();
+        // 从前的版本把 NAS 的回收站这些也同步过。现在两边都不列了，不能当成是被人删掉的，只把说好的忘掉。
+        var hidden = bases.Keys.Where(Skipped.HidesPath).ToList();
+        ledger.Forget(hidden);
+        foreach (var path in hidden) bases.Remove(path);
         foreach (var (path, agreed) in bases) At(path).Base = agreed;
         var aliases = Aliases(local, bases.Keys.Concat(there.Files.Select(file => file.Path)));
         foreach (var file in local.Items.OrderBy(file => file.Path, StringComparer.Ordinal))
@@ -33,7 +53,7 @@ internal sealed partial class Engine
                 report.Troubles[item.Path] = "这台设备上有两个名字看起来一样的文件，只同步了一个";
                 continue;
             }
-            (item.Local, item.Hash) = (file.Path, pass.Hashes.GetValueOrDefault(file.Path));
+            (item.Local, item.Hash, item.Written) = (file.Path, pass.Hashes.GetValueOrDefault(file.Path), file.Modified);
             // 没下载的、读不出来的，内容不知道，先不动它。
             if (item.Hash is null) item.IsUnclear = true;
         }

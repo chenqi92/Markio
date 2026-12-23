@@ -29,10 +29,6 @@ internal static class Paths
 
     public static bool IsDoc(string path) => Extension(path).ToLowerInvariant() is "md" or "markdown" or "mkd" or "mdown";
 
-    /// <summary>不归我们管的：点开头的是系统和同步用的，另外两个是资源管理器自己塞进来的。</summary>
-    public static bool IsHidden(string name) =>
-        name.StartsWith('.') || name.Equals("desktop.ini", StringComparison.OrdinalIgnoreCase) || name.Equals("thumbs.db", StringComparison.OrdinalIgnoreCase);
-
     public static string Name(string path) => path[(path.LastIndexOf('/') + 1)..];
 
     public static string Folder(string path) => path.LastIndexOf('/') is > 0 and var slash ? path[..slash] : "";
@@ -59,9 +55,9 @@ internal static class Paths
         return inner.StartsWith(outer, StringComparison.Ordinal) && (inner.Length == outer.Length || inner[outer.Length] == '/');
     }
 
-    /// <summary>是不是正经的相对路径。点开头的归系统和同步用，不许碰。</summary>
+    /// <summary>是不是正经的相对路径。系统、NAS 和同步留着用的名字不许碰，放进去就看不见了。</summary>
     public static bool IsSound(string path) => path.Split('/').All(part =>
-        part.Length > 0 && part[0] != '.' && Encoding.UTF8.GetByteCount(part) <= 255 && !part.Any(unit => unit is < ' ' or '\x7f'));
+        part.Length > 0 && !Skipped.Hides(part) && Encoding.UTF8.GetByteCount(part) <= 255 && !part.Any(unit => unit is < ' ' or '\x7f'));
 
     public static string Check(string path) => IsSound(path) ? path : throw new Trouble(TroubleCode.InvalidName, $"“{path}”不能当文件名");
 

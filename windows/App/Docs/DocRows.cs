@@ -46,9 +46,10 @@ internal static class DocRows
         return row;
     }
 
-    /// <summary>右键能做的事。</summary>
-    private static MenuFlyout Menu(AppModel model, DocCard card, UIElement at)
+    /// <summary>右键能做的事。只看不改的来源里，一件都没有。</summary>
+    private static MenuFlyout? Menu(AppModel model, DocCard card, UIElement at)
     {
+        if (!model.CanWrite(card)) return null;
         var books = model.Neighbors(card);
         return Menus.Of(
             Menus.Item("改名", Glyph.Edit, () => Rename(model, card, at.XamlRoot)),
@@ -58,10 +59,10 @@ internal static class DocRows
             Menus.Item("删除", Glyph.Bin, () => model.Trash(card), Use.Bad));
     }
 
-    public static async void Rename(AppModel model, DocCard card, XamlRoot root)
+    public static void Rename(AppModel model, DocCard card, XamlRoot root) => _ = model.Attempt(async () =>
     {
         if (await Menus.AskName(root, "改名", Path.GetFileNameWithoutExtension(card.File)) is { } name) model.Rename(card, name);
-    }
+    });
 
     /// <summary>找到的一处，命中的字垫着荧光。</summary>
     public static Flat Hit(Found found, Action act)

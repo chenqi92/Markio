@@ -8,12 +8,9 @@ namespace Markio;
 /// <summary>真的走网络。</summary>
 internal sealed class Web : ITransport, IDisposable
 {
-    /// <summary>一趟最多这么久，再慢也不等了。</summary>
-    private static readonly TimeSpan Longest = TimeSpan.FromMinutes(10);
-
     private readonly HttpClient client;
 
-    /// <summary>这么久没有动静就算断了。</summary>
+    /// <summary>这么久没有动静就算断了。整个要多久不限，大文件慢慢来。</summary>
     private readonly TimeSpan patience;
 
     /// <summary>再大的不收，免得把内存撑满。</summary>
@@ -28,7 +25,8 @@ internal sealed class Web : ITransport, IDisposable
             AllowAutoRedirect = false,
             UseCookies = false,
             AutomaticDecompression = DecompressionMethods.None,
-            ConnectTimeout = this.patience,
+            // 比等回应的短一点，好分清是敲不开门，还是进了门等不到回应。
+            ConnectTimeout = this.patience * 2 / 3,
             // 换了网络、换了地址，老连接别一直用下去。
             PooledConnectionLifetime = TimeSpan.FromMinutes(5),
             // 摘要认证要把账号和对面报的名字原样写在头里，不说清楚的话中文发不出去、读进来是乱码。
@@ -41,9 +39,7 @@ internal sealed class Web : ITransport, IDisposable
 
     public async Task<HttpReply> Send(HttpAsk ask, CancellationToken cancel)
     {
-        using var whole = CancellationTokenSource.CreateLinkedTokenSource(cancel);
-        whole.CancelAfter(Longest);
-        using var idle = CancellationTokenSource.CreateLinkedTokenSource(whole.Token);
+        using var idle = CancellationTokenSource.CreateLinkedTokenSource(cancel);
         idle.CancelAfter(patience);
         try
         {
@@ -61,7 +57,7 @@ internal sealed class Web : ITransport, IDisposable
         }
         catch (OperationCanceledException error)
         {
-            throw new Trouble(TroubleCode.Offline, "等了很久，服务器没有回应", error);
+            throw idle.IsCancellationRequested ? new Trouble(TroubleCode.Slow, "等了很久，服务器没有回应", error) : new Trouble(TroubleCode.Offline, "连不上这台服务器", error);
         }
         catch (HttpRequestException error)
         {
@@ -114,7 +110,6 @@ internal sealed class Web : ITransport, IDisposable
             HttpRequestError.InvalidResponse or HttpRequestError.VersionNegotiationError => (TroubleCode.BadServer, "对面回的不是网页协议"),
             HttpRequestError.ProxyTunnelError => (TroubleCode.Offline, "系统设置的代理连不过去"),
             HttpRequestError.ConnectionError when socket is SocketError.NetworkUnreachable or SocketError.NetworkDown => (TroubleCode.Offline, "没有连上网络"),
-            HttpRequestError.ConnectionError when socket is SocketError.TimedOut => (TroubleCode.Offline, "等了很久，服务器没有回应"),
             HttpRequestError.ConnectionError => (TroubleCode.Offline, "连不上这台服务器"),
             _ => (TroubleCode.Offline, "网络断了"),
         };

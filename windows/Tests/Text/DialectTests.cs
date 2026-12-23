@@ -13,13 +13,16 @@ public class DialectTests
 
     public static TheoryData<string> Files => [.. Markdown];
 
+    /// <summary>库模式的，这一端还没做。做了一份就从这里去掉一份。</summary>
+    private static readonly string[] Owed = ["carets", "find", "history", "lines", "quick", "retag", "tree"];
+
     [Fact]
     public void 文件一个没漏()
     {
         var found = Directory.GetFiles(Path.Combine(Case.Folder, "markdown"), "*.json").Select(Path.GetFileNameWithoutExtension).Order(StringComparer.Ordinal);
         Assert.Equal(Markdown, found);
-        var others = Directory.GetFiles(Case.Folder, "*.json").Select(Path.GetFileNameWithoutExtension).Order(StringComparer.Ordinal);
-        Assert.Equal(["anchors", "compare", "edit", "encoding", "rename", "resolve"], others);
+        var others = Directory.GetFiles(Case.Folder, "*.json").Select(Path.GetFileNameWithoutExtension).Except(Owed).Order(StringComparer.Ordinal);
+        Assert.Equal(["anchors", "compare", "edit", "encoding", "rename", "resolve", "skipped"], others);
     }
 
     /// <summary><c>html</c> 和 <c>public_html</c> 是渲染器的事，这里不看。</summary>

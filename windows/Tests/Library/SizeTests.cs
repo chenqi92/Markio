@@ -60,7 +60,7 @@ public class SizeTests : LibraryBench
             if (Many is null) Assert.True(best < TimeSpan.FromMilliseconds(500), $"{query} 用了 {best}");
         }
         Assert.Equal(count, (await Timed("标签", library.Tags))[0].Count);
-        Assert.Equal(Math.Min(200, (count + 2) / 3), (await Timed("待办", () => library.Todos())).Count);
+        Assert.Equal((count + 2) / 3, (await Timed("待办", () => library.Todos())).Count);
         var one = (await library.Docs()).Single(card => card.Path == "1/第1篇.md").Id;
         Assert.Equal(2, (await Timed("反向链接", () => library.Backlinks(one))).Count);
         var opened = await Timed("打开", () => library.Open(one));

@@ -17,7 +17,13 @@ internal sealed class Wardrobe(IReadOnlyList<Skin> all, IMemory memory)
 
     public void Wear(Skin skin) => Change(() => memory.Skin = skin.Id);
 
-    public void Light(Shade shade) => Change(() => memory.Shade = shade);
+    /// <summary>从白天改成跟随系统，这会儿看着一样，窗口也要知道：它听系统的，才知道系统其实是夜里。</summary>
+    public void Light(Shade shade)
+    {
+        if (shade == Shade) return;
+        memory.Shade = shade;
+        Changed?.Invoke();
+    }
 
     /// <summary>系统从白天换到了夜里，或者反过来。</summary>
     public void FollowSystem(bool isDark) => Change(() => isSystemDark = isDark);

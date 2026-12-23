@@ -40,11 +40,12 @@ internal static partial class Platform
         web.WebMessageReceived += (_, _) => own.Close();
         web.NavigationCompleted += (_, _) => web.ShowPrintUI(CoreWebView2PrintDialogKind.Browser);
         // 点了里面的链接，用平常的浏览器打开。
-        web.NavigationStarting += async (_, args) =>
+        web.NavigationStarting += (sender, args) =>
         {
             if (args.Uri.StartsWith("file:", StringComparison.OrdinalIgnoreCase)) return;
             args.Cancel = true;
-            await Windows.System.Launcher.LaunchUriAsync(new Uri(args.Uri));
+            // 打不开就算了，这个窗口里没有地方说。
+            if (Uri.TryCreate(args.Uri, UriKind.Absolute, out var link) && link.Scheme is "http" or "https" or "mailto") _ = Windows.System.Launcher.LaunchUriAsync(link);
         };
         web.Navigate(new Uri(file).AbsoluteUri);
     }

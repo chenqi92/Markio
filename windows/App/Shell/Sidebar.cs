@@ -19,7 +19,6 @@ internal sealed partial class Sidebar : Grid
     private readonly Action openSettings;
     private readonly AddPlace adder;
     private readonly StackPanel rows = new() { Padding = new Thickness(8, 4, 8, 20) };
-    private readonly Dictionary<PlaceId, ContentControl> marks = [];
     private object? shown;
 
     public Sidebar(AppModel model, AddPlace adder, Action<Section> go, Action openSettings)
@@ -30,7 +29,6 @@ internal sealed partial class Sidebar : Grid
         Children.Add(Make.Upright(Use.SideLine).With(it => it.HorizontalAlignment = HorizontalAlignment.Right));
         model.Changed += Build;
         model.Moved += Build;
-        model.StatusChanged += Mark;
         Build();
     }
 
@@ -38,7 +36,6 @@ internal sealed partial class Sidebar : Grid
     {
         model.Changed -= Build;
         model.Moved -= Build;
-        model.StatusChanged -= Mark;
     }
 
     private void Build()
@@ -47,32 +44,25 @@ internal sealed partial class Sidebar : Grid
         if (now.Equals(shown)) return;
         shown = now;
         rows.Children.Clear();
-        marks.Clear();
         Go("搜索", Glyph.Search, Section.Search.It);
-        Put("今日笔记", Icon(Glyph.Today), false, () => _ = model.Today());
+        Put("今日笔记", Icon(Glyph.Today), false, () => _ = model.Attempt(model.Today));
         Go("书架", Glyph.Shelf, Section.Shelf.It);
         Go("文档", Glyph.Doc, Section.All.It);
         Go("待办", Glyph.Todo, Section.Todos.It);
         Go("回收站", Glyph.Bin, Section.Bin.It);
-        Put("设置", Icon(Glyph.Settings), false, openSettings);
+        // 点它不拿走焦点：正写着的，关了设置接着写。
+        Put("设置", Icon(Glyph.Settings), false, openSettings).AllowFocusOnInteraction = false;
         if (model.Books.Count > 0) Title("文集");
         foreach (var book in model.Books) Open(book.Name, _ => Spine(book), new Section.OfBook(book.Id), book.Count);
         Title("来源");
         foreach (var place in model.Places)
         {
-            var mark = marks[place.Id] = new ContentControl { VerticalAlignment = VerticalAlignment.Center, IsTabStop = false };
-            var row = Open(place.Name, Icon(PlaceViews.Glyph(place)), new Section.OfPlace(place.Id), end: mark);
-            Menus.Context(row, () => PlaceViews.Menu(model, place, XamlRoot));
+            var row = Open(place.Name, Icon(PlaceViews.Glyph(place)), new Section.OfPlace(place.Id), end: new PlaceMark(model, place.Id));
+            Menus.Context(row, () => PlaceViews.Menu(model, adder, place, XamlRoot));
         }
-        Mark();
         Put("添加来源", Icon(Glyph.Add), false, () => { }).With(it => adder.Attach(it));
         if (model.Tags.Count > 0) Title("标签");
         foreach (var tag in model.Tags.Take(30)) Open(tag.Name, Icon(Glyph.Tag), new Section.OfTag(tag.Name), tag.Count);
-    }
-
-    private void Mark()
-    {
-        foreach (var (id, mark) in marks) mark.Content = PlaceViews.Mark(model.Status.GetValueOrDefault(id));
     }
 
     private void Title(string name)

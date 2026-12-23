@@ -12,8 +12,8 @@
     <EnableDefaultPageItems>false</EnableDefaultPageItems>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <!-- 它把好些已经能用的接口也标成没实现。 -->
-    <NoWarn>$(NoWarn);Uno0001</NoWarn>
+    <!-- 它把好些已经能用的接口也标成没实现，把不会空的也标成可能空。空不空由 ../App 自己编的时候查。 -->
+    <NoWarn>$(NoWarn);Uno0001;CS8604;CS8625</NoWarn>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../Core/Library/Aliases.cs" Link="Aliases.cs" />

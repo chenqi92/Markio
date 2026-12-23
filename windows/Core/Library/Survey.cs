@@ -17,16 +17,17 @@ internal sealed class Survey(PlaceId place, Folder folder, Records records, Acti
         Dictionary<DocId, string>? states = null;
         Passing.Try(() => states = records.Index.States(place));
 
-        var (docs, others) = (Paths.Table<Folder.Item>(), Paths.Set());
+        var (docs, others, aside) = (Paths.Table<Folder.Item>(), Paths.Set(), Skipped.Aside(listing.Items.Select(item => item.Path)));
         foreach (var item in listing.Items)
         {
+            if (aside.Contains(item.Path)) continue;
             // 两个名字只差重音字母拼法的，只认前一个。
             if (Paths.IsDoc(item.Path)) docs.TryAdd(item.Path, item);
             else others.Add(item.Path);
         }
         records.Shelf.SetOthers(others, place);
 
-        var gone = known.Values.Where(row => !docs.ContainsKey(row.Path) && !listing.Hides(row.Path) && !folder.Has(row.Path)).ToList();
+        var gone = known.Values.Where(IsGone).ToList();
         var missing = gone.GroupBy(row => row.Hash).ToDictionary(same => same.Key, same => same.ToList());
         var work = new Queue<Folder.Item[]>(docs.Values.Where(IsNews).OrderByDescending(item => item.Modified).Chunk(Batch));
         var incoming = new List<DocId>();
@@ -38,6 +39,9 @@ internal sealed class Survey(PlaceId place, Folder folder, Records records, Acti
         Passing.Try(() => records.Index.Remove(stale));
         if (gone.Count > 0 || stale.Count > 0) changed();
         return incoming;
+
+        // 文件还在、只是不归书架管了的，也算不在了。
+        bool IsGone(Shelf.Row row) => !docs.ContainsKey(row.Path) && !listing.Hides(row.Path) && (aside.Contains(row.Path) || Skipped.HidesPath(row.Path) || !folder.Has(row.Path));
 
         bool IsNews(Folder.Item item) => known.GetValueOrDefault(item.Path) is not { } row
             || !item.IsAway && (row.Stamp != item.Stamp || states is not null && states.GetValueOrDefault(row.Id) != row.State);

@@ -134,10 +134,10 @@ internal sealed class Lookup(Sites sites, Keeper keeper)
         return [.. Records.Shelf.Cards().Where(card => ids.Contains(card.Id))];
     }
 
-    public async Task<IReadOnlyList<Todo>> Todos(int limit)
+    public async Task<IReadOnlyList<Todo>> Todos()
     {
         var all = await Ask(index => index.Todos());
-        return [.. Records.Shelf.Cards().SelectMany(card => all[card.Id].Select(chore => new Todo(card, chore.Text, chore.Mark))).Take(limit)];
+        return [.. Records.Shelf.Cards().SelectMany(card => all[card.Id].Select(chore => new Todo(card, chore.Text, chore.Mark)))];
     }
 
     /// <summary>太长的段落只留第一处命中的前后。</summary>

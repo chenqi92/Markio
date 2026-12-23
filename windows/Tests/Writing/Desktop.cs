@@ -80,6 +80,9 @@ internal sealed class Paper(Editor editor) : ISurface
     public Span Selection { get; private set; }
     public Sheet Sheet { get; private set; } = null!;
     public Span? Shown { get; private set; }
+
+    /// <summary>最上面露着的是哪一处。</summary>
+    public int Top { get; set; }
     public HashSet<int> Dressed { get; } = [];
 
     public void Renew(string text, Sheet sheet, PageStyle page, Span select) => (Text, Sheet, Selection) = (text, sheet, select);
@@ -93,6 +96,8 @@ internal sealed class Paper(Editor editor) : ISurface
     public void Dress(IReadOnlyCollection<int> rows) => Dressed.UnionWith(rows);
 
     public void Show(Span range) => Shown = range;
+
+    public void Turn(int top) => Top = top;
 
     /// <summary>一个字一个字地打。回车先问编辑器。</summary>
     public void Type(string words)

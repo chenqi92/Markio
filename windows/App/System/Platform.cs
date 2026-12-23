@@ -70,6 +70,19 @@ internal static partial class Platform
         };
     }
 
+    /// <summary>这一块地方落在哪个屏幕上，那个屏幕有多大能用。</summary>
+    public static RectInt32 Room(RectInt32 place) => DisplayArea.GetFromRect(place, DisplayAreaFallback.Primary).WorkArea;
+
+    /// <summary>到最前面来。</summary>
+    public static void Front(Window window) => SetForegroundWindow(WinRT.Interop.WindowNative.GetWindowHandle(window));
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetForegroundWindow(IntPtr window);
+
+    /// <summary>先从屏幕上拿走，手上的事接着做完。</summary>
+    public static void Hide(Window window) => window.AppWindow.Hide();
+
     public static void Tint(Window window, Design.Look look)
     {
         var bar = window.AppWindow.TitleBar;

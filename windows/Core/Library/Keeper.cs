@@ -7,6 +7,9 @@ internal sealed class Keeper(Sites sites)
 {
     private bool isStarted;
 
+    /// <summary>上次叫醒是什么时候。</summary>
+    private long? woken;
+
     public void Start()
     {
         if (isStarted) return;
@@ -18,6 +21,30 @@ internal sealed class Keeper(Sites sites)
     {
         isStarted = false;
         await sites.Rest();
+    }
+
+    /// <summary>不管等到了哪里，马上看一遍，同步一趟。刚叫过的不算。</summary>
+    public void Wake()
+    {
+        if (!isStarted || woken is { } last && Stopwatch.GetElapsedTime(last) < sites.Pace.Doze) return;
+        woken = Stopwatch.GetTimestamp();
+        foreach (var place in sites.Places) Mind(place.Id);
+    }
+
+    /// <summary>写过还没传出去的，不等了，现在就传一趟。没传成的原因在状态里，下次接着来。</summary>
+    public Task Flush() => Task.WhenAll(sites.Places.Select(async place =>
+    {
+        if (sites.Find(place.Id) is not { IsDirty: true, IsLockedOut: false } site) return;
+        site.Waiting?.Cancel();
+        site.Waiting = null;
+        await IsDone(() => Sync(place.Id));
+    }));
+
+    /// <summary>这台电脑上写过、还没传出去的有几个。</summary>
+    public async Task<int> Unsent(PlaceId place)
+    {
+        if (sites.LedgerOf(place) is not { } ledger || sites.Place(place).IsReadOnly) return 0;
+        return await sites.FolderOf(place).Run(folder => Engine.Unsent(folder, ledger));
     }
 
     /// <summary>看一遍磁盘，远端的再同步一次。</summary>
@@ -61,6 +88,7 @@ internal sealed class Keeper(Sites sites)
 
     private async Task Look(PlaceId place, CancellationToken cancel)
     {
+        if (sites.Site(place).IsSwapping) throw new OperationCanceledException();
         // 多数时候一眨眼就看完了，不用让界面跟着闪。
         var slow = new Chore(sites.Lane, async token =>
         {
@@ -82,7 +110,7 @@ internal sealed class Keeper(Sites sites)
             }
             if (sites.Find(place) is not { } site) return;
             site.IsSurveyed = true;
-            if (!sites.IsRemote(place)) sites.Update(place, status => status with { Trouble = null });
+            if (!sites.IsRemote(place)) sites.Update(place, status => status with { Trouble = null, Kind = null });
             foreach (var doc in incoming) sites.Hub.Tell(new LibraryEvent.Incoming(doc));
         }
         catch (Exception error) when (error is not OperationCanceledException)
@@ -106,7 +134,7 @@ internal sealed class Keeper(Sites sites)
     private Trouble Noted(Exception error, string what, PlaceId place)
     {
         var trouble = Trouble.Of(error, what);
-        sites.Update(place, status => status with { Trouble = trouble.Message });
+        sites.Update(place, status => status with { Trouble = trouble.Message, Kind = trouble.Code });
         return trouble;
     }
 
@@ -116,6 +144,10 @@ internal sealed class Keeper(Sites sites)
 
     private async Task Exchange(PlaceId place, CancellationToken cancel)
     {
+        var site = sites.Site(place);
+        if (site.IsSwapping) throw new OperationCanceledException();
+        // 传着的时候又写的，算下一趟的。
+        var written = site.Written;
         sites.Update(place, status => status with { IsSyncing = true });
         try
         {
@@ -125,9 +157,10 @@ internal sealed class Keeper(Sites sites)
             var now = DateTimeOffset.UtcNow;
             sites.Update(place, status => status with
             {
-                Held = [.. report.Held], Trouble = Words(report), LastSynced = report.Stopped is null ? now : status.LastSynced,
+                Held = [.. report.Held], Trouble = Words(report), Kind = report.Stopped?.Code, LastSynced = report.Stopped is null ? now : status.LastSynced,
             });
             if (report.Stopped is { } stopped) throw stopped;
+            if (report.Troubles.Count == 0) site.Sent = written;
             sites.MarkSynced(place, now);
             Recheck(place);
         }
@@ -137,7 +170,7 @@ internal sealed class Keeper(Sites sites)
         }
         finally
         {
-            sites.Update(place, status => status with { IsSyncing = false });
+            sites.Update(place, status => status with { IsSyncing = false, Progress = null });
         }
     }
 
@@ -151,10 +184,12 @@ internal sealed class Keeper(Sites sites)
 
     // 一直看着
 
+    /// <summary>从头开始隔一会儿看一眼，原来那一份就停了。</summary>
     public void Mind(PlaceId place)
     {
         if (!isStarted) return;
         var site = sites.Site(place);
+        site.Doze();
         site.Minding.Add(new Chore(sites.Lane, async cancel =>
         {
             while (!cancel.IsCancellationRequested)
@@ -174,8 +209,9 @@ internal sealed class Keeper(Sites sites)
             var pause = sites.Pace.Sync;
             while (!cancel.IsCancellationRequested)
             {
-                // 连不上就越等越久，别一直敲门。
-                pause = await IsDone(() => Sync(place)) ? sites.Pace.Sync : new[] { pause * 2, sites.Pace.Sync * 15 }.Min();
+                // 连不上就越等越久，别一直敲门。密码不对的，敲多了会被对面拉黑，等人来填。
+                var longest = sites.Pace.Sync * 15;
+                pause = await IsDone(() => Sync(place)) ? sites.Pace.Sync : site.IsLockedOut ? longest : new[] { pause * 2, longest }.Min();
                 await Task.Delay(pause, cancel);
             }
         }));
@@ -242,7 +278,9 @@ internal sealed class Keeper(Sites sites)
     /// <summary>应用里刚写过，过一会儿同步出去。</summary>
     public void SyncSoon(PlaceId place)
     {
-        if (!isStarted || sites.Find(place) is not { } site || !sites.IsRemote(place)) return;
+        if (sites.Find(place) is not { } site || !sites.IsRemote(place)) return;
+        site.Written++;
+        if (!isStarted || site.IsLockedOut) return;
         site.Waiting?.Cancel();
         site.Waiting = new Chore(sites.Lane, async cancel =>
         {

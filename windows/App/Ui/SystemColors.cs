@@ -19,6 +19,7 @@ internal static class SystemColors
         Put(look[Use.Line], "MenuFlyoutPresenterBorderBrush", "ContentDialogBorderBrush", "ContentDialogSeparatorBorderBrush", "FlyoutBorderThemeBrush", "MenuFlyoutSeparatorBackground", "ToolTipBorderBrush");
         Put(ink, "MenuFlyoutItemForeground", "MenuFlyoutItemForegroundPointerOver", "MenuFlyoutItemForegroundPressed", "MenuFlyoutSubItemForeground", "MenuFlyoutSubItemForegroundPointerOver",
             "MenuFlyoutSubItemForegroundPressed", "MenuFlyoutSubItemForegroundSubMenuOpened", "ContentDialogForeground", "ToolTipForeground");
+        Put(ink3, "MenuFlyoutItemForegroundDisabled", "MenuFlyoutSubItemForegroundDisabled");
         Put(ink2, "MenuFlyoutItemKeyboardAcceleratorTextForeground", "MenuFlyoutItemKeyboardAcceleratorTextForegroundPointerOver", "MenuFlyoutSubItemChevron", "ToggleMenuFlyoutItemCheckGlyphForeground");
         Put(ink.Faded(0.07), "MenuFlyoutItemBackgroundPointerOver", "MenuFlyoutSubItemBackgroundPointerOver", "MenuFlyoutSubItemBackgroundSubMenuOpened", "ToggleMenuFlyoutItemBackgroundPointerOver");
         Put(ink.Faded(0.11), "MenuFlyoutItemBackgroundPressed", "MenuFlyoutSubItemBackgroundPressed", "ToggleMenuFlyoutItemBackgroundPressed");

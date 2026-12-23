@@ -2,6 +2,7 @@ using Markio.Design;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Markup;
 using Windows.System;
 
 namespace Markio.Ui;
@@ -15,6 +16,15 @@ internal static class Menus
         foreach (var item in items) if (item is not null) menu.Items.Add(item);
         return menu;
     }
+
+    private const string Plain = """
+        <ControlTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" TargetType="MenuFlyoutItem">
+          <TextBlock Text="{TemplateBinding Text}" Foreground="{TemplateBinding Foreground}" FontSize="13" LineHeight="19" TextWrapping="Wrap" MaxWidth="250" Margin="12,7,12,7" HorizontalAlignment="Left" />
+        </ControlTemplate>
+        """;
+
+    /// <summary>菜单里的一句话，点不了。</summary>
+    public static MenuFlyoutItem Note(string text) => new() { Text = text, IsEnabled = false, Foreground = Worn.Brush(Use.Ink2), Template = (ControlTemplate)XamlReader.Load(Plain) };
 
     public static MenuFlyoutItem Item(string name, Glyph? glyph, Action act, Use use = Use.Ink, string? keys = null)
     {
@@ -44,11 +54,11 @@ internal static class Menus
 
     private static PathIcon Icon(Glyph glyph, Use use) => new() { Data = Shapes.Icon(glyph, 16), Foreground = Worn.Brush(use) };
 
-    /// <summary>键盘上的菜单键、右键、长按都算。</summary>
-    public static void Context(UIElement element, Func<MenuFlyout> menu) => element.ContextRequested += (sender, args) =>
+    /// <summary>键盘上的菜单键、右键、长按都算。没有能做的就不出来。</summary>
+    public static void Context(UIElement element, Func<MenuFlyout?> menu) => element.ContextRequested += (sender, args) =>
     {
         args.Handled = true;
-        var flyout = menu();
+        if (menu() is not { } flyout) return;
         if (args.TryGetPosition(sender, out var at)) flyout.ShowAt(sender, at);
         else flyout.ShowAt((FrameworkElement)sender);
     };
@@ -71,6 +81,22 @@ internal static class Menus
         RequestedTheme = Worn.Look.IsDark ? ElementTheme.Dark : ElementTheme.Light, DefaultButton = ContentDialogButton.Primary,
     };
 
+    private static readonly Layers layers = new();
+
+    /// <summary>对话框都从这里开。系统同时只许开一个，再开就抛错：后开的先请前一个收起来，自己关了再把它摆回去。</summary>
+    public static Task<ContentDialogResult> Show(ContentDialog dialog) => layers.Show(dialog, () => dialog.ShowAsync().AsTask(), dialog.Hide);
+
+    /// <summary>不等人点，自己关上。被别的盖着的，也不再摆回来。</summary>
+    public static void Close(ContentDialog dialog) => layers.Close(dialog);
+
+    /// <summary>做了就找不回来的，先问一句。回车是不做。</summary>
+    public static async Task<bool> Ask(XamlRoot root, string title, string? words, string yes)
+    {
+        var dialog = Dialog(root, title, words is null ? null : Make.Words(words, Voice.Ui, 14, use: Use.Ink2, leading: 1.5, lines: 4));
+        (dialog.PrimaryButtonText, dialog.CloseButtonText, dialog.DefaultButton) = (yes, "取消", ContentDialogButton.Close);
+        return await Show(dialog) == ContentDialogResult.Primary;
+    }
+
     /// <summary>问一个名字。没改、空着都不算。</summary>
     public static async Task<string?> AskName(XamlRoot root, string title, string old)
     {
@@ -83,6 +109,6 @@ internal static class Menus
             field.SelectAll();
         };
         field.TextChanged += (_, _) => dialog.IsPrimaryButtonEnabled = field.Text.Trim().Length > 0;
-        return await dialog.ShowAsync() == ContentDialogResult.Primary && field.Text.Trim() is { Length: > 0 } name && name != old ? name : null;
+        return await Show(dialog) == ContentDialogResult.Primary && field.Text.Trim() is { Length: > 0 } name && name != old ? name : null;
     }
 }

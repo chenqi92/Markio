@@ -80,7 +80,7 @@ internal sealed class Docs(Sites sites, Keeper keeper)
             return (text, version);
         });
         records.Shelf.Open(row.Id);
-        return new OpenedDoc(Card(row.Id), text, version);
+        return new OpenedDoc(Card(row.Id), text, version) { Rescue = sites.Rescues.Find(row.Id) };
     }
 
     private static string TextOf(byte[] data, string path)
@@ -203,6 +203,26 @@ internal sealed class Docs(Sites sites, Keeper keeper)
                 // 下一个编号。
             }
         }
+    }
+
+    // 底稿
+
+    public async Task Keep(Rescue one)
+    {
+        if (await sites.Rescues.Keep(one)) sites.Hub.DocsChanged(one.Place);
+    }
+
+    public async Task Discard(DocId id)
+    {
+        if (await sites.Rescues.Drop(id) is { } old) sites.Hub.DocsChanged(old.Place);
+    }
+
+    /// <summary>写成了才清掉底稿，字不能丢。</summary>
+    public async Task<DocCard> Rebuild(Rescue one, PlaceId place)
+    {
+        var card = await Create(place, "", Paths.Stem(one.Path), one.Text);
+        await Discard(one.Id);
+        return card;
     }
 
     // 回收站和历史

@@ -35,8 +35,34 @@ public sealed record PlaceStatus
     /// <summary>没同步成的原因，一句能给人看的话。</summary>
     public string? Trouble { get; init; }
 
+    /// <summary>没同步成是哪一种原因，照它带人去修。只是一两个文件的事，这里是空的。</summary>
+    public TroubleCode? Kind { get; init; }
+
+    /// <summary>这一趟要做的不少，做到第几件了。几件小事一眨眼就完，不说。</summary>
+    public Progress? Progress { get; init; }
+
     /// <summary>对面少了一大批，等人确认是不是真删了：确认之前两边都不删。</summary>
     public Values<string> Held { get; init; }
+
+    /// <summary>
+    /// 要不要人来管。密码不对、文件夹没了，等多久都好不了；连不上的多半过一会儿自己就好，一整天都没好才说。
+    /// </summary>
+    public bool NeedsYou(DateTimeOffset? now = null) => Kind switch
+    {
+        TroubleCode.BadCredentials or TroubleCode.NotFound or TroubleCode.NoPermission => true,
+        TroubleCode.Offline or TroubleCode.Slow or TroubleCode.BadServer => LastSynced is not { } last || last < (now ?? DateTimeOffset.UtcNow).AddDays(-1),
+        _ => false,
+    };
+}
+
+/// <summary>一共 <paramref name="All"/> 件，做完了 <paramref name="Done"/> 件。</summary>
+public sealed record Progress(int Done, int All);
+
+/// <summary>换到另一个文件夹的话，原来的 <paramref name="Known"/> 篇里有 <paramref name="Found"/> 篇在那里找得到。</summary>
+public sealed record Overlap(int Found, int Known)
+{
+    /// <summary>多半指错了地方，先问一句。</summary>
+    public bool IsDoubtful => Found * 2 < Known;
 }
 
 /// <summary>列表和书架上的一篇。</summary>
@@ -68,7 +94,13 @@ public sealed record Todo(DocCard Card, string Text, int Mark);
 public sealed record OldVersion(long Id, DateTimeOffset Date, string Text);
 
 /// <summary>打开的一篇：文字，和它对应磁盘上的哪一版。</summary>
-public sealed record OpenedDoc(DocCard Card, string Text, string Version);
+public sealed record OpenedDoc(DocCard Card, string Text, string Version)
+{
+    /// <summary>
+    /// 上次没存进去的字。接着它写：正写着的是它的 <see cref="Rescue.Text"/>，从它的 <see cref="Rescue.Base"/> 算起，磁盘上的当成别处来的。
+    /// </summary>
+    public Rescue? Rescue { get; init; }
+}
 
 /// <summary>扔进回收站的一个文件，<paramref name="Path"/> 是它原来的位置，<paramref name="Title"/> 是文档里写的标题。</summary>
 public sealed record Binned(PlaceId Place, string Path, DateTimeOffset Date, string? Title = null)

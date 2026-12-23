@@ -54,6 +54,7 @@ internal sealed partial class InkCanvas : UserControl
             Turn(offset);
         };
         board.Changed += Show;
+        Show();
         // 触摸、笔、鼠标都自己接，不让系统拿去当滚动。
         ManipulationMode = ManipulationModes.None;
         PointerPressed += (_, args) => Land(args);
@@ -62,6 +63,13 @@ internal sealed partial class InkCanvas : UserControl
         PointerCanceled += (_, args) => Lift(args, false);
         PointerCaptureLost += (_, args) => Lift(args, isPen);
         PointerWheelChanged += (_, args) => Turn(offset - args.GetCurrentPoint(this).Properties.MouseWheelDelta * 0.6);
+    }
+
+    /// <summary>这张纸撤走了，笔画还有人在用。写到一半的那一笔也留下。</summary>
+    public void Leave()
+    {
+        if (holder is not null) Finish(isKept: true);
+        board.Changed -= Show;
     }
 
     /// <summary>比这一栏宽的纸缩到放得下。</summary>

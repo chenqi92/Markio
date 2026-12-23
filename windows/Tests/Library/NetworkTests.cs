@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using System.Net;
+using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 using Xunit;
@@ -118,7 +120,7 @@ public class NetworkTests : LibraryBench
         var remote = Remote(door);
         door.Trick = _ => new Trick.Silent();
         var trouble = await Refuses(() => remote.List(default));
-        Assert.Equal((TroubleCode.Offline, "等了很久，服务器没有回应"), (trouble.Code, trouble.Message));
+        Assert.Equal((TroubleCode.Slow, "等了很久，服务器没有回应"), (trouble.Code, trouble.Message));
         door.Trick = _ => null;
         Assert.Empty((await remote.List(default)).Files);
         // 正等着的时候取消，马上就停。
@@ -129,6 +131,22 @@ public class NetworkTests : LibraryBench
         Assert.True(watch.ElapsedMilliseconds < 800);
         door.Dispose();
         Assert.Equal((TroubleCode.Offline, "连不上这台服务器"), await Refuses(() => remote.List(default)) is var gone ? (gone.Code, gone.Message) : default);
+    }
+
+    [Fact]
+    public async Task 敲不开门的是连不上不是回得慢()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        // 门口排满了，后来的连门都进不去。
+        using var full = new Socket(SocketType.Stream, ProtocolType.Tcp);
+        full.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+        full.Listen(0);
+        var queue = Enumerable.Range(0, 4).Select(_ => Own(new Socket(SocketType.Stream, ProtocolType.Tcp) { Blocking = false })).ToList();
+        foreach (var one in queue) Assert.Throws<SocketException>(() => one.Connect(full.LocalEndPoint!));
+        await Task.Delay(100);
+        var remote = new WebDav(new Uri($"http://127.0.0.1:{((IPEndPoint)full.LocalEndPoint!).Port}/dav/"), "小陈", "密码", web);
+        var trouble = await Refuses(() => remote.List(default));
+        Assert.Equal((TroubleCode.Offline, "连不上这台服务器"), (trouble.Code, trouble.Message));
     }
 
     [Fact(Timeout = 30_000)]

@@ -4,7 +4,7 @@ using System.Text.RegularExpressions;
 namespace Markio.Tests.Library;
 
 /// <summary>进程里的 S3。每个请求都照收到的样子重新算一遍签名，写法有一点不一致就不认。</summary>
-internal sealed partial class FakeS3(FakeS3.Manner? given = null, string prefix = "笔记/a+b &", Func<DateTimeOffset>? now = null) : IFakeServer
+internal sealed partial class FakeS3(FakeS3.Manner? given = null, string prefix = "笔记/a+b &", Func<DateTimeOffset>? now = null) : ILooseServer
 {
     public sealed record Manner
     {
@@ -51,6 +51,11 @@ internal sealed partial class FakeS3(FakeS3.Manner? given = null, string prefix 
         {
             lock (gate) return [.. seen];
         }
+    }
+
+    public void ForgetRequests()
+    {
+        lock (gate) seen.Clear();
     }
 
     /// <summary>不带前面那一段。</summary>
@@ -100,6 +105,7 @@ internal sealed partial class FakeS3(FakeS3.Manner? given = null, string prefix 
             {
                 // 对面整个收好才算数，断在半路就是没写。
                 case Fault.Lost or Fault.Cut: throw Fault.Broken();
+                case Fault.Silent: throw Fault.Late();
                 case Fault.Login: return Fault.Page();
                 case Fault.Status(var code): return new HttpReply(code);
                 case Fault.HalfList when IsListing(ask):

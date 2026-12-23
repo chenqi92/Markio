@@ -37,6 +37,12 @@ internal sealed partial class PageView : Grid, ISurface
     private (double From, double To) drawn;
     private bool isDue, isPressed, isStale;
 
+    /// <summary>长短和原文对不上，位置就全错了，宁可不让改。</summary>
+    private bool isOdd;
+
+    /// <summary>撤走了，后来的动静都不算数。</summary>
+    private bool isGone;
+
     /// <summary>点了链接。</summary>
     public Action<Goal> Follow { get; init; } = _ => { };
 
@@ -59,7 +65,7 @@ internal sealed partial class PageView : Grid, ISurface
         {
             Template = (ControlTemplate)XamlReader.Load(Bare), Background = Worn.Brush(Tone.White.Faded(0)), BorderThickness = default, Padding = default, MinWidth = 0, MinHeight = 0, AcceptsReturn = true,
             TextWrapping = TextWrapping.Wrap, IsSpellCheckEnabled = false, DisabledFormattingAccelerators = DisabledFormattingAccelerators.All, SelectionFlyout = null, ContextFlyout = null,
-            SelectionHighlightColor = Worn.Brush(Use.Sel), HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Stretch, UseSystemFocusVisuals = false,
+            IsTextScaleFactorEnabled = false, SelectionHighlightColor = Worn.Brush(Use.Sel), HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Stretch, UseSystemFocusVisuals = false,
             FontFamily = Worn.Family(Voice.Text), Foreground = Worn.Brush(Use.Ink), Language = "zh-CN",
         }.Named(editor.Card.Name);
         dresser = new Dresser(box.Document);
@@ -73,13 +79,14 @@ internal sealed partial class PageView : Grid, ISurface
 
     private void Begin()
     {
-        if (scroll is not null) return;
+        if (scroll is not null || isGone) return;
         // 撤销由编辑器记：它连着按键一起记，一步是一步。
         box.Document.UndoLimit = 0;
         scroll = Find(box) ?? throw new InvalidOperationException("文本框里没有能滚的地方");
         Platform.Track(scroll, under, over);
         scroll.ViewChanged += (_, _) =>
         {
+            if (isGone) return;
             var (from, to) = Window(0.2);
             if (from < drawn.From || to > drawn.To) Paint();
             Drawn?.Invoke();
@@ -95,6 +102,36 @@ internal sealed partial class PageView : Grid, ISurface
             if ((child as ScrollViewer ?? Find(child)) is { } found) return found;
         }
         return null;
+    }
+
+    /// <summary>撤走。编辑器还开着，新的一张已经在用它了，旧的这张不许再碰。</summary>
+    public void Leave() => isGone = true;
+
+    /// <summary>光标在不在这张纸上。窗口切到后面去的时候也算。</summary>
+    public bool IsWriting => box.XamlRoot is { } root && ReferenceEquals(FocusManager.GetFocusedElement(root), box);
+
+    /// <summary>锁上、打开了。选字、复制照常。</summary>
+    public void Lock()
+    {
+        if (box.IsReadOnly == (isOdd || editor.IsLocked)) return;
+        box.IsReadOnly = !box.IsReadOnly;
+        // 方框点得动点不动也要换。还没摆上去的，摆的时候自然是对的。
+        if (scroll is not null) Later();
+    }
+
+    /// <summary>锁着的文本框程序自己也改不了，改的时候先松开。</summary>
+    private void Loosen(Action act)
+    {
+        var was = box.IsReadOnly;
+        if (was) box.IsReadOnly = false;
+        try
+        {
+            act();
+        }
+        finally
+        {
+            if (was) box.IsReadOnly = true;
+        }
     }
 
     /// <summary>光标放进来。还没摆上去的时候，摆好了再放。</summary>
@@ -145,15 +182,18 @@ internal sealed partial class PageView : Grid, ISurface
         var isSame = shown.Length > 0 && Plain(text) == shown;
         // 只是换了宽窄，看着的那一行还在原来的地方。
         var keep = isSame && drawn != default ? art.First(scroll!.VerticalOffset) : 0;
-        if (!isSame)
+        Loosen(() =>
         {
-            box.Document.SetText(TextSetOptions.None, Plain(text));
-            shown = Read();
-            // 长短对不上，位置就全错了，宁可不让改。
-            box.IsReadOnly = shown.Length != text.Length;
-        }
-        dresser.Dress(sheet, Enumerable.Range(0, sheet.Rows.Count).ToList());
+            if (!isSame)
+            {
+                box.Document.SetText(TextSetOptions.None, Plain(text));
+                shown = Read();
+                isOdd = shown.Length != text.Length;
+            }
+            dresser.Dress(sheet, Enumerable.Range(0, sheet.Rows.Count).ToList());
+        });
         if (!isSame) box.Document.Selection.SetRange(select.Start, select.End);
+        Lock();
         Later();
         if (isSame && keep > 0) After(() => scroll!.ChangeView(null, art.Top(sheet.Rows[Math.Min(keep, sheet.Rows.Count - 1)]), null, true));
     }
@@ -163,7 +203,10 @@ internal sealed partial class PageView : Grid, ISurface
 
     public void Rewrite(IReadOnlyList<TextEdit> edits, Span select)
     {
-        foreach (var edit in edits) box.Document.GetRange(edit.Range.Start, edit.Range.End).SetText(TextSetOptions.None, Plain(edit.Text));
+        Loosen(() =>
+        {
+            foreach (var edit in edits) box.Document.GetRange(edit.Range.Start, edit.Range.End).SetText(TextSetOptions.None, Plain(edit.Text));
+        });
         if (edits.Count > 0) shown = Read();
         if (edits.Count > 0 || select != Selection) box.Document.Selection.SetRange(select.Start, select.End);
     }
@@ -172,9 +215,40 @@ internal sealed partial class PageView : Grid, ISurface
     {
         // 头一行变成了色带，或者不再是了，上面空的不一样。
         dresser.Top = Lead(editor.Page);
-        dresser.Dress(editor.Sheet, rows);
+        Loosen(() => dresser.Dress(editor.Sheet, rows));
         Later();
     }
+
+    /// <summary>最上面整行露着的那一行，头一个字在原文哪里。在顶上就是零。</summary>
+    public int Top
+    {
+        get
+        {
+            if (scroll is not { VerticalOffset: > 1 } || editor.Sheet.Rows.Count == 0) return 0;
+            var (from, rows) = (scroll.VerticalOffset - 1, editor.Sheet.Rows);
+            var at = art.First(from);
+            if (art.Top(rows[at]) >= from) return rows[at].Start;
+            // 一段折成好几行，上面几行滚出去了：找这一段里头一行还露着的。
+            var (low, high) = (rows[at].Start, rows[at].End);
+            while (low < high)
+            {
+                var middle = (low + high) / 2;
+                if (LineTop(middle, rows[at]) >= from) high = middle;
+                else low = middle + 1;
+            }
+            // 滚过去半截的大图、末一行，后面的离得远，还是停在它自己这里。
+            return low < rows[at].End ? low : at + 1 < rows.Count && art.Top(rows[at + 1]) - from < editor.Page.LineHeight * 2 ? rows[at + 1].Start : rows[at].Start;
+        }
+    }
+
+    private double LineTop(int at, Sheet.Row row) => places.Baseline(at) - row.Look.Baseline;
+
+    public void Turn(int top) => After(() =>
+    {
+        var row = editor.Sheet.Rows[editor.Sheet.At(Math.Min(top, editor.Draft.Text.Length))];
+        var to = top <= 0 ? 0 : top <= row.Start ? art.Top(row) : LineTop(top, row);
+        scroll!.ChangeView(null, Math.Max(0, to), null, true);
+    });
 
     public void Show(Span range) => After(() =>
     {
@@ -202,6 +276,7 @@ internal sealed partial class PageView : Grid, ISurface
 
     private void Hear()
     {
+        if (isGone) return;
         var (now, old, text) = (Read(), shown, editor.Draft.Text);
         if (now == old) return;
         shown = now;
@@ -210,7 +285,7 @@ internal sealed partial class PageView : Grid, ISurface
         var (tail, most) = (0, Math.Min(old.Length, now.Length) - head);
         while (tail < most && old[^(tail + 1)] == now[^(tail + 1)]) tail++;
         var fresh = now[head..^tail].Replace('\r', '\n').Replace('\v', '\n');
-        editor.Heard(string.Concat(text.AsSpan(0, head), fresh, text.AsSpan(text.Length - tail)));
+        editor.Heard(string.Concat(text.AsSpan(0, head), fresh, text.AsSpan(text.Length - tail)), this);
         Later();
     }
 
@@ -238,7 +313,7 @@ internal sealed partial class PageView : Grid, ISurface
     /// <summary>等文本框把字排好。</summary>
     private void After(Action act) => DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.High, () =>
     {
-        if (scroll is null || editor.Sheet.Rows.Count == 0) return;
+        if (isGone || scroll is null || editor.Sheet.Rows.Count == 0) return;
         box.UpdateLayout();
         act();
     });
@@ -261,22 +336,26 @@ internal sealed partial class PageView : Grid, ISurface
         {
             if (args.IsContentChanging) Hear();
         };
-        box.TextCompositionStarted += (_, _) => editor.IsComposing = true;
+        box.TextCompositionStarted += (_, _) =>
+        {
+            if (!isGone) editor.IsComposing = true;
+        };
         box.TextCompositionEnded += (_, _) =>
         {
+            if (isGone) return;
             editor.IsComposing = false;
             Hear();
-            editor.SelectionChanged();
+            editor.SelectionChanged(this);
         };
         box.SelectionChanged += (_, _) =>
         {
             // 按着鼠标选字的时候，不许一边选一边露出记号，字会跑。
             if (isPressed) isStale = true;
-            else editor.SelectionChanged();
+            else editor.SelectionChanged(this);
         };
-        box.GotFocus += (_, _) => editor.Write(true);
-        box.LostFocus += (_, _) => editor.Write(false);
-        box.PreviewKeyDown += (_, args) => args.Handled = Key(args.Key);
+        box.GotFocus += (_, _) => editor.Write(true, this);
+        box.LostFocus += (_, _) => editor.Write(false, this);
+        box.PreviewKeyDown += (_, args) => args.Handled = !isGone && Key(args.Key);
         box.Paste += (_, args) =>
         {
             args.Handled = true;
@@ -317,7 +396,7 @@ internal sealed partial class PageView : Grid, ISurface
                 return editor.Press(TextKey.Enter);
             case VirtualKey.Back when with == 0:
                 return editor.Press(TextKey.Backspace);
-            case VirtualKey.Tab when with is 0 or VirtualKeyModifiers.Shift:
+            case VirtualKey.Tab when with is 0 or VirtualKeyModifiers.Shift && !editor.IsLocked:
                 if (!editor.Press(with == 0 ? TextKey.Tab : TextKey.BackTab) && with == 0) editor.Insert("\t");
                 return true;
             case VirtualKey.Z when with == VirtualKeyModifiers.Control:
@@ -354,13 +433,14 @@ internal sealed partial class PageView : Grid, ISurface
 
     public void Cut()
     {
-        if (Selection.IsEmpty) return;
+        if (Selection.IsEmpty || editor.IsLocked) return;
         Copy();
         editor.Insert("");
     }
 
-    public async void Paste() => await editor.Model.Attempt(async () =>
+    public void Paste() => _ = editor.Model.Attempt(async () =>
     {
+        if (editor.IsLocked || isGone) return;
         var found = Clipboard.GetContent();
         if (found is null || await Take(found)) return;
         if (found.Contains(StandardDataFormats.Text)) editor.Insert(await found.GetTextAsync());
@@ -382,6 +462,6 @@ internal sealed partial class PageView : Grid, ISurface
         isPressed = false;
         if (!isStale) return;
         isStale = false;
-        editor.SelectionChanged();
+        editor.SelectionChanged(this);
     }
 }

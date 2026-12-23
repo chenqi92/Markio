@@ -92,7 +92,7 @@ internal sealed partial class Folder(string root, bool? hasWindowsRules = null)
         void See(FileSystemInfo info, string path)
         {
             if (info.Name.StartsWith(Draft, StringComparison.Ordinal)) Sweep(info);
-            if (Paths.IsHidden(info.Name) || !info.Exists || Disk.IsLink(info)) return;
+            if (Skipped.Hides(info.Name) || !info.Exists || Disk.IsLink(info)) return;
             if (Disk.IsFolder(info)) folders.Push(path);
             else if (info is FileInfo file) listing.Items.Add(Describe(path, file));
         }
@@ -144,6 +144,20 @@ internal sealed partial class Folder(string root, bool? hasWindowsRules = null)
         }
         return true;
     }
+
+    /// <summary>这些位置里有几个已经有东西了。一个文件夹只问一遍，网络盘问起来慢。</summary>
+    public int Count(IEnumerable<string> paths) => paths.GroupBy(Paths.Folder, Paths.It).Sum(all =>
+    {
+        try
+        {
+            var names = Paths.Set(Directory.EnumerateFileSystemEntries(Full(all.Key)).Select(entry => Path.GetFileName(entry)));
+            return all.Count(path => names.Contains(Paths.Name(path)));
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or Trouble)
+        {
+            return 0;
+        }
+    });
 
     private Item Describe(string path, FileInfo info)
     {

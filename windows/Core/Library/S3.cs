@@ -90,7 +90,7 @@ internal sealed class S3 : IRemote
                 if (!item.Key.StartsWith(prefix, StringComparison.Ordinal)) continue;
                 var path = item.Key[prefix.Length..];
                 // 斜杠结尾的是假装的文件夹。
-                if (path.Length == 0 || path[^1] == '/' || path.Split('/').Any(Paths.IsHidden)) continue;
+                if (path.Length == 0 || path[^1] == '/' || Skipped.HidesPath(path)) continue;
                 if (Paths.IsSound(path)) listing.Files.Add(new RemoteFile(path, Version(item.Tag, item.Size, item.Modified)));
                 else listing.Unseen[path] = $"“{path}”这个名字放不进文件夹";
             }
@@ -183,7 +183,7 @@ internal sealed class S3 : IRemote
         {
             await List(cancel);
         }
-        catch (Trouble first) when (!isHostStyle && first.Code is not (TroubleCode.Offline or TroubleCode.BadCredentials))
+        catch (Trouble first) when (!isHostStyle && !first.IsAway && first.Code != TroubleCode.BadCredentials)
         {
             // 不认路径写法的，说法五花八门，干脆换另一种写法再试一次。
             isHostStyle = true;

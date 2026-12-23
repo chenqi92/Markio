@@ -11,6 +11,8 @@ namespace Markio.Ui;
 internal sealed partial class ShelfView : IPane
 {
     private readonly AppModel model;
+    private readonly AddPlace adder;
+    private readonly Flat add;
     private readonly Grid body = new() { Background = Worn.Brush(Use.Page) };
     private readonly StackPanel column = new() { Margin = new Thickness(0, Bar.Tall, 0, 48) };
     private readonly StackPanel side = new() { Spacing = 34 };
@@ -25,8 +27,9 @@ internal sealed partial class ShelfView : IPane
 
     public ShelfView(AppModel model, AddPlace adder)
     {
-        this.model = model;
-        Bar = new Bar("书架", Flat.Icon(Glyph.Add, "新建（Ctrl+N）", () => _ = model.NewDoc()));
+        (this.model, this.adder) = (model, adder);
+        add = Flat.Icon(Glyph.Add, "新建（Ctrl+N）", () => _ = model.Attempt(model.NewDoc));
+        Bar = new Bar("书架", add);
         body.Children.Add(Rows.Scroll(column));
         body.Children.Add(Bar);
         body.SizeChanged += (_, args) =>
@@ -37,7 +40,6 @@ internal sealed partial class ShelfView : IPane
         };
         model.Changed += Build;
         model.StatusChanged += Build;
-        _ = adder;
     }
 
     public void Leave()
@@ -48,18 +50,19 @@ internal sealed partial class ShelfView : IPane
 
     private void Build()
     {
+        add.Visibility = model.CanCreate(Section.Shelf.It) ? Visibility.Visible : Visibility.Collapsed;
         if (width <= 0 || !model.IsLoaded) return;
         var margin = width < 520 ? 20.0 : 36;
         Lay(width >= 760, margin);
         Values<Book> books = [.. model.Books];
         Values<Place> places = [.. model.Places];
-        Values<PlaceStatus?> status = [.. places.Select(it => model.Status.GetValueOrDefault(it.Id))];
         Values<DocCard> cards = [.. model.Docs.Take(isWide == true ? 10 : 12)];
-        Values<DocCard> clashes = [.. model.Clashes];
         shelves.Show((width, books, places, showsAll), () => Shelves(margin));
-        needs.Show((clashes, places, status), Needs);
+        // 同步的时候进度一直在变，只有话变了才重搭，不然指着的、按着的会一闪一闪。
+        List<Need> all = [.. Needs()];
+        needs.Show((Values<(object, string)>)[.. all.Select(it => (it.Of, it.Words))], () => Needs(all));
         recent.Show((isWide, cards, (Values<string>)[.. cards.Select(it => it.Modified.Short())], places), () => Recent(cards, showsExcerpt: isWide == true));
-        sources.Show((books, places, status), Sources);
+        sources.Show((books, places), Sources);
     }
 
     /// <summary>宽的时候两栏：左边最近写的，右边要管的事；窄了排成一列。</summary>
@@ -140,15 +143,28 @@ internal sealed partial class ShelfView : IPane
         return volume;
     }
 
-    private StackPanel? Needs()
+    /// <param name="Of">说的是谁。话一样，说的不是同一个，也要重搭。</param>
+    private readonly record struct Need(object Of, Glyph Glyph, string Words, Func<Task> Act);
+
+    /// <summary>要人拿主意的：没存进去的最急，再是断了的来源，再是两边都改过的、一下少了一大批的。</summary>
+    private IEnumerable<Need> Needs()
     {
-        var rows = new List<UIElement>();
-        foreach (var copy in model.Clashes) rows.Add(NeedRow(Glyph.Clash, $"《{model.ClashName(copy)}》两边都改过", () => _ = ClashDialog.Show(body.XamlRoot, model, copy)));
+        foreach (var one in model.Rescues) yield return new(one.Id, Glyph.Doc, $"“{model.NameOf(one)}”还没存进去", () => model.Resume(one));
+        foreach (var place in model.Broken)
+        {
+            yield return new(place, PlaceViews.Glyph(place), model.Complaint(place), () => adder.Mend(place, body.XamlRoot));
+        }
+        foreach (var copy in model.Clashes) yield return new(copy.Id, Glyph.Clash, $"《{model.ClashName(copy)}》两边都改过", () => ClashDialog.Show(body.XamlRoot, model, copy));
         foreach (var place in model.Held)
         {
-            rows.Add(NeedRow(Glyph.Trouble, $"“{place.Name}”少了 {model.Status[place.Id].Held.Count} 篇，是你删的吗？", () => _ = PlaceViews.AskHeld(body.XamlRoot, model, place)));
+            yield return new(place.Id, Glyph.Trouble, $"“{place.Name}”少了 {model.Status[place.Id].Held.Count} 篇，是你删的吗？", () => PlaceViews.AskHeld(body.XamlRoot, model, place));
         }
-        return rows.Count == 0 ? null : Make.Column(0, [Make.Section("需要你").With(it => it.Margin = new Thickness(0, 0, 0, 6)), .. rows]);
+    }
+
+    private StackPanel? Needs(List<Need> all)
+    {
+        if (all.Count == 0) return null;
+        return Make.Column(0, [Make.Section("需要你").With(it => it.Margin = new Thickness(0, 0, 0, 6)), .. all.Select(it => NeedRow(it.Glyph, it.Words, () => _ = model.Attempt(it.Act)))]);
     }
 
     private static Flat NeedRow(Glyph glyph, string title, Action act)
@@ -176,7 +192,7 @@ internal sealed partial class ShelfView : IPane
         {
             if (rows.Count > 0) rows.Add(Make.Hairline());
             var row = new Flat(PlaceViews.Row(model, place), place.Name, () => model.Section = new Section.OfPlace(place.Id)) { Margin = new Thickness(-8, 0, -8, 0), HorizontalAlignment = HorizontalAlignment.Stretch };
-            Menus.Context(row, () => PlaceViews.Menu(model, place, body.XamlRoot));
+            Menus.Context(row, () => PlaceViews.Menu(model, adder, place, body.XamlRoot));
             rows.Add(row);
         }
         return Make.Column(0, [Make.Section("来源").With(it => it.Margin = new Thickness(0, 0, 0, 6)), .. rows]);

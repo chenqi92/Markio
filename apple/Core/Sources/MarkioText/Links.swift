@@ -99,15 +99,38 @@ public enum Links {
 
     /// 一张图片的引用：`![说明](相对路径)`。
     public static func picture(_ goal: String, from path: String, label: String = "") -> String {
+        "![\(caption(label))](\(destination(to: goal, from: path)))"
+    }
+
+    /// `path` 这一篇里引用 `goal` 那张图的，说明都换成 `words`。
+    ///
+    /// 说明是空的、或者还是上回写进去的 `last` 才换，人自己写的不动。没有要换的就返回空的。
+    public static func describe(_ goal: String, in text: String, at path: String, as words: String, was last: String) -> String? {
+        let known = Set(["", oneLine(last)]), fresh = oneLine(words)
+        var units = Array(text.utf16), isChanged = false
+        for link in analyze(text).links.reversed() where link.kind == .image && !link.isExternal {
+            guard known.contains(oneLine(link.label ?? "")), oneLine(link.label ?? "") != fresh, link.range.contains(link.targetRange.lowerBound),
+                  places(link.target, from: path).contains(where: { isSame($0, goal) }) else { continue }
+            let start = link.range.lowerBound + 2
+            guard let end = (start..<link.targetRange.lowerBound).last(where: { units[$0] == 0x5D && units[$0 + 1] == 0x28 }) else { continue }
+            units.replaceSubrange(start..<end, with: Array(caption(words).utf16))
+            isChanged = true
+        }
+        return isChanged ? String(decoding: units, as: UTF16.self) : nil
+    }
+
+    private static func oneLine(_ text: String) -> String { text.split(whereSeparator: \.isWhitespace).joined(separator: " ") }
+
+    /// 说明里的记号照样显示，不当成写法。
+    private static func caption(_ label: String) -> String {
         // 一个码位一个码位地看：记号后面紧跟组合重音时，合起来是另一个字，记号却还是记号。
-        let label = label.trimmed.reduce(into: "") { out, letter in
+        label.trimmed.reduce(into: "") { out, letter in
             if letter.isNewline { return out += " " }
             for one in letter.unicodeScalars {
                 if "\\[]`*_$<".unicodeScalars.contains(one) { out += "\\" }
                 out.unicodeScalars.append(one)
             }
         }
-        return "![\(label)](\(destination(to: goal, from: path)))"
     }
 
     /// 比较名字用的键：不分大小写，也不分重音的合写与拆写。

@@ -214,4 +214,16 @@ private func renamed(_ files: String, _ at: String, _ text: String, _ old: Strin
         #expect(to("[[x]] $", "US$ (1).md") == "[[US$ (1)]] $")
         #expect(to("cost $5, see [[x]]", "US$ (1).md") == "cost $5, see [[US%24%20%281%29]]")
     }
+
+    @Test func 手写认出来的字写进说明() {
+        let ask = { Links.describe("读书/手写/一 张.svg", in: $0, at: "读书/茶.md", as: $1, was: $2) }
+        let blank = "前 ![](手写/一%20张.svg) 后\n\n![](别的.svg)\n\n![](<手写/一 张.svg> \"题\")\n"
+        let first = ask(blank, "买茶叶\n[二两]", "")
+        #expect(first == "前 ![买茶叶 \\[二两\\]](手写/一%20张.svg) 后\n\n![](别的.svg)\n\n![买茶叶 \\[二两\\]](<手写/一 张.svg> \"题\")\n")
+        #expect(ask(first ?? "", "买茶叶 [三两]", "买茶叶\n[二两]") == first?.replacingOccurrences(of: "二两", with: "三两"))
+        #expect(ask(first ?? "", "买茶叶 [二两]", "买茶叶\n[二两]") == nil, "没变就不动")
+        #expect(ask(first ?? "", "", "买茶叶\n[二两]") == blank, "擦掉了就收回去")
+        #expect(ask("![我写的](手写/一%20张.svg)", "买茶叶", "二两") == nil, "人写的说明不动")
+        #expect(ask("`![](手写/一%20张.svg)` ![[手写/一 张.svg]]\n\n![][a]\n\n[a]: 手写/一%20张.svg", "买茶叶", "") == nil)
+    }
 }

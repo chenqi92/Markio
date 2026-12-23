@@ -48,7 +48,9 @@ struct InkPad: View {
         Task {
             await pad.save()
             isLeaving = false
-            if pad.trouble == nil { dismiss() }
+            guard pad.trouble == nil else { return }
+            dismiss()
+            await pad.read()
         }
     }
 }
@@ -64,6 +66,8 @@ final class InkPadModel: NSObject, Identifiable, PKCanvasViewDelegate {
     /// 改到第几笔，存到第几笔。
     @ObservationIgnored private var now = 0
     @ObservationIgnored private var saved = 0
+    /// 上回认出来的字。
+    @ObservationIgnored private var words: String?
     @ObservationIgnored private var waiting: Task<Void, Never>?
     @ObservationIgnored private var writing: Task<Void, Never>?
 
@@ -126,7 +130,7 @@ final class InkPadModel: NSObject, Identifiable, PKCanvasViewDelegate {
     }
 
     private func write() async {
-        let mark = now, file = await file()
+        let mark = now, file = file
         // 新的一张，写了又全擦掉了，就当没写过。
         if path == nil, file.strokes.isEmpty { return saved = mark }
         do {
@@ -143,8 +147,18 @@ final class InkPadModel: NSObject, Identifiable, PKCanvasViewDelegate {
         }
     }
 
+    /// 写完了，认一认写的是什么，存进图里和引用它的说明里。认不出来不影响写。
+    func read() async {
+        guard let path, let fresh = await InkReader.read(canvas.drawing), fresh != words ?? "" else { return }
+        let last = words ?? ""
+        words = fresh.isEmpty ? nil : fresh
+        guard let svg = file.svg, (try? await editor.model.library.write(svg, to: path, in: editor.card.place)) != nil else { return }
+        await editor.describe(path, as: fresh, was: last)
+    }
+
     private func show(_ file: InkFile) {
         isLoading = true
+        words = file.text
         (canvas.drawing, paper) = (file.drawing, file.size)
         isLoading = false
         canvas.undoManager?.removeAllActions()
@@ -181,11 +195,11 @@ final class InkPadModel: NSObject, Identifiable, PKCanvasViewDelegate {
     }
 
     /// 四周裁掉空白，宽窄照纸来，再打开时还在原来的位置。
-    func file() async -> InkFile {
+    private var file: InkFile {
         let drawing = canvas.drawing, used = drawing.bounds
         let width = max(paper.width > 0 ? paper.width : canvas.bounds.width, used.isNull ? 0 : used.maxX + 8)
         let height = used.isNull ? 40 : used.maxY + 16
-        return InkFile(drawing, size: CGSize(width: width, height: height), text: await InkReader.read(drawing))
+        return InkFile(drawing, size: CGSize(width: width, height: height), text: words)
     }
 }
 
@@ -217,8 +231,4 @@ private struct InkCanvas: UIViewRepresentable {
     }
 }
 
-/// 认出写了什么，存在图里，搜索找得到。认不了就不存，不影响写。
-enum InkReader {
-    static func read(_ drawing: PKDrawing) async -> String? { nil }
-}
 #endif

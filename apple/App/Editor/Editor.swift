@@ -358,6 +358,15 @@ final class Editor: NSObject {
         Task { await model.attempt { try await attach(bytes, name: name, folder: "附件") } }
     }
 
+    /// 手写里认出来的字写进引用它的说明里，搜索就找得到。`last` 是上回认出来的。
+    func describe(_ path: String, as words: String, was last: String) async {
+        while surface?.isComposing == true { try? await Task.sleep(for: .milliseconds(500)) }
+        settle()
+        guard let text = Links.describe(path, in: draft.text, at: card.path, as: words, was: last), let change = draft.replace(with: text) else { return }
+        apply(change)
+        await save()
+    }
+
     /// 先把文件放好，再在光标那里写上一行。返回放在了哪里。
     @discardableResult
     func attach(_ bytes: Data, name: String, folder: String) async throws -> String {

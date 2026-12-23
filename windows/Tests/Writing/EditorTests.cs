@@ -220,10 +220,15 @@ public class EditorTests : DesktopBench
     [InlineData(2)]
     [InlineData(3)]
     [InlineData(7)]
+    [InlineData(11)]
+    [InlineData(12)]
+    [InlineData(13)]
+    [InlineData(14)]
     public void 随手乱改和从头排的一样(int seed)
     {
-        const string start = "# 标题\n\n一段**粗**字和`代码`。\n\n- [ ] 一\n- 二\n  1. 三\n\n> 引用\n> [!tip] 提示\n\n| 甲 | 乙 |\n| --- | --- |\n| 1 | 2 |\n\n```js\nlet a\n```\n";
-        string[] bits = ["\n", "\n\n", "**", "`", "- ", "> ", "# ", "|", "字", "ab", " ", "```\n", "[[", "]]", "| 三 |\n"];
+        const string wide = "一个很长很长放不下的格子还要更长一个很长很长放不下的格子还要更长";
+        const string start = "# 标题\n\n一段**粗**字和`代码`。\n\n- [ ] 一\n- 二\n  1. 三\n\n> 引用\n> [!tip] 提示\n\n| 甲 | 乙 |\n| --- | --- |\n| 1 | 2 |\n| " + wide + " | 2 |\n\n```js\nlet a\n```\n";
+        string[] bits = ["\n", "\n\n", "**", "`", "- ", "> ", "# ", "|", "字", "ab", " ", "```\n", "[[", "]]", "| 三 |\n", wide, $"| {wide} | 四 |\n"];
         Writing(start, open =>
         {
             var dice = new Random(seed);
@@ -233,6 +238,13 @@ public class EditorTests : DesktopBench
                 var from = dice.Next(text.Length + 1);
                 open.Paper.Choose(from, dice.Next(3) == 0 ? Math.Min(text.Length, from + dice.Next(6)) : null);
                 if (dice.Next(12) == 0) open.Editor.Undo();
+                else if (dice.Next(8) == 0)
+                {
+                    // 整行地删。
+                    var row = open.Paper.Sheet.Rows[dice.Next(open.Paper.Sheet.Rows.Count)];
+                    open.Paper.Choose(row.Start, row.Start + row.Length);
+                    open.Paper.Put("");
+                }
                 else open.Paper.Put(dice.Next(4) == 0 ? "" : bits[dice.Next(bits.Length)]);
                 Assert.Equal(open.Paper.Text, open.Editor.Draft.Text);
                 if (turn % 5 != 0) continue;

@@ -9,14 +9,16 @@ import android.text.StaticLayout
 import android.text.TextPaint
 import com.welape.markio.design.Use
 import com.welape.markio.text.PaintCell
+import com.welape.markio.text.PaintLine
 import com.welape.markio.text.Span
+import com.welape.markio.text.shifted
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.round
 
 /** 表格：每一栏对齐。放得下的靠收起来的竖线把字推到位，放不下的每一格自己折行。 */
-internal class Tables(private val page: PageStyle) {
+internal class Tables(private val page: PageStyle, private val again: (PaintLine, Spannable) -> Unit) {
     private class Line(val range: Span, val look: LineLook, val widths: List<Float>)
 
     fun align(table: Span, text: Spannable, caret: Span) {
@@ -38,15 +40,25 @@ internal class Tables(private val page: PageStyle) {
             var left = page.tablePad
             val cells = line.look.cells.mapIndexed { index, cell -> cell.copy(left = left, width = columns[index]).also { left += columns[index] + gap } }
             when {
-                !isWrapped -> push(line, cells, text)
-                line.range.start <= caret.start && caret.start < line.range.end || line.range.start <= caret.end && caret.end < line.range.end -> expose(line, cells, text)
+                !isWrapped -> push(if (line.look.isWrapped) restore(line, text) else line, cells, text)
+                holds(line.range, caret.start, text) || holds(line.range, caret.end, text) -> expose(line, cells, text)
                 else -> wrap(line, cells, text)
             }
         }
     }
 
+    /** 光标在不在这一行。篇末没有换行的那一行，停在最后也算。 */
+    private fun holds(line: Span, place: Int, text: CharSequence) = place in line || place == line.end && place == text.length && text[place - 1] != '\n'
+
     /** 单独量的时候，系统不算头尾两边的字距，放进一行里却要算。 */
     private fun width(words: CharSequence) = if (words.isEmpty()) 0f else ceil(Layout.getDesiredWidth(words, TextPaint()) + abs(page.skin.type.tracking * page.size))
+
+    /** 先前折着行、露着原文的，照原本的样子重涂。 */
+    private fun restore(line: Line, text: Spannable): Line {
+        again((line.look.plain ?: return line).shifted(line.range.start), text)
+        val look = text.look(line.range.start) ?: return line
+        return Line(line.range, look.copy(isFirst = line.look.isFirst, isLast = line.look.isLast), line.widths)
+    }
 
     private fun push(line: Line, cells: List<LineLook.Cell>, text: Spannable) {
         var end = 0f

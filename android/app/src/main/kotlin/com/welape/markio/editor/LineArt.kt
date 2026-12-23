@@ -17,10 +17,10 @@ import com.welape.markio.design.Glyph
 import com.welape.markio.design.Use
 import com.welape.markio.text.PaintKind
 import com.welape.markio.text.Span
-import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.round
+import kotlin.math.roundToInt
 
 /**
  * 字以外的东西：底色、竖线、方框、图。字由系统排，这些按 [LineLook] 画在字的下面和上面。
@@ -89,11 +89,14 @@ class LineArt(private val page: PageStyle, private val sight: (String) -> Pictur
         val top = place.top - if (isTop) SPILL else 0f
         val bottom = place.bottom + if (isEnd) SPILL else 0f
         if (place.look.block == null && place.look.picture == null && !(place.look.isFolded && place.look.kind == PaintKind.Rule)) {
-            // 从最后一行往上，一格一条。
-            var y = place.bottom - page.lineHeight / 6 + if (isEnd) floor(SPILL / page.lineHeight) * page.lineHeight else 0f
-            while (y > top) {
-                canvas.drawRect(-page.dp(12f), round(y), page.width + page.dp(12f), round(y) + hair, fill)
-                y -= page.lineHeight
+            // 从最后一行往上，一格一条。标题一行占两格的，中间那条会从字上穿过去，不画。
+            val tall = max(1, (place.look.height / page.lineHeight).roundToInt())
+            var at = if (isEnd) -(SPILL / page.lineHeight).toInt() else 0
+            while (true) {
+                val y = place.bottom - page.lineHeight / 6 - at * page.lineHeight
+                if (y <= top) break
+                if (at <= 0 || at % tall == 0 || y < place.top + place.look.above) canvas.drawRect(-page.dp(12f), round(y), page.width + page.dp(12f), round(y) + hair, fill)
+                at++
             }
         }
         for (x in floatArrayOf(-page.dp(13.5f), page.width + page.dp(12f))) canvas.drawRect(x, top, x + page.dp(1.5f), bottom, fill)

@@ -67,6 +67,28 @@ public class TableTests : DesktopBench
     }
 
     [Fact]
+    public void 光标走了那一行就收起来_不管怎么走的()
+    {
+        var row = $"| {Long} | {Long} | {Long} |";
+        Writing($"前\n\n{row}\n| --- | --- | --- |\n{row}", open =>
+        {
+            // 篇末那一行，光标停在最后也是在写它。
+            open.Paper.Choose(open.Paper.Text.Length);
+            var place = open.Paper.Text.LastIndexOf(row, StringComparison.Ordinal);
+            Assert.False(open.Paper.Look(place).IsFolded);
+            open.Paper.Choose(1);
+            open.Paper.Put("\n多\n几\n行");
+            // 光标在表格里的时候撤销上面的，光标跟着去了上面。
+            open.Paper.Choose(open.Paper.Text.Length);
+            open.Editor.Undo();
+            Assert.True(open.Paper.Look(open.Paper.Text.LastIndexOf(row, StringComparison.Ordinal)).IsFolded);
+            open.Paper.Choose(open.Paper.Text.Length);
+            open.Editor.Write(false);
+            Assert.True(open.Paper.Look(place).IsFolded);
+        });
+    }
+
+    [Fact]
     public void 改窄以后别的行也恢复()
     {
         Writing($"| 甲 | 乙 |\n| --- | --- |\n| 短 | 短 |\n| {Long}{Long}{Long} | 短 |\n\n完", open =>

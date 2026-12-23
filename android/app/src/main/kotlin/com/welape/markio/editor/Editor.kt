@@ -103,7 +103,11 @@ class Editor(val model: AppModel, opened: OpenedDoc, page: PageStyle) {
     private var isOwn = false
 
     /** 光标在放不下的表格里，那一行露着原文。 */
-    private var openRow = -1
+    private var openAt = nowhere
+
+    /** 刚打的字到哪里为止，和正在写的那个 `[[` 在哪里。 */
+    private var fresh = -1
+    private var linkAt = -1
     private var typedAt = 0L
     private var saving: Job? = null
     private var outlining: Job? = null
@@ -135,9 +139,9 @@ class Editor(val model: AppModel, opened: OpenedDoc, page: PageStyle) {
         val paint = draft.paint(0, if (isWriting) select else null)
         ticket = paint.ticket
         val text = draft.text
-        openRow = text.line(select.end).start
+        openAt = if (isWriting) select else nowhere
         isOwn = true
-        surface.renew(PageText(styler.lay(paint.lines, text, select)), Span(minOf(select.start, text.length), minOf(select.end, text.length)))
+        surface.renew(PageText(styler.lay(paint.lines, text, openAt)), Span(minOf(select.start, text.length), minOf(select.end, text.length)))
         isOwn = false
     }
 
@@ -163,6 +167,9 @@ class Editor(val model: AppModel, opened: OpenedDoc, page: PageStyle) {
         var tail = 0
         while (tail < gone - head && tail < new.length - head && old[at + gone - 1 - tail] == new[new.length - 1 - tail]) tail++
         draft.edit(Span(at + head, at + gone - tail), new.substring(head, new.length - tail), isSameWord)
+        if (head + tail > 0) draft.touch(Span(at, at + new.length))
+        fresh = at + new.length
+        openAt = openAt.moved(Span(at, at + gone), new.length)
         typedAt = SystemClock.uptimeMillis()
     }
 
@@ -247,6 +254,8 @@ class Editor(val model: AppModel, opened: OpenedDoc, page: PageStyle) {
         isOwn = true
         surface.rewrite(change.edits, select)
         isOwn = false
+        openAt = change.edits.fold(openAt) { at, edit -> at.moved(edit.range, edit.text.length) }
+        change.select?.takeIf { it.isEmpty }?.let { fresh = it.start }
         repaint()
         refreshState()
     }
@@ -258,17 +267,22 @@ class Editor(val model: AppModel, opened: OpenedDoc, page: PageStyle) {
     private fun repaint() {
         val surface = surface ?: return
         val select = surface.selection
-        // 只看不写的时候，记号全收着。
+        // 只看不写的时候，记号全收着，哪一行都不用露出原文。
         val paint = draft.paint(ticket, if (isWriting) select else null)
         ticket = paint.ticket
-        val row = surface.words.line(select.end).start
-        if (paint.lines.isNotEmpty() || row != openRow) surface.restyle { text ->
-            styler.lay(paint.lines, text, select)
-            if (row != openRow) for (place in intArrayOf(openRow, row)) styler.reopen(place, text, select)
+        val caret = if (isWriting) select else nowhere
+        val last = openRows(openAt, surface.words)
+        val now = openRows(caret, surface.words)
+        if (paint.lines.isNotEmpty() || now != last) surface.restyle { text ->
+            styler.lay(paint.lines, text, caret)
+            if (now != last) for (place in last + now) styler.reopen(place, text, caret)
         }
-        openRow = row
+        openAt = caret
         noteLinking(select)
     }
+
+    /** 光标两头各在哪一行，放不下的表格里这两行露着原文。 */
+    private fun openRows(caret: Span, words: CharSequence) = if (caret.start < 0) emptySet() else setOf(words.line(caret.start).start, words.line(caret.end).start)
 
     /** 图取来了，用到它的那几行照真正的大小重排。 */
     private fun fitPicture(target: String) {
@@ -280,14 +294,22 @@ class Editor(val model: AppModel, opened: OpenedDoc, page: PageStyle) {
         surface?.redraw()
     }
 
+    /** 刚打的字才问要连哪一篇；光标路过写好的链接、在代码里写 `[[`，都不问。 */
     private fun noteLinking(select: Span) {
-        linking = if (select.isEmpty && isWriting) before(select.start) else null
+        val words = surface?.words ?: return
+        val isPlain = when ((words as? Spannable)?.look(words.line(select.start).start)?.block) {
+            LineLook.Block.Code, LineLook.Block.Credential, LineLook.Block.Front -> false
+            else -> true
+        }
+        val open = if (select.isEmpty && isWriting && isPlain) opened(words, select.start) else -1
+        linkAt = if (select.start == fresh || open == linkAt) open else -1
+        linking = if (linkAt < 0) null else words.substring(linkAt + 2, select.start)
     }
 
-    private fun before(end: Int): String? {
-        val words = surface?.words ?: return null
-        val open = words.lastIndexOf("[[", end - 2).takeIf { it >= 0 && end - it <= 42 } ?: return null
-        return words.substring(open + 2, end).takeIf { it.none { letter -> letter == '\n' || letter == ']' || letter == '|' } }
+    /** 光标前面还没收尾的 `[[` 在哪里。 */
+    private fun opened(words: CharSequence, end: Int): Int {
+        val open = words.lastIndexOf("[[", end - 2)
+        return if (open >= 0 && end - open <= 42 && (open + 2 until end).none { words[it] == '\n' || words[it] == ']' || words[it] == '|' }) open else -1
     }
 
     // endregion
@@ -386,6 +408,15 @@ class Editor(val model: AppModel, opened: OpenedDoc, page: PageStyle) {
 }
 
 /** 前面的字多了少了，选区跟着挪；选中的字被换掉了，就停在换过的后面。 */
+/** 不在写的时候，光标哪里都不在。 */
+private val nowhere = Span.at(-1)
+
+/** 这一处原来的字，`range` 换成 `count` 个字以后到了哪里。 */
+private fun Span.moved(range: Span, count: Int): Span {
+    fun move(place: Int) = if (place >= range.end) place + count - range.length else minOf(place, range.start + count)
+    return Span(move(start), move(end))
+}
+
 private fun Span.following(edit: TextEdit): Span {
     val (start, end) = edit.range
     fun move(place: Int) = when {

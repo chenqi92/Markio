@@ -38,9 +38,9 @@ public sealed class Editor
     private CancellationTokenSource? saving, outlining;
     private bool isClosed;
 
-    /// <summary>屏幕上涂的是哪一次，光标在哪一行。</summary>
+    /// <summary>屏幕上涂的是哪一次，那时光标在哪里。</summary>
     private int ticket;
-    private int openRow;
+    private Span openAt = Nowhere;
 
     public AppModel Model { get; }
     public DocId Doc { get; }
@@ -114,8 +114,8 @@ public sealed class Editor
         var paint = Draft.Paint(0, IsWriting ? select : null);
         ticket = paint.Ticket;
         Sheet.Renew(text);
-        Styler.Lay(paint.Lines, Sheet, text, IsWriting ? select : Nowhere);
-        openRow = Sheet.At(select.End);
+        openAt = IsWriting ? select : Nowhere;
+        Styler.Lay(paint.Lines, Sheet, text, openAt);
         surface.Renew(text, Sheet, Page, select);
     }
 
@@ -153,6 +153,7 @@ public sealed class Editor
         Draft.Edit(range, with);
         Sheet.Edit(range, with.Length, now);
         typedAt = range.Start + with.Length;
+        openAt = Moved(openAt, new TextEdit(range, with));
         Repaint();
         ScheduleSave();
     }
@@ -252,6 +253,7 @@ public sealed class Editor
         if (change.Edits.Count == 1) Sheet.Edit(change.Edits[0].Range, change.Edits[0].Text.Length, text);
         else if (change.Edits.Count > 1) ticket = 0;
         surface?.Rewrite(change.Edits, select);
+        openAt = change.Edits.Aggregate(openAt, Moved);
         // 几处一起改的不多见，样子从头理一遍，不一处处对。
         if (ticket == 0) Sheet.Renew(text);
         if (change.Select is { IsEmpty: true } caret) typedAt = caret.Start;
@@ -266,6 +268,16 @@ public sealed class Editor
         return new Span(Move(span.Start), Math.Max(Move(span.Start), Move(span.End)));
     }
 
+    /// <summary>这一处原来的字，改过以后到了哪里。</summary>
+    private static Span Moved(Span old, TextEdit edit)
+    {
+        int Move(int place) => place >= edit.Range.End ? place + edit.Text.Length - edit.Range.Length : Math.Min(place, edit.Range.Start + edit.Text.Length);
+        return new Span(Move(old.Start), Move(old.End));
+    }
+
+    /// <summary>光标两头在哪几行，放不下的表格里这几行露着原文。</summary>
+    private HashSet<int> Opened(Span caret) => caret.Start < 0 ? [] : [Sheet.At(caret.Start), Sheet.At(caret.End)];
+
     // 涂
 
     private void Repaint()
@@ -277,13 +289,9 @@ public sealed class Editor
         ticket = paint.Ticket;
         var (styler, caret) = (Styler, IsWriting ? select : Nowhere);
         var changed = styler.Lay(paint.Lines, Sheet, text, caret);
-        var row = Sheet.At(select.End);
-        if (row != openRow)
-        {
-            if (openRow < Sheet.Rows.Count) styler.Reopen(Sheet.Rows[openRow].Start, Sheet, text, caret, changed);
-            styler.Reopen(Sheet.Rows[row].Start, Sheet, text, caret, changed);
-        }
-        openRow = row;
+        var (last, now) = (Opened(openAt), Opened(caret));
+        if (!last.SetEquals(now)) foreach (var row in last.Union(now)) styler.Reopen(Sheet.Rows[row].Start, Sheet, text, caret, changed);
+        openAt = caret;
         if (changed.Count > 0) surface.Dress(changed);
         NoteLinking(text, select);
     }
@@ -298,7 +306,7 @@ public sealed class Editor
     /// <summary>刚打的字才问要连哪一篇；光标路过写好的链接、在代码里写 <c>[[</c>，都不问。</summary>
     private void NoteLinking(string text, Span select)
     {
-        var open = select.IsEmpty && IsWriting && Sheet.Rows[openRow].Look.Block is not (Block.Code or Block.Credential or Block.Front) ? Opened(text, select.Start) : -1;
+        var open = select.IsEmpty && IsWriting && Sheet.Rows[Sheet.At(select.Start)].Look.Block is not (Block.Code or Block.Credential or Block.Front) ? Opened(text, select.Start) : -1;
         if (select.Start != typedAt && open != linkAt) open = -1;
         linkAt = open;
         var now = open < 0 ? null : text[(open + 2)..select.Start];

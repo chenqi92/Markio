@@ -33,12 +33,13 @@ internal sealed class Tables(PageStyle page, IRuler ruler)
             }
             var row = sheet.Rows[line.At];
             var words = text.Substring(row.Start, row.Length);
-            var isHere = Holds(row, caret.Start, text.Length) || Holds(row, caret.End, text.Length);
+            var isHere = Holds(row, caret.Start, text) || Holds(row, caret.End, text);
             put(line.At, isWrapped ? isHere ? Expose(line, cells, words) : Wrap(line, cells, words) : Push(line, cells, words));
         }
     }
 
-    private static bool Holds(Sheet.Row row, int place, int length) => place >= row.Start && (place < row.End || place == row.End && place == length);
+    /// <summary>光标在不在这一行。篇末没有换行的那一行，停在最后也算。</summary>
+    private static bool Holds(Sheet.Row row, int place, string text) => place >= row.Start && (place < row.End || place == text.Length && place == row.End && text[^1] != '\n');
 
     /// <summary>格子前面收着的那个字露出来，照正好的宽度撑到这一格该开始的地方。</summary>
     private LineLook Push(Line line, List<Cell> cells, string words)

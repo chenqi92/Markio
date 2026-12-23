@@ -77,6 +77,8 @@ final class LineLook: NSObject, @unchecked Sendable {
     let cells: [Cell]
     /// 格子放不下，字由我们自己折行画。
     let isWrapped: Bool
+    /// 表格的一行原本是什么，位置从行首算起。自己折行的时候样子都换掉了，重新放得下时照它恢复。
+    let plain: PaintLine?
     /// 是不是这一片的头一行、末一行。
     let isFirst, isLast: Bool
     /// 大标题印在一条通栏的色带上。
@@ -98,6 +100,7 @@ final class LineLook: NSObject, @unchecked Sendable {
         var picture: Picture?
         var cells: [Cell] = []
         var isWrapped = false
+        var plain: PaintLine?
         var isFirst = true
         var isLast = true
         var isBand = false
@@ -119,6 +122,7 @@ final class LineLook: NSObject, @unchecked Sendable {
         picture = draft.picture
         cells = draft.cells
         isWrapped = draft.isWrapped
+        plain = draft.plain
         isFirst = draft.isFirst
         isLast = draft.isLast
         isBand = draft.isBand
@@ -129,7 +133,7 @@ final class LineLook: NSObject, @unchecked Sendable {
         var draft = Plan(
             kind: kind, block: block, quote: quote, indent: indent, edge: edge, font: font, ink: ink, bullet: bullet,
             baseline: baseline, isFolded: isFolded,
-            above: above, below: below, picture: picture, cells: cells, isWrapped: isWrapped, isFirst: isFirst, isLast: isLast, isBand: isBand
+            above: above, below: below, picture: picture, cells: cells, isWrapped: isWrapped, plain: plain, isFirst: isFirst, isLast: isLast, isBand: isBand
         )
         change(&draft)
         return LineLook(draft)
@@ -140,7 +144,7 @@ final class LineLook: NSObject, @unchecked Sendable {
         return kind == other.kind && block == other.block && quote == other.quote && indent == other.indent && edge == other.edge
             && font == other.font && ink == other.ink
             && bullet == other.bullet && baseline == other.baseline && isFolded == other.isFolded && above == other.above
-            && below == other.below && picture == other.picture && cells == other.cells && isWrapped == other.isWrapped
+            && below == other.below && picture == other.picture && cells == other.cells && isWrapped == other.isWrapped && plain == other.plain
             && isFirst == other.isFirst && isLast == other.isLast && isBand == other.isBand
     }
 

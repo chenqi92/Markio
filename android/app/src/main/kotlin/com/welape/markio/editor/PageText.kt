@@ -53,9 +53,9 @@ class PageText(text: CharSequence) : SpannableStringBuilder(text) {
         return Span(start, end)
     }
 
-    /** 字删光了，样子还空挂在 `at`，取下来。不取的话，下次在这里打字它又长出来。 */
-    fun sweep(at: Int) {
-        val empty = getSpans(at, at, Own::class.java).filter { getSpanStart(it) == getSpanEnd(it) }
+    /** 字删光了，样子还空挂在 `start` 到 `end` 之间，取下来。不取的话，下次在这里打字它又长出来。 */
+    fun sweep(start: Int, end: Int) {
+        val empty = getSpans(start, end, Own::class.java).filter { getSpanStart(it) == getSpanEnd(it) }
         if (empty.isNotEmpty()) restyle { text -> empty.forEach(text::removeSpan) }
     }
 

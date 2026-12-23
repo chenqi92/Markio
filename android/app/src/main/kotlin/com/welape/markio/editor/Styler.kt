@@ -22,7 +22,7 @@ import kotlin.math.round
 
 /** 把“这一行是什么”变成字体、颜色和行距，涂到文字上。原文一个字都不动。 */
 class Styler(private val page: PageStyle, /** 图有多大。还没取到的先占一点地方。 */ private val picture: (String) -> LineLook.Picture) {
-    private val tables = Tables(page)
+    private val tables = Tables(page, ::lay)
 
     /** `caret` 在放不下的表格里时，那一行露出原文来改。 */
     fun lay(lines: List<PaintLine>, text: Spannable, caret: Span) {
@@ -30,9 +30,10 @@ class Styler(private val page: PageStyle, /** 图有多大。还没取到的先�
         val starts = lines.map { it.range.start }
         join(starts, text)
         var last = Span.at(-1)
-        for (start in starts) {
-            if (start in last || text.look(start)?.block != LineLook.Block.Table) continue
-            last = text.whole(LineLook.Block.Table, start)
+        // 上下挨着的也看：旁边一行没了、不再是表格了，剩下的几行要重新对齐。
+        for (start in starts) for (at in intArrayOf(text.line(start - 1).start, start, text.line(start).end)) {
+            if (at in last || text.look(at)?.block != LineLook.Block.Table) continue
+            last = text.whole(LineLook.Block.Table, at)
             tables.align(last, text, caret)
         }
     }
@@ -105,7 +106,7 @@ class Styler(private val page: PageStyle, /** 图有多大。还没取到的先�
         line.bullet?.let { text.put(Folded(), it.range.start, it.range.end) }
         // 表格里隔着竖线的两格不算挨着。
         if (ground.isProse) for (part in line.cells.map { it.range }.ifEmpty { listOf(Span(start, tail)) }) space(part, line, text)
-        if (line.cells.isNotEmpty()) look = look.copy(cells = line.cells.map {
+        if (line.cells.isNotEmpty()) look = look.copy(plain = line.shifted(-start), cells = line.cells.map {
             LineLook.Cell(it.range.start - start, it.range.end - start, it.align, text.subSequence(it.range.start, it.range.end))
         })
         text.dress(Row(look, page.pad(look)), start, end)
@@ -328,10 +329,16 @@ internal fun Spannable.dress(span: Any, start: Int, end: Int) {
     setSpan(span, start, end, if (isOpen) SPAN_INCLUSIVE_INCLUSIVE else SPAN_INCLUSIVE_EXCLUSIVE)
 }
 
-/** 去掉我们自己挂的。跨出这一段的是刚分成两行的旧样子，一并去掉，那一行也会重涂。 */
+/** 去掉我们自己挂的。跨到旁边一行去的只收回这一段：在行首插进一整行，原来那行没变，不会再涂，样子得给它留着。 */
 internal fun Spannable.clear(start: Int, end: Int) {
     for (span in getSpans(start, end, Own::class.java)) {
-        if (getSpanStart(span) < end && getSpanEnd(span) > start) removeSpan(span)
+        val (from, to) = getSpanStart(span) to getSpanEnd(span)
+        when {
+            from >= end || to <= start -> Unit
+            from >= start && to > end -> setSpan(span, end, to, getSpanFlags(span))
+            from < start && to <= end -> setSpan(span, from, start, getSpanFlags(span))
+            else -> removeSpan(span)
+        }
     }
 }
 

@@ -79,14 +79,14 @@ class PageView(context: Context, val editor: Editor) : EditText(context), Surfac
         }
         addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(text: CharSequence, start: Int, count: Int, after: Int) = Unit
-            private var gone = -1
+            private var gone: Span? = null
             override fun onTextChanged(text: CharSequence, start: Int, before: Int, count: Int) {
-                gone = if (before > 0) start + count else -1
+                gone = if (before > 0) Span(start, start + count) else null
                 editor.heard(start, before, text.substring(start, start + count), wasComposing)
             }
 
             override fun afterTextChanged(text: Editable) {
-                if (gone >= 0) (text as? PageText)?.sweep(gone)
+                gone?.let { (text as? PageText)?.sweep(it.start, it.end) }
                 wasComposing = isComposing
                 editor.textChanged()
             }

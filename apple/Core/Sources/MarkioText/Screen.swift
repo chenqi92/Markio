@@ -162,7 +162,8 @@ struct Screen {
 }
 
 extension PaintLine {
-    func shifted(by shift: Int) -> PaintLine {
+    /// 整行往后挪几个字，行里的位置跟着挪。
+    public func shifted(by shift: Int) -> PaintLine {
         func move(_ range: Range<Int>) -> Range<Int> { range.lowerBound + shift..<range.upperBound + shift }
         var line = self
         line.range = move(range)

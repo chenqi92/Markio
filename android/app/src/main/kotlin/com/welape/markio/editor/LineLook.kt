@@ -4,6 +4,7 @@ import com.welape.markio.design.Glyph
 import com.welape.markio.design.Use
 import com.welape.markio.text.PaintCell
 import com.welape.markio.text.PaintKind
+import com.welape.markio.text.PaintLine
 
 /** 一行怎么画，挂在这一行的文字上，排版和画的时候取用。生成以后不再变。 */
 data class LineLook(
@@ -31,6 +32,8 @@ data class LineLook(
     val cells: List<Cell> = emptyList(),
     /** 格子放不下，字由我们自己折行画。 */
     val isWrapped: Boolean = false,
+    /** 表格的一行原本是什么，位置从行首算起。自己折行的时候样子都换掉了，重新放得下时照它恢复。 */
+    val plain: PaintLine? = null,
     /** 是不是这一片的头一行、末一行。 */
     val isFirst: Boolean = true,
     val isLast: Boolean = true,

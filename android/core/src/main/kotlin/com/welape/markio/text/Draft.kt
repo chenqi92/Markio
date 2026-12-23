@@ -38,6 +38,12 @@ class Draft(text: String) {
         if (joined != null) done[done.size - 1] = joined else remember(Step(listOf(patch)))
     }
 
+    /** 字没变，可是屏幕上这一段重新放过，样子没了，下次要重涂。 */
+    fun touch(range: Span) {
+        applied?.edit(range, range.length)
+        offered?.edit(range, range.length)
+    }
+
     /** 按键或者点了按钮。空的就照系统平常的来。 */
     fun press(key: TextKey, select: Span): TextChange? {
         val typed = Page(document).press(key, select) ?: return null

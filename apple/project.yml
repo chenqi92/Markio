@@ -45,6 +45,16 @@ targets:
         TARGETED_DEVICE_FAMILY: "1,2"
     dependencies:
       - package: MarkioCore
+  # 界面里要真的文本视图才测得了的那些。
+  MarkioTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [Tests]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.welape.markio.tests
+    dependencies:
+      - target: Markio
   MarkioUITests:
     type: bundle.ui-testing
     platform: iOS
@@ -57,4 +67,4 @@ targets:
 schemes:
   Markio:
     build: { targets: { Markio: all } }
-    test: { targets: [MarkioUITests] }
+    test: { targets: [MarkioTests, MarkioUITests] }

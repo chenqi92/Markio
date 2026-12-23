@@ -53,7 +53,10 @@ final class Editor: NSObject {
     @ObservationIgnored private var isOwn = false
     @ObservationIgnored private var pending: Pending?
     /// 光标在放不下的表格里，那一行露着原文。
-    @ObservationIgnored private var openRow: Int?
+    @ObservationIgnored private var openAt = Editor.nowhere
+    /// 刚打的字到哪里为止，和正在写的那个 `[[` 在哪里。
+    @ObservationIgnored private var typedAt = -1
+    @ObservationIgnored private var linkAt: Int?
     @ObservationIgnored private var saving: Task<Void, Never>?
     @ObservationIgnored private var writing: Task<Void, Never>?
     @ObservationIgnored private var outlining: Task<Void, Never>?
@@ -147,6 +150,8 @@ final class Editor: NSObject {
         pending = nil
         let text = (surface.words.string as NSString).substring(with: NSRange(change.new))
         draft.edit(change.old, with: text)
+        typedAt = change.new.upperBound
+        openAt = moved(openAt, change.old, change.new.count)
     }
 
     // MARK: 让屏幕改什么
@@ -190,13 +195,30 @@ final class Editor: NSObject {
         scheduleSave()
     }
 
+    /// 刚打的字才问要连哪一篇；光标路过写好的链接、在代码里写 `[[`，都不问。
     private func noteLinking() {
-        guard let surface, surface.selection.length == 0 else { return linking = nil }
+        guard let surface else { return }
         let words = surface.words.string as NSString, end = surface.selection.location
-        let line = words.lineRange(for: NSRange(location: end, length: 0)).location
-        let before = words.substring(with: NSRange(location: line, length: end - line))
-        let open = before.range(of: "[[", options: .backwards).map { String(before[$0.upperBound...]) }
-        linking = open.flatMap { $0.contains("]") || $0.contains("|") || $0.count > 40 ? nil : $0 }
+        var open: Int?
+        if surface.selection.length == 0, isWriting {
+            let line = words.lineRange(for: NSRange(location: end, length: 0)).location
+            let isPlain = switch look(at: line)?.block {
+            case .code, .credential, .front: false
+            default: true
+            }
+            if isPlain { open = opened(words, line..<end) }
+        }
+        linkAt = end == typedAt || open == linkAt ? open : nil
+        let now = linkAt.map { words.substring(with: NSRange(location: $0 + 2, length: end - $0 - 2)) }
+        if now != linking { linking = now }
+    }
+
+    /// 光标前面还没收尾的 `[[` 在哪里。
+    private func opened(_ words: NSString, _ before: Range<Int>) -> Int? {
+        let at = words.range(of: "[[", options: .backwards, range: NSRange(before)).location
+        guard at != NSNotFound, before.upperBound - at <= 42 else { return nil }
+        let stop = words.rangeOfCharacter(from: CharacterSet(charactersIn: "]|"), range: NSRange(location: at + 2, length: before.upperBound - at - 2))
+        return stop.location == NSNotFound ? at : nil
     }
 
     func reveal(heading anchor: String?) {
@@ -223,8 +245,27 @@ final class Editor: NSObject {
             for edit in change.edits { text.replaceCharacters(in: NSRange(edit.range), with: edit.text) }
         }
         isOwn = false
+        if let select = change.select, select.isEmpty { typedAt = select.lowerBound }
+        openAt = change.edits.reduce(openAt) { moved($0, $1.range, $1.text.utf16.count) }
         repaint()
         refreshState()
+    }
+
+    /// 不在写的时候，光标哪里都不在。
+    private static let nowhere = NSRange(location: NSNotFound, length: 0)
+
+    /// 这一处原来的字，`range` 换成 `count` 个字以后到了哪里。
+    private func moved(_ old: NSRange, _ range: Range<Int>, _ count: Int) -> NSRange {
+        guard old != Self.nowhere else { return old }
+        let move = { (place: Int) in place >= range.upperBound ? place + count - range.count : min(place, range.lowerBound + count) }
+        let start = move(old.location)
+        return NSRange(location: start, length: move(NSMaxRange(old)) - start)
+    }
+
+    /// 光标两头各在哪一行，放不下的表格里这两行露着原文。
+    private func openRows(_ caret: NSRange) -> Set<Int> {
+        guard let words = surface?.words.string as NSString?, caret != Self.nowhere else { return [] }
+        return Set([caret.location, NSMaxRange(caret)].map { words.lineRange(for: NSRange(location: min($0, words.length), length: 0)).location })
     }
 
     // MARK: 涂
@@ -232,19 +273,20 @@ final class Editor: NSObject {
     private func repaint() {
         guard let surface, !surface.isComposing, pending == nil else { return }
         let select = surface.selection
-        // 只看不写的时候，记号全收着。
+        // 只看不写的时候，记号全收着，哪一行都不用露出原文。
+        let caret = isWriting ? select : Self.nowhere
         let paint = draft.paint(since: ticket, select: isWriting ? Range(select) : nil)
         let isWhole = ticket == 0
         ticket = paint.ticket
-        let row = (surface.words.string as NSString).lineRange(for: NSRange(location: min(select.location, surface.words.length), length: 0)).location
+        let last = openRows(openAt), now = openRows(caret)
         surface.restyle { text in
             if isWhole { text.setAttributes(plain, range: NSRange(location: 0, length: text.length)) }
-            styler.lay(paint.lines, into: text, caret: select)
-            if row != openRow {
-                for place in [openRow, row].compactMap(\.self) { styler.reopen(tableAt: place, in: text, caret: select) }
+            styler.lay(paint.lines, into: text, caret: caret)
+            if last != now {
+                for place in last.union(now) { styler.reopen(tableAt: place, in: text, caret: caret) }
             }
         }
-        openRow = row
+        openAt = caret
         surface.setTyping(typing(at: select.location))
         noteLinking()
     }
@@ -329,10 +371,13 @@ final class Editor: NSObject {
         settle()
         while let writing { await writing.value }
         guard draft.text != saved.text else { return refreshState() }
-        let work = Task { await write() }
+        // 存完由它自己把 `writing` 清掉。留给等着的人清，别的等着的人先醒来，看到的还是这一次，就在原地打转了。
+        let work = Task {
+            await write()
+            writing = nil
+        }
         writing = work
         await work.value
-        writing = nil
         refreshState()
     }
 

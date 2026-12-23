@@ -147,6 +147,27 @@ class TypingTest : OnScreen() {
         assertEquals(true, bench.look(place)?.isFolded)
     }
 
+    @Test fun wideTableFoldsHoweverTheCaretLeaves() {
+        val row = "| 一个很长很长放不下的格子 | 另一个很长很长放不下的格子 | 第三个很长很长放不下的格子 |"
+        val bench = Bench("前\n\n$row\n| --- | --- | --- |\n$row")
+        fun isFolded() = bench.look(bench.text.lastIndexOf(row))?.isFolded
+        assertEquals(true, isFolded())
+        // 篇末那一行，光标停在最后也是在写它。
+        bench.focus()
+        assertEquals(false, isFolded())
+        bench.focus(1)
+        bench.commit("\n多\n几\n行")
+        // 光标在表格里的时候撤销上面的，光标跟着去了上面。
+        bench.focus()
+        assertEquals(false, isFolded())
+        bench.editor.undo()
+        bench.idle()
+        assertEquals(true, isFolded())
+        bench.focus()
+        bench.editor.write(false)
+        assertEquals(true, isFolded())
+    }
+
     @Test fun typingLinkOffersNames() {
         val bench = Bench("")
         bench.focus()
@@ -157,6 +178,23 @@ class TypingTest : OnScreen() {
         assertEquals(bench.text.length, bench.page.selectionStart)
         assertNull(bench.editor.linking)
         assertNotNull(bench.page.editableText.getSpans(3, 3, Leads::class.java).firstOrNull())
+    }
+
+    @Test fun linkNamesAreOfferedOnlyWhileTyping() {
+        val bench = Bench("看[[备\n\n```\n码\n```\n")
+        bench.focus(4)
+        assertNull(bench.editor.linking)
+        bench.type("份")
+        assertEquals("备份", bench.editor.linking)
+        bench.focus(4)
+        assertEquals("备", bench.editor.linking)
+        bench.focus(1)
+        assertNull(bench.editor.linking)
+        bench.focus(4)
+        assertNull(bench.editor.linking)
+        bench.focus(bench.text.indexOf('码') + 1)
+        bench.type("[[")
+        assertNull(bench.editor.linking)
     }
 
     /** 拼音想了半天才选定，撤销还是整个词一起走，不会剩下几个字母。 */

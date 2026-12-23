@@ -126,11 +126,15 @@ private struct Art {
         guard page.isRuled else { return }
         context.setFillColor(ink(.rule))
         if look.block == nil, !look.isFolded, look.picture == nil, let last = lines.last {
-            // 从最后一行往上，一格一条。
-            var y = last.typographicBounds.maxY - page.lineHeight / 6 + (spill.below / page.lineHeight).rounded(.down) * page.lineHeight
-            while y > -spill.above {
-                context.fill([CGRect(x: left - 12, y: (point.y + y).rounded(), width: page.width + 24, height: 1)])
-                y -= page.lineHeight
+            // 从最后一行往上，一格一条。标题一行占两格的，中间那条会从字上穿过去，不画。
+            let tall = max(1, Int((last.typographicBounds.height / page.lineHeight).rounded()))
+            let bottom = last.typographicBounds.maxY - page.lineHeight / 6, top = lines[0].typographicBounds.minY
+            var at = -Int(spill.below / page.lineHeight)
+            while case let y = bottom - CGFloat(at) * page.lineHeight, y > -spill.above {
+                if at <= 0 || at % tall == 0 || y < top {
+                    context.fill([CGRect(x: left - 12, y: (point.y + y).rounded(), width: page.width + 24, height: 1)])
+                }
+                at += 1
             }
         }
         for x in [left - 13.5, right + 12] {

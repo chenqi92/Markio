@@ -28,9 +28,12 @@ struct Styler {
         for line in lines { lay(line, into: text) }
         join(lines.map(\.range.lowerBound), in: text)
         var tables: [NSRange] = []
-        for start in lines.map(\.range.lowerBound) where look(at: start, in: text)?.block == .table {
-            if let last = tables.last, NSLocationInRange(start, last) { continue }
-            tables.append(whole(.table, around: start, in: text))
+        for start in lines.map(\.range.lowerBound) {
+            // 上下挨着的也看：旁边一行没了、不再是表格了，剩下的几行要重新对齐。
+            for at in [line(start - 1, in: text).location, start, NSMaxRange(line(start, in: text))] where look(at: at, in: text)?.block == .table {
+                if let last = tables.last, NSLocationInRange(at, last) { continue }
+                tables.append(whole(.table, around: at, in: text))
+            }
         }
         for table in tables { align(table, in: text, caret: caret) }
         text.endEditing()
@@ -99,6 +102,7 @@ struct Styler {
             let words = text.attributedSubstring(from: NSRange(cell.range))
             look.cells.append(.init(start: cell.range.lowerBound - line.range.lowerBound, end: cell.range.upperBound - line.range.lowerBound, align: cell.align, words: words))
         }
+        if !line.cells.isEmpty { look.plain = line.shifted(by: -line.range.lowerBound) }
         text.addAttribute(.look, value: LineLook(look), range: range)
     }
 
@@ -427,13 +431,21 @@ struct Styler {
                 left += columns[index] + gap
             }
             if !isWrapped {
-                push(row, cells, in: text)
-            } else if touches(caret, row.line) {
+                push(row.look.isWrapped ? restored(row, in: text) : row, cells, in: text)
+            } else if holds(row.line, caret.location, text) || holds(row.line, NSMaxRange(caret), text) {
                 expose(row, cells, in: text)
             } else {
                 wrap(row, cells, in: text)
             }
         }
+    }
+
+    /// 先前折着行、露着原文的，照原本的样子重涂。
+    private func restored(_ row: Row, in text: NSTextStorage) -> Row {
+        guard let plain = row.look.plain else { return row }
+        lay(plain.shifted(by: row.line.location), into: text)
+        guard let look = look(at: row.line.location, in: text) else { return row }
+        return Row(line: row.line, look: look.with { ($0.isFirst, $0.isLast) = (row.look.isFirst, row.look.isLast) }, widths: row.widths)
     }
 
     /// 每一格还是原来的字，靠格子前面那个收起来的竖线把它推到该在的地方。
@@ -453,15 +465,15 @@ struct Styler {
     private func wrap(_ row: Row, _ cells: [LineLook.Cell], in text: NSTextStorage) {
         let heights = cells.map { TableCell.height($0, line: page.lineHeight * 0.88) }
         let height = max(page.lineHeight, heights.max() ?? 0) + (page.size * 0.7).rounded()
-        fold(row.line, in: text)
+        text.setAttributes(Self.folded.merging([.look: row.look]) { $1 }, range: row.line)
         reshape(row, height: 1, in: text)
-        set(row.look.with { ($0.cells, $0.isWrapped, $0.isFolded, $0.above) = (cells, true, true, height) }, on: row, in: text)
+        set(row.look.with { ($0.cells, $0.isWrapped, $0.isFolded, $0.above, $0.baseline) = (cells, true, true, height, 1) }, on: row, in: text)
     }
 
     /// 光标在这一行：露出原文。
     private func expose(_ row: Row, _ cells: [LineLook.Cell], in text: NSTextStorage) {
-        let plain: Attributes = [.font: page.mono(page.codeSize), .foregroundColor: page.skin.platformColor(.syn), .kern: 0]
-        text.addAttributes(plain, range: row.line)
+        let plain: Attributes = [.font: page.mono(page.codeSize), .foregroundColor: page.skin.platformColor(.syn), .kern: 0, .look: row.look]
+        text.setAttributes(plain, range: row.line)
         for cell in cells where cell.end > cell.start {
             let range = NSRange(location: row.line.location + cell.start, length: cell.end - cell.start)
             text.addAttribute(.foregroundColor, value: page.skin.platformColor(.ink), range: range)
@@ -485,8 +497,10 @@ struct Styler {
         if look != row.look { text.addAttribute(.look, value: look, range: row.line) }
     }
 
-    private func touches(_ caret: NSRange, _ line: NSRange) -> Bool {
-        [caret.location, NSMaxRange(caret)].contains { NSLocationInRange($0, line) }
+    /// 光标在不在这一行。篇末没有换行的那一行，停在最后也算。
+    private func holds(_ line: NSRange, _ place: Int, _ text: NSTextStorage) -> Bool {
+        NSLocationInRange(place, line)
+            || place == NSMaxRange(line) && place == text.length && (text.string as NSString).character(at: place - 1) != 10
     }
 
     /// 地方有多的，匀给每一栏，表格和正文一样宽。

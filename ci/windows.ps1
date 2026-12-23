@@ -31,19 +31,33 @@ function Shot($name, $wait = 2) {
     $pen = [System.Drawing.Graphics]::FromImage($image)
     $pen.CopyFromScreen($area.Location, [System.Drawing.Point]::Empty, $area.Size)
     $image.Save("$out/$name.png"); $pen.Dispose(); $image.Dispose()
-    if ($script:run.HasExited) { throw "应用在“$name”之前没了" }
+    if ($script:run.HasExited) { throw "应用在 $name 之前没了" }
 }
-# 点名字是这几个字的东西；名字里有快捷键的，写开头就行。
-function Tap($name) {
+# 名字是这几个字的都在哪里；名字里有快捷键的，写开头就行。
+function Find($name) {
     $all = [System.Windows.Automation.AutomationElement]::RootElement.FindAll('Children', [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ProcessIdProperty, $run.Id))
     foreach ($top in $all) {
         foreach ($one in $top.FindAll('Descendants', [System.Windows.Automation.Condition]::TrueCondition)) {
             $box = $one.Current.BoundingRectangle
-            if ($one.Current.Name.StartsWith($name) -and $box.Width -gt 0) { [Mouse]::Click($box.X + $box.Width / 2, $box.Y + $box.Height / 2); return }
+            if ($one.Current.Name.StartsWith($name) -and $box.Width -gt 0) { $box }
         }
     }
-    throw "屏幕上没有“$name”"
 }
+# 点它。对话框底下也有同名的，就写上点完该出来什么，从最上面的点起，没出来换下一个。
+function Tap($name, $then) {
+    $all = @(Find $name)
+    if (-not $all) { throw "屏幕上没有 $name" }
+    if ($then) { [array]::Reverse($all) } else { $all = @($all[0]) }
+    foreach ($box in $all) {
+        [Mouse]::Click($box.X + $box.Width / 2, $box.Y + $box.Height / 2)
+        if (-not $then) { return }
+        Start-Sleep 1
+        if (@(Find $then)) { return }
+    }
+    throw "点了 $name ，没出来 $then"
+}
+# 从设置里开的对话框关掉以后，设置要自己回来。
+function Back { if (-not @(Find 跟随系统)) { throw '设置没回来' } }
 function Keys($text) { [System.Windows.Forms.SendKeys]::SendWait($text); Start-Sleep -Milliseconds 300 }
 function Open { $script:run = Start-Process "$app/Markio.exe" -PassThru; Start-Sleep 6 }
 
@@ -59,11 +73,18 @@ try {
     Tap 手写; Shot 06-手写; Keys '{ESC}'
     Keys '^p'; Shot 07-打印 8; Keys '{ESC}'; Start-Sleep 2
     Tap 设置; Shot 08-设置; Tap 稿纸; Shot 09-换主题; Keys '{ESC}'; Shot 10-稿纸
+    Tap 设置; Start-Sleep 2; Tap 随手记 改名; Tap 改名; Start-Sleep 2; Keys 'Desk'; Shot 11-设置里改名; Tap 好; Shot 12-改完名; Back
+    Tap 添加来源 WebDAV; Tap WebDAV; Shot 13-设置里连WebDAV; Tap 取消; Shot 14-没连; Back; Keys '{ESC}'
+    $again = Start-Process "$app/Markio.exe" -PassThru; if (-not $again.WaitForExit(15000)) { $again.Kill(); throw '又开出来一个' }
+    Shot 15-还是那一个
     [void]$run.CloseMainWindow(); if (-not $run.WaitForExit(15000)) { throw '关不掉' }
-    Open; Tap Tea; Shot 11-写的还在 3
+    Open; Tap Tea; Shot 16-写的还在 3
     [void]$run.CloseMainWindow()
 }
 catch { Write-Output "::error::$_"; $_ | Out-File "$out/出错.txt"; $bad = 1; $run = $null; try { $run = Get-Process -Id $PID; Shot 99-出错 0 } catch {} }
 Get-WinEvent -FilterHashtable @{ LogName = 'Application'; StartTime = $start; Level = 2 } -ErrorAction SilentlyContinue | Format-List TimeCreated, ProviderName, Message | Out-File "$out/日志.txt"
+# 界面上出了没料到的错，窗口也还在，只记了一笔。
+$faults = "$env:LOCALAPPDATA/Markio/faults.log"
+if (Test-Path $faults) { Copy-Item $faults "$out/没料到的错.txt"; Write-Output '::error::出了没料到的错，都在 没料到的错.txt 里'; $bad = 1 }
 Get-ChildItem "$env:LOCALAPPDATA/Markio" -Recurse -ErrorAction SilentlyContinue | Select-Object FullName, Length | Out-File "$out/文件.txt"
 exit $bad

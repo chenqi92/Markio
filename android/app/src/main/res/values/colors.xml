@@ -1,0 +1,5 @@
+<resources>
+    <color name="icon_paper">#F7EFE2</color>
+    <!-- 界面画出来之前的底色。 -->
+    <color name="paper">#FFFFFF</color>
+</resources>

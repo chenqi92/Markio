@@ -35,7 +35,7 @@ internal class Survey(
         catalog.setOthers(others, place)
 
         val lost = known.filter { (key, row) -> key !in docs && !listing.hides(row.path) }.values
-        val gone = if (lost.isEmpty()) emptyList() else folder.run { folder -> lost.filter { folder.item(it.path) == null } }
+        val gone = if (lost.isEmpty()) emptyList() else folder.run { folder -> lost.filter { !folder.has(it.path) } }
         val missing = gone.groupByTo(HashMap()) { it.hash }
         val work = docs.filter { (key, item) ->
             val row = known[key] ?: return@filter true

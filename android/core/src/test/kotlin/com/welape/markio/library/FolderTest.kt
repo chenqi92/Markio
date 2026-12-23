@@ -178,6 +178,7 @@ class FolderTest : Bench() {
         val path = "读书/$name.md"
         assertEquals("读书/茶.md", Paths.clashOriginal(path))
         assertEquals("读书/茶.md", Paths.clashOriginal("读书/$name 2.md"))
+        assertEquals("附件/账本", Paths.clashOriginal("附件/账本（冲突 书房 2026-12-22 1405）"))
         assertNull(Paths.clashOriginal("读书/茶.md"))
         assertNull(Paths.clashOriginal("（冲突 x）.md"))
         assertEquals("茶（冲突 另一台设备 2026-12-22 1405）", Paths.clashName(path, "///", date))

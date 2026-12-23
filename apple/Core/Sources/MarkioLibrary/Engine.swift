@@ -168,15 +168,17 @@ final class Engine: Sendable {
     ) -> [Item] {
         var items = [String: Item]()
         for (path, base) in bases { items[path] = Item(path: path, base: base) }
+        let aliases = aliases(local, Set(bases.keys).union(there.files.map(\.path)))
         for item in local.items.sorted(by: { $0.path.utf8.lexicographicallyPrecedes($1.path.utf8) }) {
-            if items[item.path]?.local != nil {
-                report.troubles[item.path] = "这台设备上有两个名字看起来一样的文件，只同步了一个"
+            let path = aliases[item.path] ?? item.path
+            if items[path]?.local != nil {
+                report.troubles[path] = "这台设备上有两个名字看起来一样的文件，只同步了一个"
                 continue
             }
-            items[item.path, default: Item(path: item.path)].local = item.path
-            items[item.path]?.hash = pass.hashes[item.path]
+            items[path, default: Item(path: path)].local = item.path
+            items[path]?.hash = pass.hashes[item.path]
             // 没下载的、读不出来的，内容不知道，先不动它。
-            if pass.hashes[item.path] == nil { items[item.path]?.isUnclear = true }
+            if pass.hashes[item.path] == nil { items[path]?.isUnclear = true }
         }
         let known = Set(bases.values.map { Array($0.there.utf8) })
         // 两个名字只差拼法时，以前同步过的那个优先。
@@ -205,6 +207,16 @@ final class Engine: Sendable {
         return items.values.filter { !$0.isUnclear }.sorted { $0.path < $1.path }
     }
 
+    /// 磁盘不分大小写时，对面的 `笔记/Tea/a.md` 和 `笔记/tea/b.md` 会落进同一个文件夹，列出来的和对面写的就差着大小写。
+    /// 按对面的认，不然两台电脑会轮流把对方的文件夹改名，没完没了。文件自己的名字改了大小写，还算改名。
+    private func aliases(_ local: Folder.Listing, _ known: Set<String>) -> [String: String] {
+        guard folder.isCaseBlind else { return [:] }
+        let key = { (path: String) in Paths.join(Paths.folder(path).uppercased(), Paths.name(path)) }
+        let here = Set(local.items.map(\.path))
+        let lost = Dictionary(known.subtracting(here).filter { $0.contains("/") }.map { (key($0), $0) }) { min($0, $1) }
+        return Dictionary(uniqueKeysWithValues: here.subtracting(known).filter { $0.contains("/") }.compactMap { path in lost[key(path)].map { (path, $0) } })
+    }
+
     /// 一下子少了一大批，或者全没了：先不删，等人确认。
     private func holdBack(_ items: [Item], _ pass: Pass) throws -> [String] {
         let allowed = try ledger.allowed()
@@ -223,7 +235,7 @@ extension Engine {
     struct Item: Sendable {
         var path: String
         var base: Ledger.Base?
-        /// 本地的名字。
+        /// 本地的名字。只有重音字母的拼法，或者文件夹的大小写，可能和 `path` 不同。
         var local: String?
         var hash: String?
         var remote: RemoteFile?

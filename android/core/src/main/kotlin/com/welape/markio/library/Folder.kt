@@ -1,5 +1,6 @@
 package com.welape.markio.library
 
+import com.welape.markio.text.canon
 import java.text.Normalizer
 import java.time.Instant
 import java.time.LocalDateTime
@@ -108,6 +109,17 @@ internal class Folder(private val tree: Tree, private val spare: Spare? = null) 
         tree.list(folder).map { it.name }
     } catch (_: Trouble) {
         emptyList()
+    }
+
+    /** 真的有，而且就叫这个名字，大小写也一样。只改了大小写的，在不分大小写的盘上用 [item] 分不出来，手机的共享存储就不分。 */
+    fun has(path: String): Boolean {
+        if (item(path) == null) return false
+        var folder = ""
+        for (part in path.split('/')) {
+            if (names(folder).none { it.canon() == part.canon() }) return false
+            folder = Paths.join(folder, part)
+        }
+        return true
     }
 
     fun read(path: String): ByteArray = calmly(path) ?: throw Trouble(Trouble.Code.NotFound, "“${Paths.name(path)}”不在了")

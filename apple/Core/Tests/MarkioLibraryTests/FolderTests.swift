@@ -112,6 +112,7 @@ import Testing
         #expect(name == "茶（冲突 小陈的 Mac Pro 14新 2026-12-22 1405）")
         let path = "读书/\(name).md"
         #expect(Library.clashOriginal(of: path) == "读书/茶.md" && Library.clashOriginal(of: "读书/\(name) 2.md") == "读书/茶.md")
+        #expect(Library.clashOriginal(of: "附件/账本（冲突 书房 2026-12-22 1405）") == "附件/账本")
         #expect(Library.clashOriginal(of: "读书/茶.md") == nil && Library.clashOriginal(of: "（冲突 x）.md") == nil)
         #expect(Library.clashName(for: path, device: "///", date: date) == "茶（冲突 另一台设备 2026-12-22 1405）")
         // 名字本来就很长的，也放得下。

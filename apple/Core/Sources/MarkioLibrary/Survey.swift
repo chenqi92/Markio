@@ -29,7 +29,7 @@ struct Survey: Sendable {
         catalog.setOthers(others, in: place)
 
         let lost = known.values.filter { docs[$0.path] == nil && !listing.hides($0.path) }
-        let gone = lost.isEmpty ? [] : try await folder.run { folder in lost.filter { folder.item($0.path) == nil } }
+        let gone = lost.isEmpty ? [] : try await folder.run { folder in lost.filter { !folder.has($0.path) } }
         var missing = Dictionary(grouping: gone) { $0.hash }
         let work = docs.values.filter { item in
             guard let row = known[item.path] else { return true }

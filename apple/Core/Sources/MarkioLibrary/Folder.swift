@@ -116,6 +116,26 @@ final class Folder: Sendable {
         return Self.item(path, about)
     }
 
+    /// 真的有，而且就叫这个名字，大小写也一样。只改了大小写的，在不分大小写的磁盘上用 `item` 分不出来。
+    func has(_ path: String) -> Bool {
+        guard item(path) != nil else { return false }
+        var folder = ""
+        for part in path.split(separator: "/").map(String.init) {
+            guard names(in: folder).contains(part) else { return false }
+            folder = Paths.join(folder, part)
+        }
+        return true
+    }
+
+    /// 名字只差大小写的，这个磁盘上放不下两个。
+    var isCaseBlind: Bool {
+        #if canImport(Darwin)
+        pathconf(file(""), _PC_CASE_SENSITIVE) == 0
+        #else
+        false
+        #endif
+    }
+
     private func file(_ path: String) -> String {
         let base = root.path(percentEncoded: false)
         return path.isEmpty ? base : (base.hasSuffix("/") ? base : base + "/") + path

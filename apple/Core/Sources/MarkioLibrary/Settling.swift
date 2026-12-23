@@ -78,17 +78,22 @@ extension Engine {
             return Outcome(again: [file.path])
         }
         try waitForRest(file.path, nil, theirs, version, pass)
+        try await land(theirs, file.path)
+        try ledger.agree(base, text: text(theirs, of: file.path))
+        return Outcome(pulled: [file.path], didWork: true)
+    }
+
+    /// 对面的放到本地，那里该是空的。
+    private func land(_ theirs: Data, _ path: String) async throws {
         try await folder.run { folder in
-            do { try folder.write(theirs, to: file.path, expect: .absent) } catch let error as Folder.Changed {
+            do { try folder.write(theirs, to: path, expect: .absent) } catch let error as Folder.Changed {
                 // 不分大小写的磁盘上，`Tea.md` 和 `tea.md` 只放得下一个。
-                guard folder.names(in: Paths.folder(file.path)).contains(Paths.name(file.path)) else {
+                guard folder.has(path) || folder.item(path) == nil else {
                     throw Trouble(.exists, "和另一个文件只差大小写，这台设备上放不下")
                 }
                 throw error
             }
         }
-        try ledger.agree(base, text: text(theirs, of: file.path))
-        return Outcome(pulled: [file.path], didWork: true)
     }
 
     /// 两边各有一个同名的，没有说好过。
@@ -133,12 +138,13 @@ extension Engine {
             let hash = Folder.version(theirs)
             guard hash == base.hash || pass.sent[item.path]?.contains(where: { $0.mine == hash }) == true else {
                 try waitForRest(file.path, try ledger.text(base.hash), theirs, version, pass)
-                try await folder.run { _ = try $0.write(theirs, to: file.path, expect: .absent) }
+                try await land(theirs, file.path)
                 try ledger.agree(.init(path: item.path, there: file.path, hash: hash, version: version), text: text(theirs, of: file.path))
                 return Outcome(pulled: [item.path], didWork: true)
             }
         }
-        guard try await folder.run({ $0.item(item.path) }) == nil else { throw Refused.changed }
+        // 只看大小写也一样的：改名只改了大小写时，旧名字问起来还是“在”。
+        guard try await !folder.run({ $0.has(item.path) }) else { throw Refused.changed }
         if let old = try ledger.text(base.hash) { keep(item.path, old) }
         try ledger.leave(item.path)
         do { try await remote.remove(file.path, version, pass.traits) } catch let refused as Refused {

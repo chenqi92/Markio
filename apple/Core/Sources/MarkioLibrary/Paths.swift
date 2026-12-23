@@ -78,6 +78,7 @@ extension Library {
               let end = stem.range(of: "）", options: .backwards), mark.upperBound <= end.lowerBound,
               stem[end.upperBound...].allSatisfy({ $0 == " " || $0.isNumber })
         else { return nil }
-        return Paths.join(Paths.folder(path), stem[..<mark.lowerBound] + "." + Paths.ext(path))
+        let ext = Paths.ext(path)
+        return Paths.join(Paths.folder(path), stem[..<mark.lowerBound] + (ext.isEmpty ? "" : "." + ext))
     }
 }

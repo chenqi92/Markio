@@ -97,6 +97,7 @@ internal object Paths {
         val end = stem.lastIndexOf('）')
         if (mark <= 0 || end < mark + 4) return null
         val isNumbered = Graphemes.split(stem.substring(end + 1)).all { it == " " || isNumeric(it.codePointAt(0)) }
-        return if (isNumbered) join(folder(path), stem.substring(0, mark) + "." + ext(path)) else null
+        val ext = ext(path).let { if (it.isEmpty()) "" else ".$it" }
+        return if (isNumbered) join(folder(path), stem.substring(0, mark) + ext) else null
     }
 }

@@ -142,7 +142,8 @@ internal class Settling(private val engine: Engine, private val pass: Engine.Pas
                 return pulled()
             }
         }
-        if (folder.run { it.item(path) } != null) throw Refused.Changed()
+        // 只看大小写也一样的：改名只改了大小写时，旧名字问起来还是“在”。
+        if (folder.run { it.has(path) }) throw Refused.Changed()
         ledger.text(base.hash)?.let { engine.keep(path, it) }
         ledger.leave(path)
         try {

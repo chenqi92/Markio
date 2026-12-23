@@ -168,6 +168,10 @@ struct Styler {
         for run in line.runs where run.kind == .code || run.kind == .math { loosen(run, in: text) }
         for math in maths {
             text.addAttributes([.formula: math, .kern: math.width], range: NSRange(location: math.place, length: 1))
+            // 划重点里夹着的，底色从它下面连过去。
+            if line.runs.contains(where: { $0.kind == .highlight && $0.range.contains(math.place) }), let own = line.runs.first(where: { if case .formula = $0.kind { $0.range.lowerBound == math.place } else { false } }) {
+                text.addAttribute(.wash, value: Skin.Use.mark.rawValue, range: NSRange(own.range))
+            }
         }
         // 表格里隔着竖线的两格不算挨着。
         for part in !ground.isProse ? [] : line.cells.isEmpty ? [content] : line.cells.map({ NSRange($0.range) }) {

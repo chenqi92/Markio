@@ -9,7 +9,7 @@ final class DrawnTests: XCTestCase {
     static let maths = #"""
         # 公式
 
-        勾股定理 $a^2 + b^2 = c^2$，欧拉恒等式 $e^{i\pi} + 1 = 0$，求和 $\sum_{i=1}^{n} i = \frac{n(n+1)}{2}$，夹在一段长一点的话里也要折得好看，比如 $\hat{\beta} = (X^\top X)^{-1} X^\top y$ 这样。
+        勾股定理 $a^2 + b^2 = c^2$，欧拉恒等式 $e^{i\pi} + 1 = 0$，求和 $\sum_{i=1}^{n} i = \frac{n(n+1)}{2}$，夹在一段长一点的话里也要折得好看，比如 $\hat{\beta} = (X^\top X)^{-1} X^\top y$ 这样。==壶越薄，$k$ 越大==，==$E = mc^2$ 也是==。
 
         $$
         \int_{-\infty}^{\infty} e^{-x^2} \, dx = \sqrt{\pi}
@@ -90,6 +90,14 @@ final class DrawnTests: XCTestCase {
         page.setSelectedRange(NSRange(location: at + 3, length: 0))
         XCTAssertNil(page.textStorage?.attribute(.formula, at: at, effectiveRange: nil))
         try shoot(window, page, "公式-行内正在写")
+    }
+
+    /// 表格、代码在全文最末尾，后面只有一个换行。
+    func testLastBlockEndsWhereItEnds() async throws {
+        for (skin, text) in [("ink", "前面\n\n| 甲 | 乙 |\n| --- | --- |\n| 1 | 2 |\n"), ("gear", "前面\n\n```\nlet a = 1\n```\n"), ("manuscript", "前面\n\n最后一段\n")] {
+            let (window, page, _) = try await open(text, skin: skin, height: 260)
+            try shoot(window, page, "末尾-\(skin)")
+        }
     }
 
     func testDiagramsAreDrawn() async throws {

@@ -67,10 +67,16 @@ final class LineFragment: NSTextLayoutFragment {
 
     /// 文本视图总在主线程上画。
     private func decorate(at point: CGPoint, in context: CGContext, _ work: @MainActor (Art) -> Void) {
-        nonisolated(unsafe) let (context, lines) = (context, textLineFragments)
-        let (look, page, sight, frame, pad, spill) = (look, page, sight, layoutFragmentFrame, pad, spill)
+        var (all, frame) = (textLineFragments, layoutFragmentFrame)
+        // 全文最后空着的那一行，系统算在上一行里。底色、底线不跟着它往下多出一截。
+        if all.count > 1, let last = all.last, last.characterRange.length == 0 {
+            frame.size.height -= last.typographicBounds.height
+            all.removeLast()
+        }
+        nonisolated(unsafe) let (context, lines) = (context, all)
+        let (look, page, sight, room, pad, spill) = (look, page, sight, frame, pad, spill)
         MainActor.assumeIsolated {
-            work(Art(look: look, page: page, sight: sight, context: context, frame: frame, point: point, lines: lines, pad: pad, spill: spill))
+            work(Art(look: look, page: page, sight: sight, context: context, frame: room, point: point, lines: lines, pad: pad, spill: spill))
         }
     }
 
@@ -259,8 +265,8 @@ private struct Art {
         let origin = CGPoint(x: point.x + box.minX, y: point.y + box.minY + look.baseline)
         text.enumerateAttribute(.wash, in: own) { value, range, _ in
             guard let name = value as? String, let use = Skin.Use(rawValue: name) else { return }
-            let font = text.attribute(.font, at: range.location, effectiveRange: nil) as? PlatformFont ?? look.font
-            guard font.pointSize > 1 else { return }
+            // 打头的是一个公式时，那几个字是收着的。
+            let first = text.attribute(.font, at: range.location, effectiveRange: nil) as? PlatformFont, font = first.flatMap { $0.pointSize > 1 ? $0 : nil } ?? look.font
             let isCode = use == .sunk, em = font.pointSize
             let from = line.locationForCharacter(at: range.location).x
             let to = NSMaxRange(range) < NSMaxRange(own) ? line.locationForCharacter(at: NSMaxRange(range)).x : box.width

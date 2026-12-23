@@ -109,4 +109,17 @@ final class LookTests: XCTestCase {
         XCTAssertTrue(app.buttons["完成"].waitForExistence(timeout: 5))
         shoot("手写")
     }
+
+    /// 有公式、流程图和代码的一篇。资料里没有就不看。
+    func testDrawn() throws {
+        let title = app.staticTexts["冲泡温度怎么算"].firstMatch
+        guard title.waitForExistence(timeout: 12) else { throw XCTSkip("没有这一篇") }
+        title.tap()
+        XCTAssertTrue(app.textViews["page"].waitForExistence(timeout: 8))
+        sleep(3)
+        shoot("公式图表")
+        app.textViews["page"].swipeUp()
+        sleep(1)
+        shoot("代码表格")
+    }
 }

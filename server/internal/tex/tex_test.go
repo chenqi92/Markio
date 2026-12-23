@@ -84,7 +84,7 @@ func checkShape(t *testing.T, source, got string) {
 }
 
 func Test看不懂就放原文(t *testing.T) {
-	for _, source := range []string{`\unknowncommand x`, `\frac{a}`, `{a`, `a}`, `\left( x`, `\begin{pmatrix} a`, `\begin{a}x\end{b}`, `x_1_2`, `a $ b`, `\`, `#`, strings.Repeat("{", 5000), strings.Repeat("x", most+1)} {
+	for _, source := range []string{`\unknowncommand x`, `\frac{a}`, `{a`, `a}`, `\left( x`, `\begin{pmatrix} a`, `\begin{a}x\end{b}`, `x_1_2`, `a $ b`, `\`, `#`, strings.Repeat("{", 5000), strings.Repeat(`\hat `, 100) + "x", strings.Repeat("x", most+1)} {
 		if got, ok := MathML(source, false); ok {
 			t.Errorf("%.40q 不该排出来：%s", source, got)
 		}

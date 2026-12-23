@@ -172,6 +172,11 @@ func (p *parser) argument() (string, error) {
 		}
 		return row(atoms), nil
 	}
+	// 不写花括号也能一层套一层，比如 \hat \hat \hat x。
+	if p.depth++; p.depth > deepest {
+		return "", errUnknown
+	}
+	defer func() { p.depth-- }()
 	it, err := p.atom()
 	return it.html, err
 }

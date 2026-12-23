@@ -636,7 +636,7 @@ struct Styler {
     }
 
     private func set(_ look: LineLook, on row: Row, in text: NSTextStorage) {
-        if look != row.look { text.addAttribute(.look, value: look, range: row.line) }
+        if !look.isSame(as: row.look) { text.addAttribute(.look, value: look, range: row.line) }
     }
 
     /// 光标在不在这一行。篇末没有换行的那一行，停在最后也算。

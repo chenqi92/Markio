@@ -161,14 +161,14 @@ final class LineLook: NSObject, @unchecked Sendable {
         return LineLook(draft)
     }
 
-    override func isEqual(_ object: Any?) -> Bool {
-        guard let other = object as? LineLook else { return false }
-        return kind == other.kind && block == other.block && quote == other.quote && indent == other.indent && edge == other.edge
+    /// 画出来一样不一样。
+    ///
+    /// 不写成 `isEqual`：系统给每一种样子编号，内容相同就算同一种的话，几千行要两两比一遍，一百 KB 就得等二十秒。
+    func isSame(as other: LineLook) -> Bool {
+        kind == other.kind && block == other.block && quote == other.quote && indent == other.indent && edge == other.edge
             && font == other.font && ink == other.ink
             && bullet == other.bullet && baseline == other.baseline && isFolded == other.isFolded && above == other.above
             && below == other.below && picture == other.picture && figure == other.figure && cells == other.cells && isWrapped == other.isWrapped && plain == other.plain
             && isFirst == other.isFirst && isLast == other.isLast && isBand == other.isBand && isDim == other.isDim
     }
-
-    override var hash: Int { Int(indent) ^ Int(above) &* 31 ^ cells.count }
 }

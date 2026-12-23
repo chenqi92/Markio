@@ -64,17 +64,24 @@ struct Skin: Decodable, Identifiable, Equatable {
     static func == (a: Skin, b: Skin) -> Bool { a.id == b.id }
 
     /// 颜色只按用途叫，不按色相叫。
-    enum Use: String {
+    enum Use: String, CaseIterable {
         case desk, bar, barInk, barInk2, side, sideInk, sideInk2, sideLine, sideWash, sideWashInk
         case list, page, raised, sunk, ink, ink2, ink3, heading, line, edge, rule
         case accent, onAccent, link, wash, washInk, mark, sel, syn, need, onNeed, needWash, lamp, ok, bad
         case coverPaper, coverInk, k1, k2, k3, k4, k5
     }
 
-    /// 按用途取色，跟着明暗自动换。
-    func platformColor(_ use: Use) -> PlatformColor {
-        PlatformColor(light: PlatformColor(hex: light[use.rawValue]), dark: PlatformColor(hex: dark[use.rawValue]))
+    /// 每套主题的颜色只造一次。跟着明暗换的颜色，另造一个就算另一种，几千行字各拿一个，比起来每一行都像是变过。
+    private static let palettes = Dictionary(uniqueKeysWithValues: all.map { ($0.id, $0.palette()) })
+
+    private func palette() -> [Use: PlatformColor] {
+        Dictionary(uniqueKeysWithValues: Use.allCases.map {
+            ($0, PlatformColor(light: PlatformColor(hex: light[$0.rawValue]), dark: PlatformColor(hex: dark[$0.rawValue])))
+        })
     }
+
+    /// 按用途取色，跟着明暗自动换。
+    func platformColor(_ use: Use) -> PlatformColor { (Self.palettes[id] ?? palette())[use]! }
 
     func color(_ use: Use) -> Color { Color(platformColor(use)) }
     var lineWidth: CGFloat { chrome.line }

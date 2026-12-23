@@ -22,6 +22,8 @@ protocol EditorSurface: AnyObject {
     func center(_ place: Int)
     /// 光标在看得见的这一片里的哪里。
     var caretBox: CGRect? { get }
+    /// 最上面露着的那一行从哪个字开始，停在开头就没有。
+    var topPlace: Int? { get }
     func find(_ step: FindStep)
     /// 照现在的字号、看不看源码重新量一遍。
     func fit()
@@ -80,6 +82,9 @@ final class Editor: NSObject, Unfinished {
     @ObservationIgnored private var saved: (text: String, version: String)
     /// 屏幕上涂的是哪一次。
     @ObservationIgnored private var ticket = 0
+    /// 长文先涂看得见的，从这里往后还没涂，空闲时一段一段补上。
+    @ObservationIgnored private var bare: Int?
+    @ObservationIgnored private var filling: Task<Void, Never>?
     /// 正在照 `draft` 说的改，不用再报给它。
     @ObservationIgnored private var isOwn = false
     @ObservationIgnored private var pending: Pending?
@@ -138,6 +143,7 @@ final class Editor: NSObject, Unfinished {
     func close() async {
         await save()
         saving?.cancel()
+        filling?.cancel()
         if saved.text == draft.text { await model.tidy(doc) }
         if let ear { model.store.unlisten(doc, ear) }
         ear = nil
@@ -214,6 +220,7 @@ final class Editor: NSObject, Unfinished {
         draft.edit(change.old, with: text)
         typedAt = change.new.upperBound
         openAt = moved(openAt, change.old, change.new.count)
+        shift(change.old, change.new.count)
     }
 
     // MARK: 让屏幕改什么
@@ -234,7 +241,7 @@ final class Editor: NSObject, Unfinished {
         settle()
         guard !isLocked, surface?.isComposing == false, let change = redo ? draft.redo() : draft.undo() else { return }
         apply(change)
-        if let range = change.select { surface?.show(NSRange(range), atTop: false) }
+        if let range = change.select { bring(range) }
         scheduleSave()
     }
 
@@ -369,7 +376,13 @@ final class Editor: NSObject, Unfinished {
         guard let surface, range.upperBound <= surface.words.length else { return }
         surface.rewrite(select: NSRange(location: range.lowerBound, length: 0)) { _ in }
         repaint()
-        surface.show(NSRange(range), atTop: atTop)
+        bring(range, atTop: atTop)
+    }
+
+    /// 翻过去之前，到那里为止的样子先涂好，不然翻到了又会挪开。
+    private func bring(_ range: Range<Int>, atTop: Bool = false) {
+        fill(to: range.upperBound + Self.sight)
+        surface?.show(NSRange(range), atTop: atTop)
     }
 
     /// `isFresh` 的还没告诉过 `draft`。
@@ -385,6 +398,7 @@ final class Editor: NSObject, Unfinished {
         isOwn = false
         if let select = change.select, select.isEmpty { typedAt = select.lowerBound }
         openAt = change.edits.reduce(openAt) { moved($0, $1.range, $1.text.utf16.count) }
+        for edit in change.edits { shift(edit.range, edit.text.utf16.count) }
         repaint()
         if isFocusing, isWriting, let place = change.select?.lowerBound { surface.center(place) }
         refreshState()
@@ -414,9 +428,12 @@ final class Editor: NSObject, Unfinished {
         let select = surface.selection
         // 只看不写的时候，记号全收着，哪一行都不用露出原文。
         let caret = isWriting ? select : Self.nowhere
-        let paint = draft.paint(since: ticket, select: isWriting ? Range(select) : nil)
-        let isWhole = ticket == 0
+        let isWhole = ticket == 0, count = surface.words.length
+        // 看得见的、光标在的都要先涂，再往下留一屏多。
+        let first = isWhole ? min(count, max(surface.topPlace ?? 0, isWriting ? NSMaxRange(select) : 0) + Self.sight) : 0
+        let paint = draft.paint(since: ticket, select: isWriting ? Range(select) : nil, first: isWhole && first < count ? 0..<first : nil)
         ticket = paint.ticket
+        if isWhole { bare = first < count ? first : nil }
         let last = openRows(openAt), now = openRows(caret), clear = isFocusing && isWriting ? paragraph(at: select.location) : nil
         surface.restyle { text in
             if isWhole { text.setAttributes(plain, range: NSRange(location: 0, length: text.length)) }
@@ -430,9 +447,66 @@ final class Editor: NSObject, Unfinished {
             if isTurned || clear != nil { styler.dim(changed, focus: clear, in: text) }
         }
         (openAt, focus) = (caret, clear)
+        settleFonts(paint.lines)
         surface.setTyping(typing(at: select.location))
         noteAsking()
+        if bare != nil, filling == nil { filling = Task { await fillRest() } }
     }
+
+    /// 翻开时先涂多少字。
+    private static let sight = 12_000
+
+    /// 前面多了少了几个字，没涂的那一段跟着挪。
+    private func shift(_ range: Range<Int>, _ count: Int) {
+        guard let at = bare else { return }
+        bare = at >= range.upperBound ? at + count - range.count : min(at, range.lowerBound)
+    }
+
+    /// 从头到 `place` 都要涂好。
+    private func fill(to place: Int) {
+        guard let from = bare, place > from, let surface, !surface.isComposing, pending == nil else { return }
+        let count = surface.words.length, end = min(place, count)
+        let lines = draft.lines(in: from..<end), caret = isWriting ? surface.selection : Self.nowhere
+        bare = end < count ? max(end, lines.last?.range.upperBound ?? end) : nil
+        if bare == count { bare = nil }
+        surface.restyle { text in
+            styler.lay(lines, into: text, caret: caret)
+            if let focus { styler.dim(lines.map { NSRange($0.range) }, focus: focus, in: text) }
+        }
+        settleFonts(lines)
+    }
+
+    /// 系统把“哪里的字体还没补齐”记成一整段。留着篇末没补的，每打一个字都要从这里往后补几千个字，所以涂完就补好。
+    private func settleFonts(_ lines: [PaintLine]) {
+        guard let from = lines.first?.range.lowerBound, let to = lines.map(\.range.upperBound).max(), from < to else { return }
+        surface?.words.ensureAttributesAreFixed(in: NSRange(from..<to))
+    }
+
+    /// 剩下的一段一段补，每段不超过几毫秒，打字和翻动插得进来。
+    private func fillRest() async {
+        var step = 4000
+        while let from = bare, !Task.isCancelled {
+            if surface?.isComposing == false, pending == nil {
+                let start = ContinuousClock.now
+                fill(to: from + step)
+                step = ContinuousClock.now - start > .milliseconds(8) ? max(1000, step / 2) : min(32_000, step * 2)
+                await Task.yield()
+            }
+            try? await Task.sleep(for: .milliseconds(bare == from ? 100 : 3))
+        }
+        filling = nil
+    }
+
+    /// 翻得比补得快，翻到了还没涂的地方。这会儿正在排版，不能动，排完马上补到那里。
+    private func want(_ place: Int) {
+        guard let bare, place >= bare, wanted == nil else { return }
+        wanted = Task {
+            wanted = nil
+            fill(to: place + Self.sight)
+        }
+    }
+
+    @ObservationIgnored private var wanted: Task<Void, Never>?
 
     private func refocus() {
         repaint()
@@ -482,6 +556,7 @@ final class Editor: NSObject, Unfinished {
 
     /// 旁白念的。屏幕上遮着的账号密码也不念出来，换成一样长的点，念到第几个字还对得上。没有遮着的就是空的。
     var spoken: String? {
+        fill(to: .max)
         guard let text = surface?.words else { return nil }
         var hidden: [NSRange] = []
         text.enumerateAttribute(.look, in: NSRange(location: 0, length: text.length)) { value, range, _ in
@@ -716,7 +791,10 @@ extension Editor: @preconcurrency NSTextStorageDelegate, @preconcurrency NSTextL
     ) -> NSTextLayoutFragment {
         guard let words = (element as? NSTextParagraph)?.attributedString, words.length > 0,
               let look = words.attribute(.look, at: 0, effectiveRange: nil) as? LineLook
-        else { return NSTextLayoutFragment(textElement: element, range: element.elementRange) }
+        else {
+            if bare != nil { want(manager.offset(from: manager.documentRange.location, to: place)) }
+            return NSTextLayoutFragment(textElement: element, range: element.elementRange)
+        }
         return LineFragment(element, look: look, page: page, sight: look.picture.flatMap { pictures.sight($0.target) })
     }
 }

@@ -122,3 +122,37 @@ private final class Desk {
         }
     }
 }
+
+@Suite struct 分段涂 {
+    private static let text = (0..<60).map { "## 第 \($0) 节\n\n**一**句话，[[别处]]。\n\n- 甲\n- 乙\n\n| 名 | 数 |\n| --- | --- |\n| 茶 | \($0) |\n" }.joined(separator: "\n")
+
+    @Test(arguments: [1, 7, 300, 5000]) func 一段一段取的合起来和整篇一样(_ step: Int) {
+        let draft = Draft(Self.text), whole = Draft(Self.text).paint(since: 0, select: 3..<3).lines
+        var lines = draft.paint(since: 0, select: 3..<3, first: 0..<step).lines
+        #expect(lines.count < whole.count || step >= draft.text.utf16.count)
+        while let end = lines.last?.range.upperBound, end < draft.text.utf16.count {
+            let more = draft.lines(in: end..<min(end + step, draft.text.utf16.count))
+            #expect(more.first?.range.lowerBound == end)
+            guard !more.isEmpty else { return }
+            lines += more
+        }
+        // 篇末的空行里没有字，不用涂。
+        #expect(lines.filter { !$0.range.isEmpty } == whole.filter { !$0.range.isEmpty })
+    }
+
+    @Test func 只涂了开头也接得上后面的改动() {
+        let draft = Draft(Self.text), count = draft.text.utf16.count
+        var paint = draft.paint(since: 0, select: nil, first: 0..<50)
+        draft.edit(count - 3..<count - 3, with: "改")
+        #expect(draft.lines(in: 0..<10).isEmpty)
+        paint = draft.paint(since: paint.ticket, select: nil)
+        #expect(paint.lines.map(\.range).contains { $0.contains(count - 3) } && paint.lines.count < 8)
+        #expect(draft.lines(in: 0..<count + 1) == Draft(draft.text).paint(since: 0, select: nil).lines)
+    }
+
+    @Test func 空的一篇() {
+        let draft = Draft("")
+        #expect(draft.paint(since: 0, select: nil, first: 0..<0).lines == Draft("").paint(since: 0, select: nil).lines)
+        #expect(draft.lines(in: 0..<100).count == draft.paint(since: 0, select: nil).lines.count)
+    }
+}

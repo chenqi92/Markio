@@ -106,6 +106,22 @@ struct Screen {
         chunks.indices.flatMap { chunk in look(chunk, text).rows.indices.map { draw(row(chunk, $0, in: text)) } }
     }
 
+    /// `range` 碰到的几行。
+    func lines(within range: Range<Int>, in text: Units) -> [PaintLine] {
+        (chunk(at: range.lowerBound)...chunk(at: range.upperBound)).flatMap { chunk in
+            let rows = look(chunk, text).rows, start = starts[chunk]
+            let first = max(0, rows.map(\.start).last(at: range.lowerBound - start))
+            var out: [PaintLine] = []
+            for at in rows.indices[min(first, rows.count)...] {
+                let own = start + rows[at].start
+                // 篇末那个空行也要给出去。
+                if own >= range.upperBound, own > range.lowerBound, own < text.count { break }
+                out.append(draw(row(chunk, at, in: text)))
+            }
+            return out
+        }
+    }
+
     /// 和 `old` 那一次不一样的几行。
     func lines(since old: Screen, in text: Units) -> [PaintLine] {
         let (count, before) = (chunks.count, old.chunks.count)

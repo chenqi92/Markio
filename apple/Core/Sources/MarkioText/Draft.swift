@@ -119,16 +119,24 @@ public final class Draft {
 
     // MARK: 样子
 
-    /// 从 `ticket` 那一次到现在，哪几行要重新涂。0 是整篇。
+    /// 从 `ticket` 那一次到现在，哪几行要重新涂。0 是从头涂，长文先要 `first` 这一段，别的用 `lines` 慢慢取。
     ///
     /// `select` 是空的表示没在写，这时标记全收着。
-    public func paint(since ticket: Int, select: Range<Int>?) -> Paint {
+    public func paint(since ticket: Int, select: Range<Int>?, first: Range<Int>? = nil) -> Paint {
         if let offered, offered.ticket == ticket { applied = offered }
         if applied?.ticket != ticket { applied = nil }
         tickets += 1
         let now = Screen(document, ticket: tickets, select: select)
         offered = now
-        let lines = document.read { text in applied.map { now.lines(since: $0, in: text) } ?? now.lines(in: text) }
+        let lines = document.read { text in
+            applied.map { now.lines(since: $0, in: text) } ?? first.map { now.lines(within: $0, in: text) } ?? now.lines(in: text)
+        }
         return Paint(ticket: tickets, lines: lines)
+    }
+
+    /// 上一次给出去的样子里，`range` 碰到的几行。
+    public func lines(in range: Range<Int>) -> [PaintLine] {
+        guard let offered, offered.touched == nil else { return [] }
+        return document.read { offered.lines(within: range.clamped(to: 0..<$0.count), in: $0) }
     }
 }

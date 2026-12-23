@@ -13,6 +13,7 @@
 | iPhone、iPad、iPhone Duo、Mac | Swift，SwiftUI + TextKit 2 | 写作、书架、搜索、待办、同步、手写都有了，在模拟器上测 |
 | Android | Kotlin，Compose | 同样这些都有了，还没上真机 |
 | Windows | C#，WinUI 3 | 同样这些都有了，能编译，还没在真的 Windows 上走过 |
+| 服务端 | Go，一个文件 | 公开文集、访客搜索和提问、几台设备同步都有了 |
 
 ## 要做成什么样
 
@@ -21,7 +22,8 @@
 - **多台设备一起改**：能合的自动合，合不上的两份都留着，由你来选
 - **手写**：Apple Pencil 和各种触控笔写在页面里，存成普通的 SVG，别处也看得到，回来还能接着写；在 iPhone、iPad 上写的字搜得到
 - **不怕改错删错**：以前的版本挑一版放回来，删掉的在回收站里，几个平台放在同一个地方
-- **八套主题**：原生、纸墨、稿纸、青瓷、蓝晒、器材、书衣、高对比，书架上的封面跟着主题换画法
+- **选几本给别人看**：挑好的文集变成网页，访客能搜、能问，答案带着出处；没写到的记下来，等你补一篇
+- **八套主题**：原生、纸墨、稿纸、青瓷、蓝晒、器材、书衣、高对比，书架上的封面跟着主题换画法，公开的网页也用同一套
 
 ## 目录
 
@@ -36,7 +38,8 @@ windows/   Windows 客户端
   App/       界面
   Core/      文字引擎、资料库和排版，在哪个系统上都能测
   Preview/   用 Uno 把同一份界面在 Linux、Mac 上开起来看
-design/    各平台读同一份主题、封面和图标
+server/    服务端，纯 Go，编出来只有一个文件
+design/    各平台读同一份主题、封面、字体和图标
 dialect/   Markdown 写法用例，各平台的实现都要通过
 ```
 
@@ -76,6 +79,16 @@ cd windows
 dotnet test Tests
 dotnet run --project App        # 在 Windows 上
 dotnet run --project Preview    # 在 Linux、Mac 上看界面
+```
+
+### 服务端
+
+需要 Go 1.26。怎么放到自己的服务器上，见 [server/README.md](server/README.md)。
+
+```sh
+cd server
+go run . -docs ~/文档库 -data ~/markio-数据
+go test ./...
 ```
 
 ## 其他

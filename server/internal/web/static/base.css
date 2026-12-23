@@ -1,0 +1,38 @@
+/* 底子：重置、字、按钮、输入框、封面。颜色和字体全部来自主题的变量，这里不写死 */
+*{box-sizing:border-box;min-width:0}
+html{height:100%;-webkit-text-size-adjust:100%;scrollbar-color:color-mix(in srgb,var(--edge) 55%,transparent) transparent}
+body{margin:0;min-height:100%;font:var(--ui)/1.5 var(--f-ui);background:var(--page);color:var(--ink);--focus:var(--ink);-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility;-webkit-tap-highlight-color:color-mix(in srgb,var(--ink) 10%,transparent)}
+button,input,textarea,select{font:inherit;color:inherit;letter-spacing:inherit}
+button{background:none;border:0;padding:0;cursor:pointer;text-align:start;touch-action:manipulation}
+button:disabled{opacity:.45;cursor:default}
+ul,ol,dl,dd,h1,h2,h3,p,figure,blockquote,fieldset{margin:0;padding:0;border:0;list-style:none}
+h1,h2,h3{font:inherit;font-weight:600}
+a{color:inherit;text-decoration:none}
+[hidden]{display:none!important}
+:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+:where(a,button,summary):focus-visible{border-radius:3px}
+::selection{background:var(--sel);color:var(--ink)}
+summary{cursor:pointer;list-style:none}
+summary::-webkit-details-marker{display:none}
+.ic{width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-width:1.4;stroke-linejoin:round;stroke-linecap:round}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.skip{position:absolute;left:12px;top:-60px;z-index:9;padding:10px 16px;background:var(--accent);color:var(--onAccent);border-radius:var(--r)}
+.skip:focus{top:10px}
+
+.btn{min-height:max(36px,2.6em);padding:0 16px;border-radius:min(var(--r),10px);background:var(--btn,var(--accent));color:var(--btnInk,var(--onAccent));font-weight:600;display:inline-flex;align-items:center;justify-content:center;gap:7px;white-space:nowrap;flex:none}
+.btn:hover{filter:brightness(1.1)}
+.btn.ghost{background:none;color:inherit;font-weight:500;box-shadow:inset 0 0 0 var(--lw) var(--edge)}
+.btn.ghost:hover{background:color-mix(in srgb,currentColor 8%,transparent);filter:none}
+.btn.risk{background:var(--bad);color:var(--page)}
+.ib{width:40px;height:40px;display:inline-grid;place-items:center;border-radius:min(var(--r),10px);flex:none}
+.ib:hover{background:color-mix(in srgb,currentColor 9%,transparent)}
+.field{display:block;width:100%;min-height:44px;border:0;border-radius:min(var(--r),12px);padding:0 14px;background:var(--raised);color:var(--ink);font-size:16px;box-shadow:inset 0 0 0 var(--lw) var(--edge)}
+textarea.field{padding:11px 14px;line-height:1.7;font-family:var(--f-text);resize:vertical;min-height:108px;field-sizing:content;max-height:60vh}
+.field:focus-visible{outline-offset:-1px}
+.field::placeholder{color:var(--ink3);opacity:1}
+.need{display:inline-grid;place-items:center;min-width:21px;height:19px;padding:0 6px;border-radius:9px;background:var(--need);color:var(--onNeed);font:600 var(--ui2)/1 var(--f-ui);font-variant-numeric:tabular-nums;flex:none}
+.cover{display:block;width:100%;aspect-ratio:150/204;filter:drop-shadow(0 1px 1px rgb(0 0 0/.18)) drop-shadow(0 5px 9px rgb(0 0 0/.16))}
+.ct{font-family:var(--f-heading)}
+.cm{font-family:var(--f-mono)}
+mark{background:var(--mark);color:var(--ink);padding:.06em .12em;margin:0 -.04em;border-radius:min(var(--r),4px);box-decoration-break:clone;-webkit-box-decoration-break:clone}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}

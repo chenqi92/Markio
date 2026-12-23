@@ -1,0 +1,122 @@
+{{define "side"}}<nav class="side" aria-label="栏目">
+<a class="name" href="/">{{.Name}}</a>
+<a href="/desk/questions"{{if eq .Tab "questions"}} aria-current="page"{{end}}>{{icon "chat"}}<span>问题</span>{{if .Waiting}}<b class="need" data-waiting>{{.Waiting}}</b>{{else}}<b class="need" data-waiting hidden></b>{{end}}</a>
+<a href="/desk/gaps"{{if eq .Tab "gaps"}} aria-current="page"{{end}}>{{icon "gap"}}<span>没写到的</span></a>
+<a href="/desk/books"{{if eq .Tab "books"}} aria-current="page"{{end}}>{{icon "book"}}<span>文集</span></a>
+<a href="/desk/look"{{if eq .Tab "look"}} aria-current="page"{{end}}>{{icon "look"}}<span>外观</span></a>
+<a href="/desk/devices"{{if eq .Tab "devices"}} aria-current="page"{{end}}>{{icon "device"}}<span>设备</span></a>
+</nav>{{end}}
+
+{{define "door"}}{{template "head" .}}<body class="door">
+<main><img src="/favicon.ico" width="72" height="72" alt="">
+<h1>{{.Name}}</h1>
+<form method="post" action="/desk/in">
+<input type="hidden" name="to" value="{{.Question}}">
+{{with .Problem}}<p class="say" role="alert">{{.}}</p>{{end}}
+{{if .Focus}}<input class="field" name="code" aria-label="设置码" placeholder="设置码，终端里有" autocomplete="one-time-code" autocapitalize="none" spellcheck="false" required autofocus>
+<input class="field" type="password" name="password" aria-label="新密码" placeholder="设一个密码，至少 8 个字" autocomplete="new-password" minlength="8" required>
+<button class="btn">开始用</button>
+{{else}}<input class="field" type="password" name="password" aria-label="密码" placeholder="密码" autocomplete="current-password" required autofocus>
+<button class="btn">登录</button>{{end}}
+</form></main>
+</body></html>{{end}}
+
+{{define "questions"}}{{template "head" .}}<body class="desk{{if .Thread}} has-thread{{end}}{{if .IsList}} is-list{{end}}" data-desk>
+{{template "side" .}}
+<div class="list"><header class="bar"><h1>问题</h1></header>
+{{if .Threads}}<ul>{{range .Threads}}<li><a href="/desk/questions/{{.ID}}"{{if $.Thread}}{{if eq .ID $.Thread.ID}} aria-current="page"{{end}}{{end}}><b>{{.Question}}</b><small>{{if eq .State "waiting"}}<i class="you">等你回</i>{{else if eq .State "answered"}}等对方{{else}}已解决{{end}}，{{ago .Updated}}</small></a></li>{{end}}</ul>{{else}}<p class="none">还没有人提问。</p>{{end}}
+</div>
+{{if .Thread}}<main class="pane">
+<header class="bar"><a class="ib back" href="/desk/questions" aria-label="全部问题">{{icon "back"}}</a><h1>{{.Thread.Question}}</h1>
+<form method="post" action="/desk/questions/{{.Thread.ID}}" class="acts">{{if eq .Thread.State "solved"}}<button class="btn ghost" name="do" value="open">重新打开</button>{{else}}<button class="btn ghost" name="do" value="solved">{{icon "check"}}已解决</button>{{end}}</form></header>
+<div class="msgs">{{range .Messages}}<div class="msg{{if .Mine}} out{{end}}">{{if .Mine}}<div class="doc">{{.HTML}}</div>{{else}}<p>{{.Text}}</p>{{end}}<small>{{moment .Time}}</small></div>{{end}}</div>
+<form class="reply" method="post" action="/desk/questions/{{.Thread.ID}}" id="reply">
+{{with .Problem}}<p class="say" role="alert">{{.}}</p>{{end}}
+<textarea class="field" name="text" aria-label="回复" placeholder="回复" required maxlength="4000">{{.Question}}</textarea>
+<button class="btn">发送</button>
+</form>
+</main>
+<aside class="know">
+{{if .Refs}}<h2>写过的</h2>{{range .Refs}}<section class="card"><h3><a href="{{.URL}}" target="_blank">{{.Page.Title}}</a></h3><p>{{range .Parts}}{{if .IsHit}}<mark>{{.Text}}</mark>{{else}}{{.Text}}{{end}}{{end}}</p><button class="btn ghost" data-insert="{{.Link}}" hidden>放进回复</button></section>{{end}}{{end}}
+{{if .Thread.Doc}}<p class="done">{{icon "check"}}写成了“{{stem .Thread.Doc}}”，是草稿，写好以后去掉 draft 再公开。</p>
+{{else}}<form method="post" action="/desk/questions/{{.Thread.ID}}" class="write"><h2>写成文章</h2>{{template "folders" .}}<button class="btn ghost" name="do" value="write">起一篇草稿</button></form>{{end}}
+<details class="risky"><summary>删掉这个问题</summary><form method="post" action="/desk/questions/{{.Thread.ID}}"><p>来回的话都会删掉，找不回来。</p><button class="btn risk" name="do" value="remove">删掉</button></form></details>
+</aside>{{else}}<main class="pane"></main>{{end}}
+</body></html>{{end}}
+
+{{define "folders"}}{{if .Folders}}<label class="pick"><span class="sr">放进哪个文集</span><select name="folder">{{range .Folders}}<option>{{.}}</option>{{end}}</select></label>{{end}}{{end}}
+
+{{define "gaps"}}{{template "head" .}}<body class="desk wide" data-desk>
+{{template "side" .}}
+<main class="pane"><header class="bar"><h1>没写到的</h1></header>
+<div class="body">{{if .Gaps}}<ul class="rows">{{range .Gaps}}<li><div><b>{{.Question}}</b><small>{{.Count}} 次，{{ago .Last}}</small></div>
+{{if .Doc}}<span class="done">{{icon "check"}}正在写“{{stem .Doc}}”</span><form method="post"><input type="hidden" name="question" value="{{.Question}}"><button class="btn ghost" name="do" value="drop">去掉</button></form>
+{{else}}<form method="post"><input type="hidden" name="question" value="{{.Question}}">{{template "folders" $}}<button class="btn ghost" name="do" value="write">写一篇</button><button class="btn ghost" name="do" value="drop">不用写</button></form>{{end}}</li>{{end}}</ul>
+{{else}}<p class="none">问到的都写过了。</p>{{end}}</div></main>
+</body></html>{{end}}
+
+{{define "books"}}{{template "head" .}}<body class="desk wide" data-desk>
+{{template "side" .}}
+<main class="pane"><header class="bar"><h1>文集</h1></header>
+<div class="body">{{if .Volumes}}<ul class="shelf">{{range .Volumes}}<li><a href="/desk/book?folder={{.Folder}}">{{.Cover}}<p><span>{{.Name}}</span><small>{{if not .Book}}没公开{{else if .Changes}}<i class="you">{{.Changes}} 处改动</i>{{else}}已公开{{end}}</small></p></a></li>{{end}}</ul>
+{{else}}<div class="none"><p>文档库还是空的。</p><p><a class="btn" href="/desk/devices">连上一台设备</a></p></div>{{end}}</div></main>
+</body></html>{{end}}
+
+{{define "book-plan"}}{{template "head" .}}<body class="desk" data-desk>
+{{template "side" .}}
+<main class="pane plan"><form method="post" action="/desk/book" id="plan">
+<input type="hidden" name="folder" value="{{.Volume.Folder}}">
+<header class="bar"><a class="ib" href="/desk/books" aria-label="全部文集">{{icon "back"}}</a><h1>{{.Volume.Name}}</h1>
+<div class="acts"><button class="btn ghost" name="do" value="try" formtarget="_blank">先看看</button><button class="btn" name="do" value="publish">{{if .Volume.Book}}更新{{else}}公开{{end}}</button></div></header>
+<div class="body">
+{{if .Volume.Book}}<p class="where"><a href="{{.Volume.URL}}" target="_blank">{{.Address}}/{{.Volume.Book.Slug}}/{{icon "out"}}</a></p>{{end}}
+{{range .Items}}<fieldset>{{with .Name}}<legend>{{.}}</legend>{{end}}<ul class="docs">{{range .Items}}<li data-state="{{.State}}">
+{{if eq .State "gone"}}<span class="row"><i></i><b>{{.Title}}</b><small>库里没有了</small></span>
+{{else if eq .State "draft"}}<span class="row"><i></i><b>{{.Title}}</b><small>写着不公开</small></span>
+{{else if eq .State "broken"}}<span class="row"><i></i><b>{{.Title}}</b><small>认不出编码</small></span>
+{{else}}<label class="row"><input type="hidden" name="listed" value="{{.Path}}"><input type="checkbox" name="doc" value="{{.Path}}"{{if ne .State "held"}} checked{{end}}><b>{{.Title}}</b>{{if $.Volume.Book}}{{if eq .State "fresh"}}<small class="you">新写的</small>{{else if eq .State "changed"}}<small class="you">改过</small>{{end}}{{end}}</label>{{end}}</li>{{end}}</ul></fieldset>{{end}}
+</div></form></main>
+<aside class="know">
+{{.Volume.Cover}}
+<label class="switch"><input type="checkbox" name="auto" form="plan"{{if .Volume.Book}}{{if .Volume.Book.Auto}} checked{{end}}{{end}}><span>改过的和新写的自动公开</span></label>
+{{with .Plan.Pictures}}<h2>{{len .}} 张图片一起公开</h2><ul class="files">{{range .}}<li>{{.Path}}</li>{{end}}</ul>{{end}}
+{{with .Plan.Attachments}}<h2>{{len .}} 个附件一起公开</h2><ul class="files">{{range .}}<li>{{.Path}}<small>{{size .Size}}</small></li>{{end}}</ul>{{end}}
+{{with .Plan.Lost}}<h2>指到没公开的文档，只留文字</h2><ul class="files">{{range .}}<li>{{.Title}}<small>{{.Count}} 处</small></li>{{end}}</ul>{{end}}
+{{if .Volume.Book}}<details class="risky"><summary>取消公开</summary><form method="post" action="/desk/book"><input type="hidden" name="folder" value="{{.Volume.Folder}}"><p>网页马上打不开，文档还在。</p><button class="btn risk" name="do" value="withdraw">取消公开</button></form></details>{{end}}
+</aside>
+</body></html>{{end}}
+
+{{define "skins"}}{{template "head" .}}<body class="desk wide" data-desk>
+{{template "side" .}}
+<main class="pane"><form method="post">
+<header class="bar"><h1>外观</h1><div class="acts"><button class="btn">保存</button></div></header>
+<div class="body">
+<div class="pair"><label><span>网站的名字</span><input class="field" name="name" value="{{.Set.Name}}" maxlength="40" required></label>
+<label><span>没放进文件夹的文档叫</span><input class="field" name="loose" value="{{.Set.Loose}}" maxlength="40" required></label></div>
+<label class="switch"><input type="checkbox" name="open"{{if not .Set.Closed}} checked{{end}}><span>访客可以提问</span></label>
+<fieldset class="tries"><legend class="sr">主题</legend>{{range .Skins}}<label class="try" data-try="{{.ID}}"><input type="radio" name="skin" value="{{.ID}}"{{if .IsOn}} checked{{end}}>
+<span class="mini" aria-hidden="true"><span class="t"></span><span class="p"><b>{{$.Set.Name}}</b><i></i><i></i><i></i></span>{{.Cover}}</span>
+<span class="n">{{.Name}}</span></label>{{end}}</fieldset>
+</div></form></main>
+</body></html>{{end}}
+
+{{define "devices"}}{{template "head" .}}<body class="desk wide" data-desk>
+{{template "side" .}}
+<main class="pane"><header class="bar"><h1>设备</h1></header>
+<div class="body narrow">
+{{with .Problem}}<p class="say" role="alert">{{.}}</p>{{end}}{{with .Done}}<p class="done">{{icon "check"}}{{.}}</p>{{end}}
+{{if .Fresh}}<section class="card fresh"><h2>{{.FreshName}}</h2>
+<p>在 Markio 里添加 WebDAV 来源，照着填。密码只显示这一次。</p>
+<dl><dt>地址</dt><dd><code>{{.Address}}</code><button class="ib" data-copy="{{.Address}}" aria-label="复制地址" hidden>{{icon "copy"}}</button></dd>
+<dt>用户名</dt><dd><code>markio</code><button class="ib" data-copy="markio" aria-label="复制用户名" hidden>{{icon "copy"}}</button></dd>
+<dt>密码</dt><dd><code>{{.Fresh}}</code><button class="ib" data-copy="{{.Fresh}}" aria-label="复制密码" hidden>{{icon "copy"}}</button></dd></dl></section>{{end}}
+{{if .Devices}}<ul class="rows">{{range .Devices}}<li><div><b>{{.Name}}</b><small>{{if .Seen.IsZero}}还没连过{{else}}{{ago .Seen}}来过{{end}}</small></div>
+<details class="risky"><summary>收回</summary><form method="post"><input type="hidden" name="remove" value="{{.ID}}"><p>这台设备不能再同步。</p><button class="btn risk">收回密码</button></form></details></li>{{end}}</ul>{{end}}
+<form method="post" class="add"><input class="field" name="name" aria-label="设备的名字" placeholder="设备的名字，比如 我的 iPhone" maxlength="40" required><button class="btn">{{icon "plus"}}添加设备</button></form>
+<details class="pass"><summary class="btn ghost">换密码</summary><form method="post" action="/desk/password">
+<input class="field" type="password" name="old" aria-label="现在的密码" placeholder="现在的密码" autocomplete="current-password" required>
+<input class="field" type="password" name="password" aria-label="新密码" placeholder="新密码，至少 8 个字" autocomplete="new-password" minlength="8" required>
+<button class="btn">换密码</button></form></details>
+<form method="post" action="/desk/out"><button class="btn ghost">退出登录</button></form>
+</div></main>
+</body></html>{{end}}

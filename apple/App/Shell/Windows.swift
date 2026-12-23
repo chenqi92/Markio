@@ -71,15 +71,10 @@ private struct Windowed: ViewModifier {
     @Environment(\.scenePhase) private var phase
     private let errands = Errands.shared
 
-    private var trouble: String? { model.trouble ?? model.store.trouble }
-
     func body(content: Content) -> some View {
         content
-            .alert("没做成", isPresented: .init { trouble != nil } set: { if !$0 { (model.trouble, model.store.trouble) = (nil, nil) } }) {
-                Button("好", role: .cancel) {}
-            } message: {
-                Text(trouble ?? "")
-            }
+            .tellingTrouble(model, isOn: !model.isSetting)
+            .placing(model, isOn: !model.isSetting)
             .namingBook(model)
             .fileImporter(isPresented: $model.isPicking, allowedContentTypes: Self.types) { picked in
                 Task { if let url = await model.attempt({ try picked.get() }) { await take([url]) } }
@@ -91,6 +86,7 @@ private struct Windowed: ViewModifier {
             }
             #if os(iOS)
             .onOpenURL { url in if url.isFileURL { Task { await take([url]) } } }
+            .sheet(isPresented: $model.isSetting) { NavigationStack { SettingsScreen() }.environment(model) }
             #endif
             .onChange(of: errands.next, initial: true) { Task { await run() } }
             // 别的软件可能刚改过直接打开的那几篇。
@@ -115,6 +111,26 @@ private struct Windowed: ViewModifier {
         await model.store.begin()
         for url in urls { if let doc = await model.open(url) { model.show(doc) } }
     }
+}
+
+private struct TellingTrouble: ViewModifier {
+    @Bindable var model: AppModel
+    let isOn: Bool
+
+    private var trouble: String? { model.trouble ?? model.store.trouble }
+
+    func body(content: Content) -> some View {
+        content.alert("没做成", isPresented: .init { isOn && trouble != nil } set: { if !$0, isOn { (model.trouble, model.store.trouble) = (nil, nil) } }) {
+            Button("好", role: .cancel) {}
+        } message: {
+            Text(trouble ?? "")
+        }
+    }
+}
+
+extension View {
+    /// 说出没做成的事。上面盖着别的一页时，由那一页来说。
+    func tellingTrouble(_ model: AppModel, isOn: Bool = true) -> some View { modifier(TellingTrouble(model: model, isOn: isOn)) }
 }
 
 extension UTType {
@@ -146,6 +162,25 @@ final class Opener: NSObject, NSApplicationDelegate {
     func application(_ application: NSApplication, open urls: [URL]) {
         waiting += urls.filter(\.isFileURL)
         flush()
+    }
+
+    /// 刚写完就按 ⌘Q，最后几个字也要存进去、传出去。
+    func applicationShouldTerminate(_ application: NSApplication) -> NSApplication.TerminateReply {
+        guard let store else { return .terminateNow }
+        Task {
+            await store.leave(within: .seconds(5))
+            application.reply(toApplicationShouldTerminate: true)
+        }
+        // 主线程正被别的事占着时，上面那件轮不到。到点照样要退得掉。
+        DispatchQueue.global().asyncAfter(deadline: .now() + 7) {
+            RunLoop.main.perform(inModes: [.modalPanel, .common]) { MainActor.assumeIsolated { NSApp.reply(toApplicationShouldTerminate: true) } }
+            CFRunLoopWakeUp(CFRunLoopGetMain())
+        }
+        return .terminateLater
+    }
+
+    func applicationDidBecomeActive(_ notification: Notification) {
+        Task { await store?.library.wake() }
     }
 
     private func flush() {

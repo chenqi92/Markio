@@ -119,7 +119,10 @@ extension Engine {
         guard try await remote.look(base.there) == nil else { throw Refused.changed }
         // 先忘掉再扔。反过来的话断在中间，后来同名的新文件会被当成是从这一篇改出来的。
         try ledger.forget(item.path)
-        try await folder.run { try $0.trash(local, version: base.hash) }
+        try await folder.run { folder in
+            try folder.trash(local, version: base.hash)
+            folder.tidy(Paths.folder(local))
+        }
         return Outcome(pulled: [item.path], didWork: true)
     }
 

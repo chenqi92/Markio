@@ -29,14 +29,16 @@ protocol EditorSurface: AnyObject {
 
 /// 一篇正开着的文档。文字以 `draft` 为准，屏幕上改了什么就告诉它，它说怎么涂就怎么涂。
 @MainActor @Observable
-final class Editor: NSObject {
+final class Editor: NSObject, Unfinished {
     let model: AppModel
     let doc: DocID
     private(set) var card: DocCard
     private(set) var canUndo = false
     private(set) var canRedo = false
-    /// 改动已经存进文件了。
-    private(set) var isSaved = true
+    /// 为什么没存进去。字先留在应用自己这里，隔一会儿再试。
+    private(set) var trouble: Trouble?
+    /// 在只看不改的来源里。
+    var isLocked: Bool { model.place(card.place)?.isReadOnly == true }
     /// 正在写，键盘或者笔在这里。
     var isWriting = false { didSet { if isWriting != oldValue { repaint() } } }
     private(set) var headings: [Heading] = []
@@ -91,6 +93,8 @@ final class Editor: NSObject {
     /// 正清楚着的是哪一段。
     @ObservationIgnored private var focus: NSRange?
     @ObservationIgnored private var saving: Task<Void, Never>?
+    /// 最早一处没存的改动是什么时候。一直不停笔，也不能一直不存。
+    @ObservationIgnored private var unsavedSince: ContinuousClock.Instant?
     @ObservationIgnored private var writing: Task<Void, Never>?
     @ObservationIgnored private var outlining: Task<Void, Never>?
     @ObservationIgnored private var ear: UUID?
@@ -104,23 +108,36 @@ final class Editor: NSObject {
         self.model = model
         self.page = page
         (doc, card) = (opened.card.id, opened.card)
-        draft = Draft(opened.text)
-        saved = (opened.text, opened.version)
+        // 上次没存进去的，接着它写。
+        let last = opened.rescue
+        draft = Draft(last?.text ?? opened.text)
+        saved = (last?.base ?? opened.text, last?.version ?? opened.version)
         pictures = Pictures(library: model.library, card: opened.card)
         isFresh = model.fresh == opened.card.id
         model.fresh = nil
         super.init()
-        undoManager.isAble = { [draft] in $0 ? draft.canRedo : draft.canUndo }
+        undoManager.isAble = { [weak self] in
+            guard let self, !isLocked else { return false }
+            return $0 ? draft.canRedo : draft.canUndo
+        }
         undoManager.go = { [weak self] in self?.step(redo: $0) }
         pictures.onArrive = { [weak self] in self?.fitPicture($0) }
         ear = model.store.listen(doc) { [weak self] in Task { await self?.catchUp() } }
+        model.store.join(self)
         refreshState()
+        if last != nil { Task { await resume(opened) } }
+    }
+
+    /// 没存进去的这段时间，磁盘上也许变过，先合到一起再存。
+    private func resume(_ opened: OpenedDoc) async {
+        if opened.version != saved.version { try? await takeIn(opened.text, opened.version) }
+        await save()
     }
 
     /// 关掉之前把最后几个字存好。
     func close() async {
-        saving?.cancel()
         await save()
+        saving?.cancel()
         if saved.text == draft.text { await model.tidy(doc) }
         if let ear { model.store.unlisten(doc, ear) }
         ear = nil
@@ -205,7 +222,7 @@ final class Editor: NSObject {
     @discardableResult
     func press(_ key: TextKey, at place: NSRange? = nil) -> Bool {
         settle()
-        guard let surface, !surface.isComposing, pending == nil else { return false }
+        guard let surface, !isLocked, !surface.isComposing, pending == nil else { return false }
         guard var change = draft.press(key, select: Range(place ?? surface.selection)!) else { return false }
         if place != nil { change.select = nil }
         apply(change)
@@ -215,7 +232,7 @@ final class Editor: NSObject {
 
     private func step(redo: Bool) {
         settle()
-        guard surface?.isComposing == false, let change = redo ? draft.redo() : draft.undo() else { return }
+        guard !isLocked, surface?.isComposing == false, let change = redo ? draft.redo() : draft.undo() else { return }
         apply(change)
         if let range = change.select { surface?.show(NSRange(range), atTop: false) }
         scheduleSave()
@@ -224,7 +241,7 @@ final class Editor: NSObject {
     /// 放回旧版本。
     func replace(with text: String) {
         settle()
-        guard let change = draft.replace(with: text) else { return }
+        guard !isLocked, let change = draft.replace(with: text) else { return }
         apply(change)
         scheduleSave()
     }
@@ -332,8 +349,17 @@ final class Editor: NSObject {
     }
 
     func reveal(heading anchor: String?) {
+        // 刚打开的时候大纲还没算出来，现算。
+        let headings = analyze(draft.text).headings
         guard let anchor, let at = Links.heading(anchor, in: headings) else { return }
         reveal(headings[at])
+    }
+
+    func reveal(_ spot: AppModel.Spot) {
+        switch spot {
+        case let .words(range): reveal(range)
+        case let .heading(anchor): reveal(heading: anchor)
+        }
     }
 
     func reveal(_ heading: Heading) { reveal(heading.range.lowerBound..<heading.range.lowerBound, atTop: true) }
@@ -454,6 +480,19 @@ final class Editor: NSObject {
         return text.attribute(.look, at: place, effectiveRange: nil) as? LineLook
     }
 
+    /// 旁白念的。屏幕上遮着的账号密码也不念出来，换成一样长的点，念到第几个字还对得上。没有遮着的就是空的。
+    var spoken: String? {
+        guard let text = surface?.words else { return nil }
+        var hidden: [NSRange] = []
+        text.enumerateAttribute(.look, in: NSRange(location: 0, length: text.length)) { value, range, _ in
+            if let look = value as? LineLook, look.block == .credential, look.isFolded { hidden.append(range) }
+        }
+        if hidden.isEmpty { return nil }
+        let words = NSMutableString(string: text.string)
+        for range in hidden { words.replaceOccurrences(of: "[^\n]", with: "•", options: .regularExpression, range: range) }
+        return words as String
+    }
+
     func goal(at place: Int) -> Goal? {
         guard let text = surface?.words, place >= 0, place < text.length else { return nil }
         return text.attribute(.goal, at: place, effectiveRange: nil) as? Goal
@@ -492,7 +531,7 @@ final class Editor: NSObject {
 
     /// 附件放在这一篇旁边的“附件”里，引用照相对路径写，换别的软件打开也看得到。
     func insert(image: PlatformImage) {
-        guard let (name, bytes) = image.file else { return }
+        guard !isLocked, let (name, bytes) = image.file else { return }
         Task { await model.attempt { try await attach(bytes, name: name, folder: "附件") } }
     }
 
@@ -500,7 +539,7 @@ final class Editor: NSObject {
     @discardableResult
     func insert(files: [URL]) -> Bool {
         let pictures = files.filter { UTType(filenameExtension: $0.pathExtension)?.conforms(to: .image) == true }
-        guard !pictures.isEmpty else { return false }
+        guard !pictures.isEmpty, !isLocked else { return false }
         Task {
             await model.attempt {
                 for url in pictures {
@@ -517,7 +556,7 @@ final class Editor: NSObject {
     func describe(_ path: String, as words: String, was last: String) async {
         while surface?.isComposing == true { try? await Task.sleep(for: .milliseconds(500)) }
         settle()
-        guard let text = Links.describe(path, in: draft.text, at: card.path, as: words, was: last), let change = draft.replace(with: text) else { return }
+        guard !isLocked, let text = Links.describe(path, in: draft.text, at: card.path, as: words, was: last), let change = draft.replace(with: text) else { return }
         apply(change)
         await save()
     }
@@ -533,11 +572,18 @@ final class Editor: NSObject {
 
     // MARK: 存
 
+    /// 停笔一小会儿就存，一直不停笔也最多隔五秒。
     private func scheduleSave() {
         refreshState()
+        let now = ContinuousClock.now, since = unsavedSince ?? now
+        unsavedSince = since
+        save(after: min(.milliseconds(800), max(.zero, since + .seconds(5) - now)))
+    }
+
+    private func save(after wait: Duration) {
         saving?.cancel()
         saving = Task {
-            try? await Task.sleep(for: .milliseconds(800))
+            try? await Task.sleep(for: wait)
             if !Task.isCancelled { await save() }
         }
     }
@@ -546,7 +592,8 @@ final class Editor: NSObject {
     func save() async {
         settle()
         while let writing { await writing.value }
-        guard draft.text != saved.text else { return refreshState() }
+        unsavedSince = nil
+        guard draft.text != saved.text else { return await calm() }
         // 存完由它自己把 `writing` 清掉。留给等着的人清，别的等着的人先醒来，看到的还是这一次，就在原地打转了。
         let work = Task {
             await write()
@@ -558,7 +605,7 @@ final class Editor: NSObject {
     }
 
     private func write() async {
-        await model.attempt {
+        do {
             while draft.text != saved.text {
                 let text = draft.text
                 switch try await model.library.save(doc, text: text, from: saved.version) {
@@ -570,7 +617,44 @@ final class Editor: NSObject {
                     try await takeIn(theirs, version)
                 }
             }
+            trouble = nil
+        } catch is CancellationError {
+        } catch { await keep(error) }
+    }
+
+    /// 没存进去：先留一份在应用自己这里，再说是为什么。同一件事只说一次，标题那一排留着记号。
+    private func keep(_ error: any Error) async {
+        let why = error as? Trouble ?? Trouble(.other, error.localizedDescription)
+        let isKnown = trouble == why
+        trouble = why
+        do {
+            try await model.library.rescue(rescue)
+            if !isKnown { model.trouble = why.message }
+        } catch { model.trouble = "\(why.message)。这台设备上也留不下，先把字拷贝出来：\(error.localizedDescription)" }
+        save(after: .seconds(30))
+    }
+
+    private var rescue: Rescue { Rescue(card, text: draft.text, base: saved.text, version: saved.version) }
+
+    func keepAside() async {
+        settle()
+        if draft.text != saved.text { try? await model.library.rescue(rescue) }
+    }
+
+    /// 没有要存的。改回了原样，留着的那份就不要了。
+    private func calm() async {
+        if trouble != nil {
+            trouble = nil
+            await model.library.forgetRescue(doc)
         }
+        refreshState()
+    }
+
+    /// 存不进去的字已经另存了一份，这一篇回到磁盘上的样子。
+    func letGo() async {
+        settle()
+        if let change = draft.replace(with: saved.text) { apply(change) }
+        await save()
     }
 
     /// 别处改过这一篇，并进来。输入法还没定下来，就等存的时候再说。
@@ -602,7 +686,6 @@ final class Editor: NSObject {
 
     func refreshState() {
         (canUndo, canRedo) = (draft.canUndo, draft.canRedo)
-        isSaved = draft.text == saved.text
         outlining?.cancel()
         outlining = Task {
             try? await Task.sleep(for: .milliseconds(300))

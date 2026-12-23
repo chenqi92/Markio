@@ -33,6 +33,7 @@ extension Library {
     }
 
     private func look(_ place: Place.ID) async throws {
+        if moving.contains(place) { throw CancellationError() }
         // 多数时候一眨眼就看完了，不用让界面跟着闪。
         let slow = Task { [weak self] in
             try await Task.sleep(for: .milliseconds(400))
@@ -54,7 +55,7 @@ extension Library {
             for doc in incoming { hub.tell(.incoming(doc: doc)) }
         } catch let error where !(error is CancellationError) {
             let trouble = Trouble.of(error, "这个文件夹")
-            update(place) { $0.trouble = trouble.message }
+            update(place) { $0.trouble = trouble }
             throw trouble
         }
     }
@@ -76,30 +77,45 @@ extension Library {
     }
 
     private func exchange(_ place: Place.ID) async throws {
+        if moving.contains(place) { throw CancellationError() }
+        let wasDirty = sites[place]?.isDirty == true
+        sites[place]?.isDirty = false
         update(place) { $0.isSyncing = true }
-        defer { update(place) { $0.isSyncing = false } }
+        defer { update(place) { ($0.isSyncing, $0.work) = (false, nil) } }
         do {
             let report = try await engine(place).run()
             if report.didWork || !report.pulled.isEmpty || !report.clashes.isEmpty { try await survey(place) }
             update(place) { status in
-                (status.held, status.trouble) = (report.held, Self.words(report))
-                if report.stopped == nil { status.lastSynced = .now }
+                (status.held, status.trouble) = (report.held, report.stopped ?? Self.trouble(report))
+                if report.stopped == nil { (status.lastSynced, status.unsent) = (.now, 0) }
             }
             if let stopped = report.stopped { throw stopped }
             try? sites[place]?.ledger?.setFact("synced", String(Date.now.timeIntervalSinceReferenceDate))
             recheck(place)
         } catch let error where !(error is CancellationError) {
             let trouble = (error as? Refused)?.trouble ?? Trouble.of(error, "同步")
-            update(place) { $0.trouble = trouble.message }
+            if wasDirty { sites[place]?.isDirty = true }
+            let unsent = await unsent(place)
+            update(place) { ($0.trouble, $0.unsent) = (trouble, unsent) }
             throw trouble
         }
     }
 
-    private static func words(_ report: Engine.Report) -> String? {
-        if let stopped = report.stopped { return stopped.message }
+    /// 一两个文件的事，说出是哪个。
+    private static func trouble(_ report: Engine.Report) -> Trouble? {
         guard let (path, why) = report.troubles.min(by: { $0.key < $1.key }) else { return nil }
         let more = report.troubles.count > 1 ? "等 \(report.troubles.count) 个文件" : ""
-        return "“\(Paths.name(path))”\(more)没同步成：\(why)"
+        return Trouble(.other, "“\(Paths.name(path))”\(more)没同步成：\(why)")
+    }
+
+    /// 这台设备上写过、还没传出去的有几个。
+    public func unsent(_ place: Place.ID) async -> Int {
+        guard places.contains(where: { $0.id == place && !$0.isReadOnly }), let ledger = try? ledger(place), let folder = try? folder(place) else { return 0 }
+        return (try? await folder.run { try Engine.unsent($0, ledger) }) ?? 0
+    }
+
+    private func show(_ done: Int, _ total: Int, _ place: Place.ID) {
+        update(place) { if $0.isSyncing, $0.work?.total != total || ($0.work?.done ?? 0) < done { $0.work = .init(done: done, total: total) } }
     }
 
     func ledger(_ place: Place.ID) throws -> Ledger? {
@@ -115,12 +131,17 @@ extension Library {
         if let ready = sites[place]?.engine { return ready }
         guard let about = places.first(where: { $0.id == place }), let ledger = try ledger(place) else { throw Self.unknown }
         guard let secret = try secrets.secret(for: Self.secretName(place)) else {
-            throw Trouble(.badCredentials, "这台设备上没有“\(about.name)”的密码，请断开以后重新连一次")
+            throw Trouble(.badCredentials, "这台设备上没有“\(about.name)”的密码")
         }
         guard let remote = about.origin.remote(secret: secret, transport: transport) else { throw Self.unknown }
         let engine = Engine(
             folder: try folder(place), remote: remote, ledger: ledger, device: device, writes: !about.isReadOnly,
-            keep: { [records] path, old in records.keep(old, at: path, in: place) })
+            keep: { [records] path, old in records.keep(old, at: path, in: place) },
+            progress: { [weak self] done, total in
+                // 几千件的时候，一件说一次也太吵。
+                guard total >= 10, done % max(1, total / 50) == 0 || done == total else { return }
+                Task { await self?.show(done, total, place) }
+            })
         sites[place]?.engine = engine
         return engine
     }
@@ -128,6 +149,7 @@ extension Library {
     // MARK: 一直看着
 
     func mind(_ place: Place.ID) {
+        if isAway { return }
         let look = Task { [weak self, pace] in
             // 资料库没了就不用看了。没看成的原因已经写在状态里。
             while !Task.isCancelled, await self?.isDone({ try await $0.survey(place) }) != nil { try? await Task.sleep(for: pace.look) }
@@ -177,7 +199,9 @@ extension Library {
 
     /// 应用里刚写过，过一会儿同步出去。
     func syncSoon(_ place: Place.ID) {
-        guard isStarted, isRemote(place) else { return }
+        guard isRemote(place) else { return }
+        sites[place]?.isDirty = true
+        guard isStarted else { return }
         sites[place]?.waiting?.cancel()
         sites[place]?.waiting = Task { [weak self, pace] in
             try? await Task.sleep(for: pace.settle)

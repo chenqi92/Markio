@@ -69,7 +69,7 @@ import Testing
         let place = try await library.addRemote(name: "家里", origin: .webdav(address: home(door), user: "小陈"), secret: "密码").id
         try? await library.refresh(place)
         #expect(try await library.read("小.md", in: place) == Data("小".utf8))
-        #expect(await library.status(of: place).trouble?.contains("太大") == true)
+        #expect(await library.status(of: place).trouble?.message.contains("太大") == true)
         #expect(dav.all["大.md"]?.count == 40_000)
     }
 
@@ -105,7 +105,7 @@ import Testing
         let door = try Doorway(FakeDAV())
         let remote = WebDAV(address: home(door), user: "小陈", password: "密码", transport: web)
         door.trick.change { $0 = { _ in .silent } }
-        await #expect(throws: Trouble(.offline, "等了很久，服务器没有回应")) { try await remote.list() }
+        await #expect(throws: Trouble(.slow, "等了很久，服务器没有回应")) { try await remote.list() }
         door.trick.change { $0 = { _ in .none } }
         #expect(try await remote.list().files.isEmpty)
         // 正等着的时候取消，马上就停。

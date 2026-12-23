@@ -4,9 +4,6 @@ import SwiftUI
 struct Sidebar: View {
     @Environment(AppModel.self) private var model
     @Environment(\.skin) private var skin
-    @State private var isSetting = false
-
-    @State private var adding: AddingPlace?
 
     var body: some View {
         List {
@@ -25,11 +22,7 @@ struct Sidebar: View {
                         SideRow(name: book.name, count: book.count, isOn: model.section == .book(book.id)) { Spine(book: book) }
                     }
                     .contextMenu { BookMenu(book: book) }
-                    .dropDestination(for: String.self) { ids, _ in
-                        let docs = ids.compactMap(UUID.init)
-                        Task { for doc in docs { await model.move(doc, into: book) } }
-                        return !docs.isEmpty
-                    }
+                    .onDrop(of: [.plainText], delegate: BookDrop(book: book, model: model))
                 }
                 Button { model.nameBook() } label: { SideRow(name: "新建文集", isOn: false) { Image(systemName: "plus") } }.rowBackground(false, skin)
             } header: { header("文集") }
@@ -42,7 +35,7 @@ struct Sidebar: View {
                     }
                     .contextMenu { PlaceMenu(place: place) }
                 }
-                AddPlaceMenu(adding: $adding) { SideRow(name: "添加来源", isOn: false) { Image(systemName: "plus") } }.rowBackground(false, skin)
+                AddPlaceMenu { SideRow(name: "添加来源", isOn: false) { Image(systemName: "plus") } }.rowBackground(false, skin)
             } header: { header("来源") }
             if !model.tags.isEmpty {
                 Section {
@@ -55,15 +48,13 @@ struct Sidebar: View {
             }
         }
         .listStyle(.sidebar)
-        .addingPlace($adding)
         .buttonStyle(.plain)
         .scrollContentBackground(.hidden)
         .background(skin.color(.side).ignoresSafeArea())
         #if os(iOS)
         .toolbar {
-            ToolbarItem(placement: .primaryAction) { Button("设置", systemImage: "gearshape") { isSetting = true } }
+            ToolbarItem(placement: .primaryAction) { Button("设置", systemImage: "gearshape") { model.isSetting = true } }
         }
-        .sheet(isPresented: $isSetting) { NavigationStack { SettingsScreen() } }
         #endif
     }
 
@@ -72,15 +63,30 @@ struct Sidebar: View {
     }
 
     private func link(_ section: AppModel.Section, @ViewBuilder _ label: () -> some View) -> some View {
-        Button {
-            if section == .shelf { model.goHome() } else { model.section = section }
-        } label: { label() }
+        Button { model.go(to: section) } label: { label() }
         .rowBackground(model.section == section, skin)
         .accessibilityAddTraits(model.section == section ? .isSelected : [])
     }
 
     private func header(_ name: String) -> some View {
         Text(name).themed(.ui, 12.5, weight: 500, .sideInk2)
+    }
+}
+
+/// 一篇拖到文集上。只收同一个来源里的：跨来源是另一回事，放不下就别显示能放。
+private struct BookDrop: DropDelegate {
+    let book: Book
+    let model: AppModel
+
+    func validateDrop(info: DropInfo) -> Bool {
+        guard let card = model.store.dragging else { return false }
+        return card.place == book.place && card.folder != book.folder && model.isWritable(book.place)
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        guard validateDrop(info: info), let card = model.store.dragging else { return false }
+        Task { await model.move(card.id, into: book) }
+        return true
     }
 }
 

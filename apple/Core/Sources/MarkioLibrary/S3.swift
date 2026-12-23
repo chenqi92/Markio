@@ -121,7 +121,7 @@ final class S3: Remote {
                 let path = String(item.key.dropFirst(prefix.count))
                 // `/` 结尾的是假装的文件夹。
                 guard item.key.hasPrefix(prefix), !path.hasSuffix("/"), !path.isEmpty else { continue }
-                if path.split(separator: "/").contains(where: { $0.hasPrefix(".") }) { continue }
+                if Skipped.hides(path: path) { continue }
                 if (try? Paths.check(path)) == nil {
                     out.unseen[path] = "“\(path)”这个名字放不进文件夹"
                     continue
@@ -200,7 +200,7 @@ final class S3: Remote {
     func probe(writing: Bool) async throws -> RemoteTraits {
         do {
             _ = try await list()
-        } catch let first as Trouble where first.code != .offline && first.code != .badCredentials {
+        } catch let first as Trouble where !first.isAway && first.code != .badCredentials {
             // 不认路径写法的，说法五花八门，干脆换另一种写法再试一次。
             guard !state.withLock({ isHostStyle }) else { throw first }
             state.withLock { isHostStyle = true }

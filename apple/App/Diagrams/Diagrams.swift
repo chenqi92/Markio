@@ -19,9 +19,21 @@ final class Diagrams: NSObject {
     private struct Job {
         var key: Key
         var skin: Skin
+        /// 卡住过一次，再来的。
+        var isSecond = false
+    }
+
+    private enum Outcome {
+        case drawn(DiagramPicture)
+        /// 写得不对，画不出来。
+        case broken
+        /// 等不到，或者系统把画图的那一块收走了，不是写法的事。
+        case stuck
     }
 
     private var done: [Key: State] = [:]
+    /// 卡住了的，过了这个时候再试。
+    private var again: [Key: ContinuousClock.Instant] = [:]
     private var waiting: [Key: [() -> Void]] = [:]
     private var queue: [Job] = []
     private var isBusy = false
@@ -33,7 +45,9 @@ final class Diagrams: NSObject {
 
     func state(_ source: String, skin: Skin, size: CGFloat, isOpen: Bool, _ arrived: @escaping () -> Void) -> State {
         guard source.contains(where: { !$0.isWhitespace }), source.utf16.count < 50_000 else { return .broken }
-        let key = Key(source: source, skin: skin.id, size: size), now = done[key]
+        let key = Key(source: source, skin: skin.id, size: size)
+        if let time = again[key], time < .now { (again[key], done[key]) = (nil, nil) }
+        let now = done[key]
         if case let .ready(picture)? = now {
             if isOpen { last = (source, picture) }
             return .ready(picture)
@@ -75,9 +89,16 @@ final class Diagrams: NSObject {
         defer { isBusy = false }
         while !queue.isEmpty {
             let job = queue.removeFirst()
-            let picture = await draw(job)
-            if done.count > 150 { done = [:] }
-            done[job.key] = picture.map(State.ready) ?? .broken
+            let outcome = await draw(job)
+            if done.count > 150 { (done, again) = ([:], [:]) }
+            switch outcome {
+            case let .drawn(picture): done[job.key] = .ready(picture)
+            case .broken: done[job.key] = .broken
+            case .stuck where !job.isSecond:
+                queue.append(Job(key: job.key, skin: job.skin, isSecond: true))
+                continue
+            case .stuck: (done[job.key], again[job.key]) = (.broken, .now + .seconds(60))
+            }
             let calls = waiting.removeValue(forKey: job.key) ?? []
             calls.forEach { $0() }
         }
@@ -85,16 +106,26 @@ final class Diagrams: NSObject {
 
     // MARK: 画
 
-    private func draw(_ job: Job) async -> DiagramPicture? {
-        let drawing = Task { try await render(job) }
-        // 有的写法会让它一直算下去。
+    private func draw(_ job: Job) async -> Outcome {
+        let (first, tell) = AsyncStream.makeStream(of: Outcome.self)
+        Task {
+            do {
+                tell.yield(try await render(job).map(Outcome.drawn) ?? .broken)
+            } catch let error as WKError where error.code == .javaScriptExceptionOccurred {
+                tell.yield(.broken)
+            } catch { tell.yield(.stuck) }
+        }
+        // 有的写法会让它一直算下去，叫也叫不停。到点就不等它了，换一块新的画后面的。
         let limit = Task {
             try await Task.sleep(for: .seconds(12))
-            drawing.cancel()
-            stop()
+            tell.yield(.stuck)
         }
         defer { limit.cancel() }
-        return try? await drawing.value
+        for await outcome in first {
+            if case .stuck = outcome { stop() }
+            return outcome
+        }
+        return .stuck
     }
 
     private func render(_ job: Job) async throws -> DiagramPicture? {

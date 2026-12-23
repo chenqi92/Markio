@@ -4,12 +4,9 @@ import SwiftUI
 struct ShelfScreen: View {
     @Environment(AppModel.self) private var model
     @Environment(\.skin) private var skin
-    @State private var isSetting = false
     @State private var width: CGFloat = 0
     @State private var clash: DocCard?
     @State private var showsAll = false
-
-    @State private var adding: AddingPlace?
 
     private var isWide: Bool { width >= 760 }
     private var margin: CGFloat { width < 500 ? 20 : 32 }
@@ -32,16 +29,14 @@ struct ShelfScreen: View {
                         Button("今日笔记", systemImage: "calendar") { Task { await model.today() } }
                         Button("新建文集", systemImage: "books.vertical") { model.nameBook() }
                         Button("打开文件", systemImage: "folder") { model.isPicking = true }
-                        AddPlaceMenu(adding: $adding) { Label("添加来源", systemImage: "externaldrive.badge.plus") }
+                        AddPlaceMenu { Label("添加来源", systemImage: "externaldrive.badge.plus") }
                         Button("回收站", systemImage: "trash") { model.section = .bin }
-                        Button("设置", systemImage: "gearshape") { isSetting = true }
+                        Button("设置", systemImage: "gearshape") { model.isSetting = true }
                     }
                 }
                 #endif
             }
         }
-        .addingPlace($adding)
-        .sheet(isPresented: $isSetting) { NavigationStack { SettingsScreen() } }
         .sheet(item: $clash) { ClashScreen(copy: $0) }
     }
 
@@ -129,9 +124,15 @@ struct ShelfScreen: View {
 
     @ViewBuilder private var needs: some View {
         let held = model.places.filter { !(model.status[$0.id]?.held.isEmpty ?? true) }
-        if !model.clashes.isEmpty || !held.isEmpty {
+        if !model.store.rescues.isEmpty || !model.broken.isEmpty || !model.clashes.isEmpty || !held.isEmpty {
             VStack(spacing: 4) {
                 Text("需要你").sectionTitle(skin)
+                ForEach(model.store.rescues) { one in
+                    NeedRow(symbol: "doc.badge.ellipsis", title: "“\(one.name)”还没存进去") { Task { await model.resume(one) } }
+                }
+                ForEach(model.broken) { place in
+                    NeedRow(symbol: place.symbol, title: model.complaint(of: place)) { model.placing = .mend(place) }
+                }
                 ForEach(model.clashes) { copy in
                     NeedRow(symbol: "doc.on.doc", title: "《\(model.clashName(copy))》两边都改过") { clash = copy }
                 }
@@ -213,7 +214,7 @@ struct NeedRow: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 12) {
-                Image(systemName: symbol).foregroundStyle(skin.color(.need))
+                Image(systemName: symbol).frame(width: 22).foregroundStyle(skin.color(.need))
                 Text(title).themed(.ui, 15, weight: 550).multilineTextAlignment(.leading)
                 Spacer()
                 Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(skin.color(.ink3))

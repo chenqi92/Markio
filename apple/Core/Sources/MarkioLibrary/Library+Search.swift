@@ -96,13 +96,9 @@ extension Library {
         return records.catalog.cards(in: nil).filter { ids.contains($0.id) }
     }
 
-    public func todos(limit: Int = 200) async throws -> [Todo] {
+    public func todos() async throws -> [Todo] {
         let all = try await ask { try $0.todos() }
-        var out = [Todo]()
-        for card in records.catalog.cards(in: nil) where out.count < limit {
-            out += (all[card.id] ?? []).prefix(limit - out.count).map { Todo(card: card, text: $0.text, mark: $0.mark) }
-        }
-        return out
+        return records.catalog.cards(in: nil).flatMap { card in (all[card.id] ?? []).map { Todo(card: card, text: $0.text, mark: $0.mark) } }
     }
 
     /// 太长的段落只留第一处命中的前后。

@@ -1,0 +1,53 @@
+{
+  "about": "哪些文件不管。`paths` 是一处来源里的全部文件。`hidden` 是系统和 NAS 自己留下的，不列、不同步、不公开，名字不分大小写。`aside` 是代码工程里的依赖和产物：照样同步，只是不进书架、搜索和待办；像 build 这样平常人也会用的名字，要旁边有工程文件才算。",
+  "cases": [
+    {
+      "name": "点开头的",
+      "paths": [".obsidian/app.json", ".git/说明.md", "读书/.草稿.md", "读书/茶.md"],
+      "hidden": [".obsidian/app.json", ".git/说明.md", "读书/.草稿.md"],
+      "aside": []
+    },
+    {
+      "name": "NAS 的回收站、缩略图和快照",
+      "paths": ["#recycle/茶.md", "读书/@eaDir/茶.md/SYNO.md", "#snapshot/a.md", "@Recycle/茶.md", "@Recently-Snapshot/茶.md", "读书/茶.md"],
+      "hidden": ["#recycle/茶.md", "读书/@eaDir/茶.md/SYNO.md", "#snapshot/a.md", "@Recycle/茶.md", "@Recently-Snapshot/茶.md"],
+      "aside": []
+    },
+    {
+      "name": "Windows 和移动硬盘留下的，大小写不同也算",
+      "paths": ["$RECYCLE.BIN/a.md", "System Volume Information/a.md", "图/Thumbs.db", "图/thumbs.db", "Desktop.ini", "lost+found/a.md", "图/a.png"],
+      "hidden": ["$RECYCLE.BIN/a.md", "System Volume Information/a.md", "图/Thumbs.db", "图/thumbs.db", "Desktop.ini", "lost+found/a.md"],
+      "aside": []
+    },
+    {
+      "name": "只是有点像的不算",
+      "paths": ["recycle/a.md", "@eaDir 说明.md", "关于 #recycle.md", "Thumbs.md", "lost and found/a.md"],
+      "hidden": [],
+      "aside": []
+    },
+    {
+      "name": "依赖包到哪里都不进书架",
+      "paths": ["站点/node_modules/a/README.md", "node_modules/b.md", "工具/__pycache__/a.md", "老站/bower_components/c/README.md", "站点/README.md", "node_modules 是什么.md"],
+      "hidden": [],
+      "aside": ["站点/node_modules/a/README.md", "node_modules/b.md", "工具/__pycache__/a.md", "老站/bower_components/c/README.md"]
+    },
+    {
+      "name": "旁边有工程文件，产物才不进书架",
+      "paths": ["站点/package.json", "站点/dist/a.md", "站点/build/b.md", "站点/docs/c.md", "站点/packages/x/build/d.md", "生活/build/健身计划.md", "生活/env/环境.md"],
+      "hidden": [],
+      "aside": ["站点/dist/a.md", "站点/build/b.md"]
+    },
+    {
+      "name": "几种工程",
+      "paths": ["甲/Cargo.toml", "甲/target/a.md", "乙/go.mod", "乙/vendor/a.md", "丙/pyproject.toml", "丙/venv/a.md", "丁/Package.swift", "丁/DerivedData/a.md", "戊/Podfile", "戊/Pods/a.md", "己/App.csproj", "己/obj/a.md", "己/bin/a.md", "庚/build.gradle.kts", "庚/build/a.md", "辛/pom.xml", "辛/target/x/a.md"],
+      "hidden": [],
+      "aside": ["甲/target/a.md", "乙/vendor/a.md", "丙/venv/a.md", "丁/DerivedData/a.md", "戊/Pods/a.md", "己/obj/a.md", "己/bin/a.md", "庚/build/a.md", "辛/target/x/a.md"]
+    },
+    {
+      "name": "叫这个名字的文档照样算，只看文件夹",
+      "paths": ["站点/package.json", "站点/build.md", "站点/dist", "node_modules.md"],
+      "hidden": [],
+      "aside": []
+    }
+  ]
+}

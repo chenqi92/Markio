@@ -108,7 +108,6 @@ import Testing
         let todos = try await desk.library.todos()
         #expect(todos.map(\.text) == ["买茶", "泡茶"])
         #expect(todos.allSatisfy { (text as NSString).substring(with: NSRange(location: $0.mark - 1, length: 3)) == "[ ]" })
-        #expect(try await desk.library.todos(limit: 1).count == 1)
     }
 
     @Test func 索引坏了自己重建不影响读写() async throws {

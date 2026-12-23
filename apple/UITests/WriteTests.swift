@@ -56,6 +56,11 @@ final class WriteTests: XCTestCase {
         page.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 32, dy: 148)).tap()
         shoot("勾上")
         XCTAssertEqual(text, "- [x] 浇花\n- [ ] 取快递")
+        // 光标还在后面那一行，接着写就是。
+        page.typeText("！")
+        XCTAssertEqual(text, "- [x] 浇花\n- [ ] 取快递！")
+        sleep(1)
+        shoot("勾完接着写")
     }
 
     func testBoldButton() {

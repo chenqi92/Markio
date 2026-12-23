@@ -149,9 +149,10 @@ struct TodoScreen: View {
         // 方框画得小，点得着的地方大。
         HStack(alignment: .top, spacing: 0) {
             Button { Task { await finish(todo) } } label: {
-                RoundedRectangle(cornerRadius: min(skin.shape.radius, 5)).strokeBorder(skin.color(.edge), lineWidth: 1.6)
+                RoundedRectangle(cornerRadius: min(skin.shape.radius, 5)).strokeBorder(skin.color(model.isWritable(todo.card.place) ? .edge : .line), lineWidth: 1.6)
                     .frame(width: Self.box, height: Self.box).frame(width: Self.reach, height: Self.reach).contentShape(.rect)
             }
+            .disabled(!model.isWritable(todo.card.place))
             .accessibilityLabel("做完了：\(todo.text)")
             Button { model.show(todo.card.id, at: todo.mark..<todo.mark) } label: {
                 Text(todo.text).themed(.text, skin.type.rowSize)
@@ -172,6 +173,8 @@ struct TodoScreen: View {
             if todo.mark > 0, todo.mark + 1 < text.length, text.substring(with: NSRange(location: todo.mark - 1, length: 3)) == "[ ]" {
                 text.replaceCharacters(in: NSRange(location: todo.mark, length: 1), with: "x")
                 _ = try await model.library.save(todo.card.id, text: text as String, from: opened.version)
+                // 旁边也许正开着这一篇。
+                model.store.wrote(todo.card.id, by: nil)
             }
             try await model.refresh()
         }

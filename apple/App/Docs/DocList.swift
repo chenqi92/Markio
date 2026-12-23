@@ -68,11 +68,12 @@ struct DocList: View {
 
     private var cards: [DocCard] { tagged ?? model.docs(in: section) }
 
+    private var isTag: Bool { if case .tag = section { true } else { false } }
+
     /// 拖进来的文档放到哪里。
     private var goal: (place: Place.ID, folder: String)? {
         switch section {
-        case let .book(id): model.book(id).map { ($0.place, $0.folder) }
-        case let .place(id): (id, "")
+        case .book, .place: model.room(in: section)
         default: nil
         }
     }
@@ -86,26 +87,33 @@ struct DocList: View {
                     .listRowBackground(background(card))
                     .ruled(isFirst: card.id == cards.first?.id)
                     .contextMenu { DocMenu(card: card) { renaming = card } }
-                    .draggable(card.id.uuidString)
+                    .onDrag {
+                        model.store.dragging = card
+                        return NSItemProvider(object: "[[\(card.stem)]]" as NSString)
+                    }
                     .swipeActions {
-                        Button("删除", systemImage: "trash", role: .destructive) { Task { await model.trash(card) } }
-                        Button("改名", systemImage: "pencil") { renaming = card }.tint(skin.color(.accent))
+                        if model.isWritable(card.place) {
+                            Button("删除", systemImage: "trash", role: .destructive) { Task { await model.trash(card) } }
+                            Button("改名", systemImage: "pencil") { renaming = card }.tint(skin.color(.accent))
+                        }
                     }
             }
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .background(skin.color(.list).ignoresSafeArea())
-        .overlay { if cards.isEmpty, model.isLoaded { ContentUnavailableView("还没有文档", systemImage: "doc.text") } }
+        .overlay { if cards.isEmpty, model.isLoaded, !isTag || tagged != nil { ContentUnavailableView("还没有文档", systemImage: "doc.text") } }
         .bringing(into: goal)
         .screenTitle(model.title(of: section))
         .toolbar {
-            ToolbarItem(placement: .primaryAction) { Button("新建", systemImage: "plus") { Task { await model.newDoc() } } }
+            if model.room(in: section) != nil {
+                ToolbarItem(placement: .primaryAction) { Button("新建", systemImage: "plus") { Task { await model.newDoc() } } }
+            }
         }
         .renaming($renaming)
         .task(id: model.docs) {
             guard case let .tag(name) = section else { return }
-            tagged = await model.attempt { try await model.library.docs(tagged: name) } ?? []
+            tagged = await model.attempt { try await model.library.docs(tagged: name) } ?? tagged ?? []
         }
     }
 
@@ -131,19 +139,24 @@ struct DocMenu: View {
             Button("在新窗口打开", systemImage: "macwindow.badge.plus") { openWindow(id: "doc", value: card.id) }
             Divider()
         }
-        Button("改名", systemImage: "pencil", action: rename)
-        Button("再来一份", systemImage: "plus.square.on.square") { Task { await model.duplicate(card) } }
-        Menu("移到", systemImage: "folder") {
-            ForEach(model.books.filter { $0.place == card.place && $0.id != Book.id(of: card) }) { book in
-                Button(book.name) { Task { await model.move(card.id, into: book) } }
+        let isMine = model.isWritable(card.place)
+        if isMine { Button("改名", systemImage: "pencil", action: rename) }
+        if !model.writable.isEmpty { Button("再来一份", systemImage: "plus.square.on.square") { Task { await model.duplicate(card) } } }
+        if isMine {
+            Menu("移到", systemImage: "folder") {
+                ForEach(model.books.filter { $0.place == card.place && $0.id != Book.id(of: card) }) { book in
+                    Button(book.name) { Task { await model.move(card.id, into: book) } }
+                }
             }
         }
         Button("拷贝双链", systemImage: "link") { Clipboard.put("[[\(card.stem)]]") }
         #if os(macOS)
         Button("在访达中显示", systemImage: "folder") { Task { await model.reveal(card.id) } }
         #endif
-        Divider()
-        Button("删除", systemImage: "trash", role: .destructive) { Task { await model.trash(card) } }
+        if isMine {
+            Divider()
+            Button("删除", systemImage: "trash", role: .destructive) { Task { await model.trash(card) } }
+        }
     }
 }
 

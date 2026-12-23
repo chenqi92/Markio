@@ -56,10 +56,10 @@ struct AppCommands: Commands {
             .disabled(editor == nil)
         }
         CommandGroup(after: .toolbar) {
-            Button("书架") { window?.goHome() }.keyboardShortcut("1").disabled(window == nil)
-            Button("文档") { window?.section = .all }.keyboardShortcut("2").disabled(window == nil)
-            Button("待办") { window?.section = .todos }.keyboardShortcut("3").disabled(window == nil)
-            Button("搜索") { window?.section = .search }.keyboardShortcut("k").disabled(window == nil)
+            Button("书架") { window?.go(to: .shelf) }.keyboardShortcut("1").disabled(window == nil)
+            Button("文档") { window?.go(to: .all) }.keyboardShortcut("2").disabled(window == nil)
+            Button("待办") { window?.go(to: .todos) }.keyboardShortcut("3").disabled(window == nil)
+            Button("搜索") { window?.go(to: .search) }.keyboardShortcut("k").disabled(window == nil)
             Divider()
             Button("大纲和链接") { editor?.showsSide.toggle() }.keyboardShortcut("0").disabled(editor == nil)
             Toggle("源码", isOn: .init { editor?.isSource ?? false } set: { editor?.isSource = $0 }).keyboardShortcut("/").disabled(editor == nil)
@@ -72,13 +72,13 @@ struct AppCommands: Commands {
         }
         CommandMenu("格式") {
             ForEach(FormatItem.menu) { item in
-                Button(item.name) { editor?.press(item.key) }.keyboardShortcut(item.shortcut).disabled(editor == nil)
+                Button(item.name) { editor?.press(item.key) }.keyboardShortcut(item.shortcut).disabled(editor?.isLocked != false)
             }
             Divider()
             Menu("插入") {
                 ForEach(FormatItem.inserts) { item in Button(item.name) { editor?.press(item.key) }.keyboardShortcut(item.shortcut) }
             }
-            .disabled(editor == nil)
+            .disabled(editor?.isLocked != false)
         }
     }
 

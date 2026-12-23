@@ -25,3 +25,4 @@ Markio 的 Markdown 是什么样，以这里为准。Swift、Kotlin、C# 和 Go 
 | `edit.json` | 最小改动。`do` 是一个动作：`set_field`、`remove_field`、`set_task`、`set_link_target`；`task` 和 `link` 是第几个，从 0 数起。`result` 是改完的全文，`error` 是应当拒绝时的错误码 |
 | `anchors.json` | 同一篇里依次出现的标题 `headings`，和它们的锚点 `anchors` |
 | `encoding.json` | `bytes` 是十六进制，认得出的要能逐字节编码回去。`encoding` 有 `utf8`、`utf8_bom`、`utf16_le`、`utf16_be`、`gb18030`；`newline` 有 `lf`、`cr_lf`、`mixed` |
+| `skipped.json` | 不归知识库管的文件。`paths` 是一个来源里的全部文件，`hidden` 是当作没有、也不同步的，`aside` 是照样同步、但不进书架和搜索的 |

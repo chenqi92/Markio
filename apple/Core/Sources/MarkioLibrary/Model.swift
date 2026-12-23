@@ -27,12 +27,30 @@ public struct PlaceStatus: Hashable, Sendable {
     public var isSyncing = false
     public var isIndexing = false
     public var lastSynced: Date?
-    /// 没同步成的原因，一句能给人看的话。
-    public var trouble: String?
+    /// 没同步成的原因。
+    public var trouble: Trouble?
+    /// 这一趟要做的不少，做到第几件了。几件小事一眨眼就完，不说。
+    public var work: Work?
+    /// 上次没同步成的时候，这台设备上还有几个文件没传出去。
+    public var unsent = 0
     /// 对面少了一大批，等人确认是不是真删了：确认之前两边都不删。
     public var held: [String] = []
 
+    public struct Work: Hashable, Sendable {
+        public var done: Int
+        public var total: Int
+    }
+
     public init() {}
+
+    /// 要不要人来管。密码不对、文件夹没了，等多久都好不了；连不上的多半过一会儿自己就好，一整天都没好才说。
+    public func needsYou(_ now: Date = .now) -> Bool {
+        switch trouble?.code {
+        case .badCredentials, .notFound, .noPermission: true
+        case .offline, .slow, .badServer: lastSynced.map { now.timeIntervalSince($0) > 86_400 } ?? true
+        default: false
+        }
+    }
 }
 
 /// 列表和书架上的一篇。
@@ -146,8 +164,12 @@ public struct OpenedDoc: Sendable {
     public var card: DocCard
     public var text: String
     public var version: String
+    /// 上次没存进去的，要接着它写。
+    public var rescue: Rescue?
 
-    public init(card: DocCard, text: String, version: String) { (self.card, self.text, self.version) = (card, text, version) }
+    public init(card: DocCard, text: String, version: String, rescue: Rescue? = nil) {
+        (self.card, self.text, self.version, self.rescue) = (card, text, version, rescue)
+    }
 }
 
 public enum SaveResult: Sendable, Equatable {
@@ -167,7 +189,7 @@ public enum LibraryEvent: Sendable, Equatable {
 /// 说得清楚的错误，`message` 直接给人看。
 public struct Trouble: LocalizedError, Hashable, Sendable {
     public enum Code: String, Hashable, Sendable {
-        case notFound, exists, invalidName, noPermission, readOnly, offline, badCredentials, badServer, tooLarge, unreadable, other
+        case notFound, exists, invalidName, noPermission, readOnly, offline, slow, badCredentials, badServer, tooLarge, unreadable, other
     }
 
     public var code: Code
@@ -175,6 +197,9 @@ public struct Trouble: LocalizedError, Hashable, Sendable {
     public var errorDescription: String? { message }
 
     public init(_ code: Code, _ message: String) { (self.code, self.message) = (code, message) }
+
+    /// 对面够不着，不是哪个文件的事。
+    var isAway: Bool { code == .offline || code == .slow }
 }
 
 /// 放密码的地方。苹果端是钥匙串。

@@ -65,7 +65,8 @@ private struct EditorBody: View {
     @State private var renaming: DocCard?
     @State private var picking = false
     @State private var picked: PhotosPickerItem?
-    @State private var choices: [DocCard] = []
+    /// 同名的几篇，要去的是哪一节。
+    @State private var choices: (cards: [DocCard], anchor: String?) = ([], nil)
 
     private var isNarrow: Bool {
         #if os(iOS)
@@ -79,7 +80,7 @@ private struct EditorBody: View {
         @Bindable var editor = editor
         GeometryReader { room in
             // 铺满整屏，字从顶栏和格式条的玻璃底下滑过去。
-            Page(editor: editor, skin: skin, fonts: fonts, covered: room.safeAreaInsets, zoom: zoom, isFocusing: isFocusing)
+            Page(editor: editor, skin: skin, fonts: fonts, covered: room.safeAreaInsets, zoom: zoom, isFocusing: isFocusing, isLocked: editor.isLocked)
                 .overlay(alignment: .topLeading) {
                     if !isNarrow, editor.isWriting { GeometryReader { ChoiceList(editor: editor, room: $0.size) } }
                 }
@@ -95,10 +96,10 @@ private struct EditorBody: View {
             }
             .onAppear(perform: connect)
             .onChange(of: phase) { if phase != .active { Task { await editor.save() } } }
-            .onChange(of: model.place, initial: true) {
-                guard let place = model.place else { return }
-                editor.reveal(place)
-                model.place = nil
+            .onChange(of: model.spot, initial: true) {
+                guard let spot = model.spot else { return }
+                editor.reveal(spot)
+                model.spot = nil
             }
             .inspector(isPresented: $editor.showsSide) {
                 EditorSide(editor: editor, isShown: $editor.showsSide).inspectorColumnWidth(min: 240, ideal: 280, max: 360)
@@ -116,22 +117,25 @@ private struct EditorBody: View {
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
-            .confirmationDialog("有几篇都叫这个名字", isPresented: .init { !choices.isEmpty } set: { if !$0 { choices = [] } }, titleVisibility: .visible) {
-                ForEach(choices) { card in Button(card.path) { model.show(card.id) } }
+            .confirmationDialog("有几篇都叫这个名字", isPresented: .init { !choices.cards.isEmpty } set: { if !$0 { choices.cards = [] } }, titleVisibility: .visible) {
+                ForEach(choices.cards) { card in Button(card.path) { model.show(card.id, at: choices.anchor.map(AppModel.Spot.heading)) } }
             }
             .renaming($renaming)
             .focusedSceneValue(\.editor, editor)
     }
 
     @ToolbarContentBuilder private var tools: some ToolbarContent {
+        if editor.trouble != nil || editor.isLocked { ToolbarItem(placement: .primaryAction) { StateMark(editor: editor) } }
         ToolbarItemGroup(placement: .primaryAction) {
             Button("大纲和链接", systemImage: "sidebar.trailing") { editor.showsSide.toggle() }
             Menu("更多", systemImage: "ellipsis") {
-                #if os(iOS)
-                Button("手写", systemImage: "pencil.and.scribble") { seat.ink = InkPadModel(editor) }
-                #endif
-                Button("插入图片", systemImage: "photo") { picking = true }
-                Divider()
+                if !editor.isLocked {
+                    #if os(iOS)
+                    Button("手写", systemImage: "pencil.and.scribble") { seat.ink = InkPadModel(editor) }
+                    #endif
+                    Button("插入图片", systemImage: "photo") { picking = true }
+                    Divider()
+                }
                 Toggle("专注", systemImage: "scope", isOn: $isFocusing)
                 Toggle("源码", systemImage: "chevron.left.forwardslash.chevron.right", isOn: .init { editor.isSource } set: { editor.isSource = $0 })
                 Button("查找", systemImage: "magnifyingglass") { editor.surface?.find(.find) }
@@ -147,7 +151,7 @@ private struct EditorBody: View {
                 if editor.card.isLoose {
                     Divider()
                     Button("把所在的文件夹放进书架", systemImage: "books.vertical") { Task { await model.adopt(editor.card) } }
-                } else {
+                } else if !editor.isLocked {
                     Button("改名", systemImage: "pencil") { renaming = editor.card }
                     Divider()
                     Button("删除", systemImage: "trash", role: .destructive) { Task { await model.trash(editor.card) } }
@@ -171,6 +175,7 @@ private struct EditorBody: View {
         }
         #if os(iOS)
         editor.write = { target in
+            if editor.isLocked { return }
             Task {
                 let path = await model.attempt { try await model.library.locate(target, from: editor.doc) }
                 if let path = path ?? nil { seat.ink = InkPadModel(editor, path: path) }
@@ -184,14 +189,57 @@ private struct EditorBody: View {
         guard let cards = await model.attempt({ try await model.library.follow(goal.target, from: editor.doc) }) else { return }
         switch cards.count {
         case 0: model.trouble = "找不到“\(goal.target)”"
-        case 1: model.show(cards[0].id)
-        default: choices = cards
+        case 1: model.show(cards[0].id, at: goal.anchor.map(AppModel.Spot.heading))
+        default: choices = (cards, goal.anchor)
         }
     }
 }
 
 extension FocusedValues {
     @Entry var editor: Editor?
+}
+
+/// 没存进去，或者锁着。平常什么都没有。
+private struct StateMark: View {
+    let editor: Editor
+    @Environment(AppModel.self) private var model
+    @Environment(\.skin) private var skin
+
+    var body: some View {
+        if let trouble = editor.trouble {
+            Menu("没存进去", systemImage: "exclamationmark.circle.fill") {
+                Section(trouble.message) {
+                    if editor.isLocked { unlock } else { Button("再试一次", systemImage: "arrow.clockwise") { Task { await editor.save() } } }
+                    copy
+                }
+            }
+            .tint(skin.color(.bad))
+        } else if editor.isLocked {
+            Menu("只看不改", systemImage: "lock") {
+                unlock
+                copy
+            }
+        }
+    }
+
+    private var unlock: some View {
+        Button("改成可以写", systemImage: "lock.open") { Task { await model.setReadOnly(false, editor.card.place) } }
+    }
+
+    @ViewBuilder private var copy: some View {
+        if !model.writable.isEmpty {
+            Menu("另存一份", systemImage: "square.and.arrow.down") {
+                ForEach(model.writable) { place in Button(place.name, systemImage: place.symbol) { Task { await save(in: place.id) } } }
+            }
+        }
+    }
+
+    /// 没存进去的字搬到了那一份里，这一篇就不用再惦记。
+    private func save(in place: Place.ID) async {
+        let last = model.doc
+        await model.create(in: place, folder: "", name: editor.card.stem, text: editor.draft.text)
+        if model.doc != last { await editor.letGo() }
+    }
 }
 
 /// 旁边那一栏：这一篇有哪些小节，谁提到了它。
@@ -264,10 +312,12 @@ private struct HistoryScreen: View {
                         .background(skin.color(.page))
                         .navigationTitle(version.date.short)
                         .toolbar {
-                            ToolbarItem(placement: .confirmationAction) {
-                                Button("放回这一版") {
-                                    editor.replace(with: version.text)
-                                    dismiss()
+                            if !editor.isLocked {
+                                ToolbarItem(placement: .confirmationAction) {
+                                    Button("放回这一版") {
+                                        editor.replace(with: version.text)
+                                        dismiss()
+                                    }
                                 }
                             }
                         }

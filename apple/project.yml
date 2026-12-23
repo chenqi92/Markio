@@ -37,6 +37,9 @@ targets:
           - { CFBundleTypeName: Markdown 文档, CFBundleTypeRole: Editor, LSHandlerRank: Default, LSItemContentTypes: [net.daringfireball.markdown] }
           - { CFBundleTypeName: 纯文本, CFBundleTypeRole: Editor, LSHandlerRank: Alternate, LSItemContentTypes: [public.plain-text] }
           - { CFBundleTypeName: 文件夹, CFBundleTypeRole: Viewer, LSHandlerRank: Alternate, LSItemContentTypes: [public.folder] }
+        # 没开着的时候，系统隔一阵让它去看看别处写了什么。
+        UIBackgroundModes: [fetch]
+        BGTaskSchedulerPermittedIdentifiers: [$(PRODUCT_BUNDLE_IDENTIFIER).refresh]
         # “文件”里看得到写下的东西。
         UIFileSharingEnabled: true
         # 家里的 NAS 常常只有 http。填这种地址时，界面会说清楚密码没有加密。

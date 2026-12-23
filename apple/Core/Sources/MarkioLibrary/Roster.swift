@@ -104,7 +104,7 @@ extension Roster.Entry {
         if let bookmark {
             var isOld = false
             guard let url = try? URL(resolvingBookmarkData: bookmark, options: Self.finding, bookmarkDataIsStale: &isOld) else {
-                throw Trouble(.notFound, "找不到“\(place.name)”的文件夹了，请断开以后重新选一次")
+                throw Trouble(.notFound, "找不到“\(place.name)”的文件夹了")
             }
             if isOld, let fresh = try? Self(place: place, picked: url) { (self, isStale) = (fresh, true) }
             return Folder(url, isScoped: true)

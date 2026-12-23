@@ -18,6 +18,8 @@ public actor Library {
         var settle: Duration = .seconds(2)
         /// 挡不住同时写的服务器，写完隔这么久回头核实一次。
         var recheck: Duration = .seconds(Engine.crossing + 1)
+        /// 刚叫醒过，这么久之内不再叫。
+        var doze: Duration = .seconds(10)
     }
 
     /// 一处来源正在用的东西。
@@ -33,6 +35,8 @@ public actor Library {
         var minding: [Task<Void, Never>] = []
         var waiting: Task<Void, Never>?
         var recheck: Task<Void, Never>?
+        /// 应用里写过、还没传出去。
+        var isDirty = false
         #if canImport(Darwin)
         var watch: FolderWatch?
         #endif
@@ -53,6 +57,14 @@ public actor Library {
     var binned: Set<DocID> = []
     /// 直接打开的几个文件，不属于哪个来源。
     var loose: [DocID: Loose] = [:]
+    /// 没存进去、先留在应用自己这里的。
+    var rescued: [DocID: Rescue]
+    /// 上次把等着的都叫起来是什么时候。
+    var woken: ContinuousClock.Instant?
+    /// 应用在后台，文件夹先不看着了。
+    var isAway = false
+    /// 正在换地方的，这会儿不同步也不看。
+    var moving: Set<Place.ID> = []
 
     /// `home` 放目录、索引、历史、同步记录和远端来源在本机的那一份。
     /// `files` 是用户看得见的地方，应用自己建的来源各占一个文件夹；不给就放在 `home` 里。
@@ -69,6 +81,7 @@ public actor Library {
         records = Records(
             catalog: try Catalog(home.appending(path: "catalog.sqlite")), index: Index(home.appending(path: "index.sqlite")),
             history: try History(home.appending(path: "history.sqlite")))
+        rescued = Rescue.load(home)
         for entry in roster.entries { sites[entry.place.id] = Site() }
     }
 
@@ -93,29 +106,63 @@ public actor Library {
     /// 用户选的文件夹。记下书签，下次打开还能用。
     public func addFolder(_ url: URL, name: String?) async throws -> Place {
         let new = Self.parts(url)
-        for place in places {
-            guard let there = folder(of: place.id).map(Self.parts), there.starts(with: new) || new.starts(with: there) else { continue }
-            throw Trouble(.exists, there == new ? "已经加过了，就是“\(place.name)”" : "和“\(place.name)”是套在一起的两个文件夹，同一篇会出现两次")
-        }
+        try checkApart(new)
         let old = roster.left.first { entry in
             var (entry, isStale) = (entry, false)
             return entry.isPicked && (try? entry.folder(home, files, isStale: &isStale)).map { Self.parts($0.root) } == new
         }
         let place = Place(id: old?.place.id ?? UUID(), name: try label(name ?? url.lastPathComponent), origin: .folder)
         let entry = try Roster.Entry(place: place, picked: url)
-        var isStale = false, probe = entry
         // 看得到才加进来。
-        _ = try await probe.folder(home, files, isStale: &isStale).run { folder in
-            do { _ = try FileManager.default.contentsOfDirectory(atPath: folder.root.path(percentEncoded: false)) } catch { throw Trouble.of(error, "这个文件夹") }
-        }
+        _ = try await look(entry) { _ in true }
         return try join(entry)
+    }
+
+    /// 和别的来源不能是同一个文件夹，也不能套着。
+    private func checkApart(_ new: [String], but own: Place.ID? = nil) throws {
+        for place in places where place.id != own {
+            guard let there = folder(of: place.id).map(Self.parts), there.starts(with: new) || new.starts(with: there) else { continue }
+            throw Trouble(.exists, there == new ? "已经加过了，就是“\(place.name)”" : "和“\(place.name)”是套在一起的两个文件夹，同一篇会出现两次")
+        }
+    }
+
+    /// 这个文件夹打得开才往下做。
+    private func look<T: Sendable>(_ entry: Roster.Entry, _ work: @escaping @Sendable (Folder) throws -> T) async throws -> T {
+        var isStale = false, probe = entry
+        return try await probe.folder(home, files, isStale: &isStale).run { folder in
+            do { _ = try FileManager.default.contentsOfDirectory(atPath: folder.root.path(percentEncoded: false)) } catch { throw Trouble.of(error, "这个文件夹") }
+            return try work(folder)
+        }
+    }
+
+    /// 要是换到这个文件夹，原来的文档里有几篇找得到。
+    public func overlap(_ place: Place.ID, with url: URL) async throws -> (found: Int, known: Int) {
+        guard let about = places.first(where: { $0.id == place }) else { throw Self.unknown }
+        let paths = Array(records.catalog.rows(in: place).keys)
+        let found = try await look(Roster.Entry(place: about, picked: url)) { folder in paths.count { folder.item($0) != nil } }
+        return (found, paths.count)
+    }
+
+    /// 文件夹挪了地方、权限没了，重新指给它。还是原来那一处，以前的版本都还在。
+    public func relocate(_ place: Place.ID, to url: URL) async throws {
+        guard let about = places.first(where: { $0.id == place }), about.origin == .folder else { throw Self.unknown }
+        try checkApart(Self.parts(url), but: place)
+        let entry = try Roster.Entry(place: about, picked: url)
+        _ = try await look(entry) { _ in true }
+        try await rearrange(place) { _ in
+            guard let at = roster.entries.firstIndex(where: { $0.place.id == place }) else { throw Self.unknown }
+            var next = roster
+            next.entries[at] = entry
+            // 看文件夹的这会儿也许改过名字。
+            next.entries[at].place = roster.entries[at].place
+            try next.save(home)
+            roster = next
+        }
     }
 
     /// 先连上试一遍（能列、能写、认得版本），不行就说清楚哪里不行。
     public func addRemote(name: String, origin: Place.Origin, secret: String) async throws -> Place {
-        guard let remote = origin.remote(secret: secret, transport: transport) else { throw Trouble(.badServer, "没有填服务器地址") }
-        // 名单是明文存的，密码只能进钥匙串。
-        if let address = origin.server, address.user() != nil || address.password() != nil { throw Trouble(.badServer, "账号和密码不要写在地址里，请单独填") }
+        let remote = try self.remote(origin, secret)
         let same = { [transport] (entry: Roster.Entry) in entry.place.origin.remote(secret: "", transport: transport)?.identity == remote.identity }
         let name = try label(name)
         let traits: RemoteTraits
@@ -130,6 +177,49 @@ public actor Library {
         try ledger.setTraits(traits)
         ledger.close()
         return try join(Roster.Entry(place: place))
+    }
+
+    private func remote(_ origin: Place.Origin, _ secret: String) throws -> any Remote {
+        guard let remote = origin.remote(secret: secret, transport: transport) else { throw Trouble(.badServer, "没有填服务器地址") }
+        // 名单是明文存的，密码只能进钥匙串。
+        if let address = origin.server, address.user() != nil || address.password() != nil { throw Trouble(.badServer, "账号和密码不要写在地址里，请单独填") }
+        return remote
+    }
+
+    /// 改地址、换密码。`secret` 空着就用原来的。先连上试一遍，不行就还是老样子。
+    public func reconnect(_ place: Place.ID, origin: Place.Origin, secret: String?) async throws {
+        guard let about = places.first(where: { $0.id == place }), about.origin != .folder else { throw Self.unknown }
+        guard let secret = try secret ?? secrets.secret(for: Self.secretName(place)) else { throw Trouble(.badCredentials, "要填密码") }
+        let remote = try remote(origin, secret)
+        let isTaken = places.first { $0.id != place && $0.origin.remote(secret: "", transport: transport)?.identity == remote.identity }
+        if let isTaken { throw Trouble(.exists, "已经连着了，就是“\(isTaken.name)”") }
+        let traits: RemoteTraits
+        do { traits = try await remote.probe(writing: !about.isReadOnly) } catch let refused as Refused { throw refused.trouble }
+        try await rearrange(place) { _ in
+            try secrets.set(secret, for: Self.secretName(place))
+            try change(place) { $0.origin = origin }
+            // 换到了别处，以前说好的就都不算数，两边重新对一遍。
+            try ledger(place)?.belong(to: remote.identity)
+            if !about.isReadOnly { try ledger(place)?.setTraits(traits) }
+        }
+    }
+
+    /// 手上的停稳了再换，换的时候不许别人开始，不然新旧两边会同时动同一批文件。换好了接着看、接着同步，不在这里等它做完。
+    private func rearrange(_ place: Place.ID, _ work: (inout Site) throws -> Void) async throws {
+        guard let site = sites[place], moving.insert(place).inserted else { throw Self.unknown }
+        release(place)
+        defer {
+            moving.remove(place)
+            if isStarted { mind(place) }
+        }
+        await site.syncs.stop()
+        await site.surveys.stop()
+        guard var now = sites[place] else { throw Self.unknown }
+        try work(&now)
+        (now.folder, now.engine, now.isSurveyed) = (nil, nil, false)
+        now.status.trouble = nil
+        sites[place] = now
+        hub.docsChanged(place)
     }
 
     public func rename(place: Place.ID, to name: String) async throws {
@@ -189,7 +279,57 @@ public actor Library {
         for site in all.values { await rest(site) }
     }
 
+    /// 应用到后台去了：放开文件夹，别的应用要动同一个文件时不用等我们。手上的同步照样做完。
+    public func pause() {
+        isAway = true
+        for place in sites.keys { release(place) }
+    }
+
+    /// 回到前台了、网又通了：不管等到了哪里，马上看一遍，同步一次。
+    public func wake() {
+        let now = ContinuousClock.now
+        guard isStarted, isAway || woken.map({ now - $0 >= pace.doze }) ?? true else { return }
+        (woken, isAway) = (now, false)
+        for place in places {
+            release(place.id)
+            mind(place.id)
+        }
+    }
+
+    /// 写过还没传的，现在就传。最多等 `limit` 这么久，没传完的下次接着来。
+    public func flush(within limit: Duration) async {
+        let dirty = places.map(\.id).filter { sites[$0]?.isDirty == true }
+        if dirty.isEmpty { return }
+        let (done, over) = AsyncStream.makeStream(of: Never.self)
+        let work = Task {
+            await withTaskGroup(of: Void.self) { group in
+                for place in dirty { group.addTask { try? await self.sync(place) } }
+            }
+            over.finish()
+        }
+        let clock = Task {
+            try? await Task.sleep(for: limit)
+            over.finish()
+        }
+        for await _ in done {}
+        clock.cancel()
+        _ = work
+    }
+
+    /// 应用里写过、还没传出去的来源有没有。
+    public var isDirty: Bool { sites.values.contains(where: \.isDirty) }
+
     // MARK: 里面
+
+    /// 不再隔一会儿看一眼，也不听文件夹的动静。
+    private func release(_ place: Place.ID) {
+        sites[place]?.minding.forEach { $0.cancel() }
+        sites[place]?.minding = []
+        #if canImport(Darwin)
+        sites[place]?.watch?.stop()
+        sites[place]?.watch = nil
+        #endif
+    }
 
     private func label(_ name: String) throws -> String {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)

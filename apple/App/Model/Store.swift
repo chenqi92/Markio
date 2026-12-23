@@ -1,5 +1,6 @@
 import Foundation
 import MarkioLibrary
+import Network
 import Observation
 
 /// 几个窗口共用的数据。动静从资料库来，这里只负责重新取一遍，不自己记账。
@@ -14,10 +15,19 @@ final class Store {
     private(set) var tags: [TagCount] = []
     /// 直接打开过的文件，最近的在前。
     private(set) var recentFiles: [RecentFile] = []
+    /// 没存进去的几篇。
+    private(set) var rescues: [Rescue] = []
     private(set) var isLoaded = false
     /// 后台没做成的事。
     var trouble: String?
 
+    /// 正拖着的那一篇。能不能放下，要在松手之前就看得出来。
+    @ObservationIgnored var dragging: DocCard?
+    /// 开着的编辑器和手写。
+    @ObservationIgnored let unfinished = NSHashTable<AnyObject>.weakObjects()
+    /// 应用在后台。
+    @ObservationIgnored var isAway = false
+    @ObservationIgnored private var online: Task<Void, Never>?
     /// 正开着的编辑器各自关心自己那一篇。
     @ObservationIgnored private var listeners: [DocID: [UUID: () -> Void]] = [:]
     @ObservationIgnored private var hearing: Task<Void, Never>?
@@ -27,6 +37,14 @@ final class Store {
         let events = library.events()
         hearing = Task { [weak self] in
             for await event in events { await self?.hear(event) }
+        }
+        online = Task { [library] in
+            var last: NWPath?
+            // 网断了又通、换了一个网，不等下一趟，马上接着传。
+            for await path in NWPathMonitor() {
+                if last != nil, path != last, path.status == .satisfied { await library.wake() }
+                last = path
+            }
         }
     }
 
@@ -69,8 +87,8 @@ final class Store {
             status[place.id] = await library.status(of: place.id)
             for folder in await library.emptyFolders(in: place.id) { empty.append((place.id, folder)) }
         }
-        let (docs, tags) = try await (library.docs(), library.tags()), files = await library.recentFiles
-        (self.places, self.status, self.docs, self.tags, recentFiles) = (places, status, docs, tags, files)
+        let (docs, tags) = try await (library.docs(), library.tags()), (files, rescues) = await (library.recentFiles, library.rescues)
+        (self.places, self.status, self.docs, self.tags, recentFiles, self.rescues) = (places, status, docs, tags, files, rescues)
         books = Book.sort(docs, places: places, empty: empty)
     }
 

@@ -14,7 +14,7 @@ struct RootView: View {
         @Bindable var seat = seat
         Group {
             #if os(iOS)
-            if width == .compact { PhoneTabs() } else { Desk() }
+            if width == .compact { PhoneTabs().onAppear { model.isSplit = false } } else { Desk() }
             #else
             Desk().frame(minWidth: 720, minHeight: 480)
             #endif
@@ -42,9 +42,9 @@ private struct PhoneTabs: View {
         }
     }
 
-    /// 文集、来源、标签都是从书架走进去的。
+    /// 文集、来源、标签是从哪一页走进去的，就还算在那一页里。
     private var page: Page {
-        switch model.section {
+        switch model.root {
         case .all: .all
         case .todos: .todos
         case .search: .search
@@ -90,7 +90,7 @@ private struct PhoneTabs: View {
 
     private func go(to path: [Step]) {
         if !path.contains(where: { if case .doc = $0 { true } else { false } }) { model.doc = nil }
-        if path.isEmpty, page == .shelf { model.section = .shelf }
+        if path.isEmpty { model.section = model.root }
     }
 }
 #endif
@@ -120,6 +120,7 @@ private struct Desk: View {
                             skin.color(.page).ignoresSafeArea().task(id: model.section) { model.showFirst() }
                         }
                     }
+                    .onChange(of: room.size.width >= 860, initial: true) { model.isSplit = $1 }
                 }
             }
         }

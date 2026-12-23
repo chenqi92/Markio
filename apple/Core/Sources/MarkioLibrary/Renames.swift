@@ -76,7 +76,10 @@ extension Engine {
     private func renameHere(_ old: Item, _ new: Item) async throws -> Bool {
         guard let base = old.base, let local = old.local, let file = new.remote else { return false }
         do {
-            try await folder.run { try $0.move(local, to: file.path) }
+            try await folder.run { folder in
+                try folder.move(local, to: file.path)
+                folder.tidy(Paths.folder(local))
+            }
         } catch is Folder.Changed { return false } catch is Trouble { return false }
         try ledger.agree(.init(path: new.path, there: file.path, hash: base.hash, version: .unknown), text: nil)
         try ledger.forget(old.path)

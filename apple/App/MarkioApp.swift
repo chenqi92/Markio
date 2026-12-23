@@ -8,6 +8,8 @@ struct MarkioApp: App {
     @AppStorage("shade") private var shade = Shade.auto
     #if os(macOS)
     @NSApplicationDelegateAdaptor private var opener: Opener
+    #else
+    @Environment(\.scenePhase) private var phase
     #endif
 
     var body: some Scene {
@@ -19,6 +21,17 @@ struct MarkioApp: App {
         .windowToolbarStyle(.unified)
         .defaultSize(width: 1240, height: 820)
         .handlesExternalEvents(matching: ["main"])
+        #else
+        // 几个窗口都不在前面了，才算切走。
+        .onChange(of: phase) {
+            guard let store = try? opened.get() else { return }
+            switch phase {
+            case .background: store.goAway()
+            case .active: store.comeBack()
+            default: break
+            }
+        }
+        .backgroundTask(.appRefresh(Refresher.name)) { if let store = try? await opened.get() { await Refresher.run(store) } }
         #endif
 
         // 只有一篇的窗口：双击打开的文件，或者另开一个窗口看的。
@@ -33,7 +46,7 @@ struct MarkioApp: App {
 
         #if os(macOS)
         Settings {
-            root { SettingsScreen().environment(AppModel($0)) }.frame(width: 640, height: 620)
+            root { SettingsWindow(store: $0) }.frame(width: 640, height: 620)
         }
         #endif
     }
@@ -49,6 +62,16 @@ struct MarkioApp: App {
         }
     }
 }
+
+#if os(macOS)
+private struct SettingsWindow: View {
+    @State private var model: AppModel
+
+    init(store: Store) { _model = State(initialValue: AppModel(store)) }
+
+    var body: some View { SettingsScreen().environment(model) }
+}
+#endif
 
 /// 白天、夜里，还是跟着系统。
 enum Shade: String, CaseIterable, Identifiable {

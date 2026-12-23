@@ -19,6 +19,9 @@ final class Engine: Sendable {
         var didWork = false
     }
 
+    /// 做到第几件，一共几件。
+    typealias Progress = @Sendable (_ done: Int, _ total: Int) -> Void
+
     /// 写完隔这么久再看还在，才算没被同时写的人盖掉。看过之前少了的都补回去，不去猜是谁删的。
     static let crossing: TimeInterval = 30
     /// 像是只传了一半的，最多等这么久。
@@ -33,6 +36,7 @@ final class Engine: Sendable {
     let now: @Sendable () -> Date
     /// 覆盖、删除之前留一份底。
     let keep: @Sendable (_ path: String, _ old: Data) -> Void
+    let progress: Progress
     let suspects = Suspects()
     /// 同时处理几篇。
     let width: Int
@@ -40,10 +44,10 @@ final class Engine: Sendable {
     init(
         folder: Folder, remote: any Remote, ledger: Ledger, device: String, writes: Bool = true, width: Int = 4,
         now: @escaping @Sendable () -> Date = { .now },
-        keep: @escaping @Sendable (String, Data) -> Void = { _, _ in }
+        keep: @escaping @Sendable (String, Data) -> Void = { _, _ in }, progress: @escaping Progress = { _, _ in }
     ) {
         (self.folder, self.remote, self.ledger, self.device) = (folder, remote, ledger, device)
-        (self.writes, self.width, self.now, self.keep) = (writes, width, now, keep)
+        (self.writes, self.width, self.now, self.keep, self.progress) = (writes, width, now, keep, progress)
     }
 
     /// 同步到没有事可做。连目录都列不出来才报错，单个文件的失败记在结果里。
@@ -95,15 +99,40 @@ final class Engine: Sendable {
         pass.held = Set(report.held)
         if !again.isEmpty { report.didWork = true }
 
-        // 先传附件，再传引用它们的文档，最后才删。
-        let order = { (item: Item) in item.isRemoval ? 2 : Paths.isDoc(item.path) ? 1 : 0 }
-        for stage in 0...2 where report.stopped == nil {
-            try await work(items.filter { order($0) == stage }, pass, &report, &again)
+        let stages = Dictionary(grouping: items) { stage($0) }
+        var count = Count(total: items.count { !isSettled($0, pass) })
+        for stage in Stage.allCases where report.stopped == nil {
+            try await work((stages[stage] ?? []).sorted { Self.isNewer($0, $1) }, stage, pass, &count, &report, &again)
         }
         return again
     }
 
-    private func work(_ items: [Item], _ pass: Pass, _ report: inout Report, _ again: inout Set<String>) async throws {
+    /// 附件先传出去，再传引用它们的文档，别处看到时图已经在了。取进来的反过来，先看得到字，图和大文件慢慢来。最后才删。
+    private enum Stage: CaseIterable { case sending, docs, taking, removing }
+
+    private func stage(_ item: Item) -> Stage {
+        if item.isRemoval { return .removing }
+        if Paths.isDoc(item.path) { return .docs }
+        return item.remote != nil && (item.local == nil || item.hash == item.base?.hash) ? .taking : .sending
+    }
+
+    /// 自己写的先传，对面的从最近改过的取起。
+    private static func isNewer(_ a: Item, _ b: Item) -> Bool {
+        let date = { (item: Item) in item.remote.map { $0.version.modified?.timeIntervalSinceReferenceDate ?? 0 } ?? .infinity }
+        return date(a) == date(b) ? a.path < b.path : date(a) > date(b)
+    }
+
+    /// 两边都还是说好的样子，什么都不用做。
+    private func isSettled(_ item: Item, _ pass: Pass) -> Bool {
+        guard let base = item.base, item.local != nil, let remote = item.remote else { return false }
+        return item.hash == base.hash && base.version.same(as: remote.version) && base.version.isSettled && base.there == remote.path && pass.sent[item.path] == nil
+    }
+
+    private struct Count { var done = 0, total: Int }
+
+    private func work(
+        _ items: [Item], _ stage: Stage, _ pass: Pass, _ count: inout Count, _ report: inout Report, _ again: inout Set<String>
+    ) async throws {
         var offline = 0
         try await withThrowingTaskGroup(of: Outcome.self) { group in
             var rest = items[...], running = 0
@@ -111,11 +140,18 @@ final class Engine: Sendable {
                 while running < width, report.stopped == nil, !Task.isCancelled, let item = rest.popFirst() {
                     running += 1
                     group.addTask { [self] in
-                        do { return try await settle(item, pass) } catch { return Outcome(failed: item.path, failure: error) }
+                        var out: Outcome
+                        do { out = try await settle(item, pass) } catch { out = Outcome(failed: item.path, failure: error) }
+                        out.wasSettled = isSettled(item, pass)
+                        return out
                     }
                 }
                 guard running > 0, let done = try await group.next() else { break }
                 running -= 1
+                if !done.wasSettled {
+                    count.done += 1
+                    progress(count.done, count.total)
+                }
                 switch done.failure {
                 case nil:
                     offline = 0
@@ -130,7 +166,8 @@ final class Engine: Sendable {
                     let path = done.failed
                     let trouble = (error as? Refused)?.trouble ?? Trouble.of(error, "“\(Paths.name(path))”")
                     report.troubles[path] = trouble.message
-                    offline += trouble.code == .offline ? 1 : 0
+                    // 一个大文件取太久，不等于网断了。
+                    offline += trouble.code == .offline || trouble.code == .slow && stage != .taking ? 1 : 0
                     // 连着几次连不上，继续下去只会更糟。
                     if trouble.code == .badCredentials || offline >= 3 { report.stopped = trouble }
                 }
@@ -139,27 +176,39 @@ final class Engine: Sendable {
         try Task.checkCancellation()
     }
 
-    /// 本地每个文件的内容。大小、时间和编号都没变的用上次算好的。
+    private typealias Hashed = (path: String, stamp: String, hash: String)
+
     private func hash(_ local: Folder.Listing) async throws -> [String: String] {
         let known = try ledger.hashes()
-        let (old, new) = try await folder.run { [now] folder in
-            var (out, new) = ([String: String](), [(path: String, stamp: String, hash: String)]())
-            for item in local.items where !item.isAway {
-                if let ready = known[item.path], ready.stamp == item.stamp {
-                    out[item.path] = ready.hash
-                    continue
-                }
-                // 列完以后又没了的、读不出来的，这一趟先不管。
-                guard let data = try? folder.read(item.path) else { continue }
-                let hash = Folder.version(data)
-                out[item.path] = hash
-                // 刚写的这一刻还可能再变一次而看不出来，下趟再记。
-                if now().timeIntervalSince(item.modified) > 2 { new.append((item.path, item.stamp, hash)) }
-            }
-            return (out, new)
-        }
+        let (old, new) = try await folder.run { [now] in Self.hash(local, known, $0, now()) }
         try ledger.setHashes(new, gone: known.keys.filter { old[$0] == nil })
         return old
+    }
+
+    /// 本地每个文件的内容。大小、时间和编号都没变的用上次算好的，新算的另外给出来。
+    private static func hash(
+        _ local: Folder.Listing, _ known: [String: (stamp: String, hash: String)], _ folder: Folder, _ now: Date
+    ) -> ([String: String], [Hashed]) {
+        var (out, new) = ([String: String](), [Hashed]())
+        for item in local.items where !item.isAway {
+            if let ready = known[item.path], ready.stamp == item.stamp {
+                out[item.path] = ready.hash
+                continue
+            }
+            // 列完以后又没了的、读不出来的，这一趟先不管。
+            guard let data = try? folder.read(item.path) else { continue }
+            let hash = Folder.version(data)
+            out[item.path] = hash
+            // 刚写的这一刻还可能再变一次而看不出来，下趟再记。
+            if now.timeIntervalSince(item.modified) > 2 { new.append((item.path, item.stamp, hash)) }
+        }
+        return (out, new)
+    }
+
+    /// 和说好的不一样的有几个，不用问对面。
+    static func unsent(_ folder: Folder, _ ledger: Ledger) throws -> Int {
+        let bases = try ledger.bases(), here = try hash(folder.list(), ledger.hashes(), folder, .now).0
+        return here.count { bases[$0.key]?.hash != $0.value }
     }
 
     /// 把说好的、本地、对面三份名单里同一篇放到一起。有一边没看清楚的不管。
@@ -263,6 +312,7 @@ extension Engine {
         /// 还要再来一趟的。
         var again: [String] = []
         var didWork = false
+        var wasSettled = false
         var failed = ""
         var failure: (any Error)?
     }

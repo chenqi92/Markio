@@ -152,7 +152,8 @@ final class Web: NSObject, Transport, URLSessionDataDelegate, @unchecked Sendabl
         super.init()
         let settings = URLSessionConfiguration.ephemeral
         settings.timeoutIntervalForRequest = timeout
-        settings.timeoutIntervalForResource = 600
+        // 大文件要多久就给多久，半天没有动静才算断了。
+        settings.timeoutIntervalForResource = 86_400
         settings.httpShouldSetCookies = false
         settings.urlCache = nil
         settings.requestCachePolicy = .reloadIgnoringLocalCacheData
@@ -234,7 +235,7 @@ final class Web: NSObject, Transport, URLSessionDataDelegate, @unchecked Sendabl
     private static func explain(_ error: any Error) -> any Error {
         switch (error as? URLError)?.code {
         case .cancelled: return CancellationError()
-        case .timedOut: return Trouble(.offline, "等了很久，服务器没有回应")
+        case .timedOut: return Trouble(.slow, "等了很久，服务器没有回应")
         case .notConnectedToInternet, .dataNotAllowed: return Trouble(.offline, "没有连上网络")
         case .cannotFindHost, .dnsLookupFailed: return Trouble(.offline, "找不到这台服务器，看看地址对不对")
         case .cannotConnectToHost: return Trouble(.offline, "连不上这台服务器")

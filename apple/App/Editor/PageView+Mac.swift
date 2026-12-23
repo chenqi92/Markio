@@ -110,9 +110,16 @@ final class PageView: NSTextView, EditorSurface {
 
     // MARK: 打字
 
+    /// 只看不改的时候，选得了、点得了链接，写不了。
+    func lock(_ isLocked: Bool) {
+        guard isEditable == isLocked else { return }
+        isEditable = !isLocked
+        editor.isWriting = !isLocked && window?.firstResponder === self
+    }
+
     override func becomeFirstResponder() -> Bool {
         let isOn = super.becomeFirstResponder()
-        if isOn { editor.isWriting = true }
+        if isOn, isEditable { editor.isWriting = true }
         return isOn
     }
 
@@ -172,6 +179,7 @@ final class PageView: NSTextView, EditorSurface {
     }
 
     override func paste(_ sender: Any?) {
+        guard isEditable else { return }
         let board = NSPasteboard.general
         if let files = Self.files(on: board), editor.insert(files: files) { return }
         if board.string(forType: .string) == nil, let image = NSImage(pasteboard: board) { return editor.insert(image: image) }
@@ -195,6 +203,20 @@ final class PageView: NSTextView, EditorSurface {
         let docs = files.filter { Library.isDoc($0) }
         Task { for url in docs { if let doc = await editor.model.open(url) { editor.model.show(doc) } } }
         return !docs.isEmpty
+    }
+
+    // MARK: 旁白
+
+    override func accessibilityValue() -> String? { editor?.spoken ?? super.accessibilityValue() }
+
+    override func accessibilityString(for range: NSRange) -> String? {
+        guard let words = editor?.spoken as NSString?, NSMaxRange(range) <= words.length else { return super.accessibilityString(for: range) }
+        return words.substring(with: range)
+    }
+
+    override func accessibilityAttributedString(for range: NSRange) -> NSAttributedString? {
+        guard editor?.spoken != nil else { return super.accessibilityAttributedString(for: range) }
+        return accessibilityString(for: range).map(NSAttributedString.init(string:))
     }
 
     // MARK: 找
@@ -266,6 +288,7 @@ struct Page: NSViewRepresentable {
     let covered: EdgeInsets
     let zoom: CGFloat
     let isFocusing: Bool
+    let isLocked: Bool
 
     func makeNSView(context: Context) -> NSScrollView { PageView.make(editor) }
 
@@ -276,6 +299,7 @@ struct Page: NSViewRepresentable {
         let insets = NSEdgeInsets(top: covered.top, left: 0, bottom: covered.bottom + (isFocusing ? scroll.bounds.height * 0.5 : 0), right: 0)
         if !NSEdgeInsetsEqual(scroll.contentInsets, insets) { (scroll.automaticallyAdjustsContentInsets, scroll.contentInsets) = (false, insets) }
         guard let view = scroll.documentView as? PageView else { return }
+        view.lock(isLocked)
         view.insertionPointColor = skin.platformColor(.accent)
         view.fit()
     }

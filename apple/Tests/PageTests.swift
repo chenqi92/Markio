@@ -190,7 +190,7 @@ final class PageTests: XCTestCase {
         }
         let saved = try await model.library.open(editor.doc)
         XCTAssertEqual(saved.text, view.textStorage.string)
-        XCTAssert(editor.isSaved)
+        XCTAssertNil(editor.trouble)
     }
 
     // MARK: 连哪一篇

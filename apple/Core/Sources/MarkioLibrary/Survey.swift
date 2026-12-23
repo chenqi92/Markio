@@ -21,15 +21,19 @@ struct Survey: Sendable {
         // 索引开不了的时候只管目录，不能每一遍都把全部文件重读一次。
         let states = try? index.states(in: place)
 
+        let aside = Skipped.aside(listing.items.map(\.path))
         var (docs, others) = ([String: Folder.Item](), Set<String>())
-        for item in listing.items {
+        for item in listing.items where !aside.contains(item.path) {
             // 两个名字只差重音字母拼法的，只认前一个。
             if Paths.isDoc(item.path) { if docs[item.path] == nil { docs[item.path] = item } } else { others.insert(item.path) }
         }
         catalog.setOthers(others, in: place)
 
         let lost = known.values.filter { docs[$0.path] == nil && !listing.hides($0.path) }
-        let gone = lost.isEmpty ? [] : try await folder.run { folder in lost.filter { !folder.has($0.path) } }
+        // 文件还在、只是不归我们管了的，也从目录里拿掉。
+        let gone = lost.isEmpty ? [] : try await folder.run { folder in
+            lost.filter { aside.contains($0.path) || Skipped.hides(path: $0.path) || !folder.has($0.path) }
+        }
         var missing = Dictionary(grouping: gone) { $0.hash }
         let work = docs.values.filter { item in
             guard let row = known[item.path] else { return true }

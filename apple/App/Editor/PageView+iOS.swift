@@ -8,6 +8,8 @@ import UniformTypeIdentifiers
 final class PageView: UITextView, EditorSurface {
     private(set) var editor: Editor!
     private lazy var tap = UITapGestureRecognizer(target: self, action: #selector(tapped))
+    /// 点下去之前，光标在哪里。
+    private var before = NSRange()
 
     static func make(_ editor: Editor) -> PageView {
         let view = PageView(usingTextLayoutManager: true)
@@ -65,6 +67,13 @@ final class PageView: UITextView, EditorSurface {
 
     override var undoManager: UndoManager? { editor?.undoManager }
 
+    /// 只看不改的时候，选得了、点得了链接，写不了。
+    func lock(_ isLocked: Bool) {
+        guard isEditable == isLocked else { return }
+        if isLocked { resignFirstResponder() }
+        isEditable = !isLocked
+    }
+
     // MARK: 换地方
 
     /// 哪几层界面想要这张纸。
@@ -80,7 +89,7 @@ final class PageView: UITextView, EditorSurface {
     /// 开合屏幕时搬到新的一层里，键盘跟着过来。
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        guard window != nil else { return }
+        guard window != nil, isEditable else { return }
         if editor.isFresh {
             editor.isFresh = false
             selectedRange = NSRange(location: textStorage.length, length: 0)
@@ -217,6 +226,18 @@ final class PageView: UITextView, EditorSurface {
         editor.insert(image: image)
     }
 
+    // MARK: 旁白
+
+    override var accessibilityValue: String? {
+        get { editor?.spoken ?? super.accessibilityValue }
+        set { super.accessibilityValue = newValue }
+    }
+
+    override var accessibilityAttributedValue: NSAttributedString? {
+        get { editor?.spoken.map(NSAttributedString.init(string:)) ?? super.accessibilityAttributedValue }
+        set { super.accessibilityAttributedValue = newValue }
+    }
+
     // MARK: 找
 
     func find(_ step: FindStep) {
@@ -245,7 +266,10 @@ final class PageView: UITextView, EditorSurface {
 
     @objc private func tapped() {
         switch target(tap.location(in: self)) {
-        case let .box(place): editor.check(at: place)
+        case let .box(place):
+            editor.check(at: place)
+            // 接着往下写的还在原来那一行。
+            Task { [before] in if isFirstResponder, selectedRange != before { selectedRange = before } }
         case let .link(goal): editor.follow(goal)
         case let .ink(target): editor.write(target)
         case nil: break
@@ -276,6 +300,18 @@ extension PageView: UITextViewDelegate, UIGestureRecognizerDelegate {
     }
 
     func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { gesture === tap }
+
+    /// 没点在方框、链接上的，一开始就不归我们管，系统放光标不用等。
+    func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        guard gesture === tap else { return true }
+        before = selectedRange
+        return target(touch.location(in: self)) != nil
+    }
+
+    /// 点在方框上的，系统挪光标、弹菜单的那几个手势都要让一让。
+    func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
+        gesture === tap && other.view === self && other !== panGestureRecognizer && !(other is UIPanGestureRecognizer)
+    }
 }
 
 extension PageView: UITextDropDelegate {
@@ -307,6 +343,7 @@ struct Page: UIViewRepresentable {
     let covered: EdgeInsets
     let zoom: CGFloat
     let isFocusing: Bool
+    let isLocked: Bool
 
     /// 界面的每一层有自己的一块地方，纸只有一张，铺在最后上屏的那一层里。
     /// 系统会多造几层却不放上屏，所以要等真的进了窗口才拿。
@@ -357,6 +394,7 @@ struct Page: UIViewRepresentable {
         editor.use(skin, fonts: fonts)
         (editor.zoom, editor.isFocusing) = (zoom, isFocusing)
         desk.covered = covered
+        desk.sheet.lock(isLocked)
         desk.sheet.tintColor = skin.platformColor(.accent)
         desk.sheet.setNeedsLayout()
     }

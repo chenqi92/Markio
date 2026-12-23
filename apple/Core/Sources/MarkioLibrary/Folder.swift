@@ -83,7 +83,7 @@ final class Folder: Sendable {
             }
             for name in names {
                 let path = Paths.join(folder, name)
-                if name.hasPrefix(".") {
+                if Skipped.hides(name) {
                     if name.hasPrefix(Self.draftPrefix) { sweep(path) }
                     // 旧系统里没下载的叫 `.名字.md.icloud`。
                     guard name.hasSuffix(".icloud"), name.utf8.count > 8 else { continue }
@@ -271,6 +271,32 @@ final class Folder: Sendable {
             try FileManager.default.removeItem(at: url)
         }
     }
+
+    /// 里面的刚被拿走。空了的文件夹一级一级往上收掉，还有东西的不动。
+    func tidy(_ path: String) {
+        writing.withLock {
+            var path = path
+            while !path.isEmpty, drop(path) { path = Paths.folder(path) }
+        }
+    }
+
+    /// 连里面的空文件夹一起收掉。
+    func sweep(folder path: String) {
+        writing.withLock {
+            for name in names(in: path) where isFolder(Paths.join(path, name)) { sweep(folder: Paths.join(path, name)) }
+            _ = drop(path)
+        }
+    }
+
+    /// 空的才删得掉：看不清里面有什么的时候，系统也不会让删。
+    private func drop(_ path: String) -> Bool {
+        let rest = names(in: path)
+        guard rest.allSatisfy(Skipped.isLitter) else { return false }
+        for name in rest { unlink(file(Paths.join(path, name))) }
+        return rmdir(file(path)) == 0
+    }
+
+    func isFolder(_ path: String) -> Bool { Self.look(file(path)).map { $0.st_mode & S_IFMT == S_IFDIR } ?? false }
 
     // MARK: 回收站
 

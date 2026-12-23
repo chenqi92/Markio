@@ -16,8 +16,7 @@ extension Library {
     public func emptyFolders(in place: Place.ID) async -> [String] {
         (try? await folder(place).run { folder in
             folder.names(in: "").filter { name in
-                guard !name.hasPrefix("."), folder.isFolder(name) else { return false }
-                return folder.names(in: name).allSatisfy { $0 == ".DS_Store" }
+                !Skipped.hides(name) && folder.isFolder(name) && folder.names(in: name).allSatisfy(Skipped.isLitter)
             }
             .sorted()
         }) ?? []
@@ -80,7 +79,7 @@ extension Library {
             try await files.run { files in
                 let date = Date.now
                 for item in try files.list().items where item.path.hasPrefix(name + "/") { try files.trash(item.path, date: date) }
-                files.sweepFolder(name)
+                files.sweep(folder: name)
             }
         } catch {
             binned.subtract(docs.map(\.id))
@@ -96,20 +95,5 @@ extension Library {
         let name = Paths.clean(name)
         if name.isEmpty { throw Trouble(.invalidName, "要有个名字") }
         return try Paths.check(name)
-    }
-}
-
-extension Folder {
-    func isFolder(_ path: String) -> Bool {
-        var isFolder: ObjCBool = false
-        return FileManager.default.fileExists(atPath: root.appending(path: path).path(percentEncoded: false), isDirectory: &isFolder) && isFolder.boolValue
-    }
-
-    /// 里面没有文件了才删，藏着的除外。
-    func sweepFolder(_ path: String) {
-        let rest = names(in: path)
-        for name in rest where isFolder(Paths.join(path, name)) { sweepFolder(Paths.join(path, name)) }
-        guard names(in: path).allSatisfy({ $0 == ".DS_Store" }) else { return }
-        try? FileManager.default.removeItem(at: root.appending(path: path, directoryHint: .isDirectory))
     }
 }

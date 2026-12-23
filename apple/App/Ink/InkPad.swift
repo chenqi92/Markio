@@ -56,7 +56,7 @@ struct InkPad: View {
 }
 
 @MainActor @Observable
-final class InkPadModel: NSObject, Identifiable, PKCanvasViewDelegate {
+final class InkPadModel: NSObject, Identifiable, PKCanvasViewDelegate, Unfinished {
     @ObservationIgnored private let editor: Editor
     /// 已经放在哪里，空的就是还没存过的新的一张。
     @ObservationIgnored private var path: String?
@@ -97,6 +97,7 @@ final class InkPadModel: NSObject, Identifiable, PKCanvasViewDelegate {
         canvas.alwaysBounceVertical = true
         canvas.drawingPolicy = usesFinger ? .anyInput : .pencilOnly
         canvas.accessibilityIdentifier = "paper"
+        editor.model.store.join(self)
         picker.addObserver(canvas)
     }
 
@@ -128,6 +129,9 @@ final class InkPadModel: NSObject, Identifiable, PKCanvasViewDelegate {
         writing = work
         await work.value
     }
+
+    /// 手写没有底稿可留，再存一次试试。
+    func keepAside() async { await save() }
 
     private func write() async {
         let mark = now, file = file

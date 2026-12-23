@@ -83,7 +83,7 @@ import Testing
         let set = try await Kit(["一.md": "春茶"])
         set.server.password = "换了"
         await #expect(throws: Trouble.self) { try await set.library.refresh(set.place) }
-        #expect(await set.library.status(of: set.place).trouble == "账号或密码不对")
+        #expect(await set.library.status(of: set.place).trouble == Trouble(.badCredentials, "账号或密码不对"))
         #expect(try await set.library.docs().count == 1)
         set.server.password = "密码"
         try await set.library.refresh(set.place)

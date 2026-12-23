@@ -90,7 +90,7 @@ final class WebDAV: Remote {
                 // 最外面都列不出来，或者账号不对、网断了，别的也不用问了。
                 if level.folder == root || error is CancellationError { throw error }
                 let trouble = (error as? Refused)?.trouble ?? error as? Trouble ?? Trouble.of(error, "文件夹")
-                if trouble.code == .offline || trouble.code == .badCredentials { throw trouble }
+                if trouble.isAway || trouble.code == .badCredentials { throw trouble }
                 out.unseen[level.folder] = trouble.message
             }
         }
@@ -122,7 +122,7 @@ final class WebDAV: Remote {
         folders.insert(folder)
         var out = Level(folder: folder)
         for (entry, parts) in all where parts.count == own.1.count + 1 && parts.starts(with: own.1) {
-            guard let name = parts.last, !name.hasPrefix("."), !name.contains("/") else { continue }
+            guard let name = parts.last, !Skipped.hides(name), !name.contains("/") else { continue }
             let path = Paths.join(folder, name)
             if (try? Paths.check(name)) == nil {
                 out.unclear[path] = "“\(name)”这个名字放不进文件夹"

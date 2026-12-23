@@ -36,6 +36,12 @@ extension Library {
     }
 
     public func open(_ id: DocID) async throws -> OpenedDoc {
+        var opened = try await fetch(id)
+        opened.rescue = rescued[id]
+        return opened
+    }
+
+    private func fetch(_ id: DocID) async throws -> OpenedDoc {
         if let file = file(id) { return try open(file) }
         guard let row = records.catalog.last(id) else { throw Self.gone }
         do {
@@ -76,6 +82,12 @@ extension Library {
 
     /// `version` 是打开或上次存完时的那一版，磁盘上已经不是它就不写。
     public func save(_ id: DocID, text: String, from version: String) async throws -> SaveResult {
+        let result = try await put(id, text, over: version)
+        if case .written = result { forgetRescue(id) }
+        return result
+    }
+
+    private func put(_ id: DocID, _ text: String, over version: String) async throws -> SaveResult {
         if let file = file(id) { return try save(file, text: text, from: version) }
         guard var row = records.catalog.last(id) else { throw Self.gone }
         var folder = try writable(row.place)

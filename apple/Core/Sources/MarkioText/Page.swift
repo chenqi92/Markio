@@ -33,7 +33,7 @@ struct Page {
         /// 正文是原样照抄的，里面的记号不当记号。
         var isVerbatim: Bool {
             switch kind {
-            case .code, .credential, .fence, .front, .html, .math: true
+            case .code, .credential, .fence, .front, .html, .math, .drawing: true
             default: false
             }
         }
@@ -135,6 +135,7 @@ struct Page {
         case .body, .heading, .dots, .numbers, .tasks, .quote: return setBlock(key, select)
         case .check: return check(select.lowerBound)
         case .insert(let block): return insert(block, select)
+        case .open(let block, let caret): return insert(block, select, caret: caret)
         }
     }
 }

@@ -194,8 +194,8 @@ extension Page {
         return Typed(edits: [TextEdit(range: mark..<mark + 1, text: isDone ? " " : "x")], select: place..<place)
     }
 
-    /// 把 `block` 单独放成一段：图片、手写、表格都这么放。光标停在它后面的新一段。
-    func insert(_ block: String, _ select: Range<Int>) -> Typed? {
+    /// 把 `block` 单独放成一段：图片、手写、表格都这么放。光标停在它后面的新一段，说了 `inside` 就停在里面。
+    func insert(_ block: String, _ select: Range<Int>, caret inside: Int? = nil) -> Typed? {
         let at = line(at: select.upperBound), line = self[at]
         var (range, above) = (line.start..<line.tail, "")
         if line.isBlank, line.quote == 0 {
@@ -208,7 +208,7 @@ extension Page {
         // 光标自己占一段，前后都隔开：挨着图片写，图片就不再单独成段了。
         let below = self.line(at: range.upperBound) + 1
         let text = above + block + newline + newline
-        let caret = range.lowerBound + text.utf16.count
+        let caret = range.lowerBound + (inside.map { above.utf16.count + $0 } ?? text.utf16.count)
         let isApart = below >= count || self[below].isBlank
         return Typed(edits: [TextEdit(range: range, text: isApart ? text : text + newline)], select: caret..<caret)
     }

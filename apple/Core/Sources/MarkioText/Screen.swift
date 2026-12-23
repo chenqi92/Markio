@@ -81,7 +81,11 @@ struct Screen {
     private func draw(_ row: Row) -> PaintLine {
         var line = row.row.line
         if row.isGap { line.kind = .gap }
-        for mark in row.row.marks {
+        if case .drawing(var drawing) = line.kind {
+            drawing.isOpen = row.row.marks.contains { row.shows($0, select) }
+            line.kind = .drawing(drawing)
+        }
+        for mark in row.row.marks where mark.start < mark.end {
             if row.shows(mark, select) { Self.add(mark, to: &line.shown) } else { Self.add(mark, to: &line.hidden) }
         }
         return line.shifted(by: row.start + row.row.start)

@@ -51,6 +51,8 @@ public actor Library {
     var isStarted = false
     /// 这次打开以后扔进回收站的。编辑器收尾时可能还有几个字要存。
     var binned: Set<DocID> = []
+    /// 直接打开的几个文件，不属于哪个来源。
+    var loose: [DocID: Loose] = [:]
 
     /// `home` 放目录、索引、历史、同步记录和远端来源在本机的那一份。
     /// `files` 是用户看得见的地方，应用自己建的来源各占一个文件夹；不给就放在 `home` 里。
@@ -195,7 +197,7 @@ public actor Library {
         return name
     }
 
-    private static func parts(_ url: URL) -> [String] { url.standardizedFileURL.resolvingSymlinksInPath().pathComponents.filter { $0 != "/" } }
+    static func parts(_ url: URL) -> [String] { url.standardizedFileURL.resolvingSymlinksInPath().pathComponents.filter { $0 != "/" } }
 
     static func secretName(_ place: Place.ID) -> String { "place-\(place.uuidString)" }
 

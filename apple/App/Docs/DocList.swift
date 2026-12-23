@@ -12,8 +12,8 @@ struct DocRow: View {
         HStack(spacing: 14) {
             VStack(alignment: .leading, spacing: 3) {
                 Text(card.name).themed(.text, skin.type.rowSize, weight: 550).lineLimit(1)
-                if showsExcerpt, !card.excerpt.isEmpty {
-                    Text(card.excerpt).themed(.ui, 13, .ink3).lineLimit(1)
+                if showsExcerpt, !card.lead.isEmpty {
+                    Text(card.lead).themed(.ui, 13, .ink3).lineLimit(1)
                 }
             }
             Spacer(minLength: 0)
@@ -45,7 +45,7 @@ private struct DocCell: View {
                 Spacer(minLength: 8)
                 Text(card.modified.short).font(skin.digits(12.5)).foregroundStyle(skin.color(isOn ? .washInk : .ink3)).layoutPriority(1)
             }
-            Text(card.excerpt.isEmpty ? " " : card.excerpt).themed(.ui, 13.5, isOn ? .washInk : .ink2).lineLimit(2, reservesSpace: false)
+            Text(card.lead.isEmpty ? " " : card.lead).themed(.ui, 13.5, isOn ? .washInk : .ink2).lineLimit(2, reservesSpace: false)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.vertical, 6)
@@ -68,12 +68,12 @@ struct DocList: View {
 
     private var cards: [DocCard] { tagged ?? model.docs(in: section) }
 
-    private var title: String {
+    /// 拖进来的文档放到哪里。
+    private var goal: (place: Place.ID, folder: String)? {
         switch section {
-        case let .book(id): model.book(id)?.name ?? ""
-        case let .place(id): model.place(id)?.name ?? ""
-        case let .tag(name): "#" + name
-        default: "文档"
+        case let .book(id): model.book(id).map { ($0.place, $0.folder) }
+        case let .place(id): (id, "")
+        default: nil
         }
     }
 
@@ -86,6 +86,7 @@ struct DocList: View {
                     .listRowBackground(background(card))
                     .ruled(isFirst: card.id == cards.first?.id)
                     .contextMenu { DocMenu(card: card) { renaming = card } }
+                    .draggable(card.id.uuidString)
                     .swipeActions {
                         Button("删除", systemImage: "trash", role: .destructive) { Task { await model.trash(card) } }
                         Button("改名", systemImage: "pencil") { renaming = card }.tint(skin.color(.accent))
@@ -96,7 +97,8 @@ struct DocList: View {
         .scrollContentBackground(.hidden)
         .background(skin.color(.list).ignoresSafeArea())
         .overlay { if cards.isEmpty, model.isLoaded { ContentUnavailableView("还没有文档", systemImage: "doc.text") } }
-        .screenTitle(title)
+        .bringing(into: goal)
+        .screenTitle(model.title(of: section))
         .toolbar {
             ToolbarItem(placement: .primaryAction) { Button("新建", systemImage: "plus") { Task { await model.newDoc() } } }
         }
@@ -121,17 +123,25 @@ struct DocMenu: View {
     let card: DocCard
     let rename: () -> Void
     @Environment(AppModel.self) private var model
+    @Environment(\.openWindow) private var openWindow
+    @Environment(\.supportsMultipleWindows) private var hasWindows
 
     var body: some View {
+        if hasWindows {
+            Button("在新窗口打开", systemImage: "macwindow.badge.plus") { openWindow(id: "doc", value: card.id) }
+            Divider()
+        }
         Button("改名", systemImage: "pencil", action: rename)
+        Button("再来一份", systemImage: "plus.square.on.square") { Task { await model.duplicate(card) } }
         Menu("移到", systemImage: "folder") {
             ForEach(model.books.filter { $0.place == card.place && $0.id != Book.id(of: card) }) { book in
-                Button(book.name) {
-                    let file = card.path.split(separator: "/").last.map(String.init) ?? card.path
-                    Task { await model.move(card, to: book.folder.isEmpty ? file : book.folder + "/" + file) }
-                }
+                Button(book.name) { Task { await model.move(card.id, into: book) } }
             }
         }
+        Button("拷贝双链", systemImage: "link") { Clipboard.put("[[\(card.stem)]]") }
+        #if os(macOS)
+        Button("在访达中显示", systemImage: "folder") { Task { await model.reveal(card.id) } }
+        #endif
         Divider()
         Button("删除", systemImage: "trash", role: .destructive) { Task { await model.trash(card) } }
     }
@@ -158,6 +168,40 @@ private struct Renaming: ViewModifier {
 
 extension View {
     func renaming(_ card: Binding<DocCard?>) -> some View { modifier(Renaming(card: card)) }
+}
+
+enum Clipboard {
+    static func put(_ text: String) {
+        #if os(macOS)
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        #else
+        UIPasteboard.general.string = text
+        #endif
+    }
+}
+
+private struct Bringing: ViewModifier {
+    let goal: (place: Place.ID, folder: String)?
+    @Environment(AppModel.self) private var model
+
+    func body(content: Content) -> some View {
+        if let goal, model.writable.contains(where: { $0.id == goal.place }) {
+            content.dropDestination(for: URL.self) { urls, _ in
+                let docs = urls.filter { $0.isFileURL && Library.isDoc($0) }
+                guard !docs.isEmpty else { return false }
+                Task { await model.bring(docs, to: goal.place, folder: goal.folder) }
+                return true
+            }
+        } else {
+            content
+        }
+    }
+}
+
+extension View {
+    /// 从访达、“文件”里拖来的文档，抄一份放进这个文件夹。
+    func bringing(into goal: (place: Place.ID, folder: String)?) -> some View { modifier(Bringing(goal: goal)) }
 }
 
 /// 行和行之间画线的主题，线只画在两行中间，第一行上头没有。

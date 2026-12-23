@@ -25,10 +25,10 @@ private func before(_ words: String, in text: String) -> Range<Int> {
 @Suite struct 样子 {
     @Test func 行内的样子和收起来的标记() {
         let text = "这是**重点**、*斜*、~~删~~、==亮==、`码`、$x^2$ 和 #茶/绿茶 😀**粗**"
-        #expect(shown(text) == "这是重点、斜、删、亮、码、x^2 和 #茶/绿茶 😀粗")
+        #expect(shown(text) == "这是重点、斜、删、亮、码、 和 #茶/绿茶 😀粗")
         #expect(
             runs(text) == [
-                "**重点** strong", "*斜* emphasis", "~~删~~ strike", "==亮== highlight", "`码` code", "$x^2$ math", "#茶/绿茶 tag", "**粗** strong",
+                "**重点** strong", "*斜* emphasis", "~~删~~ strike", "==亮== highlight", "`码` code", "$x^2$ formula(\"x^2\")", "#茶/绿茶 tag", "**粗** strong",
             ])
         #expect(shown("***都要*** 和 **里面有`码`** \\*不是斜体\\*") == "都要 和 里面有码 *不是斜体*")
         #expect(runs("**上\n下**") == ["**上 strong", "下** strong"], "跨行的强调两行各记一段")
@@ -109,15 +109,55 @@ private func before(_ words: String, in text: String) -> Range<Int> {
             ---
 
             """
+        func drawing(_ isFirst: Bool, _ isLast: Bool, _ source: String = "x", isFence: Bool = true) -> PaintKind {
+            .drawing(Drawing(kind: .formula, source: source, isFirst: isFirst, isLast: isLast, isFence: isFence))
+        }
         #expect(
             kinds(text) == [
                 .front, .front, .front, .heading(level: 1), .gap, .body, .body, .gap, .fence, .code, .fence, .gap,
-                .tableHead, .tableRule, .table, .gap, .rule, .gap, .fence, .math, .fence, .gap, .math, .gap, .html, .html, .gap,
+                .tableHead, .tableRule, .table, .gap, .rule, .gap, drawing(true, false), drawing(false, false, isFence: false), drawing(false, true), .gap,
+                drawing(true, true, "E=mc^2", isFence: false), .gap, .html, .html, .gap,
                 .footnote, .gap, .heading(level: 2), .heading(level: 2), .blank,
             ])
         let seen = shown(text)
         #expect(seen.contains("\n茶经\n") && seen.contains("\nlet a = 1;\n") && !seen.contains("rust"))
-        #expect(seen.contains("\n小标题\n\n") && seen.contains("\nE=mc^2\n"))
+        #expect(seen.contains("\n小标题\n\n") && !seen.contains("mc"))
+    }
+
+    @Test func 公式和图表整块收放() {
+        let text = "上\n\n$$\na\n\n+ b\n$$\n\n```mermaid\ngraph TD\n```\n\n$\\无 x$ 和 $a$"
+        func open(_ caret: Int?) -> [String] {
+            Draft(text).paint(since: 0, select: caret.map { $0..<$0 }).lines.compactMap { line in
+                if case .drawing(let it) = line.kind { "\(it.kind) \(it.isOpen) \(line.hidden.count) \(line.shown.count)" } else { nil }
+            }
+        }
+        let shut = ["formula false 1 0", "formula false 1 0", "formula false 0 0", "formula false 1 0", "formula false 1 0"]
+        let wide = ["diagram false 1 0", "diagram false 1 0", "diagram false 1 0"]
+        #expect(open(nil) == shut + wide)
+        #expect(open(0) == shut + wide)
+        // 光标在里面空着的一行，整块都露出来。
+        #expect(open(8) == ["formula true 0 1", "formula true 0 1", "formula true 0 0", "formula true 0 1", "formula true 0 1"] + wide)
+        // 排不出来的照原文放着。
+        #expect(shown(text).hasSuffix("\\无 x 和 "))
+    }
+
+    @Test func 代码照语言分色() {
+        func inks(_ text: String) -> [String] {
+            let units = Array(text.utf16)
+            return Draft(text).paint(since: 0, select: nil).lines.flatMap { line in
+                line.runs.compactMap { run in if case .ink(let ink) = run.kind { "\(String(decoding: units[run.range], as: UTF16.self)) \(ink)" } else { nil } }
+            }
+        }
+        #expect(inks("```swift\nlet a = \"茶\" // 注\nfoo(1, Tea.x)\n```") == ["let keyword", "\"茶\" string", "// 注 comment", "foo name", "1 number", "Tea name"])
+        #expect(inks("```js\n/* 一\n二 */ a\n```") == ["/* 一 comment", "二 */ comment"])
+        #expect(inks("> - ```py\n>   x = '''一\n>   二'''\n>   ```") == ["'''一 string", "二''' string"])
+        #expect(inks("```html\n<a href=\"#\">if</a>\n```") == ["a keyword", "href name", "\"#\" string", "a keyword"])
+        #expect(inks("```json\n{\"a\": \"b\", \"c\": 1.5}\n```") == ["\"a\" name", "\"b\" string", "\"c\" name", "1.5 number"])
+        #expect(inks("```diff\n+ 加\n- 减\n 照旧\n```") == ["+ 加 string", "- 减 keyword"])
+        #expect(inks("```sql\nSELECT a -- 注\n```") == ["SELECT keyword", "-- 注 comment"])
+        #expect(inks("```没听说过\nlet a = 1\n```").isEmpty && inks("```\nlet a = 1\n```").isEmpty)
+        // 引号没收尾，只到这一行。
+        #expect(inks("```c\nchar *a = \"b\nint c;\n```") == ["char keyword", "\"b string", "int keyword"])
     }
 
     @Test func 空行是段距还是真的空着() {

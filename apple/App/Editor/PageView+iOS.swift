@@ -31,6 +31,7 @@ final class PageView: UITextView, EditorSurface {
         allowedWritingToolsResultOptions = .plainText
         accessibilityIdentifier = "page"
         delegate = self
+        textDropDelegate = self
         textStorage.delegate = editor
         textLayoutManager?.delegate = editor
         tap.delegate = self
@@ -141,11 +142,11 @@ final class PageView: UITextView, EditorSurface {
         if isTurned { Task { [topAt] in hold(topAt) } } else if window != nil { topAt = topPlace }
     }
 
-    private func fit() {
+    func fit() {
         guard bounds.width > 0, let editor else { return }
         let room = bounds.width - safeAreaInsets.left - safeAreaInsets.right
         let scale = UIFontMetrics.default.scaledValue(for: 100, compatibleWith: traitCollection) / 100
-        let page = PageStyle(skin: editor.page.skin, room: room, isCompact: traitCollection.horizontalSizeClass == .compact, scale: scale)
+        let page = PageStyle(skin: editor.page.skin, room: room, isCompact: traitCollection.horizontalSizeClass == .compact, scale: scale * editor.zoom, isSource: editor.isSource)
         let inset = UIEdgeInsets(top: page.top, left: page.margin, bottom: 24, right: page.margin)
         if inset != textContainerInset { textContainerInset = inset }
         editor.use(page)
@@ -164,8 +165,8 @@ final class PageView: UITextView, EditorSurface {
     // MARK: 打字
 
     override func insertText(_ text: String) {
-        if text == "\n", editor.press(.enter) { return }
-        if text == "\t", editor.press(.tab) { return }
+        if text == "\n", editor.choose(.accept) || editor.press(.enter) { return }
+        if text == "\t", editor.choose(.accept) || editor.press(.tab) { return }
         super.insertText(text)
     }
 
@@ -176,8 +177,23 @@ final class PageView: UITextView, EditorSurface {
     override var keyCommands: [UIKeyCommand]? {
         let indent = UIKeyCommand(input: "\t", modifierFlags: [], action: #selector(indent))
         let outdent = UIKeyCommand(input: "\t", modifierFlags: .shift, action: #selector(outdent))
-        for command in [indent, outdent] { command.wantsPriorityOverSystemBehavior = true }
-        return (super.keyCommands ?? []) + [indent, outdent]
+        var own = [indent, outdent]
+        // 列着东西的时候才占用上下键和 esc。
+        if editor?.choices.isEmpty == false {
+            for key in [UIKeyCommand.inputUpArrow, UIKeyCommand.inputDownArrow, UIKeyCommand.inputEscape] {
+                own.append(UIKeyCommand(input: key, modifierFlags: [], action: #selector(choose)))
+            }
+        }
+        for command in own { command.wantsPriorityOverSystemBehavior = true }
+        return (super.keyCommands ?? []) + own
+    }
+
+    @objc private func choose(_ command: UIKeyCommand) {
+        switch command.input {
+        case UIKeyCommand.inputUpArrow: _ = editor.choose(.up)
+        case UIKeyCommand.inputDownArrow: _ = editor.choose(.down)
+        default: _ = editor.choose(.cancel)
+        }
     }
 
     @objc private func indent() { insertText("\t") }
@@ -199,6 +215,20 @@ final class PageView: UITextView, EditorSurface {
         let board = UIPasteboard.general
         guard !board.hasStrings, let image = board.image else { return super.paste(sender) }
         editor.insert(image: image)
+    }
+
+    // MARK: 找
+
+    func find(_ step: FindStep) {
+        switch step {
+        case .find, .replace: findInteraction?.presentFindNavigator(showingReplace: step == .replace)
+        case .next: findInteraction?.findNext()
+        case .previous: findInteraction?.findPrevious()
+        }
+    }
+
+    var caretBox: CGRect? {
+        selectedTextRange.map { caretRect(for: $0.end).offsetBy(dx: -contentOffset.x, dy: -contentOffset.y) }
     }
 
     // MARK: 点
@@ -248,12 +278,35 @@ extension PageView: UITextViewDelegate, UIGestureRecognizerDelegate {
     func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { gesture === tap }
 }
 
+extension PageView: UITextDropDelegate {
+    /// 拖进来的图片当附件放好，文字照系统的来。
+    func textDroppableView(_ view: UIView & UITextDroppable, proposalForDrop drop: any UITextDropRequest) -> UITextDropProposal {
+        guard !drop.isSameView, drop.dropSession.canLoadObjects(ofClass: UIImage.self) else { return drop.suggestedProposal }
+        let proposal = UITextDropProposal(operation: .copy)
+        proposal.dropPerformer = .delegate
+        return proposal
+    }
+
+    func textDroppableView(_ view: UIView & UITextDroppable, willPerformDrop drop: any UITextDropRequest) {
+        guard !drop.isSameView, drop.dropSession.canLoadObjects(ofClass: UIImage.self) else { return }
+        let place = offset(from: beginningOfDocument, to: drop.dropPosition)
+        drop.dropSession.loadObjects(ofClass: UIImage.self) { [weak self] images in
+            guard let self else { return }
+            becomeFirstResponder()
+            selectedRange = NSRange(location: place, length: 0)
+            for case let image as UIImage in images { editor.insert(image: image) }
+        }
+    }
+}
+
 struct Page: UIViewRepresentable {
     let editor: Editor
     let skin: Skin
     /// 新下载到的字体来过几次，变了要重排。
     let fonts: Int
     let covered: EdgeInsets
+    let zoom: CGFloat
+    let isFocusing: Bool
 
     /// 界面的每一层有自己的一块地方，纸只有一张，铺在最后上屏的那一层里。
     /// 系统会多造几层却不放上屏，所以要等真的进了窗口才拿。
@@ -302,6 +355,7 @@ struct Page: UIViewRepresentable {
 
     func updateUIView(_ desk: Desk, context: Context) {
         editor.use(skin, fonts: fonts)
+        (editor.zoom, editor.isFocusing) = (zoom, isFocusing)
         desk.covered = covered
         desk.sheet.tintColor = skin.platformColor(.accent)
         desk.sheet.setNeedsLayout()

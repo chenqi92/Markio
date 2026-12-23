@@ -35,6 +35,8 @@ struct LookBuilder {
     private var rows: [Look.Row] = []
     /// 到这个下标为止都在链接的文字里，那里的井号不算标签。
     private var linkStop = 0
+    /// 到这个下标为止都已经画成公式了。
+    private var drawnStop = 0
     private var near = 0
 
     init(_ chunk: Chunk, _ text: Units) { (self.chunk, self.text) = (chunk, text) }
@@ -78,9 +80,16 @@ struct LookBuilder {
         case .item: addItem(node, start, end)
         case .task(let isDone): addItem(node, start, end, isDone: isDone)
         case .table: addTable(at, start, end)
-        case .code, .diagram: addFenced(start, end, .code)
+        case .code:
+            addFenced(start, end, .code)
+            dye(start, end)
+        case .diagram where language(at: start) == "mermaid":
+            draw(start, end, .diagram, chunk.read(node, in: text) { $0.string(0, $0.count) }, isFenced: true)
+        case .diagram: addFenced(start, end, .code)
         case .indented: paint(start, end, .code)
-        case .math: addFenced(start, end, .math)
+        case .math:
+            let source = chunk.read(node, in: text) { $0.string(0, $0.count) }
+            if Formula(source) != nil { draw(start, end, .formula, source, isFenced: true) } else { addFenced(start, end, .math) }
         case .html: paint(start, end, .html)
         case .credential, .rule:
             paint(start, end, node.kind == .rule ? .rule : .credential)
@@ -93,7 +102,8 @@ struct LookBuilder {
         // 转义用的反斜杠。
         case .escape: hide(start, start + 1, start, start + 2)
         case .codeSpan: addQuoted(start, end, u("`"), .code)
-        case .mathSpan: addQuoted(start, end, u("$"), .math)
+        case .mathSpan where at < drawnStop: break
+        case .mathSpan: addFormula(node, start, end)
         case .htmlSpan: mark(start, end, .html)
         case .strong: addInline(at, start, end, .strong)
         case .emphasis: addInline(at, start, end, .emphasis)
@@ -110,7 +120,12 @@ struct LookBuilder {
     // MARK: 块
 
     private mutating func addParagraph(_ at: Int, _ start: Int, _ end: Int) {
-        if chunk.isFormula(at) { return paint(start, end, .math) }
+        if chunk.isFormula(at) {
+            let source = chunk.read(chunk.nodes[at + 1], in: text) { $0.string(0, $0.count) }
+            guard Formula(source) != nil else { return paint(start, end, .math) }
+            drawnStop = Int(chunk.nodes[at].stop)
+            return draw(start, end, .formula, source, isFenced: false)
+        }
         guard Int(chunk.nodes[at].stop) > at + 1, chunk.nodes[at + 1].kind == .link, chunk.nodes[at + 1].stop == chunk.nodes[at].stop else { return }
         let child = chunk.nodes[at + 1], link = chunk.links[Int(child.from)]
         guard Int(child.start) == start, Int(child.end) == text.trim(start, end).1, let target = link.picture else { return }
@@ -226,7 +241,60 @@ struct LookBuilder {
         hide(from, rows[row].end, start, end)
     }
 
+    /// 围栏后面写的是什么语言。
+    private func language(at start: Int) -> String {
+        let from = text.skipBlanks(start + text.run(of: text[start], at: start), to: text.count)
+        var to = from
+        while to < text.count, !isSpace(text.base[to]), text.base[to] != u("{"), text.base[to] != u(",") { to += 1 }
+        return text.string(from, to).lowercased()
+    }
+
+    /// 代码照语言分色。引用、列表里的，每行开头的记号不算在内。
+    private mutating func dye(_ start: Int, _ end: Int) {
+        guard let language = CodeLanguage.named(language(at: start)) else { return }
+        let span = lines(start, end).filter { rows[$0].line.kind == .code }
+        var units: [UInt16] = [], places: [(at: Int, row: Int)] = []
+        for row in span {
+            places.append((units.count, row))
+            units.append(contentsOf: UnsafeBufferPointer(start: text.base + rows[row].inner, count: rows[row].end - rows[row].inner))
+            units.append(10)
+        }
+        guard !units.isEmpty else { return }
+        var near = 0
+        for token in Document.read(units, language.tokens) {
+            while near + 1 < places.count, places[near + 1].at <= token.range.lowerBound { near += 1 }
+            var index = near
+            // 跨了几行的，一行一段。
+            while index < places.count, places[index].at < token.range.upperBound {
+                let row = places[index].row, lead = rows[row].inner - rows[row].start - places[index].at, length = rows[row].end - rows[row].start
+                let (from, to) = (max(token.range.lowerBound, places[index].at) + lead, min(token.range.upperBound + lead, length))
+                if from < to { rows[row].line.runs.append(PaintRun(range: from..<to, kind: .ink(token.ink))) }
+                index += 1
+            }
+        }
+    }
+
+    /// 整块画成一张图，光标进来才露出原文。
+    private mutating func draw(_ start: Int, _ end: Int, _ kind: Drawing.Kind, _ source: String, isFenced: Bool) {
+        let span = lines(start, end)
+        for row in span {
+            let (isFirst, isLast) = (row == span.lowerBound, row == span.upperBound - 1)
+            rows[row].line.kind = .drawing(Drawing(kind: kind, source: source, isFirst: isFirst, isLast: isLast, isFence: isFenced && (isFirst || isLast)))
+            // 空着的一行没有东西可收，也要知道光标在不在这一块里。
+            let from = isFirst ? max(rows[row].inner, min(start, rows[row].end)) : rows[row].inner, base = rows[row].start
+            rows[row].marks.append(Look.Mark(start: from - base, end: max(from, rows[row].end) - base, from: start, to: end))
+        }
+    }
+
     // MARK: 行内
+
+    /// 写在一行里、排得出来的公式整个收起来。
+    private mutating func addFormula(_ node: Node, _ start: Int, _ end: Int) {
+        let source = chunk.read(node, in: text) { $0.string(0, $0.count) }
+        guard lines(start, end).count == 1, Formula(source) != nil else { return addQuoted(start, end, u("$"), .math) }
+        mark(start, end, .formula(source))
+        hide(start, end, start, end)
+    }
 
     private mutating func addInline(_ at: Int, _ start: Int, _ end: Int, _ kind: PaintRun.Kind) {
         mark(start, end, kind)

@@ -1,36 +1,52 @@
+import MarkioLibrary
 import SwiftUI
 
 @main
 struct MarkioApp: App {
-    @State private var opened = Result { try AppModel.open() }
+    @State private var opened = Result { try Store.open() }
     @AppStorage("skin") private var skin = Skin.first
     @AppStorage("shade") private var shade = Shade.auto
+    #if os(macOS)
+    @NSApplicationDelegateAdaptor private var opener: Opener
+    #endif
 
     var body: some Scene {
-        WindowGroup {
-            switch opened {
-            case let .success(model):
-                RootView()
-                    .environment(model)
-                    .themed(with: Skin.named(skin), shade: shade)
-                    .task { await model.begin() }
-            case let .failure(error):
-                ContentUnavailableView("资料库打不开", systemImage: "exclamationmark.triangle", description: Text(error.localizedDescription))
-            }
+        WindowGroup(id: "main") {
+            root { MainWindow(store: $0) }
         }
-        .commands { AppCommands(model: try? opened.get()) }
+        .commands { AppCommands(store: try? opened.get()) }
         #if os(macOS)
         .windowToolbarStyle(.unified)
         .defaultSize(width: 1240, height: 820)
+        .handlesExternalEvents(matching: ["main"])
+        #endif
+
+        // 只有一篇的窗口：双击打开的文件，或者另开一个窗口看的。
+        WindowGroup(id: "doc", for: DocID.self) { $doc in
+            root { store in if let doc { DocWindow(store: store, doc: doc) } }
+        }
+        #if os(macOS)
+        .windowToolbarStyle(.unified)
+        .defaultSize(width: 860, height: 820)
+        .handlesExternalEvents(matching: ["doc"])
         #endif
 
         #if os(macOS)
         Settings {
-            if case let .success(model) = opened {
-                SettingsScreen().environment(model).themed(with: Skin.named(skin), shade: shade).frame(width: 640, height: 620)
-            }
+            root { SettingsScreen().environment(AppModel($0)) }.frame(width: 640, height: 620)
         }
         #endif
+    }
+
+    @ViewBuilder private func root(@ViewBuilder _ content: (Store) -> some View) -> some View {
+        switch opened {
+        case let .success(store):
+            content(store)
+                .themed(with: Skin.named(skin), shade: shade)
+                .task { await store.begin() }
+        case let .failure(error):
+            ContentUnavailableView("资料库打不开", systemImage: "exclamationmark.triangle", description: Text(error.localizedDescription))
+        }
     }
 }
 
@@ -79,28 +95,4 @@ private struct ThemeRoot: ViewModifier {
 extension EnvironmentValues {
     /// 新下载到的字体来过几次。变了就要重新排。
     @Entry var fontsArrived = 0
-}
-
-struct AppCommands: Commands {
-    let model: AppModel?
-    @FocusedValue(\.editor) private var editor
-
-    var body: some Commands {
-        CommandGroup(replacing: .newItem) {
-            Button("新建") { Task { await model?.newDoc() } }.keyboardShortcut("n")
-            Button("今日笔记") { Task { await model?.today() } }.keyboardShortcut("t", modifiers: [.command, .shift])
-        }
-        CommandGroup(after: .toolbar) {
-            Button("书架") { model?.goHome() }.keyboardShortcut("1")
-            Button("全部文档") { model?.section = .all }.keyboardShortcut("2")
-            Button("搜索") { model?.section = .search }.keyboardShortcut("k")
-        }
-        CommandMenu("格式") {
-            ForEach(FormatItem.menu) { item in
-                Button(item.name) { editor?.press(item.key) }
-                    .keyboardShortcut(item.shortcut)
-                    .disabled(editor == nil)
-            }
-        }
-    }
 }

@@ -2,6 +2,7 @@ import MarkioLibrary
 import MarkioText
 import Observation
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// 编辑器要靠文本视图做的几件事。iOS 和 macOS 各实现一份。
 @MainActor
@@ -17,6 +18,13 @@ protocol EditorSurface: AnyObject {
     func setTyping(_ attributes: [NSAttributedString.Key: Any])
     /// 翻到这里。`atTop` 是要它正好在最上面，不然看得见就不动。
     func show(_ range: NSRange, atTop: Bool)
+    /// 让这一行停在屏幕中间偏上一点。
+    func center(_ place: Int)
+    /// 光标在看得见的这一片里的哪里。
+    var caretBox: CGRect? { get }
+    func find(_ step: FindStep)
+    /// 照现在的字号、看不看源码重新量一遍。
+    func fit()
 }
 
 /// 一篇正开着的文档。文字以 `draft` 为准，屏幕上改了什么就告诉它，它说怎么涂就怎么涂。
@@ -32,9 +40,21 @@ final class Editor: NSObject {
     /// 正在写，键盘或者笔在这里。
     var isWriting = false { didSet { if isWriting != oldValue { repaint() } } }
     private(set) var headings: [Heading] = []
-    /// 光标前面打了 `[[`，后面跟着写了什么。
-    private(set) var linking: String?
+    /// 旁边那一栏、以前的版本，菜单和按钮都能打开。
+    var showsSide = false
+    var showsHistory = false
+    /// 光标前面打了 `[[` 或者行首打了 `/`，列出来给人挑的，和现在停在哪一个上。
+    private(set) var asking: Asking?
+    private(set) var choices: [Choice] = []
+    private(set) var chosen = 0
+    /// 列出来的放在哪里：光标的位置。
+    private(set) var spot: CGRect?
     private(set) var count = 0
+    var isSource = false { didSet { if isSource != oldValue { surface?.fit() } } }
+    /// 只有正在写的那一段是清楚的，它总停在屏幕中间。
+    var isFocusing = false { didSet { if isFocusing != oldValue { refocus() } } }
+    /// 字放大多少。
+    var zoom: CGFloat = 1 { didSet { if zoom != oldValue { surface?.fit() } } }
 
     @ObservationIgnored let draft: Draft
     @ObservationIgnored let pictures: Pictures
@@ -51,6 +71,8 @@ final class Editor: NSObject {
     @ObservationIgnored var follow: (Goal) -> Void = { _ in }
     /// 点了一张手写，要接着写。
     @ObservationIgnored var write: (String) -> Void = { _ in }
+    /// 从 `/` 里挑了图片、手写。
+    @ObservationIgnored var add: (FormatItem.Extra) -> Void = { _ in }
 
     /// 磁盘上的是哪一版，它的文字是什么。别处改过时，拿它当两边的起点。
     @ObservationIgnored private var saved: (text: String, version: String)
@@ -63,12 +85,17 @@ final class Editor: NSObject {
     @ObservationIgnored private var openAt = Editor.nowhere
     /// 刚打的字到哪里为止，和正在写的那个 `[[` 在哪里。
     @ObservationIgnored private var typedAt = -1
-    @ObservationIgnored private var linkAt: Int?
+    @ObservationIgnored private var askAt: Int?
+    /// 按了 esc，这一处就不再问。
+    @ObservationIgnored private var quietAt: Int?
+    /// 正清楚着的是哪一段。
+    @ObservationIgnored private var focus: NSRange?
     @ObservationIgnored private var saving: Task<Void, Never>?
     @ObservationIgnored private var writing: Task<Void, Never>?
     @ObservationIgnored private var outlining: Task<Void, Never>?
     @ObservationIgnored private var ear: UUID?
     @ObservationIgnored private var fonts = 0
+    @ObservationIgnored private var redrawing: Task<Void, Never>?
 
     /// 屏幕上改过、还没告诉 `draft` 的一段：它手里的 `old` 现在是 `new`。
     private struct Pending { var old, new: Range<Int> }
@@ -86,7 +113,7 @@ final class Editor: NSObject {
         undoManager.isAble = { [draft] in $0 ? draft.canRedo : draft.canUndo }
         undoManager.go = { [weak self] in self?.step(redo: $0) }
         pictures.onArrive = { [weak self] in self?.fitPicture($0) }
-        ear = model.listen(doc) { [weak self] in Task { await self?.catchUp() } }
+        ear = model.store.listen(doc) { [weak self] in Task { await self?.catchUp() } }
         refreshState()
     }
 
@@ -95,14 +122,18 @@ final class Editor: NSObject {
         saving?.cancel()
         await save()
         if saved.text == draft.text { await model.tidy(doc) }
-        if let ear { model.unlisten(doc, ear) }
+        if let ear { model.store.unlisten(doc, ear) }
         ear = nil
         #if os(iOS)
         sheet = nil
         #endif
     }
 
-    private var styler: Styler { Styler(page: page) { [pictures, page] in pictures.picture($0, width: page.width) } }
+    private var styler: Styler {
+        Styler(page: page) { [pictures, page] in pictures.picture($0, width: page.width) } diagram: { [weak self, page] source, isOpen in
+            Diagrams.shared.state(source, skin: page.skin, size: page.size, isOpen: isOpen) { self?.redraw() }
+        }
+    }
 
     // MARK: 从头摆好
 
@@ -147,6 +178,7 @@ final class Editor: NSObject {
     func textChanged() {
         settle()
         repaint()
+        if isFocusing, let place = surface?.selection.location { surface?.center(place) }
         scheduleSave()
     }
 
@@ -197,33 +229,98 @@ final class Editor: NSObject {
         scheduleSave()
     }
 
-    /// 把正打着的 `[[…` 换成连到这一篇的链接。
-    func link(to card: DocCard) {
-        guard let surface, let linking, !surface.isComposing else { return }
-        let end = surface.selection.location, start = end - linking.utf16.count
-        let rest = (surface.words.string as NSString).substring(from: end).hasPrefix("]]") ? 2 : 0
-        let file = card.path.split(separator: "/").last.map(String.init) ?? card.path
-        let text = (file.hasSuffix(".md") ? String(file.dropLast(3)) : file) + "]]"
-        apply(TextChange(edits: [TextEdit(range: start..<end + rest, text: text)], select: start + text.utf16.count..<start + text.utf16.count), isFresh: true)
-        scheduleSave()
-    }
+    // MARK: 列出来给人挑
 
-    /// 刚打的字才问要连哪一篇；光标路过写好的链接、在代码里写 `[[`，都不问。
-    private func noteLinking() {
+    /// 刚打的字才问；光标路过写好的链接、在代码里写 `[[`，都不问。
+    private func noteAsking() {
         guard let surface else { return }
         let words = surface.words.string as NSString, end = surface.selection.location
-        var open: Int?
+        var found: Asking?
         if surface.selection.length == 0, isWriting {
             let line = words.lineRange(for: NSRange(location: end, length: 0)).location
             let isPlain = switch look(at: line)?.block {
             case .code, .credential, .front: false
             default: true
             }
-            if isPlain { open = opened(words, line..<end) }
+            if isPlain {
+                found = opened(words, line..<end).map { Asking(kind: .link, at: $0, words: words.substring(with: NSRange(location: $0 + 2, length: end - $0 - 2))) }
+                    ?? commanded(words, line..<end)
+            }
         }
-        linkAt = end == typedAt || open == linkAt ? open : nil
-        let now = linkAt.map { words.substring(with: NSRange(location: $0 + 2, length: end - $0 - 2)) }
-        if now != linking { linking = now }
+        askAt = end == typedAt || found?.at == askAt ? found?.at : nil
+        if askAt != quietAt { quietAt = nil }
+        let now = askAt == nil || quietAt != nil ? nil : found
+        if now != asking {
+            (asking, chosen) = (now, 0)
+            choices = now.map(list) ?? []
+        }
+        if !choices.isEmpty { spot = surface.caretBox }
+    }
+
+    /// 一行的开头打的 `/`，中文输入法里也可能是 `、`。
+    private func commanded(_ words: NSString, _ before: Range<Int>) -> Asking? {
+        let text = words.substring(with: NSRange(before)), lead = text.prefix { " \t>-*+0123456789.[]".contains($0) }
+        let rest = text.dropFirst(lead.count)
+        guard rest.first == "/" || rest.first == "、", rest.count <= 12, !rest.dropFirst().contains(where: { $0.isWhitespace || $0 == "/" }) else { return nil }
+        return Asking(kind: .command, at: before.lowerBound + lead.utf16.count, words: String(rest.dropFirst()))
+    }
+
+    private func list(_ asking: Asking) -> [Choice] {
+        switch asking.kind {
+        case .link:
+            let cards = model.docs.lazy.filter { [doc] in $0.id != doc && $0.original == nil && (asking.words.isEmpty || $0.name.localizedStandardContains(asking.words)) }
+            return cards.prefix(12).map { card in Choice(name: card.name, symbol: "doc.text") { [weak self] in self?.link(to: card) } }
+        case .command:
+            let found = FormatItem.commands.filter { $0.matches(asking.words) }
+            // 说得正好的排在前面。
+            return (found.filter { $0.isExactly(asking.words) } + found.filter { !$0.isExactly(asking.words) }).map { item in Choice(name: item.name, symbol: item.symbol) { [weak self] in self?.put(item) } }
+        }
+    }
+
+    /// 列着东西的时候，上下键、回车、esc 归它用。
+    func choose(_ step: ChoiceStep) -> Bool {
+        guard !choices.isEmpty else { return false }
+        switch step {
+        case .up: chosen = (chosen + choices.count - 1) % choices.count
+        case .down: chosen = (chosen + 1) % choices.count
+        case .accept: choose(choices[min(chosen, choices.count - 1)])
+        case .cancel: (quietAt, asking, choices) = (askAt, nil, [])
+        }
+        return true
+    }
+
+    func choose(_ choice: Choice) {
+        guard surface?.isComposing == false else { return }
+        choice.act()
+        if !choices.isEmpty { (asking, choices) = (nil, []) }
+    }
+
+    /// 把正打着的 `[[…` 换成连到这一篇的链接。
+    private func link(to card: DocCard) {
+        guard let surface, let asking else { return }
+        let end = surface.selection.location, start = asking.at + 2
+        let rest = (surface.words.string as NSString).substring(from: end).hasPrefix("]]") ? 2 : 0
+        let text = card.stem + "]]", caret = start + text.utf16.count
+        apply(TextChange(edits: [TextEdit(range: start..<end + rest, text: text)], select: caret..<caret), isFresh: true)
+        scheduleSave()
+    }
+
+    /// 打的 `/…` 去掉，换成挑中的。
+    private func put(_ item: FormatItem) {
+        guard let surface, let asking else { return }
+        apply(TextChange(edits: [TextEdit(range: asking.at..<surface.selection.location, text: "")], select: asking.at..<asking.at), isFresh: true)
+        use(item)
+    }
+
+    /// 格式条上点的。行首正打着 `/…`，就当是从里面挑了这一样。
+    func tap(_ item: FormatItem) {
+        guard asking?.kind == .command, !choices.isEmpty else { return use(item) }
+        put(item)
+        (asking, choices) = (nil, [])
+    }
+
+    func use(_ item: FormatItem) {
+        if let extra = item.extra { add(extra) } else { press(item.key) }
     }
 
     /// 光标前面还没收尾的 `[[` 在哪里。
@@ -263,6 +360,7 @@ final class Editor: NSObject {
         if let select = change.select, select.isEmpty { typedAt = select.lowerBound }
         openAt = change.edits.reduce(openAt) { moved($0, $1.range, $1.text.utf16.count) }
         repaint()
+        if isFocusing, isWriting, let place = change.select?.lowerBound { surface.center(place) }
         refreshState()
     }
 
@@ -293,17 +391,41 @@ final class Editor: NSObject {
         let paint = draft.paint(since: ticket, select: isWriting ? Range(select) : nil)
         let isWhole = ticket == 0
         ticket = paint.ticket
-        let last = openRows(openAt), now = openRows(caret)
+        let last = openRows(openAt), now = openRows(caret), clear = isFocusing && isWriting ? paragraph(at: select.location) : nil
         surface.restyle { text in
             if isWhole { text.setAttributes(plain, range: NSRange(location: 0, length: text.length)) }
             styler.lay(paint.lines, into: text, caret: caret)
             if last != now {
                 for place in last.union(now) { styler.reopen(tableAt: place, in: text, caret: caret) }
             }
+            // 换了一段，只动这两段；刚开始专注、刚停下来，整篇都要动。
+            let isTurned = (clear == nil) != (focus == nil) || isWhole
+            let changed = isTurned ? [NSRange(location: 0, length: text.length)] : paint.lines.map { NSRange($0.range) } + (clear == focus ? [] : [focus, clear].compactMap(\.self))
+            if isTurned || clear != nil { styler.dim(changed, focus: clear, in: text) }
         }
-        openAt = caret
+        (openAt, focus) = (caret, clear)
         surface.setTyping(typing(at: select.location))
-        noteLinking()
+        noteAsking()
+    }
+
+    private func refocus() {
+        repaint()
+        if isFocusing, isWriting, let place = surface?.selection.location { surface?.center(place) }
+    }
+
+    /// 光标在的那一段：上下到空行为止，代码块整个算一段。
+    private func paragraph(at place: Int) -> NSRange {
+        guard let words = surface?.words.string as NSString? else { return NSRange() }
+        let own = words.lineRange(for: NSRange(location: min(place, words.length), length: 0)), block = look(at: own.location)?.block
+        func belongs(_ line: NSRange) -> Bool {
+            if block == .code, look(at: line.location)?.block == .code { return true }
+            return line.length > 0 && !words.substring(with: line).allSatisfy(\.isWhitespace)
+        }
+        guard belongs(own) else { return own }
+        var (start, end) = (own.location, NSMaxRange(own))
+        while start > 0, case let line = words.lineRange(for: NSRange(location: start - 1, length: 0)), belongs(line) { start = line.location }
+        while end < words.length, case let line = words.lineRange(for: NSRange(location: end, length: 0)), belongs(line) { end = NSMaxRange(line) }
+        return NSRange(location: start, length: end - start)
     }
 
     private var plain: [NSAttributedString.Key: Any] {
@@ -337,6 +459,17 @@ final class Editor: NSObject {
         return text.attribute(.goal, at: place, effectiveRange: nil) as? Goal
     }
 
+    /// 图表画好了。几张前后脚到的，一起重排。
+    private func redraw() {
+        redrawing?.cancel()
+        redrawing = Task {
+            try? await Task.sleep(for: .milliseconds(60))
+            guard !Task.isCancelled else { return }
+            ticket = 0
+            repaint()
+        }
+    }
+
     /// 图取来了，用到它的那几行照真正的大小重排。
     private func fitPicture(_ target: String) {
         guard let surface else { return }
@@ -361,6 +494,23 @@ final class Editor: NSObject {
     func insert(image: PlatformImage) {
         guard let (name, bytes) = image.file else { return }
         Task { await model.attempt { try await attach(bytes, name: name, folder: "附件") } }
+    }
+
+    /// 从别处拖进来、拷过来的图片文件，名字和原来的一样。返回里面有没有图。
+    @discardableResult
+    func insert(files: [URL]) -> Bool {
+        let pictures = files.filter { UTType(filenameExtension: $0.pathExtension)?.conforms(to: .image) == true }
+        guard !pictures.isEmpty else { return false }
+        Task {
+            await model.attempt {
+                for url in pictures {
+                    let opened = url.startAccessingSecurityScopedResource()
+                    defer { if opened { url.stopAccessingSecurityScopedResource() } }
+                    try await attach(Data(contentsOf: url), name: url.lastPathComponent, folder: "附件")
+                }
+            }
+        }
+        return true
     }
 
     /// 手写里认出来的字写进引用它的说明里，搜索就找得到。`last` 是上回认出来的。
@@ -412,7 +562,9 @@ final class Editor: NSObject {
             while draft.text != saved.text {
                 let text = draft.text
                 switch try await model.library.save(doc, text: text, from: saved.version) {
-                case let .written(version): saved = (text, version)
+                case let .written(version):
+                    saved = (text, version)
+                    model.store.wrote(doc, by: ear)
                 case let .changedOnDisk(theirs, version):
                     guard surface?.isComposing != true else { return scheduleSave() }
                     try await takeIn(theirs, version)
@@ -498,6 +650,6 @@ extension NSRange {
 
 extension PageStyle: @MainActor Equatable {
     static func == (a: PageStyle, b: PageStyle) -> Bool {
-        a.skin == b.skin && a.size == b.size && a.width == b.width && a.margin == b.margin && a.isCompact == b.isCompact
+        a.skin == b.skin && a.size == b.size && a.width == b.width && a.margin == b.margin && a.isCompact == b.isCompact && a.isSource == b.isSource
     }
 }

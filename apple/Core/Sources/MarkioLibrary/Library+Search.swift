@@ -5,6 +5,9 @@ import MarkioText
 extension Library {
     /// 正文里写的目标对应哪个文件。
     public func locate(_ target: String, from id: DocID) async throws -> String? {
+        if let file = file(id) {
+            return Links.places(target, from: file.url.lastPathComponent).first { (try? Paths.check($0)) != nil && FileManager.default.isReadableFile(atPath: file.beside($0).path(percentEncoded: false)) }
+        }
         guard let row = records.catalog.row(id) else { throw Self.gone }
         if target.isEmpty { return row.path }
         // 多数是照着相对位置写的，直接去看一眼最快，也不用等名单。
@@ -15,6 +18,7 @@ extension Library {
 
     /// 正文里写的链接指向哪几篇，近的在前。
     public func follow(_ target: String, from id: DocID) async throws -> [DocCard] {
+        if file(id) != nil { return [] }
         guard let row = records.catalog.row(id) else { throw Self.gone }
         return try await resolve(target, from: row).compactMap { path in
             records.catalog.row(at: path, in: row.place).flatMap { records.catalog.card($0.id) }
@@ -64,6 +68,7 @@ extension Library {
     }
 
     public func backlinks(to id: DocID) async throws -> [Found] {
+        if file(id) != nil { return [] }
         guard let row = records.catalog.row(id) else { throw Self.gone }
         let tails = Set(([row.path] + row.aliases).map(Index.tail))
         let mentions = try await ask { try $0.mentions(of: tails, in: row.place) }

@@ -57,6 +57,9 @@ final class LineFragment: NSTextLayoutFragment {
     private var isBand: Bool { look.isBand }
 
     override func draw(at point: CGPoint, in context: CGContext) {
+        context.saveGState()
+        defer { context.restoreGState() }
+        if look.isDim { context.setAlpha(0.3) }
         decorate(at: point, in: context) { $0.under() }
         drawWords(at: point, in: context)
         decorate(at: point, in: context) { $0.over() }
@@ -275,12 +278,14 @@ private struct Art {
 
     func over() {
         if !look.isFolded { lines.forEach(dots) }
+        lines.forEach(formulas)
         bullet()
         picture()
+        figure()
         if look.kind == .rule, look.isFolded { divider() }
         if look.isWrapped { cells() }
         if look.block == .credential { mask() }
-        if let kind = look.kind.calloutKind { callout(Callout(kind)) }
+        if look.block != nil, let kind = look.kind.calloutKind { callout(Callout(kind)) }
     }
 
     /// 中文的强调点在字下面。
@@ -374,6 +379,50 @@ private struct Art {
         let words = NSAttributedString(string: picture.label, attributes: [.font: font, .foregroundColor: skin.platformColor(.ink2)])
         let width = min(words.size().width, rect.width)
         put(words, at: CGPoint(x: rect.midX - width / 2, y: rect.maxY + size * 0.4))
+    }
+
+    /// 夹在字里的公式，落在同一条基线上。
+    private func formulas(_ line: NSTextLineFragment) {
+        guard !look.isWrapped else { return }
+        let box = line.typographicBounds
+        line.attributedString.enumerateAttribute(.formula, in: line.characterRange) { value, range, _ in
+            guard let math = value as? InlineMath else { return }
+            // 前一个字后面空出来的，系统把一半算在这个字前面。量下一个字，再退回公式的一半，才是它真正的左边。
+            let from = line.locationForCharacter(at: range.location + 1).x - math.width / 2
+            math.draw(in: context, baseline: CGPoint(x: point.x + box.minX + from, y: point.y + box.minY + look.baseline), color: look.ink.cgColor)
+        }
+    }
+
+    /// 单独一段的公式和图表，放在正中。
+    private func figure() {
+        guard let figure = look.figure else { return }
+        let gap = (size * 0.5).rounded() / 2, inset: CGFloat = figure.isPreview ? 16 : 0
+        let (start, end) = (left + look.edge + inset, right - inset - (look.quote > 0 ? page.quoteStep : 0))
+        let room = figure.isPreview ? look.below : look.above, head = figure.isPreview ? bottom - pad - room : top + (look.isFirst ? pad : 0)
+        let box = CGRect(x: (start + max(0, end - start - figure.size.width) / 2).rounded(), y: head + max(gap, (room - figure.size.height) / 2), width: figure.size.width, height: figure.size.height)
+        switch figure.sight {
+        case let .formula(picture, tag):
+            let baseline = box.minY + ceil(picture.box.ascent) * figure.scale
+            picture.draw(in: context, baseline: CGPoint(x: box.minX, y: baseline), scale: figure.scale, color: ink(.ink))
+            guard let tag else { return }
+            let font = page.text(size), words = NSAttributedString(string: "(\(tag))", attributes: [.font: font, .foregroundColor: skin.platformColor(.ink2)])
+            put(words, at: CGPoint(x: end - words.size().width, y: baseline - font.ascender))
+        case let .diagram(picture):
+            picture.draw(in: context, box: box, isDark: isDark)
+        case .waiting:
+            guard !figure.isPreview else { return }
+            context.addPath(CGPath(roundedRect: box, cornerWidth: skin.shape.radius, cornerHeight: skin.shape.radius, transform: nil))
+            context.setFillColor(ink(.sunk))
+            context.fillPath()
+        }
+    }
+
+    private var isDark: Bool {
+        #if os(macOS)
+        NSAppearance.currentDrawing().bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        #else
+        UITraitCollection.current.userInterfaceStyle == .dark
+        #endif
     }
 
     /// 放不下的表格，每一格自己折行。
@@ -493,6 +542,12 @@ enum TableCell {
         shape.alignment = cell.align == .end ? .right : cell.align == .center ? .center : .natural
         shape.lineBreakStrategy = .pushOut
         words.addAttribute(.paragraphStyle, value: shape, range: NSRange(location: 0, length: words.length))
+        // 自己折行的格子由系统整段画，公式要换成一张小图才在里面。
+        words.enumerateAttribute(.formula, in: NSRange(location: 0, length: words.length), options: .reverse) { value, range, _ in
+            guard let math = value as? InlineMath else { return }
+            let color = words.attribute(.foregroundColor, at: max(0, range.location - 1), effectiveRange: nil) as? PlatformColor
+            words.replaceCharacters(in: range, with: math.attachment(color.flatMap { $0 == .clear ? nil : $0 } ?? cell.ink))
+        }
         return words
     }
 }

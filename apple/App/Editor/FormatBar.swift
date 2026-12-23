@@ -6,13 +6,16 @@ struct FormatItem: Identifiable {
     let symbol: String
     let key: TextKey
     var shortcut: KeyboardShortcut?
+    /// 拼音、英文怎么找得到它。
+    var aliases: [String] = []
+    var extra: Extra?
     var id: String { name }
 
     static let heading = [
         FormatItem(name: "正文", symbol: "text.alignleft", key: .body, shortcut: .init("0", modifiers: [.command, .option])),
-        FormatItem(name: "大标题", symbol: "textformat.size.larger", key: .heading(level: 1), shortcut: .init("1", modifiers: [.command, .option])),
-        FormatItem(name: "标题", symbol: "textformat.size", key: .heading(level: 2), shortcut: .init("2", modifiers: [.command, .option])),
-        FormatItem(name: "小标题", symbol: "textformat.size.smaller", key: .heading(level: 3), shortcut: .init("3", modifiers: [.command, .option])),
+        FormatItem(name: "大标题", symbol: "textformat.size.larger", key: .heading(level: 1), shortcut: .init("1", modifiers: [.command, .option]), aliases: ["h1", "title"]),
+        FormatItem(name: "标题", symbol: "textformat.size", key: .heading(level: 2), shortcut: .init("2", modifiers: [.command, .option]), aliases: ["h2", "heading"]),
+        FormatItem(name: "小标题", symbol: "textformat.size.smaller", key: .heading(level: 3), shortcut: .init("3", modifiers: [.command, .option]), aliases: ["h3"]),
     ]
     static let words = [
         FormatItem(name: "加粗", symbol: "bold", key: .strong, shortcut: .init("b")),
@@ -23,14 +26,32 @@ struct FormatItem: Identifiable {
         FormatItem(name: "链接", symbol: "link", key: .link, shortcut: .init("l", modifiers: [.command, .shift])),
     ]
     static let blocks = [
-        FormatItem(name: "列表", symbol: "list.bullet", key: .dots, shortcut: .init("8", modifiers: [.command, .shift])),
-        FormatItem(name: "编号", symbol: "list.number", key: .numbers, shortcut: .init("7", modifiers: [.command, .shift])),
-        FormatItem(name: "待办", symbol: "checklist", key: .tasks, shortcut: .init("9", modifiers: [.command, .shift])),
-        FormatItem(name: "引用", symbol: "text.quote", key: .quote, shortcut: .init("'", modifiers: [.command, .shift])),
+        FormatItem(name: "列表", symbol: "list.bullet", key: .dots, shortcut: .init("8", modifiers: [.command, .shift]), aliases: ["list", "ul"]),
+        FormatItem(name: "编号", symbol: "list.number", key: .numbers, shortcut: .init("7", modifiers: [.command, .shift]), aliases: ["ol", "number"]),
+        FormatItem(name: "待办", symbol: "checklist", key: .tasks, shortcut: .init("9", modifiers: [.command, .shift]), aliases: ["todo", "task"]),
+        FormatItem(name: "引用", symbol: "text.quote", key: .quote, shortcut: .init("'", modifiers: [.command, .shift]), aliases: ["quote"]),
+    ]
+    static let inserts = [
+        FormatItem(name: "表格", symbol: "tablecells", key: .open(block: "|  |  |\n| --- | --- |\n|  |  |", caret: 2), shortcut: .init("t", modifiers: [.command, .option]), aliases: ["table"]),
+        FormatItem(name: "代码块", symbol: "curlybraces", key: .open(block: "```\n\n```", caret: 3), shortcut: .init("c", modifiers: [.command, .shift]), aliases: ["code"]),
+        FormatItem(name: "公式", symbol: "function", key: .open(block: "$$\n\n$$", caret: 3), shortcut: .init("m", modifiers: [.command, .shift]), aliases: ["math", "formula"]),
+        FormatItem(name: "图表", symbol: "point.3.connected.trianglepath.dotted", key: .open(block: "```mermaid\nflowchart LR\n  A[开始] --> B[结束]\n```", caret: 28), aliases: ["mermaid", "chart", "diagram"]),
+        FormatItem(name: "提示块", symbol: "lightbulb", key: .open(block: "> [!tip] \n> ", caret: 12), aliases: ["callout", "tip", "note"]),
+        FormatItem(name: "分隔线", symbol: "minus", key: .insert(block: "---"), shortcut: .init("-", modifiers: [.command, .shift]), aliases: ["hr", "line", "divider"]),
     ]
     static let menu = heading + words + blocks
 
-    static let table = "| 　 | 　 |\n| --- | --- |\n| 　 | 　 |"
+    /// 不是一段文字，要另外去挑、去画的。
+    enum Extra { case picture, ink }
+
+    /// 行首打 `/` 时列出来的。
+    static let commands: [FormatItem] = {
+        var extras = [FormatItem(name: "图片", symbol: "photo", key: .body, aliases: ["image", "picture"], extra: .picture)]
+        #if os(iOS)
+        extras.append(FormatItem(name: "手写", symbol: "pencil.and.scribble", key: .body, aliases: ["ink", "draw"], extra: .ink))
+        #endif
+        return Array(heading.dropFirst()) + blocks + extras + inserts
+    }()
 }
 
 #if os(iOS)
@@ -54,7 +75,7 @@ struct FormatBar: View {
                 button(FormatItem.words[5])
                 button(FormatItem.words[4])
                 button(FormatItem.words[3])
-                Button { editor.press(.insert(block: FormatItem.table)) } label: { icon("tablecells", "表格") }
+                ForEach(FormatItem.inserts) { button($0) }
                 Button { editor.undoManager.undo() } label: { icon("arrow.uturn.backward", "撤销") }.disabled(!editor.canUndo)
                 Button { editor.undoManager.redo() } label: { icon("arrow.uturn.forward", "重做") }.disabled(!editor.canRedo)
             }
@@ -69,7 +90,7 @@ struct FormatBar: View {
     }
 
     private func button(_ item: FormatItem) -> some View {
-        Button { editor.press(item.key) } label: { icon(item.symbol, item.name) }
+        Button { editor.tap(item) } label: { icon(item.symbol, item.name) }
     }
 
     private func icon(_ symbol: String, _ name: String) -> some View {
@@ -86,35 +107,6 @@ extension View {
             glassEffect(.regular.interactive(), in: shape)
         } else {
             background(.regularMaterial, in: shape).overlay { shape.stroke(skin.color(.line), lineWidth: 0.5) }
-        }
-    }
-}
-
-/// 打了 `[[`，接着写的字像哪一篇，点一下就连过去。
-struct LinkSuggest: View {
-    let editor: Editor
-    let words: String
-    @Environment(AppModel.self) private var model
-    @Environment(\.skin) private var skin
-
-    var body: some View {
-        let cards = model.docs.lazy.filter { $0.id != editor.doc && $0.original == nil && (words.isEmpty || $0.name.localizedStandardContains(words)) }.prefix(12)
-        if !cards.isEmpty {
-            ScrollView(.horizontal) {
-                HStack(spacing: 4) {
-                    ForEach(Array(cards)) { card in
-                        Button { editor.link(to: card) } label: {
-                            Text(card.name).themed(.ui, 15, weight: 500).lineLimit(1).padding(.horizontal, 14).frame(height: 40).contentShape(.rect)
-                        }
-                    }
-                }
-                .padding(.horizontal, 6)
-            }
-            .scrollIndicators(.hidden)
-            .buttonStyle(.plain)
-            .floating(in: .capsule, skin: skin)
-            .padding(.horizontal, 12)
-            .padding(.bottom, 6)
         }
     }
 }

@@ -16,7 +16,7 @@ final class MacPageTests: XCTestCase {
 
     private func open(_ text: String) async throws {
         let home = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-        model = try AppModel(home: home.appending(path: "home"), files: home.appending(path: "files"), device: "测试")
+        model = try AppModel(Store(home: home.appending(path: "home"), files: home.appending(path: "files"), device: "测试"))
         let place = try await model.library.addOwn(name: "测试")
         card = try await model.library.create(in: place.id, folder: "", name: "记", text: text)
         editor = Editor(model: model, opened: try await model.library.open(card.id), page: PageStyle(skin: .named("native"), room: 700, isCompact: false))

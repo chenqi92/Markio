@@ -70,10 +70,16 @@ final class Pictures {
         }
     }
 
-    private func find(_ target: String) async -> Slot? {
+    /// 图的文件，和它放在哪里。
+    func bytes(_ target: String) async -> (path: String, bytes: Data)? {
         // 站外的图不去取：打开一篇文档不该让别人的网站知道。
         guard !target.contains("://"), let path = try? await library.locate(target, from: card.id),
               let bytes = try? await library.read(path, in: card.place) else { return nil }
+        return (path, bytes)
+    }
+
+    private func find(_ target: String) async -> Slot? {
+        guard let (path, bytes) = await bytes(target) else { return nil }
         if path.lowercased().hasSuffix(".svg") {
             return InkFile(svg: bytes).map { .ready(.ink(InkPicture($0))) }
         }
@@ -81,7 +87,7 @@ final class Pictures {
     }
 
     /// 照片缩到屏幕用得上的大小再解码，几千万像素的原图不整张放进内存。
-    nonisolated private static func decode(_ bytes: Data) async -> PlatformImage? {
+    nonisolated static func decode(_ bytes: Data) async -> PlatformImage? {
         guard let source = CGImageSourceCreateWithData(bytes as CFData, nil) else { return nil }
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,

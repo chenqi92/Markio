@@ -13,8 +13,8 @@ final class InkPadTests: XCTestCase {
 
     override func setUp() async throws {
         let home = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-        model = try AppModel(home: home.appending(path: "home"), files: home.appending(path: "files"), device: "测试")
-        await model.begin()
+        model = try AppModel(Store(home: home.appending(path: "home"), files: home.appending(path: "files"), device: "测试"))
+        await model.store.begin()
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         window = UIWindow(windowScene: scene)
         window.rootViewController = UIViewController()

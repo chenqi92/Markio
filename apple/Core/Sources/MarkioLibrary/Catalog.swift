@@ -205,6 +205,8 @@ final class Catalog: @unchecked Sendable {
         }
     }
 
+    func others(in place: Place.ID) -> Set<String> { use { others[place] ?? [] } }
+
     func addOther(_ path: String, in place: Place.ID) {
         use { if others[place, default: []].insert(path).inserted { names[place]?.add(path) } }
     }

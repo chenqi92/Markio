@@ -44,6 +44,8 @@ public enum PaintKind: Equatable, Sendable {
     /// 围栏那一行。
     case fence
     case math
+    /// 画成一张图的公式、图表。光标不在里面时，图画在头一行上，其余几行收着。
+    case drawing(Drawing)
     case tableHead, tableRule, table
     /// 分隔线。
     case rule
@@ -57,6 +59,22 @@ public enum PaintKind: Equatable, Sendable {
     case footnote
     /// 账号块。光标不在里面时整行都收着，由界面遮住。
     case credential
+}
+
+public struct Drawing: Hashable, Sendable {
+    public enum Kind: Hashable, Sendable { case formula, diagram }
+
+    public var kind: Kind
+    public var source: String
+    public var isFirst: Bool
+    public var isLast: Bool
+    public var isFence: Bool
+    /// 光标在里面，露着原文。
+    public var isOpen = false
+
+    public init(kind: Kind, source: String, isFirst: Bool, isLast: Bool, isFence: Bool, isOpen: Bool = false) {
+        (self.kind, self.source, self.isFirst, self.isLast, self.isFence, self.isOpen) = (kind, source, isFirst, isLast, isFence, isOpen)
+    }
 }
 
 public struct PaintBullet: Equatable, Sendable {
@@ -76,6 +94,10 @@ public struct PaintBullet: Equatable, Sendable {
 public struct PaintRun: Equatable, Sendable {
     public enum Kind: Equatable, Sendable {
         case strong, emphasis, strike, highlight, code, math, html, tag, footnote
+        /// 排得出来的公式。收着的时候画成公式，光标碰到了才露出原文。
+        case formula(String)
+        /// 代码里的几个字。
+        case ink(CodeInk)
         /// 夹在字里的图。
         case image(target: String)
         /// `isExternal` 的 `target` 是完整网址，其余的交给链接规则去找。
@@ -124,4 +146,6 @@ public enum TextKey: Equatable, Sendable {
     case check
     /// 另起一段放进去：一张图、一张手写、一个表格。
     case insert(block: String)
+    /// 放进去以后光标停在里面，`caret` 从 `block` 的开头数起。
+    case open(block: String, caret: Int)
 }

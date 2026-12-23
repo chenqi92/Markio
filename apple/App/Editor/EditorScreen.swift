@@ -8,6 +8,8 @@ struct EditorScreen: View {
     let doc: DocID
     /// 没有并排的列表时，要有路可退。
     var back: (() -> Void)?
+    /// 窗口叫什么。和列表并排时，叫列表的名字。
+    var name: String?
     @Environment(AppModel.self) private var model
     @Environment(Seat.self) private var seat
     @Environment(\.skin) private var skin
@@ -31,6 +33,9 @@ struct EditorScreen: View {
                 ToolbarItem(placement: backPlace) { Button("返回", systemImage: "chevron.left", action: back) }
             }
         }
+        #if os(macOS)
+        .navigationTitle(name ?? "")
+        #endif
         .task(id: doc) {
             guard editor == nil, let taken = await seat.take(doc, model, skin) else { return }
             // 等的时候这一层已经不在了。
@@ -52,22 +57,38 @@ private struct EditorBody: View {
     @Environment(\.fontsArrived) private var fonts
     @Environment(\.scenePhase) private var phase
     @Environment(\.openURL) private var openURL
-    @State private var showsSide = false
-    @State private var showsHistory = false
+    @AppStorage("zoom") private var zoom = 1.0
+    @AppStorage("isFocusing") private var isFocusing = false
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var width
+    #endif
     @State private var renaming: DocCard?
     @State private var picking = false
     @State private var picked: PhotosPickerItem?
     @State private var choices: [DocCard] = []
 
+    private var isNarrow: Bool {
+        #if os(iOS)
+        width == .compact
+        #else
+        false
+        #endif
+    }
+
     var body: some View {
+        @Bindable var editor = editor
         GeometryReader { room in
             // 铺满整屏，字从顶栏和格式条的玻璃底下滑过去。
-            Page(editor: editor, skin: skin, fonts: fonts, covered: room.safeAreaInsets).ignoresSafeArea(.all, edges: .vertical)
+            Page(editor: editor, skin: skin, fonts: fonts, covered: room.safeAreaInsets, zoom: zoom, isFocusing: isFocusing)
+                .overlay(alignment: .topLeading) {
+                    if !isNarrow, editor.isWriting { GeometryReader { ChoiceList(editor: editor, room: $0.size) } }
+                }
+                .ignoresSafeArea(.all, edges: .vertical)
         }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 VStack(spacing: 0) {
-                    if editor.isWriting, let words = editor.linking { LinkSuggest(editor: editor, words: words) }
                     #if os(iOS)
+                    if isNarrow, editor.isWriting { ChoiceStrip(editor: editor) }
                     if editor.isWriting { FormatBar(editor: editor, addPicture: { picking = true }, addInk: { seat.ink = InkPadModel(editor) }) }
                     #endif
                 }
@@ -79,11 +100,11 @@ private struct EditorBody: View {
                 editor.reveal(place)
                 model.place = nil
             }
-            .inspector(isPresented: $showsSide) {
-                EditorSide(editor: editor, isShown: $showsSide).inspectorColumnWidth(min: 240, ideal: 280, max: 360)
+            .inspector(isPresented: $editor.showsSide) {
+                EditorSide(editor: editor, isShown: $editor.showsSide).inspectorColumnWidth(min: 240, ideal: 280, max: 360)
             }
             .toolbar { tools }
-            .sheet(isPresented: $showsHistory) { HistoryScreen(editor: editor) }
+            .sheet(isPresented: $editor.showsHistory) { HistoryScreen(editor: editor) }
             .photosPicker(isPresented: $picking, selection: $picked, matching: .images)
             .onChange(of: picked) {
                 guard let item = picked else { return }
@@ -104,24 +125,47 @@ private struct EditorBody: View {
 
     @ToolbarContentBuilder private var tools: some ToolbarContent {
         ToolbarItemGroup(placement: .primaryAction) {
-            Button("大纲和链接", systemImage: "sidebar.trailing") { showsSide.toggle() }
+            Button("大纲和链接", systemImage: "sidebar.trailing") { editor.showsSide.toggle() }
             Menu("更多", systemImage: "ellipsis") {
                 #if os(iOS)
                 Button("手写", systemImage: "pencil.and.scribble") { seat.ink = InkPadModel(editor) }
                 #endif
                 Button("插入图片", systemImage: "photo") { picking = true }
                 Divider()
-                ShareLink("分享原文", item: editor.draft.text)
-                Button("导出 PDF", systemImage: "arrow.down.doc") { Task { await Exporter.pdf(editor) } }
-                Button("以前的版本", systemImage: "clock.arrow.circlepath") { showsHistory = true }
-                Button("改名", systemImage: "pencil") { renaming = editor.card }
+                Toggle("专注", systemImage: "scope", isOn: $isFocusing)
+                Toggle("源码", systemImage: "chevron.left.forwardslash.chevron.right", isOn: .init { editor.isSource } set: { editor.isSource = $0 })
+                Button("查找", systemImage: "magnifyingglass") { editor.surface?.find(.find) }
                 Divider()
-                Button("删除", systemImage: "trash", role: .destructive) { Task { await model.trash(editor.card) } }
+                Menu("导出", systemImage: "square.and.arrow.up") {
+                    ShareLink("分享原文", item: editor.draft.text)
+                    ForEach(Export.allCases) { kind in Button(kind.name, systemImage: kind.symbol) { Task { await Exporter.export(editor, as: kind) } } }
+                    Button("拷贝带格式的文字", systemImage: "doc.on.clipboard") { Task { await Exporter.copy(editor, asCode: false) } }
+                    Button("打印…", systemImage: "printer") { Task { await Exporter.print(editor) } }
+                }
+                Button("以前的版本", systemImage: "clock.arrow.circlepath") { editor.showsHistory = true }
+                // 别处的一个文件，只管写，不管它叫什么、放在哪里。
+                if editor.card.isLoose {
+                    Divider()
+                    Button("把所在的文件夹放进书架", systemImage: "books.vertical") { Task { await model.adopt(editor.card) } }
+                } else {
+                    Button("改名", systemImage: "pencil") { renaming = editor.card }
+                    Divider()
+                    Button("删除", systemImage: "trash", role: .destructive) { Task { await model.trash(editor.card) } }
+                }
             }
         }
     }
 
     private func connect() {
+        editor.add = { extra in
+            switch extra {
+            case .picture: picking = true
+            case .ink:
+                #if os(iOS)
+                seat.ink = InkPadModel(editor)
+                #endif
+            }
+        }
         editor.follow = { goal in
             if goal.isExternal { if let url = URL(string: goal.target) { openURL(url) } } else { Task { await go(goal) } }
         }

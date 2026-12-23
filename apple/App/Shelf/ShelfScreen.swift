@@ -30,6 +30,8 @@ struct ShelfScreen: View {
                 if !isWide {
                     Menu("更多", systemImage: "ellipsis") {
                         Button("今日笔记", systemImage: "calendar") { Task { await model.today() } }
+                        Button("新建文集", systemImage: "books.vertical") { model.nameBook() }
+                        Button("打开文件", systemImage: "folder") { model.isPicking = true }
                         AddPlaceMenu(adding: $adding) { Label("添加来源", systemImage: "externaldrive.badge.plus") }
                         Button("回收站", systemImage: "trash") { model.section = .bin }
                         Button("设置", systemImage: "gearshape") { isSetting = true }
@@ -185,6 +187,7 @@ private struct Volume: View {
             .contentShape(.rect)
         }
         .buttonStyle(PressLift())
+        .contextMenu { BookMenu(book: book) }
         .accessibilityLabel("\(book.name)，\(book.count) 篇")
         .onHover { over in withAnimation(.snappy(duration: 0.22)) { isHovered = over } }
     }

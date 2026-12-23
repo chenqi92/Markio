@@ -1,5 +1,6 @@
 #if os(macOS)
 import AppKit
+import MarkioLibrary
 import MarkioText
 import SwiftUI
 
@@ -101,7 +102,7 @@ final class PageView: NSTextView, EditorSurface {
 
     func fit() {
         guard bounds.width > 0, let editor else { return }
-        let page = PageStyle(skin: editor.page.skin, room: bounds.width, isCompact: false)
+        let page = PageStyle(skin: editor.page.skin, room: bounds.width, isCompact: false, scale: editor.zoom, isSource: editor.isSource)
         let inset = NSSize(width: page.margin, height: page.top)
         if inset != textContainerInset { textContainerInset = inset }
         editor.use(page)
@@ -125,6 +126,7 @@ final class PageView: NSTextView, EditorSurface {
     }
 
     override func insertNewline(_ sender: Any?) {
+        if editor.choose(.accept) { return }
         if !editor.press(.enter) { super.insertNewline(sender) }
     }
 
@@ -132,7 +134,25 @@ final class PageView: NSTextView, EditorSurface {
         if !editor.press(.backspace) { super.deleteBackward(sender) }
     }
 
+    override func moveUp(_ sender: Any?) {
+        if !editor.choose(.up) { super.moveUp(sender) }
+    }
+
+    override func moveDown(_ sender: Any?) {
+        if !editor.choose(.down) { super.moveDown(sender) }
+    }
+
+    override func cancelOperation(_ sender: Any?) {
+        if !editor.choose(.cancel) { super.cancelOperation(sender) }
+    }
+
+    /// 平常 esc 是补全单词，列着东西的时候是收起来。
+    override func complete(_ sender: Any?) {
+        if !editor.choose(.cancel) { super.complete(sender) }
+    }
+
     override func insertTab(_ sender: Any?) {
+        if editor.choose(.accept) { return }
         if !editor.press(.tab) { super.insertTab(sender) }
     }
 
@@ -153,8 +173,50 @@ final class PageView: NSTextView, EditorSurface {
 
     override func paste(_ sender: Any?) {
         let board = NSPasteboard.general
+        if let files = Self.files(on: board), editor.insert(files: files) { return }
         if board.string(forType: .string) == nil, let image = NSImage(pasteboard: board) { return editor.insert(image: image) }
         pasteAsPlainText(sender)
+    }
+
+    // MARK: 拖
+
+    private static func files(on board: NSPasteboard) -> [URL]? {
+        board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]
+    }
+
+    /// 图片放进正文，文档交给窗口去打开。
+    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        guard sender.draggingSource as? NSView !== self, let files = Self.files(on: sender.draggingPasteboard), !files.isEmpty else {
+            return super.performDragOperation(sender)
+        }
+        setSelectedRange(NSRange(location: characterIndexForInsertion(at: convert(sender.draggingLocation, from: nil)), length: 0))
+        window?.makeFirstResponder(self)
+        if editor.insert(files: files) { return true }
+        let docs = files.filter { Library.isDoc($0) }
+        Task { for url in docs { if let doc = await editor.model.open(url) { editor.model.show(doc) } } }
+        return !docs.isEmpty
+    }
+
+    // MARK: 找
+
+    func find(_ step: FindStep) {
+        let action: NSTextFinder.Action = switch step {
+        case .find: .showFindInterface
+        case .replace: .showReplaceInterface
+        case .next: .nextMatch
+        case .previous: .previousMatch
+        }
+        window?.makeFirstResponder(self)
+        let item = NSMenuItem()
+        item.tag = action.rawValue
+        performTextFinderAction(item)
+    }
+
+    var caretBox: CGRect? {
+        guard let window, let scroll = enclosingScrollView else { return nil }
+        let box = convert(window.convertFromScreen(firstRect(forCharacterRange: NSRange(location: selectedRange().location, length: 0), actualRange: nil)), from: nil)
+        let seen = scroll.contentView.bounds
+        return box.offsetBy(dx: -seen.minX, dy: -seen.minY)
     }
 
     // MARK: 点
@@ -202,12 +264,16 @@ struct Page: NSViewRepresentable {
     /// 新下载到的字体来过几次，变了要重排。
     let fonts: Int
     let covered: EdgeInsets
+    let zoom: CGFloat
+    let isFocusing: Bool
 
     func makeNSView(context: Context) -> NSScrollView { PageView.make(editor) }
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         editor.use(skin, fonts: fonts)
-        let insets = NSEdgeInsets(top: covered.top, left: 0, bottom: covered.bottom, right: 0)
+        (editor.zoom, editor.isFocusing) = (zoom, isFocusing)
+        // 专注的时候，最后一行也要能停在中间。
+        let insets = NSEdgeInsets(top: covered.top, left: 0, bottom: covered.bottom + (isFocusing ? scroll.bounds.height * 0.5 : 0), right: 0)
         if !NSEdgeInsetsEqual(scroll.contentInsets, insets) { (scroll.automaticallyAdjustsContentInsets, scroll.contentInsets) = (false, insets) }
         guard let view = scroll.documentView as? PageView else { return }
         view.insertionPointColor = skin.platformColor(.accent)

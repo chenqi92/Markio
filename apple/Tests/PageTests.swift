@@ -15,7 +15,7 @@ final class PageTests: XCTestCase {
 
     override func setUp() async throws {
         let home = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-        model = try AppModel(home: home.appending(path: "home"), files: home.appending(path: "files"), device: "测试")
+        model = try AppModel(Store(home: home.appending(path: "home"), files: home.appending(path: "files"), device: "测试"))
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         window = UIWindow(windowScene: scene)
         window.rootViewController = UIViewController()
@@ -73,7 +73,7 @@ final class PageTests: XCTestCase {
         let text = view.textStorage.string, select = view.selectedRange
         guard text == editor.draft.text else { throw Odd("\(what)：文字不一样\n\(text)\n====\n\(editor.draft.text)") }
         let fresh = NSTextStorage(string: text)
-        let styler = Styler(page: editor.page) { LineLook.Picture(target: $0, label: "") }
+        let styler = Styler(page: editor.page) { LineLook.Picture(target: $0, label: "") } diagram: { [page = editor.page] in Diagrams.shared.state($0, skin: page.skin, size: page.size, isOpen: $1) {} }
         styler.lay(Draft(text).paint(since: 0, select: Range(select)!).lines, into: fresh, caret: select)
         let (want, have) = (dump(fresh), dump(view.textStorage))
         guard let at = want.indices.first(where: { want[$0] != have[$0] }) else { return }
@@ -198,17 +198,17 @@ final class PageTests: XCTestCase {
     func testLinkNamesAreOfferedOnlyWhileTyping() async throws {
         let (editor, view) = try await open("看[[备\n\n```\n码\n```\n")
         view.selectedRange = NSRange(location: 4, length: 0)
-        XCTAssertNil(editor.linking)
+        XCTAssertNil(editor.asking?.words)
         view.insertText("份")
-        XCTAssertEqual(editor.linking, "备份")
+        XCTAssertEqual(editor.asking?.words, "备份")
         view.selectedRange = NSRange(location: 4, length: 0)
-        XCTAssertEqual(editor.linking, "备")
+        XCTAssertEqual(editor.asking?.words, "备")
         view.selectedRange = NSRange(location: 1, length: 0)
-        XCTAssertNil(editor.linking)
+        XCTAssertNil(editor.asking?.words)
         view.selectedRange = NSRange(location: 4, length: 0)
-        XCTAssertNil(editor.linking)
+        XCTAssertNil(editor.asking?.words)
         view.selectedRange = NSRange(location: (view.textStorage.string as NSString).range(of: "码").location + 1, length: 0)
         view.insertText("[[")
-        XCTAssertNil(editor.linking)
+        XCTAssertNil(editor.asking?.words)
     }
 }

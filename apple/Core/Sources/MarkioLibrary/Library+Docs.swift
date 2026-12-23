@@ -9,6 +9,7 @@ extension Library {
     public func docs(in place: Place.ID? = nil) async throws -> [DocCard] { records.catalog.cards(in: place) }
 
     public func card(_ id: DocID) async throws -> DocCard {
+        if let file = file(id) { return try open(file).card }
         guard let card = records.catalog.card(id) else { throw Self.gone }
         return card
     }
@@ -17,6 +18,11 @@ extension Library {
 
     /// 名字撞了自动加编号。`folder` 不在就建。
     public func create(in place: Place.ID, folder: String, name: String, text: String) async throws -> DocCard {
+        if let file = file(place) {
+            // 旁边写不了东西，合不上的另一份留在以前的版本里。
+            records.keep(Data(text.utf8), of: place)
+            return file.card(text)
+        }
         let files = try writable(place)
         let name = Paths.clean(name)
         let goal = try Paths.check(Paths.join(folder, (name.isEmpty ? Paths.unnamed : name) + ".md"))
@@ -30,6 +36,7 @@ extension Library {
     }
 
     public func open(_ id: DocID) async throws -> OpenedDoc {
+        if let file = file(id) { return try open(file) }
         guard let row = records.catalog.last(id) else { throw Self.gone }
         do {
             return try await open(row)
@@ -58,7 +65,7 @@ extension Library {
         return OpenedDoc(card: try await card(row.id), text: text, version: version)
     }
 
-    private static func text(_ data: Data, _ path: String) throws -> String {
+    static func text(_ data: Data, _ path: String) throws -> String {
         do {
             return try TextCodec.decode(data).text
         } catch {
@@ -69,6 +76,7 @@ extension Library {
 
     /// `version` 是打开或上次存完时的那一版，磁盘上已经不是它就不写。
     public func save(_ id: DocID, text: String, from version: String) async throws -> SaveResult {
+        if let file = file(id) { return try save(file, text: text, from: version) }
         guard var row = records.catalog.last(id) else { throw Self.gone }
         var folder = try writable(row.place)
         if binned.contains(id) {
@@ -202,7 +210,7 @@ extension Library {
     }
 
     /// 改一篇里的链接。`at` 是改名以前它在哪里，`now` 是现在在哪里。写之前又被别人改过，就按新的再算一遍。
-    private static func relink(
+    static func relink(
         _ id: DocID, at path: String, now: String, moving old: String, to new: String, _ names: Links.Catalog, _ place: Place.ID, _ folder: Folder,
         _ records: Records
     ) throws -> Bool {
@@ -313,6 +321,7 @@ extension Library {
 
     /// 放进去，返回在来源里的位置。名字撞了自动加编号。
     public func attach(_ data: Data, name: String, folder: String, in place: Place.ID) async throws -> String {
+        if let file = file(place) { return try attach(data, name: Paths.clean(name), folder: folder, to: file) }
         let files = try writable(place)
         let name = Paths.clean(name)
         let goal = try Paths.check(Paths.join(folder, name.isEmpty ? "附件" : name))
@@ -338,11 +347,12 @@ extension Library {
 
     public func read(_ path: String, in place: Place.ID) async throws -> Data {
         let path = try Paths.check(path)
+        if let file = file(place) { return try Data(contentsOf: file.beside(path)) }
         return try await folder(place).run { try $0.read(path) }
     }
 
     /// 列表变了，也该同步出去了。
-    private func wrote(in place: Place.ID) {
+    func wrote(in place: Place.ID) {
         hub.docsChanged(place)
         syncSoon(place)
     }

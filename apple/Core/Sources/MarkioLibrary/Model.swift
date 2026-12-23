@@ -60,6 +60,21 @@ public struct DocCard: Identifiable, Hashable, Sendable {
         (self.modified, self.opened, self.words, self.original) = (modified, opened, words, original)
     }
 
+    /// 直接打开的一个文件，不在哪个来源里。
+    public var isLoose: Bool { place == id }
+
+    /// 题目以外的开头。拿第一句当题目的，不说两遍。
+    public var lead: String {
+        guard excerpt.hasPrefix(name) else { return excerpt }
+        return String(excerpt.dropFirst(name.count).drop { $0.isWhitespace || $0.isPunctuation })
+    }
+
+    /// 文件名，不带扩展名。
+    public var stem: String { Paths.stem(path) }
+
+    /// 文件名，带扩展名。
+    public var file: String { path.split(separator: "/").last.map(String.init) ?? path }
+
     /// 所在的文件夹，最外面是空的。
     public var folder: String { path.split(separator: "/").dropLast().joined(separator: "/") }
 }

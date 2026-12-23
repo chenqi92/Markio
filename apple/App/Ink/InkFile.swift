@@ -54,6 +54,16 @@ struct InkFile: Codable, Equatable, Sendable {
 
     private static let open = "<metadata id=\"markio-ink\">", close = "</metadata>"
 
+    /// 放进网页里的一段，墨色跟着页面的变量走。
+    var webDrawing: String {
+        let color: [Pen: String] = [.ink: "var(--ink)", .marker: "var(--mark)", .red: "var(--need)"]
+        let shapes = strokes.sorted { ($0.pen == .marker ? 0 : 1) < ($1.pen == .marker ? 0 : 1) }.map {
+            "<path d=\"\(Self.write(InkOutline.path($0.points)))\" fill=\"\(color[$0.pen] ?? "currentColor")\"/>"
+        }
+        let (w, h) = (Self.number(width), Self.number(height - top))
+        return "<svg viewBox=\"0 \(Self.number(top)) \(w) \(h)\" width=\"\(w)\" height=\"\(h)\">\(shapes.joined())</svg>"
+    }
+
     var svg: Data? {
         guard let data = try? JSONEncoder().encode(self) else { return nil }
         let color: [Pen: String] = [.ink: "var(--ink)", .marker: "#f2c94c", .red: "#c23b2a"]

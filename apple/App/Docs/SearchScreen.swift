@@ -78,7 +78,7 @@ struct FoundRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             // 命中的就是标题时，标在标题上，底下换成开头几句。
-            let isTitle = found.snippet == found.card.name, below = isTitle ? AttributedString(found.card.excerpt) : marked
+            let isTitle = found.snippet == found.card.name, below = isTitle ? AttributedString(found.card.lead) : marked
             Text(isTitle ? marked : AttributedString(found.card.name)).themed(.text, skin.type.rowSize, weight: 600).lineLimit(1)
             if !below.characters.isEmpty { Text(below).themed(.ui, 14, .ink2).lineLimit(isTitle ? 2 : 3).lineSpacing(3) }
         }

@@ -257,6 +257,12 @@ final class Folder: Sendable {
         }
     }
 
+    /// 整个文件夹换个名字，那里已经有东西就不动。
+    func moveFolder(_ from: String, to: String) throws {
+        // 那里要是有个空文件夹，正好换掉；不空的系统不让换。
+        try change(to, from: from) { _ in try check(rename(file(from), file(to))) }
+    }
+
     /// 真的删掉。只给内容别处已经有了的用，对不上就不删。
     func remove(_ path: String, version: String) throws {
         try change(path, from: path) { url in

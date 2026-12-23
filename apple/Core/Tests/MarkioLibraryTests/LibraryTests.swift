@@ -30,6 +30,13 @@ struct Desk {
     }
 }
 
+@Test func 拿第一句当题目的开头不说两遍() {
+    let card = { (name: String, excerpt: String) in DocCard(id: UUID(), place: UUID(), path: "记.md", name: name, excerpt: excerpt, modified: .now).lead }
+    #expect(card("买点番茄回来", "买点番茄回来。晚上做牛腩") == "晚上做牛腩")
+    #expect(card("第一天到新都桥", "第一天到新都桥") == "")
+    #expect(card("茶经", "茶者，南方之嘉木也") == "茶者，南方之嘉木也")
+}
+
 @Suite struct LibraryTests {
     @Test func 新建打开改存() async throws {
         let desk = try await Desk()
@@ -48,6 +55,80 @@ struct Desk {
         #expect(try await desk.library.card(card.id).excerpt == "吃汤圆。")
         #expect(try await desk.library.card(card.id).opened != nil)
         #expect(try await desk.library.history(of: card.id).map(\.text) == ["# 冬至\n\n吃饺子。\n"])
+    }
+
+    @Test func 直接打开的文件不留痕迹() async throws {
+        let (home, away) = (Scratch(), Scratch())
+        try away.put("# 说明\n\n![图](图.png)\n", "说明.md")
+        try away.put(Data([1, 2]), "图.png")
+        let library = try Library(home: home.url, device: "书房", secrets: Secrets())
+        let card = try await library.open(file: away.file("说明.md"))
+        #expect(card.name == "说明")
+        #expect(try await library.docs().isEmpty)
+        let opened = try await library.open(card.id)
+        guard case let .written(version) = try await library.save(card.id, text: "# 说明\n\n改过\n", from: opened.version) else {
+            Issue.record("没存进去")
+            return
+        }
+        #expect(away.text("说明.md") == "# 说明\n\n改过\n")
+        #expect(try await library.history(of: card.id).map(\.text) == [opened.text])
+        #expect(try await library.locate("图.png", from: card.id) == "图.png")
+        #expect(try await library.read("图.png", in: card.place) == Data([1, 2]))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: away.url.path).sorted() == ["图.png", "说明.md"])
+        // 别的软件改过，不盖掉。
+        try away.put("别处写的\n", "说明.md")
+        #expect(try await library.save(card.id, text: "我写的\n", from: version) == .changedOnDisk(text: "别处写的\n", version: Folder.version(Data("别处写的\n".utf8))))
+        // 再打开还是同一篇，以前的版本还在。关掉应用也记得。
+        #expect(try await library.open(file: away.file("说明.md")).id == card.id)
+        let again = try Library(home: home.url, device: "书房", secrets: Secrets())
+        #expect(await again.recentFiles == [RecentFile(id: card.id, name: "说明")])
+        #expect(try await again.open(card.id).text == "别处写的\n")
+        #expect(await again.find(away.file("说明.md")) == nil)
+    }
+
+    @Test func 来源里的文件认得是哪一篇() async throws {
+        let desk = try await Desk(["茶/绿茶.md": "嫩\n"])
+        let id = try await desk.card("茶/绿茶.md").id
+        #expect(await desk.library.find(desk.folder.file("茶/绿茶.md")) == id)
+        try desk.folder.put("新来的\n", "茶/白茶.md")
+        #expect(await desk.library.find(desk.folder.file("茶/白茶.md")) != nil)
+    }
+
+    @Test func 文集改名里外的链接都还对() async throws {
+        let desk = try await Desk([
+            "茶/绿茶.md": "看 [白茶](白茶.md)、[[白茶]]、[[茶/白茶]]、[水](../水.md)\n\n![](附件/叶.png)\n", "茶/白茶.md": "白\n",
+            "水.md": "[绿](茶/绿茶.md)、[[绿茶]]、![](茶/附件/叶.png)\n",
+        ])
+        try desk.folder.put(Data([9]), "茶/附件/叶.png")
+        try await desk.library.refresh(desk.place)
+        let id = try await desk.card("茶/绿茶.md").id
+        try await desk.library.renameFolder("茶", to: "好茶", in: desk.place)
+        #expect(try await desk.paths() == ["好茶/白茶.md", "好茶/绿茶.md", "水.md"].sorted())
+        #expect(try await desk.card("好茶/绿茶.md").id == id)
+        #expect(desk.folder.text("好茶/绿茶.md") == "看 [白茶](白茶.md)、[[白茶]]、[[好茶/白茶]]、[水](../水.md)\n\n![](附件/叶.png)\n")
+        #expect(desk.folder.text("水.md") == "[绿](好茶/绿茶.md)、[[绿茶]]、![](好茶/附件/叶.png)\n")
+        try await desk.library.refresh(desk.place)
+        #expect(try await desk.card("好茶/绿茶.md").id == id)
+        await #expect(throws: Trouble.self) { try await desk.library.makeFolder("好茶", in: desk.place) }
+    }
+
+    @Test func 文集整个删掉还能还原() async throws {
+        let desk = try await Desk(["茶/绿茶.md": "嫩\n", "水.md": "清\n"])
+        try desk.folder.put(Data([9]), "茶/附件/叶.png")
+        try await desk.library.refresh(desk.place)
+        try await desk.library.trashFolder("茶", in: desk.place)
+        #expect(try await desk.paths() == ["水.md"])
+        #expect(!FileManager.default.fileExists(atPath: desk.folder.file("茶").path))
+        for one in await desk.library.binned() { try await desk.library.restore(one) }
+        #expect(desk.folder.all().keys.sorted() == ["水.md", "茶/绿茶.md", "茶/附件/叶.png"].sorted())
+    }
+
+    @Test func 空的文集也在() async throws {
+        let desk = try await Desk(["茶/绿茶.md": "嫩\n"])
+        #expect(try await desk.library.makeFolder("旅行", in: desk.place) == "旅行")
+        #expect(await desk.library.emptyFolders(in: desk.place) == ["旅行"])
+        _ = try await desk.library.create(in: desk.place, folder: "旅行", name: "京都", text: "寺")
+        #expect(await desk.library.emptyFolders(in: desk.place).isEmpty)
     }
 
     @Test func 撞名自动编号() async throws {

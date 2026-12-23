@@ -13,6 +13,9 @@ struct Book: Identifiable, Hashable {
     /// 用第几种封皮颜色。定下来就不变，加了新的也不会让别的跟着换颜色。
     let color: Int
 
+    /// 真的是一个文件夹，能改名、能整个删掉。
+    var isFolder: Bool { !folder.isEmpty }
+
     /// 封面上的大字。
     var glyph: String { String(name.first { $0.isLetter || $0.isNumber } ?? "记") }
 
@@ -51,15 +54,17 @@ struct Book: Identifiable, Hashable {
 
     /// 常写的排在前面。
     @MainActor
-    static func sort(_ docs: [DocCard], places: [Place]) -> [Book] {
+    static func sort(_ docs: [DocCard], places: [Place], empty: [(place: Place.ID, folder: String)] = []) -> [Book] {
         var counts: [ID: Int] = [:], order: [DocCard] = []
         for card in docs {
             let id = id(of: card)
             if counts[id] == nil { order.append(card) }
             counts[id, default: 0] += 1
         }
-        let colors = colors(for: order.map(id(of:)))
-        return order.map { card in
+        // 刚建的、还空着的，放在最前面，马上就要往里写。
+        let fresh = empty.map { (id: "\($0.place)/\($0.folder)", $0.place, $0.folder) }.filter { counts[$0.id] == nil }
+        let colors = colors(for: order.map(id(of:)) + fresh.map(\.id))
+        return fresh.map { Book(id: $0.id, place: $0.1, folder: $0.2, name: $0.2, count: 0, color: colors[$0.id] ?? 0) } + order.map { card in
             let id = id(of: card), folder = top(card)
             let name = folder.isEmpty ? places.first { $0.id == card.place }?.name ?? "随手记" : folder
             return Book(id: id, place: card.place, folder: folder, name: name, count: counts[id] ?? 0, color: colors[id] ?? 0)

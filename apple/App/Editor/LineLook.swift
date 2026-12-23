@@ -12,6 +12,8 @@ extension NSAttributedString.Key {
     static let dots = NSAttributedString.Key("markio.dots")
     /// 点了去哪里，见 `Goal`。
     static let goal = NSAttributedString.Key("markio.goal")
+    /// 夹在字里的公式，挂在收起来的头一个字上。见 `InlineMath`。
+    static let formula = NSAttributedString.Key("markio.formula")
 }
 
 /// 一个链接指向哪里。
@@ -46,6 +48,7 @@ final class LineLook: NSObject, @unchecked Sendable {
         var align: PaintCell.Align
         /// 带着样子的内容。放不下、要自己折行画时，原文收起来了，照这一份画。
         var words = NSAttributedString()
+        var ink = PlatformColor.black
         var left: CGFloat = 0
         var width: CGFloat = 0
     }
@@ -55,6 +58,18 @@ final class LineLook: NSObject, @unchecked Sendable {
         var label: String
         var size: CGSize = .zero
         var isInk = false
+    }
+
+    /// 画出来的公式、图表。
+    struct Figure: Equatable, Sendable {
+        enum Sight: Equatable, Sendable { case formula(MathPicture, tag: String?), diagram(DiagramPicture), waiting }
+
+        var sight: Sight
+        /// 画多大。
+        var size: CGSize
+        var scale: CGFloat = 1
+        /// 露着原文，这是底下的样子。
+        var isPreview = false
     }
 
     let kind: PaintKind
@@ -74,6 +89,7 @@ final class LineLook: NSObject, @unchecked Sendable {
     let isFolded: Bool
     let above, below: CGFloat
     let picture: Picture?
+    let figure: Figure?
     let cells: [Cell]
     /// 格子放不下，字由我们自己折行画。
     let isWrapped: Bool
@@ -83,6 +99,8 @@ final class LineLook: NSObject, @unchecked Sendable {
     let isFirst, isLast: Bool
     /// 大标题印在一条通栏的色带上。
     let isBand: Bool
+    /// 专注的时候，不在写的那几段画淡。
+    let isDim: Bool
 
     struct Plan {
         var kind: PaintKind = .body
@@ -98,12 +116,14 @@ final class LineLook: NSObject, @unchecked Sendable {
         var above: CGFloat = 0
         var below: CGFloat = 0
         var picture: Picture?
+        var figure: Figure?
         var cells: [Cell] = []
         var isWrapped = false
         var plain: PaintLine?
         var isFirst = true
         var isLast = true
         var isBand = false
+        var isDim = false
     }
 
     init(_ draft: Plan) {
@@ -120,12 +140,14 @@ final class LineLook: NSObject, @unchecked Sendable {
         above = draft.above
         below = draft.below
         picture = draft.picture
+        figure = draft.figure
         cells = draft.cells
         isWrapped = draft.isWrapped
         plain = draft.plain
         isFirst = draft.isFirst
         isLast = draft.isLast
         isBand = draft.isBand
+        isDim = draft.isDim
     }
 
     /// 换掉几样，其余照旧。
@@ -133,7 +155,7 @@ final class LineLook: NSObject, @unchecked Sendable {
         var draft = Plan(
             kind: kind, block: block, quote: quote, indent: indent, edge: edge, font: font, ink: ink, bullet: bullet,
             baseline: baseline, isFolded: isFolded,
-            above: above, below: below, picture: picture, cells: cells, isWrapped: isWrapped, plain: plain, isFirst: isFirst, isLast: isLast, isBand: isBand
+            above: above, below: below, picture: picture, figure: figure, cells: cells, isWrapped: isWrapped, plain: plain, isFirst: isFirst, isLast: isLast, isBand: isBand, isDim: isDim
         )
         change(&draft)
         return LineLook(draft)
@@ -144,8 +166,8 @@ final class LineLook: NSObject, @unchecked Sendable {
         return kind == other.kind && block == other.block && quote == other.quote && indent == other.indent && edge == other.edge
             && font == other.font && ink == other.ink
             && bullet == other.bullet && baseline == other.baseline && isFolded == other.isFolded && above == other.above
-            && below == other.below && picture == other.picture && cells == other.cells && isWrapped == other.isWrapped && plain == other.plain
-            && isFirst == other.isFirst && isLast == other.isLast && isBand == other.isBand
+            && below == other.below && picture == other.picture && figure == other.figure && cells == other.cells && isWrapped == other.isWrapped && plain == other.plain
+            && isFirst == other.isFirst && isLast == other.isLast && isBand == other.isBand && isDim == other.isDim
     }
 
     override var hash: Int { Int(indent) ^ Int(above) &* 31 ^ cells.count }

@@ -13,6 +13,8 @@ struct Styler {
     let page: PageStyle
     /// 图有多大。还没取到的先占一点地方。
     let picture: (String) -> LineLook.Picture
+    /// 图表画好了没有。`isOpen` 的那一块正在写。
+    let diagram: (_ source: String, _ isOpen: Bool) -> Diagrams.State
 
     typealias Attributes = [NSAttributedString.Key: Any]
 
@@ -25,6 +27,10 @@ struct Styler {
     func lay(_ lines: [PaintLine], into text: NSTextStorage, caret: NSRange) {
         guard !lines.isEmpty else { return }
         text.beginEditing()
+        if page.isSource {
+            for line in lines { lay(source: line, into: text) }
+            return text.endEditing()
+        }
         for line in lines { lay(line, into: text) }
         join(lines.map(\.range.lowerBound), in: text)
         var tables: [NSRange] = []
@@ -47,9 +53,66 @@ struct Styler {
         text.endEditing()
     }
 
+    /// `focus` 以外的画淡。空的就都照平常画。
+    func dim(_ ranges: [NSRange], focus: NSRange?, in text: NSTextStorage) {
+        for range in ranges {
+            text.enumerateAttribute(.look, in: NSIntersectionRange(range, NSRange(location: 0, length: text.length))) { value, range, _ in
+                guard let look = value as? LineLook else { return }
+                let isDim = focus.map { NSIntersectionRange($0, range).length == 0 } ?? false
+                if look.isDim != isDim { text.addAttribute(.look, value: look.with { $0.isDim = isDim }, range: range) }
+            }
+        }
+    }
+
+    // MARK: 源码
+
+    /// 标记淡一点，内容照旧分颜色，字的大小都一样。
+    private func lay(source line: PaintLine, into text: NSTextStorage) {
+        let range = NSRange(line.range), color = page.skin.platformColor
+        guard range.length > 0 else { return }
+        let size = (page.size * 0.92 * 2).rounded() / 2, height = (size * 1.8).rounded()
+        var (font, ink, hidden) = (page.mono(size), color(.ink), line.hidden)
+        switch line.kind {
+        case .heading: (font, ink) = (page.mono(size, weight: 650), color(.heading))
+        // 收成一张图的，原文整段都算标记，这里要当内容看。
+        case .drawing: hidden = []
+        default: break
+        }
+        let shape = NSMutableParagraphStyle()
+        (shape.minimumLineHeight, shape.maximumLineHeight, shape.lineBreakStrategy) = (height, height, [])
+        let base: Attributes = [.font: font, .foregroundColor: ink, .kern: 0, .paragraphStyle: shape]
+        text.setAttributes(base, range: range)
+        for run in line.runs {
+            let range = NSRange(run.range)
+            switch run.kind {
+            case .strong: refont(range, in: text) { Typeface.variant(of: $0, weight: 650) }
+            case .emphasis: refont(range, in: text) { Typeface.variant(of: $0, italic: true) }
+            case .strike: text.addAttribute(.foregroundColor, value: color(.ink3), range: range)
+            case .highlight: text.addAttribute(.wash, value: Skin.Use.mark.rawValue, range: range)
+            case .code, .math, .formula: text.addAttribute(.foregroundColor, value: color(.k2), range: range)
+            case .html: text.addAttribute(.foregroundColor, value: color(.ink3), range: range)
+            case let .ink(ink): text.addAttribute(.foregroundColor, value: color(ink.use), range: range)
+            case .tag, .footnote, .image: text.addAttribute(.foregroundColor, value: color(.link), range: range)
+            case let .link(target, anchor, isExternal):
+                text.addAttributes([.foregroundColor: color(.link), .goal: Goal(target: target, anchor: anchor, isExternal: isExternal)], range: range)
+            }
+        }
+        for mark in hidden + line.shown + (line.bullet.map { [$0.range] } ?? []) { text.addAttribute(.foregroundColor, value: color(.syn), range: NSRange(mark)) }
+        var look = LineLook.Plan(kind: line.kind)
+        (look.font, look.ink, look.baseline) = (font, ink, (height / 2 + PageStyle.middle(size)).rounded())
+        text.addAttribute(.look, value: LineLook(look), range: range)
+    }
+
     // MARK: 一行
 
     private func lay(_ line: PaintLine, into text: NSTextStorage) {
+        var line = line, figure: LineLook.Figure?
+        if case let .drawing(drawing) = line.kind {
+            let state = figureState(drawing, line)
+            figure = state.figure
+            // 画不出来的图表，照代码放着。
+            if state.isBroken, !drawing.isOpen { (line.kind, line.hidden, line.shown) = (drawing.isFence ? .fence : .code, [], []) }
+        }
         let range = NSRange(line.range)
         guard range.length > 0 else { return }
         let words = text.string as NSString
@@ -58,6 +121,7 @@ struct Styler {
         let isFolded = line.hidden.count == 1 && NSRange(line.hidden[0]) == content
 
         var look = LineLook.Plan(kind: line.kind, quote: line.quote, isFolded: isFolded && content.length > 0)
+        if case let .drawing(drawing) = line.kind { (look.isFolded, look.figure) = (!drawing.isOpen, figure) }
         var ground = ground(line, &look)
         if line.quote > 0 { ground.tail = max(ground.tail, page.quoteStep) }
         var base: Attributes = [.font: ground.font, .foregroundColor: ground.color, .kern: ground.tracking]
@@ -77,6 +141,14 @@ struct Styler {
         look.baseline = (ground.height / 2 + PageStyle.middle(ground.font.pointSize)).rounded()
         // 字站在线上，大字也不压着线。
         if page.isRuled { look.baseline = min(look.baseline, ground.height - page.lineHeight / 6 - ground.font.pointSize * 0.2) }
+        let maths = formulas(in: line, room: page.width - look.indent - ground.tail)
+        // 有一行里放不下的高公式，这一段的行都高一点。
+        let (rise, drop) = (maths.map(\.rise).max() ?? 0, maths.map(\.drop).max() ?? 0), extra = (above: max(0, rise + 2 - look.baseline), below: max(0, drop + 2 - ground.height + look.baseline))
+        if !maths.isEmpty, extra.above + extra.below > 0 {
+            let taller = page.isRuled ? ((extra.above + extra.below) / page.lineHeight).rounded(.up) * page.lineHeight : (extra.above + extra.below).rounded(.up)
+            ground.height += taller
+            look.baseline += (taller - extra.below).rounded()
+        }
         let shape = NSMutableParagraphStyle()
         shape.minimumLineHeight = ground.height
         shape.maximumLineHeight = ground.height
@@ -94,13 +166,16 @@ struct Styler {
         for mark in line.hidden { fold(NSRange(mark), in: text) }
         if let bullet = line.bullet { fold(NSRange(bullet.range), in: text) }
         for run in line.runs where run.kind == .code || run.kind == .math { loosen(run, in: text) }
+        for math in maths {
+            text.addAttributes([.formula: math, .kern: math.width], range: NSRange(location: math.place, length: 1))
+        }
         // 表格里隔着竖线的两格不算挨着。
         for part in !ground.isProse ? [] : line.cells.isEmpty ? [content] : line.cells.map({ NSRange($0.range) }) {
             space(part, folded: line.hidden, bullet: line.bullet, by: ground.tracking, in: text)
         }
         for cell in line.cells {
             let words = text.attributedSubstring(from: NSRange(cell.range))
-            look.cells.append(.init(start: cell.range.lowerBound - line.range.lowerBound, end: cell.range.upperBound - line.range.lowerBound, align: cell.align, words: words))
+            look.cells.append(.init(start: cell.range.lowerBound - line.range.lowerBound, end: cell.range.upperBound - line.range.lowerBound, align: cell.align, words: words, ink: ground.color))
         }
         if !line.cells.isEmpty { look.plain = line.shifted(by: -line.range.lowerBound) }
         text.addAttribute(.look, value: LineLook(look), range: range)
@@ -108,7 +183,7 @@ struct Styler {
 
     private func fold(_ range: NSRange, in text: NSTextStorage) {
         text.addAttributes(Self.folded, range: range)
-        for key in [NSAttributedString.Key.wash, .dots, .underlineStyle, .strikethroughStyle, .link, .baselineOffset] {
+        for key in [NSAttributedString.Key.wash, .formula, .dots, .underlineStyle, .strikethroughStyle, .link, .baselineOffset] {
             text.removeAttribute(key, range: range)
         }
     }
@@ -191,6 +266,20 @@ struct Styler {
             look.indent += 16
             block.tail = 16
             return block
+        case let .drawing(drawing):
+            guard drawing.isOpen else {
+                var row = code
+                row.height = 0.02
+                if drawing.isFirst { look.above = figureRoom(look.figure) }
+                return row
+            }
+            var block = code
+            look.block = .code
+            look.indent += 16
+            block.tail = 16
+            if drawing.isFence { block.color = color(.syn) }
+            if drawing.isLast { look.below = figureRoom(look.figure) }
+            return block
         case .front:
             var front = code
             look.block = .front
@@ -255,6 +344,50 @@ struct Styler {
         return look.with { ($0.picture, $0.above) = (new, room(for: new)) }
     }
 
+    // MARK: 公式和图表
+
+    private func figureState(_ drawing: Drawing, _ line: PaintLine) -> (figure: LineLook.Figure?, isBroken: Bool) {
+        let edge = CGFloat(line.quote) * page.quoteStep + CGFloat(line.level) * page.step
+        let room = page.width - edge - (line.quote > 0 ? page.quoteStep : 0) - (drawing.isOpen ? 32 : 0)
+        let isShown = drawing.isOpen ? drawing.isLast : drawing.isFirst
+        func fitted(_ sight: LineLook.Figure.Sight, _ size: CGSize) -> LineLook.Figure {
+            let scale = min(1, room / max(1, size.width))
+            return .init(sight: sight, size: CGSize(width: size.width * scale, height: size.height * scale), scale: scale, isPreview: drawing.isOpen)
+        }
+        switch drawing.kind {
+        case .formula:
+            guard isShown, let (picture, tag) = Maths.picture(drawing.source, size: page.size * 1.08, isDisplay: true, page: page) else { return (nil, false) }
+            return (fitted(.formula(picture, tag: tag), picture.size), false)
+        case .diagram:
+            switch diagram(drawing.source, drawing.isOpen) {
+            case let .ready(picture): return (isShown ? fitted(.diagram(picture), picture.size) : nil, false)
+            case .loading: return (isShown ? .init(sight: .waiting, size: CGSize(width: room, height: page.lineHeight * 4)) : nil, false)
+            case .broken: return (nil, true)
+            }
+        }
+    }
+
+    /// 图上下都要空一点。印着横线的纸上占整数行。
+    private func figureRoom(_ figure: LineLook.Figure?) -> CGFloat {
+        guard let figure else { return 0 }
+        let height = figure.size.height + (figure.isPreview ? 2 : 1) * (page.size * 0.5).rounded()
+        return page.isRuled ? (height / page.lineHeight).rounded(.up) * page.lineHeight : height.rounded(.up)
+    }
+
+    /// 收着的行内公式，各排成什么样。
+    private func formulas(in line: PaintLine, room: CGFloat) -> [InlineMath] {
+        line.runs.compactMap { run in
+            guard case let .formula(source) = run.kind, line.hidden.contains(where: { $0.contains(run.range.lowerBound) }) else { return nil }
+            let size: CGFloat = switch line.kind {
+            case let .heading(level): page.headingSize(level)
+            case .tableHead, .table: page.size * 0.94
+            default: page.size
+            }
+            guard let (picture, _) = Maths.picture(source, size: size * 1.05, isDisplay: false, page: page) else { return nil }
+            return InlineMath(picture, scale: min(1, room / max(1, picture.box.width + 4)), place: run.range.lowerBound)
+        }
+    }
+
     // MARK: 行里的几个字
 
     private func lay(_ run: PaintRun, on ground: Ground, into text: NSTextStorage) {
@@ -275,6 +408,11 @@ struct Styler {
             text.addAttributes([.font: mono, .wash: Skin.Use.sunk.rawValue, .kern: 0], range: range)
         case .html:
             text.addAttribute(.foregroundColor, value: skin.platformColor(.ink3), range: range)
+        case let .ink(ink):
+            text.addAttribute(.foregroundColor, value: skin.platformColor(ink.use), range: range)
+        case .formula:
+            // 露着原文的时候和行内代码一个样。收着的由 `lay` 量好了再放。
+            text.addAttributes([.font: page.mono((ground.font.pointSize * 0.88 * 2).rounded() / 2), .kern: 0], range: range)
         case .tag:
             text.addAttribute(.foregroundColor, value: skin.platformColor(.link), range: range)
         case .footnote:

@@ -15,11 +15,14 @@ struct PageStyle {
     let margin: CGFloat
     /// 字又放大了多少倍，跟着系统设置走。
     let scale: CGFloat
+    /// 看源码：一个字都不收起来，全用等宽字体。
+    let isSource: Bool
 
-    init(skin: Skin, room: CGFloat, isCompact: Bool, scale: CGFloat = 1) {
+    init(skin: Skin, room: CGFloat, isCompact: Bool, scale: CGFloat = 1, isSource: Bool = false) {
         self.skin = skin
         self.isCompact = isCompact
         self.scale = scale
+        self.isSource = isSource
         self.room = room
         size = (skin.type.size * scale * 2).rounded() / 2
         width = max(size * 8, min(room - 2 * (isCompact ? 22 : 32), (skin.type.measure * size).rounded())).rounded(.down)
@@ -29,14 +32,14 @@ struct PageStyle {
     private let room: CGFloat
 
     /// 换一套主题，别的照旧。
-    func with(_ skin: Skin) -> PageStyle { PageStyle(skin: skin, room: room, isCompact: isCompact, scale: scale) }
+    func with(_ skin: Skin) -> PageStyle { PageStyle(skin: skin, room: room, isCompact: isCompact, scale: scale, isSource: isSource) }
 
     /// 第一行离纸边多远。
     var top: CGFloat { isCompact ? 18 : 34 }
     var lineHeight: CGFloat { (size * skin.type.leading).rounded() }
     /// 段和段之间。印着横线的纸上空一整行，字才落得在线上。
     var gap: CGFloat { isRuled ? lineHeight : (size * 0.95).rounded() }
-    var isRuled: Bool { skin.slots.surface == "ruled" }
+    var isRuled: Bool { skin.slots.surface == "ruled" && !isSource }
     /// 每进一层列表、引用，往里缩多少。
     var step: CGFloat { (size * 1.55).rounded() }
     /// 引用从左边缩进多少。

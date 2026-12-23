@@ -20,6 +20,13 @@ extension PageView {
         return manager.offset(from: manager.documentRange.location, to: piece.rangeInElement.location) + (line?.characterRange.location ?? 0)
     }
 
+    /// 专注的时候，正在写的这一行总停在差不多的高度，纸在动，眼睛不动。
+    func center(_ place: Int) {
+        guard let line = line(at: place) else { return }
+        let height = sight.upperBound - sight.lowerBound
+        _ = scroll(to: line.midY - height * 0.42)
+    }
+
     /// 已经看得见就不动。`atTop` 是要它正好在最上面。
     func show(_ range: NSRange, atTop: Bool) {
         for _ in 0..<8 {

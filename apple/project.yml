@@ -21,9 +21,24 @@ targets:
       # 各平台读同一份主题和封面，不另抄一份。
       - { path: ../design/themes, type: folder, buildPhase: resources }
       - { path: ../design/covers.json, buildPhase: resources }
+      - { path: ../design/diagrams, type: folder, buildPhase: resources }
+      # 导出的网页和服务端发布出去的用同一份样式。
+      - { path: ../server/internal/web/static/doc.css, buildPhase: resources }
     info:
       path: Generated/Info.plist
       properties:
+        # 系统里双击 .md、从别的软件“用 Markio 打开”、拖到图标上，都认。
+        UTImportedTypeDeclarations:
+          - UTTypeIdentifier: net.daringfireball.markdown
+            UTTypeDescription: Markdown 文档
+            UTTypeConformsTo: [public.plain-text]
+            UTTypeTagSpecification: { public.filename-extension: [md, markdown, mdown, mkd], public.mime-type: [text/markdown] }
+        CFBundleDocumentTypes:
+          - { CFBundleTypeName: Markdown 文档, CFBundleTypeRole: Editor, LSHandlerRank: Default, LSItemContentTypes: [net.daringfireball.markdown] }
+          - { CFBundleTypeName: 纯文本, CFBundleTypeRole: Editor, LSHandlerRank: Alternate, LSItemContentTypes: [public.plain-text] }
+          - { CFBundleTypeName: 文件夹, CFBundleTypeRole: Viewer, LSHandlerRank: Alternate, LSItemContentTypes: [public.folder] }
+        # “文件”里看得到写下的东西。
+        UIFileSharingEnabled: true
         # 家里的 NAS 常常只有 http。填这种地址时，界面会说清楚密码没有加密。
         NSAppTransportSecurity: { NSAllowsArbitraryLoads: true }
         NSLocalNetworkUsageDescription: 连接你家里或公司网络里的 WebDAV、S3 存储，读写放在那里的文档。
@@ -36,12 +51,12 @@ targets:
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
         INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight UIInterfaceOrientationPortraitUpsideDown
         INFOPLIST_KEY_UISupportsDocumentBrowser: NO
-        INFOPLIST_KEY_UIFileSharingEnabled: YES
         INFOPLIST_KEY_LSSupportsOpeningDocumentsInPlace: YES
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.productivity
         ENABLE_APP_SANDBOX: YES
         ENABLE_OUTGOING_NETWORK_CONNECTIONS: YES
         ENABLE_USER_SELECTED_FILES: readwrite
+        ENABLE_RESOURCE_ACCESS_PRINTING: YES
         TARGETED_DEVICE_FAMILY: "1,2"
     dependencies:
       - package: MarkioCore

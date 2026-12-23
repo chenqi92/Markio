@@ -24,8 +24,15 @@ struct Sidebar: View {
                     link(.book(book.id)) {
                         SideRow(name: book.name, count: book.count, isOn: model.section == .book(book.id)) { Spine(book: book) }
                     }
+                    .contextMenu { BookMenu(book: book) }
+                    .dropDestination(for: String.self) { ids, _ in
+                        let docs = ids.compactMap(UUID.init)
+                        Task { for doc in docs { await model.move(doc, into: book) } }
+                        return !docs.isEmpty
+                    }
                 }
-            } header: { if !model.books.isEmpty { header("文集") } }
+                Button { model.nameBook() } label: { SideRow(name: "新建文集", isOn: false) { Image(systemName: "plus") } }.rowBackground(false, skin)
+            } header: { header("文集") }
             Section {
                 ForEach(model.places) { place in
                     link(.place(place.id)) {

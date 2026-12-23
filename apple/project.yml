@@ -55,6 +55,16 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.welape.markio.tests
     dependencies:
       - target: Markio
+  MarkioMacTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources: [MacTests]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.welape.markio.mactests
+        TEST_HOST: $(BUILT_PRODUCTS_DIR)/Markio.app/Contents/MacOS/Markio
+    dependencies:
+      - target: Markio
   MarkioUITests:
     type: bundle.ui-testing
     platform: iOS
@@ -68,3 +78,10 @@ schemes:
   Markio:
     build: { targets: { Markio: all } }
     test: { targets: [MarkioTests, MarkioUITests] }
+  # 模拟器的测试和 Mac 的测试放不进同一次。
+  MarkioMac:
+    build: { targets: { Markio: all } }
+    # 不去碰用这台机器的人自己的资料。
+    test:
+      targets: [MarkioMacTests]
+      environmentVariables: { MARKIO_HOME: /tmp/markio-tests }

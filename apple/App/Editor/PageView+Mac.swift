@@ -63,7 +63,24 @@ final class PageView: NSTextView, EditorSurface {
     }
 
     func setTyping(_ attributes: [NSAttributedString.Key: Any]) { typingAttributes = attributes }
-    func show(_ range: NSRange) { scrollRangeToVisible(range) }
+
+    var sight: Range<CGFloat> {
+        guard let scroll = enclosingScrollView else { return 0..<0 }
+        let seen = scroll.contentView.bounds, top = seen.minY + scroll.contentInsets.top - textContainerOrigin.y
+        return top..<max(top, seen.maxY - scroll.contentInsets.bottom - textContainerOrigin.y)
+    }
+
+    /// 把正文的这一处放到最上面，那一带马上排好。已经在那里，或者到底了翻不动，就返回假。
+    func scroll(to y: CGFloat) -> Bool {
+        guard let scroll = enclosingScrollView else { return false }
+        let last = scroll.contentView.bounds.minY
+        scroll.contentView.scroll(to: scroll.contentView.constrainBoundsRect(CGRect(
+            origin: CGPoint(x: 0, y: y + textContainerOrigin.y - scroll.contentInsets.top), size: scroll.contentView.bounds.size
+        )).origin)
+        scroll.reflectScrolledClipView(scroll.contentView)
+        textLayoutManager?.textViewportLayoutController.layoutViewport()
+        return abs(scroll.contentView.bounds.minY - last) >= 1
+    }
 
     override var undoManager: UndoManager? { editor?.undoManager }
 

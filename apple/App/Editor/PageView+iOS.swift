@@ -6,7 +6,7 @@ import UniformTypeIdentifiers
 
 /// 一张纸。文字、光标、输入法、选区、放大镜都是系统的，这里只把它们接到编辑器上。
 final class PageView: UITextView, EditorSurface {
-    private var editor: Editor!
+    private(set) var editor: Editor!
     private lazy var tap = UITapGestureRecognizer(target: self, action: #selector(tapped))
 
     static func make(_ editor: Editor) -> PageView {
@@ -61,11 +61,57 @@ final class PageView: UITextView, EditorSurface {
     }
 
     func setTyping(_ attributes: [NSAttributedString.Key: Any]) { typingAttributes = attributes }
-    func show(_ range: NSRange) { scrollRangeToVisible(range) }
 
     override var undoManager: UndoManager? { editor?.undoManager }
 
+    // MARK: 换地方
+
+    /// 哪几层界面想要这张纸。
+    fileprivate let desks = NSHashTable<Page.Desk>.weakObjects()
+    /// 离开窗口的时候正在写。
+    private var leftWriting = Date.distantPast
+
+    override func willMove(toWindow next: UIWindow?) {
+        if next !== window, isFirstResponder { leftWriting = .now }
+        super.willMove(toWindow: next)
+    }
+
+    /// 开合屏幕时搬到新的一层里，键盘跟着过来。
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        guard window != nil, leftWriting.timeIntervalSinceNow > -1 else { return }
+        leftWriting = .distantPast
+        becomeFirstResponder()
+    }
+
     // MARK: 版面
+
+    /// 上一次排的时候多宽，那时最上面是哪个字。
+    private var wide: CGFloat = 0
+    private var topAt: Int?
+
+    /// 看得见的是哪一截，从正文顶上量起。
+    var sight: Range<CGFloat> {
+        let top = contentOffset.y + contentInset.top - textContainerInset.top
+        return top..<max(top, top + bounds.height - contentInset.top - contentInset.bottom)
+    }
+
+    /// 把正文的这一处放到最上面，那一带马上排好。已经在那里，或者到底了翻不动，就返回假。
+    func scroll(to y: CGFloat) -> Bool {
+        let last = contentOffset.y, most = max(-contentInset.top, contentSize.height + contentInset.bottom - bounds.height)
+        let next = min(most, max(-contentInset.top, y + textContainerInset.top - contentInset.top))
+        guard abs(next - last) >= 1 else { return false }
+        contentOffset.y = next
+        layoutIfNeeded()
+        return true
+    }
+
+    /// 宽窄变了，行会重新折，读到哪里还停在哪里。
+    private func hold(_ place: Int?) {
+        guard let place else { return }
+        show(NSRange(location: place, length: 0), atTop: true)
+        if isFirstResponder { show(selectedRange, atTop: false) }
+    }
 
     /// 上下被栏和键盘盖住多少。
     func cover(top: CGFloat, bottom: CGFloat) {
@@ -83,8 +129,12 @@ final class PageView: UITextView, EditorSurface {
     }
 
     override func layoutSubviews() {
+        let isTurned = wide > 0 && wide != bounds.width
         fit()
         super.layoutSubviews()
+        wide = bounds.width
+        // 自己翻的时候会再来一次，那一次不算。
+        if isTurned { Task { [topAt] in hold(topAt) } } else if window != nil { topAt = topPlace }
     }
 
     private func fit() {
@@ -201,13 +251,56 @@ struct Page: UIViewRepresentable {
     let fonts: Int
     let covered: EdgeInsets
 
-    func makeUIView(context: Context) -> PageView { PageView.make(editor) }
+    /// 界面的每一层有自己的一块地方，纸只有一张，铺在最后上屏的那一层里。
+    /// 系统会多造几层却不放上屏，所以要等真的进了窗口才拿。
+    final class Desk: UIView {
+        let sheet: PageView
+        /// 这一层的栏和键盘盖住上下多少。
+        var covered = EdgeInsets() { didSet { cover() } }
 
-    func updateUIView(_ view: PageView, context: Context) {
+        init(_ sheet: PageView) {
+            self.sheet = sheet
+            super.init(frame: .zero)
+            sheet.desks.add(self)
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { nil }
+
+        private func take() {
+            addSubview(sheet)
+            sheet.frame = bounds
+            cover()
+        }
+
+        private func cover() {
+            if sheet.superview === self { sheet.cover(top: covered.top, bottom: covered.bottom) }
+        }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            if window != nil { return take() }
+            // 走的是拿着纸的那一层，还给仍在屏幕上的。
+            if sheet.superview === self { sheet.desks.allObjects.first { $0.window != nil }?.take() }
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            if sheet.superview === self, sheet.frame != bounds { sheet.frame = bounds }
+        }
+    }
+
+    func makeUIView(context: Context) -> Desk {
+        let sheet = editor.sheet ?? PageView.make(editor)
+        editor.sheet = sheet
+        return Desk(sheet)
+    }
+
+    func updateUIView(_ desk: Desk, context: Context) {
         editor.use(skin, fonts: fonts)
-        view.tintColor = skin.platformColor(.accent)
-        view.cover(top: covered.top, bottom: covered.bottom)
-        view.setNeedsLayout()
+        desk.covered = covered
+        desk.sheet.tintColor = skin.platformColor(.accent)
+        desk.sheet.setNeedsLayout()
     }
 }
 #endif

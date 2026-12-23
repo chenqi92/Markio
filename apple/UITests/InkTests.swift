@@ -19,7 +19,6 @@ final class InkTests: XCTestCase {
 
         let paper = app.scrollViews["paper"].firstMatch
         XCTAssertTrue(paper.waitForExistence(timeout: 8))
-        XCTAssertFalse(app.buttons["完成"].isEnabled)
         let at = { (x: Double, y: Double) in paper.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y)) }
         at(0.2, 0.3).press(forDuration: 0.05, thenDragTo: at(0.75, 0.3))
         at(0.48, 0.22).press(forDuration: 0.05, thenDragTo: at(0.48, 0.5))

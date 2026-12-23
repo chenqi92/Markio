@@ -3,89 +3,71 @@ import MarkioLibrary
 import PencilKit
 import SwiftUI
 
-/// 写一张手写。`path` 是已经有的那一张，空的就是新的一张。
+/// 写一张手写。停一会儿就自己存，切走、关掉都不丢。
 struct InkPad: View {
-    let editor: Editor
-    let path: String?
+    let pad: InkPadModel
     @Environment(\.skin) private var skin
     @Environment(\.dismiss) private var dismiss
-    @State private var pad = InkPadModel()
-    /// 旧的那张没读出来就不许存，不然一张空白会盖掉它。
-    @State private var isLoaded = false
-    @State private var isSaving = false
+    @Environment(\.scenePhase) private var phase
     @State private var isLeaving = false
-    @State private var trouble: String?
 
     var body: some View {
+        @Bindable var pad = pad
         NavigationStack {
             InkCanvas(pad: pad, skin: skin)
-                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { _ in pad.fit() }
                 .ignoresSafeArea(edges: .bottom)
                 .background(skin.color(.page))
                 .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button("取消", systemImage: "xmark", role: .cancel) { if pad.isChanged { isLeaving = true } else { dismiss() } }
-                            .confirmationDialog("这张手写还没存", isPresented: $isLeaving) {
-                                Button("不要了", role: .destructive) { dismiss() }
-                            }
-                    }
                     ToolbarItemGroup(placement: .primaryAction) {
                         Button("撤销", systemImage: "arrow.uturn.backward") { pad.canvas.undoManager?.undo() }.disabled(!pad.canUndo)
                         Button("重做", systemImage: "arrow.uturn.forward") { pad.canvas.undoManager?.redo() }.disabled(!pad.canRedo)
                         Button("手指也能写", systemImage: pad.usesFinger ? "hand.draw.fill" : "hand.draw") { pad.usesFinger.toggle() }
                     }
                     ToolbarItem(placement: .confirmationAction) {
-                        Button("完成", systemImage: "checkmark") { finish() }.disabled(!isLoaded || !pad.isChanged || isSaving)
+                        Button("完成", systemImage: "checkmark") { finish() }.disabled(isLeaving)
                     }
                 }
         }
-        .task { await load() }
+        .task { await pad.load() }
+        .onChange(of: phase) { if phase != .active { Task { await pad.save() } } }
         // 主界面的提示会被这一页挡住，所以这里自己有一个。
-        .alert("没做成", isPresented: .init { trouble != nil } set: { if !$0 { trouble = nil } }) {
-            Button("好") { if !isLoaded { dismiss() } }
-        } message: {
-            Text(trouble ?? "")
-        }
-        .interactiveDismissDisabled(pad.isChanged)
-    }
-
-    private func load() async {
-        guard let path else { return isLoaded = true }
-        do {
-            guard let file = InkFile(svg: try await editor.model.library.read(path, in: editor.card.place)) else {
-                return trouble = "这张图里没有能接着写的笔画"
+        .alert("没做成", isPresented: .init { pad.trouble != nil } set: { if !$0 { pad.trouble = nil } }) {
+            if pad.isLoaded {
+                Button("接着写", role: .cancel) {}
+                Button("不要了", role: .destructive) { dismiss() }
+            } else {
+                Button("好") { dismiss() }
             }
-            pad.load(file)
-            isLoaded = true
-        } catch {
-            trouble = error.localizedDescription
+        } message: {
+            Text(pad.trouble ?? "")
         }
     }
 
     private func finish() {
-        isSaving = true
+        isLeaving = true
         Task {
-            defer { isSaving = false }
-            do {
-                let file = await pad.file()
-                guard let svg = file.svg else { return trouble = "这张手写存不下来" }
-                if let path {
-                    try await editor.model.library.write(svg, to: path, in: editor.card.place)
-                    editor.refreshPictures()
-                } else if !file.strokes.isEmpty {
-                    try await editor.attach(svg, name: "手写 \(Date.now.formatted(.iso8601.year().month().day())).svg", folder: "手写")
-                }
-                dismiss()
-            } catch {
-                trouble = error.localizedDescription
-            }
+            await pad.save()
+            isLeaving = false
+            if pad.trouble == nil { dismiss() }
         }
     }
 }
 
 @MainActor @Observable
-final class InkPadModel: NSObject, PKCanvasViewDelegate {
-    @ObservationIgnored let canvas = PKCanvasView()
+final class InkPadModel: NSObject, Identifiable, PKCanvasViewDelegate {
+    @ObservationIgnored private let editor: Editor
+    /// 已经放在哪里，空的就是还没存过的新的一张。
+    @ObservationIgnored private var path: String?
+    /// 旧的那张没读出来就不许存，不然一张空白会盖掉它。
+    private(set) var isLoaded = false
+    var trouble: String?
+    /// 改到第几笔，存到第几笔。
+    @ObservationIgnored private var now = 0
+    @ObservationIgnored private var saved = 0
+    @ObservationIgnored private var waiting: Task<Void, Never>?
+    @ObservationIgnored private var writing: Task<Void, Never>?
+
+    @ObservationIgnored let canvas = InkPaper()
     /// 四支笔，外加套索。捏一下、双击笔杆这些手势，系统的工具条都管。
     @ObservationIgnored let picker = PKToolPicker(toolItems: [
         PKToolPickerInkingItem(type: .pen, color: .black, width: 3, identifier: "墨笔"),
@@ -94,7 +76,6 @@ final class InkPadModel: NSObject, PKCanvasViewDelegate {
         PKToolPickerEraserItem(type: .bitmap),
         PKToolPickerLassoItem(),
     ])
-    private(set) var isChanged = false
     private(set) var canUndo = false
     private(set) var canRedo = false
     /// 没有笔的时候用手指写。系统记得用户在设置里选的“仅用 Apple Pencil 绘图”。
@@ -102,8 +83,10 @@ final class InkPadModel: NSObject, PKCanvasViewDelegate {
     @ObservationIgnored private var isLoading = false
     @ObservationIgnored private var paper = CGSize.zero
 
-    override init() {
+    init(_ editor: Editor, path: String? = nil) {
+        (self.editor, self.path) = (editor, path)
         super.init()
+        canvas.onTurn = { [weak self] in self?.fit() }
         canvas.delegate = self
         canvas.backgroundColor = .clear
         canvas.isOpaque = false
@@ -113,7 +96,54 @@ final class InkPadModel: NSObject, PKCanvasViewDelegate {
         picker.addObserver(canvas)
     }
 
-    func load(_ file: InkFile) {
+    // MARK: 读和存
+
+    func load() async {
+        guard !isLoaded else { return }
+        guard let path else { return isLoaded = true }
+        do {
+            guard let file = InkFile(svg: try await editor.model.library.read(path, in: editor.card.place)) else {
+                return trouble = "这张图里没有能接着写的笔画"
+            }
+            show(file)
+            isLoaded = true
+        } catch {
+            trouble = error.localizedDescription
+        }
+    }
+
+    /// 一次只存一份，存的时候又写了就接着再存。
+    func save() async {
+        waiting?.cancel()
+        while let writing { await writing.value }
+        guard isLoaded, now != saved else { return }
+        let work = Task {
+            await write()
+            writing = nil
+        }
+        writing = work
+        await work.value
+    }
+
+    private func write() async {
+        let mark = now, file = await file()
+        // 新的一张，写了又全擦掉了，就当没写过。
+        if path == nil, file.strokes.isEmpty { return saved = mark }
+        do {
+            guard let svg = file.svg else { return trouble = "这张手写存不下来" }
+            if let path {
+                try await editor.model.library.write(svg, to: path, in: editor.card.place)
+                editor.refreshPictures()
+            } else {
+                path = try await editor.attach(svg, name: "手写 \(Date.now.formatted(.iso8601.year().month().day())).svg", folder: "手写")
+            }
+            saved = mark
+        } catch {
+            trouble = error.localizedDescription
+        }
+    }
+
+    private func show(_ file: InkFile) {
         isLoading = true
         (canvas.drawing, paper) = (file.drawing, file.size)
         isLoading = false
@@ -121,10 +151,11 @@ final class InkPadModel: NSObject, PKCanvasViewDelegate {
         fit()
     }
 
-    /// 平板上写的那张比手机宽，缩到放得下。
+    /// 平板上写的那张比手机宽，展开写的合上以后也是，缩到放得下。
     func fit() {
-        guard paper.width > 0, canvas.bounds.width > 0 else { return }
-        let scale = min(1, canvas.bounds.width / paper.width)
+        let used = canvas.drawing.bounds, width = max(paper.width, used.isNull ? 0 : used.maxX + 8)
+        guard width > 0, canvas.bounds.width > 0 else { return }
+        let scale = min(1, canvas.bounds.width / width)
         (canvas.minimumZoomScale, canvas.maximumZoomScale) = (scale, scale)
         canvas.zoomScale = scale
         lengthen(canvas)
@@ -137,7 +168,14 @@ final class InkPadModel: NSObject, PKCanvasViewDelegate {
     }
 
     func canvasViewDrawingDidChange(_ view: PKCanvasView) {
-        if !isLoading { isChanged = true }
+        if !isLoading {
+            now += 1
+            waiting?.cancel()
+            waiting = Task {
+                try? await Task.sleep(for: .seconds(1.5))
+                if !Task.isCancelled { Task { await save() } }
+            }
+        }
         lengthen(view)
         (canUndo, canRedo) = (view.undoManager?.canUndo ?? false, view.undoManager?.canRedo ?? false)
     }
@@ -148,6 +186,19 @@ final class InkPadModel: NSObject, PKCanvasViewDelegate {
         let width = max(paper.width > 0 ? paper.width : canvas.bounds.width, used.isNull ? 0 : used.maxX + 8)
         let height = used.isNull ? 40 : used.maxY + 16
         return InkFile(drawing, size: CGSize(width: width, height: height), text: await InkReader.read(drawing))
+    }
+}
+
+/// 画布自己知道什么时候换了宽窄。
+final class InkPaper: PKCanvasView {
+    var onTurn: () -> Void = {}
+    private var wide: CGFloat = 0
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard wide != bounds.width else { return }
+        wide = bounds.width
+        onTurn()
     }
 }
 

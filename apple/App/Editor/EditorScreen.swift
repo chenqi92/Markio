@@ -9,6 +9,7 @@ struct EditorScreen: View {
     /// 没有并排的列表时，要有路可退。
     var back: (() -> Void)?
     @Environment(AppModel.self) private var model
+    @Environment(Seat.self) private var seat
     @Environment(\.skin) private var skin
     @State private var editor: Editor?
 
@@ -31,12 +32,14 @@ struct EditorScreen: View {
             }
         }
         .task(id: doc) {
-            guard let opened = await model.attempt({ try await model.library.open(doc) }) else { return }
-            editor = Editor(model: model, opened: opened, page: PageStyle(skin: skin, room: 400, isCompact: true))
+            guard editor == nil, let taken = await seat.take(doc, model, skin) else { return }
+            // 等的时候这一层已经不在了。
+            if Task.isCancelled { seat.leave(taken) } else { editor = taken }
         }
         .onDisappear {
             guard let editor else { return }
-            Task { await editor.close() }
+            seat.leave(editor)
+            self.editor = nil
         }
     }
 }
@@ -44,6 +47,7 @@ struct EditorScreen: View {
 private struct EditorBody: View {
     let editor: Editor
     @Environment(AppModel.self) private var model
+    @Environment(Seat.self) private var seat
     @Environment(\.skin) private var skin
     @Environment(\.fontsArrived) private var fonts
     @Environment(\.scenePhase) private var phase
@@ -51,12 +55,9 @@ private struct EditorBody: View {
     @State private var showsSide = false
     @State private var showsHistory = false
     @State private var renaming: DocCard?
-    @State private var ink: InkTarget?
     @State private var picking = false
     @State private var picked: PhotosPickerItem?
     @State private var choices: [DocCard] = []
-
-    private struct InkTarget: Identifiable { let id = UUID(); let path: String? }
 
     var body: some View {
         GeometryReader { room in
@@ -67,7 +68,7 @@ private struct EditorBody: View {
                 VStack(spacing: 0) {
                     if editor.isWriting, let words = editor.linking { LinkSuggest(editor: editor, words: words) }
                     #if os(iOS)
-                    if editor.isWriting { FormatBar(editor: editor, addPicture: { picking = true }, addInk: { ink = InkTarget(path: nil) }) }
+                    if editor.isWriting { FormatBar(editor: editor, addPicture: { picking = true }, addInk: { seat.ink = InkPadModel(editor) }) }
                     #endif
                 }
             }
@@ -92,7 +93,6 @@ private struct EditorBody: View {
                 }
             }
             #if os(iOS)
-            .fullScreenCover(item: $ink) { InkPad(editor: editor, path: $0.path).environment(\.skin, skin) }
             .navigationBarTitleDisplayMode(.inline)
             #endif
             .confirmationDialog("有几篇都叫这个名字", isPresented: .init { !choices.isEmpty } set: { if !$0 { choices = [] } }, titleVisibility: .visible) {
@@ -107,7 +107,7 @@ private struct EditorBody: View {
             Button("大纲和链接", systemImage: "sidebar.trailing") { showsSide.toggle() }
             Menu("更多", systemImage: "ellipsis") {
                 #if os(iOS)
-                Button("手写", systemImage: "pencil.and.scribble") { ink = InkTarget(path: nil) }
+                Button("手写", systemImage: "pencil.and.scribble") { seat.ink = InkPadModel(editor) }
                 #endif
                 Button("插入图片", systemImage: "photo") { picking = true }
                 Divider()
@@ -125,12 +125,14 @@ private struct EditorBody: View {
         editor.follow = { goal in
             if goal.isExternal { if let url = URL(string: goal.target) { openURL(url) } } else { Task { await go(goal) } }
         }
+        #if os(iOS)
         editor.write = { target in
             Task {
                 let path = await model.attempt { try await model.library.locate(target, from: editor.doc) }
-                if let path = path ?? nil { ink = InkTarget(path: path) }
+                if let path = path ?? nil { seat.ink = InkPadModel(editor, path: path) }
             }
         }
+        #endif
     }
 
     private func go(_ goal: Goal) async {
@@ -160,7 +162,7 @@ private struct EditorSide: View {
             if !editor.headings.isEmpty {
                 Section("大纲") {
                     ForEach(Array(editor.headings.enumerated()), id: \.offset) { _, heading in
-                        Button { editor.reveal(heading.range.lowerBound..<heading.range.lowerBound) } label: {
+                        Button { editor.reveal(heading) } label: {
                             Text(heading.text).themed(.ui, 14.5, weight: heading.level == 1 ? 600 : 400).lineLimit(2)
                                 .padding(.leading, CGFloat(max(0, heading.level - 1)) * 14)
                         }

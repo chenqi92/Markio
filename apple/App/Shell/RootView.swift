@@ -5,12 +5,14 @@ import SwiftUI
 struct RootView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.skin) private var skin
+    @State private var seat = Seat()
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var width
     #endif
 
     var body: some View {
         @Bindable var model = model
+        @Bindable var seat = seat
         Group {
             #if os(iOS)
             if width == .compact { PhoneTabs() } else { Desk() }
@@ -18,6 +20,11 @@ struct RootView: View {
             Desk().frame(minWidth: 720, minHeight: 480)
             #endif
         }
+        .environment(seat)
+        #if os(iOS)
+        // 挂在最外面，写到一半开合也还在。
+        .fullScreenCover(item: $seat.ink) { InkPad(pad: $0).environment(\.skin, skin) }
+        #endif
         .alert("没做成", isPresented: .init { model.trouble != nil } set: { if !$0 { model.trouble = nil } }) {
             Button("好", role: .cancel) {}
         } message: {

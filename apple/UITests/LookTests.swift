@@ -46,7 +46,7 @@ final class LookTests: XCTestCase {
         XCTAssertTrue(app.buttons["加粗"].waitForExistence(timeout: 5))
         shoot("在写")
         app.buttons["手写"].firstMatch.tap()
-        XCTAssertTrue(app.buttons["取消"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["完成"].waitForExistence(timeout: 5))
         shoot("手写")
     }
 }

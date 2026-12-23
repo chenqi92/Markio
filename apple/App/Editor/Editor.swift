@@ -15,7 +15,8 @@ protocol EditorSurface: AnyObject {
     /// 只换样子，不动文字。
     func restyle(_ change: (NSTextStorage) -> Void)
     func setTyping(_ attributes: [NSAttributedString.Key: Any])
-    func show(_ range: NSRange)
+    /// 翻到这里。`atTop` 是要它正好在最上面，不然看得见就不动。
+    func show(_ range: NSRange, atTop: Bool)
 }
 
 /// 一篇正开着的文档。文字以 `draft` 为准，屏幕上改了什么就告诉它，它说怎么涂就怎么涂。
@@ -40,6 +41,10 @@ final class Editor: NSObject {
     @ObservationIgnored let undoManager = DraftUndo()
     @ObservationIgnored private(set) var page: PageStyle
     @ObservationIgnored weak var surface: (any EditorSurface)? { didSet { load() } }
+    #if os(iOS)
+    /// 正开着的那张纸。界面换了一层，把它原样搬过去。
+    @ObservationIgnored var sheet: PageView?
+    #endif
     /// 点了链接。
     @ObservationIgnored var follow: (Goal) -> Void = { _ in }
     /// 点了一张手写，要接着写。
@@ -87,6 +92,9 @@ final class Editor: NSObject {
         await save()
         if let ear { model.unlisten(doc, ear) }
         ear = nil
+        #if os(iOS)
+        sheet = nil
+        #endif
     }
 
     private var styler: Styler { Styler(page: page) { [pictures, page] in pictures.picture($0, width: page.width) } }
@@ -172,7 +180,7 @@ final class Editor: NSObject {
         settle()
         guard surface?.isComposing == false, let change = redo ? draft.redo() : draft.undo() else { return }
         apply(change)
-        if let range = change.select { surface?.show(NSRange(range)) }
+        if let range = change.select { surface?.show(NSRange(range), atTop: false) }
         scheduleSave()
     }
 
@@ -223,15 +231,17 @@ final class Editor: NSObject {
 
     func reveal(heading anchor: String?) {
         guard let anchor, let at = Links.heading(anchor, in: headings) else { return }
-        reveal(headings[at].range.lowerBound..<headings[at].range.lowerBound)
+        reveal(headings[at])
     }
 
+    func reveal(_ heading: Heading) { reveal(heading.range.lowerBound..<heading.range.lowerBound, atTop: true) }
+
     /// 翻到这一处，光标也过去。
-    func reveal(_ range: Range<Int>) {
+    func reveal(_ range: Range<Int>, atTop: Bool = false) {
         guard let surface, range.upperBound <= surface.words.length else { return }
         surface.rewrite(select: NSRange(location: range.lowerBound, length: 0)) { _ in }
         repaint()
-        surface.show(NSRange(range))
+        surface.show(NSRange(range), atTop: atTop)
     }
 
     /// `isFresh` 的还没告诉过 `draft`。
@@ -348,11 +358,13 @@ final class Editor: NSObject {
         Task { await model.attempt { try await attach(bytes, name: name, folder: "附件") } }
     }
 
-    /// 先把文件放好，再在光标那里写上一行。
-    func attach(_ bytes: Data, name: String, folder: String) async throws {
+    /// 先把文件放好，再在光标那里写上一行。返回放在了哪里。
+    @discardableResult
+    func attach(_ bytes: Data, name: String, folder: String) async throws -> String {
         let folder = card.folder.isEmpty ? folder : card.folder + "/" + folder
         let path = try await model.library.attach(bytes, name: name, folder: folder, in: card.place)
         press(.insert(block: Links.picture(path, from: card.path)))
+        return path
     }
 
     // MARK: 存

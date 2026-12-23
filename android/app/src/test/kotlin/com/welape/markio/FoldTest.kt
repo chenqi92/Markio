@@ -47,11 +47,15 @@ class FoldTest : OnScreen() {
         stage.resize("w840dp-h700dp")
         assertSame(paper, stage.paper)
         draw(paper, 160f)
+        stage.pass(100)
         stage.shoot("手写-展开")
         stage.resize("w390dp-h844dp")
         assertSame(paper, stage.paper)
         stage.tap("写好了")
-        assertEquals(3, InkFile.parse(stage.library.bytes.getValue("手写/草图.svg"))?.strokes?.size)
+        val strokes = InkFile.parse(stage.library.bytes.getValue("手写/草图.svg"))!!.strokes
+        assertEquals(3, strokes.size)
+        // 内外屏的像素密度不一样，手移了 180 dp（抬起那一下不算），纸上就是 180。
+        assertEquals(180f, strokes.last().points.let { it.last().x - it.first().x }, 4f)
     }
 
     private fun draw(paper: InkCanvas, y: Float) {

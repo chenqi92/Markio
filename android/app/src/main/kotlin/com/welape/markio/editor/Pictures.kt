@@ -20,16 +20,16 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** 一篇文档里用到的图。先占好地方，取来了再画上去。只在主线程上用。 */
-class Pictures(private val library: Library, private val card: DocCard, private val scope: CoroutineScope, private val density: Float) {
-    /** 取来了是什么样子。大小是像素。 */
+class Pictures(private val library: Library, private val card: DocCard, private val scope: CoroutineScope, private val density: () -> Float) {
+    /** 取来了是什么样子。大小是 dp：折叠屏内外两块屏的像素密度可以不一样。 */
     sealed interface Sight {
         val width: Float
         val height: Float
 
-        class Photo(val image: Bitmap, density: Float) : Sight {
+        class Photo(val image: Bitmap) : Sight {
             // 照片按两倍屏算，和别处看到的一样大。
-            override val width = image.width / 2f * density
-            override val height = image.height / 2f * density
+            override val width = image.width / 2f
+            override val height = image.height / 2f
         }
 
         class Ink(file: InkFile) : Sight {
@@ -59,8 +59,7 @@ class Pictures(private val library: Library, private val card: DocCard, private 
     /** 一行里放得下多大就多大。原图比一行窄的不放大。 */
     fun picture(target: String, width: Float): LineLook.Picture = when (val slot = slots[target]) {
         is Slot.Ready -> {
-            val own = slot.sight.width * if (slot.sight is Sight.Ink) density else 1f
-            val scale = min(1f, width / max(1f, own)) * own / slot.sight.width
+            val scale = min(density(), width / max(1f, slot.sight.width))
             LineLook.Picture(target, width = round(slot.sight.width * scale), height = round(slot.sight.height * scale), isInk = slot.sight is Sight.Ink)
         }
         Slot.Missing -> LineLook.Picture(target)
@@ -92,7 +91,7 @@ class Pictures(private val library: Library, private val card: DocCard, private 
             val path = library.locate(target, card.id) ?: return null
             val bytes = library.read(path, card.place)
             withContext(Dispatchers.Default) {
-                if (path.endsWith(".svg", ignoreCase = true)) InkFile.parse(bytes)?.let(Sight::Ink) else decode(bytes)?.let { Sight.Photo(it, density) }
+                if (path.endsWith(".svg", ignoreCase = true)) InkFile.parse(bytes)?.let(Sight::Ink) else decode(bytes)?.let(Sight::Photo)
             }
         } catch (stop: CancellationException) {
             throw stop

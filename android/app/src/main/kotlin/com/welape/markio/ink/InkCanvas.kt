@@ -50,7 +50,7 @@ class InkCanvas(context: Context, private val board: InkBoard) : FrameLayout(con
 
     /** 纸往上翻了多少像素。 */
     private var offset = 0f
-    private val density = resources.displayMetrics.density
+    private val density get() = resources.displayMetrics.density
 
     /** 纸上的一份是几个像素。比屏幕宽的纸缩到放得下。 */
     private val scale get() = if (board.width > 0 && width > 0) min(density, width / board.width) else density

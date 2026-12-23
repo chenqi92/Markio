@@ -143,7 +143,7 @@ class PagePrinter(private val editor: Editor) : PrintDocumentAdapter() {
             val page = PageStyle(Look(editor.page.skin, false), width * FINE, false, 0.72f * FINE, 0.92f)
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
             try {
-                val pictures = Pictures(editor.model.library, editor.card, scope, page.density)
+                val pictures = Pictures(editor.model.library, editor.card, scope) { page.density }
                 val draft = Draft(editor.draft.text)
                 fun paint() = Styler(page) { pictures.picture(it, page.width) }.lay(draft.paint(0, null).lines, draft.text, Span.at(0))
                 paint()

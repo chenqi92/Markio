@@ -74,7 +74,7 @@ class Editor(val model: AppModel, opened: OpenedDoc, page: PageStyle) {
 
     val draft = Draft(opened.text)
     var page = page; private set
-    val pictures = Pictures(model.library, opened.card, scope, page.density)
+    val pictures = Pictures(model.library, opened.card, scope) { this.page.density }
     var surface: Surface? = null
         set(value) {
             field = value

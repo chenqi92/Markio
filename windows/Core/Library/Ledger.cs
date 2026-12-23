@@ -1,0 +1,197 @@
+using System.Text.Json;
+
+namespace Markio;
+
+/// <summary>一处来源的同步记录。边同步边存，断在哪一步都能接着来。</summary>
+internal sealed class Ledger(string file) : IDisposable
+{
+    /// <summary>
+    /// 两边上次说好的一篇。对面的 <paramref name="Version"/> 那一版就是 <paramref name="Hash"/> 这份内容，而且本地已经包含它。
+    /// </summary>
+    /// <param name="There">对面的名字。只有重音字母的拼法可能和 <paramref name="Path"/> 不同。</param>
+    public sealed record Base(string Path, string There, string Hash, RemoteVersion Version);
+
+    /// <summary>写过去、还没把握的一次。</summary>
+    /// <param name="Before">写之前对面的内容，新建的没有。</param>
+    /// <param name="At">写好的时候。</param>
+    /// <param name="IsHeard">对面说写好了。没说的可能写成了，也可能没有。</param>
+    public sealed record Sent(string Path, string? Before, string Mine, DateTimeOffset At, bool IsHeard = false);
+
+    /// <summary>本地一个文件的内容，<paramref name="Stamp"/> 没变就不用重算。</summary>
+    public sealed record Known(string Path, string Stamp, string Hash);
+
+    /// <summary>再大的不留原文，合不了就两份都留。</summary>
+    public const int MostText = 4 << 20;
+
+    private readonly Database db = Database.Precious(file, layout: 1, """
+        CREATE TABLE bases (path TEXT PRIMARY KEY, there TEXT, hash TEXT, tag TEXT, weak INTEGER, size INTEGER, modified INTEGER, settled INTEGER);
+        CREATE TABLE sent (id INTEGER PRIMARY KEY, path TEXT, before TEXT, mine TEXT, at INTEGER, heard INTEGER);
+        CREATE TABLE texts (hash TEXT PRIMARY KEY, text BLOB);
+        CREATE TABLE allowed (path TEXT PRIMARY KEY);
+        CREATE TABLE leaving (path TEXT PRIMARY KEY);
+        CREATE TABLE hashes (path TEXT PRIMARY KEY, stamp TEXT, hash TEXT);
+        CREATE TABLE facts (name TEXT PRIMARY KEY, value TEXT);
+        CREATE INDEX sent_path ON sent (path)
+        """);
+
+    public void Dispose() => db.Dispose();
+
+    private static string Key(string path) => Paths.Composed(path);
+
+    // 说好的
+
+    /// <summary>换了服务器、桶或账号，以前的记录一条都不能用：拿它去对，会以为文件全被删了。</summary>
+    public void Belong(string identity)
+    {
+        if (Fact("identity") == identity) return;
+        db.Transaction(() =>
+        {
+            foreach (var table in (string[])["bases", "sent", "texts", "allowed", "leaving", "facts"]) db.Run($"DELETE FROM {table}");
+            SetFact("identity", identity);
+        });
+    }
+
+    public string? Fact(string name) => db.Rows("SELECT value FROM facts WHERE name = ?1", row => row.Maybe(0), name).FirstOrDefault();
+
+    public void SetFact(string name, string? value) => db.Run("INSERT OR REPLACE INTO facts VALUES (?1, ?2)", name, value);
+
+    public RemoteTraits? Traits
+    {
+        get
+        {
+            try
+            {
+                return Fact("traits") is { } text ? JsonSerializer.Deserialize(text, Shapes.Default.RemoteTraits) : null;
+            }
+            catch (JsonException)
+            {
+                return null;
+            }
+        }
+        set => SetFact("traits", value is null ? null : JsonSerializer.Serialize(value, Shapes.Default.RemoteTraits));
+    }
+
+    public Dictionary<string, Base> Bases()
+    {
+        var all = Paths.Table<Base>();
+        foreach (var one in db.Rows("SELECT path, there, hash, tag, weak, size, modified, settled FROM bases", row =>
+            new Base(row.Text(0), row.Text(1), row.Text(2), new RemoteVersion(row.Maybe(3), row.Flag(4), row.Long(5), row.Date(6), row.Flag(7)))))
+        {
+            all[one.Path] = one;
+        }
+        return all;
+    }
+
+    /// <summary>说好了新的一版。以前写过去没回音的，到这里都有了结果。</summary>
+    /// <param name="text">要留着以后合并用的原文。</param>
+    /// <param name="sent">还得继续盯着的那几次。</param>
+    public void Agree(Base agreed, byte[]? text, params IEnumerable<Sent> sent)
+    {
+        var (path, version) = (Key(agreed.Path), agreed.Version);
+        db.Transaction(() =>
+        {
+            db.Run("INSERT OR REPLACE INTO bases VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                path, agreed.There, agreed.Hash, version.Tag, version.IsWeak, version.Size, version.Modified, version.IsSettled);
+            Keep(text, agreed.Hash);
+            foreach (var table in (string[])["allowed", "leaving", "sent"]) db.Run($"DELETE FROM {table} WHERE path = ?1", path);
+            foreach (var one in sent) Insert(one);
+        });
+    }
+
+    public void Forget(string path) => db.Transaction(() =>
+    {
+        foreach (var table in (string[])["bases", "sent", "allowed", "leaving"]) db.Run($"DELETE FROM {table} WHERE path = ?1", Key(path));
+    });
+
+    // 写过去的
+
+    /// <summary>每一篇写过去还没把握的那几次，先写的在前。</summary>
+    public Dictionary<string, List<Sent>> AllSent()
+    {
+        var all = Paths.Table<List<Sent>>();
+        foreach (var one in db.Rows("SELECT path, before, mine, at, heard FROM sent ORDER BY id", ReadSent))
+        {
+            if (all.TryGetValue(one.Path, out var same)) same.Add(one);
+            else all.Add(one.Path, [one]);
+        }
+        return all;
+    }
+
+    public List<Sent> SentTo(string path) => db.Rows("SELECT path, before, mine, at, heard FROM sent WHERE path = ?1 ORDER BY id", ReadSent, Key(path));
+
+    private static Sent ReadSent(Database.Row row) => new(row.Text(0), row.Maybe(1), row.Text(2), row.Date(3) ?? DateTimeOffset.MinValue, row.Flag(4));
+
+    /// <summary>还有没核实过的，过一会儿要再看一眼。</summary>
+    public bool IsWaiting => db.Rows("SELECT id FROM sent LIMIT 1", row => row.Long(0)).Count > 0;
+
+    /// <summary>写之前先记下打算写什么。</summary>
+    public void Intend(Sent sent, byte[]? text) => db.Transaction(() =>
+    {
+        Keep(text, sent.Mine);
+        Withdraw(sent);
+        Insert(sent);
+    });
+
+    /// <summary>对面明说没收。</summary>
+    public void Withdraw(Sent sent) =>
+        db.Run("DELETE FROM sent WHERE path = ?1 AND mine = ?2 AND before IS ?3 AND heard = 0", Key(sent.Path), sent.Mine, sent.Before);
+
+    private void Insert(Sent one) =>
+        db.Run("INSERT INTO sent (path, before, mine, at, heard) VALUES (?1, ?2, ?3, ?4, ?5)", Key(one.Path), one.Before, one.Mine, one.At, one.IsHeard);
+
+    // 原文
+
+    private void Keep(byte[]? text, string hash)
+    {
+        if (text is { Length: <= MostText }) db.Run("INSERT OR IGNORE INTO texts VALUES (?1, ?2)", hash, text);
+    }
+
+    public byte[]? Text(string hash) => db.Rows("SELECT text FROM texts WHERE hash = ?1", row => row.Data(0), hash).FirstOrDefault();
+
+    /// <summary>没人再用的原文清掉。</summary>
+    public void Sweep() => db.Run("""
+        DELETE FROM texts WHERE hash NOT IN (SELECT hash FROM bases) AND hash NOT IN (SELECT mine FROM sent)
+        AND hash NOT IN (SELECT before FROM sent WHERE before IS NOT NULL)
+        """);
+
+    // 准许删的
+
+    public HashSet<string> Allowed() => Paths.Set(db.Rows("SELECT path FROM allowed", row => row.Text(0)));
+
+    public void Allow(params IEnumerable<string> paths) => db.Transaction(() =>
+    {
+        foreach (var path in paths) db.Run("INSERT OR IGNORE INTO allowed VALUES (?1)", Key(path));
+    });
+
+    /// <summary>又放回来了，以后再不见就不是这一次准许的。</summary>
+    public void Disallow(string path) => db.Run("DELETE FROM allowed WHERE path = ?1", Key(path));
+
+    // 正要从对面删的
+
+    public HashSet<string> Leaving() => Paths.Set(db.Rows("SELECT path FROM leaving", row => row.Text(0)));
+
+    /// <summary>删之前先记下。没等到回音时多半已经删成了，之后同一个名字上再有别的内容，就不是原来那一篇了。</summary>
+    public void Leave(string path) => db.Run("INSERT OR IGNORE INTO leaving VALUES (?1)", Key(path));
+
+    /// <summary>对面明说没删。</summary>
+    public void Stay(string path) => db.Run("DELETE FROM leaving WHERE path = ?1", Key(path));
+
+    // 本地内容
+
+    public Dictionary<string, Known> Hashes()
+    {
+        var all = Paths.Table<Known>();
+        foreach (var one in db.Rows("SELECT path, stamp, hash FROM hashes", row => new Known(row.Text(0), row.Text(1), row.Text(2)))) all[one.Path] = one;
+        return all;
+    }
+
+    public void SetHashes(IReadOnlyList<Known> found, IReadOnlyList<string> gone)
+    {
+        if (found.Count == 0 && gone.Count == 0) return;
+        db.Transaction(() =>
+        {
+            foreach (var path in gone) db.Run("DELETE FROM hashes WHERE path = ?1", Key(path));
+            foreach (var one in found) db.Run("INSERT OR REPLACE INTO hashes VALUES (?1, ?2, ?3)", Key(one.Path), one.Stamp, one.Hash);
+        });
+    }
+}

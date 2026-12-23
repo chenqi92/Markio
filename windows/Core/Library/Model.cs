@@ -1,0 +1,102 @@
+using System.Text.Json.Serialization;
+using Markio.Text;
+
+namespace Markio;
+
+/// <summary>一处来源：一个文件夹，也许还和别处同步着。</summary>
+/// <param name="IsReadOnly">只看，不往原件写。</param>
+public sealed record Place(PlaceId Id, string Name, Origin Origin, bool IsReadOnly = false);
+
+/// <summary>来源在哪里。</summary>
+[JsonDerivedType(typeof(Own), "own")]
+[JsonDerivedType(typeof(Folder), "folder")]
+[JsonDerivedType(typeof(WebDav), "webdav")]
+[JsonDerivedType(typeof(S3), "s3")]
+public abstract record Origin
+{
+    /// <summary>应用自己建的文件夹，资源管理器里也看得见。</summary>
+    public sealed record Own : Origin;
+
+    /// <summary>用户挑的文件夹：本机的、OneDrive 的、U 盘和网络盘上的。</summary>
+    public sealed record Folder(string Path) : Origin;
+
+    public sealed record WebDav(string Address, string User) : Origin;
+
+    public sealed record S3(string Endpoint, string Region, string Bucket, string Prefix, string KeyId) : Origin;
+}
+
+/// <summary>一处来源这会儿怎么样。</summary>
+public sealed record PlaceStatus
+{
+    public bool IsSyncing { get; init; }
+    public bool IsIndexing { get; init; }
+    public DateTimeOffset? LastSynced { get; init; }
+
+    /// <summary>没同步成的原因，一句能给人看的话。</summary>
+    public string? Trouble { get; init; }
+
+    /// <summary>对面少了一大批，等人确认是不是真删了：确认之前两边都不删。</summary>
+    public Values<string> Held { get; init; }
+}
+
+/// <summary>列表和书架上的一篇。</summary>
+/// <param name="Path">在来源里的位置，用 <c>/</c> 隔开。</param>
+/// <param name="Name">标题，没有就是文件名。</param>
+/// <param name="Excerpt">去掉标记的开头。</param>
+/// <param name="Words">去掉空白的字数。</param>
+/// <param name="Original">自己是合不上时留下的另一份，这是原来那一篇。</param>
+public sealed record DocCard(
+    DocId Id, PlaceId Place, string Path, string Name, string Excerpt, DateTimeOffset Modified, DateTimeOffset? Opened = null, int Words = 0,
+    DocId? Original = null)
+{
+    /// <summary>所在的文件夹，最外面是空的。</summary>
+    public string Folder => Paths.Folder(Path);
+
+    public string File => Paths.Name(Path);
+}
+
+/// <summary>搜到、引用到的一处。</summary>
+/// <param name="Snippet">命中的那一段，<paramref name="Marks"/> 是要标出来的地方。</param>
+/// <param name="Range">这一段在原文的哪里，跳过去用。只有题目对得上时没有。</param>
+public sealed record Found(DocCard Card, string Snippet, Values<Span> Marks, Span? Range);
+
+public sealed record TagCount(string Name, int Count);
+
+/// <param name="Mark">方括号里那个字的位置。</param>
+public sealed record Todo(DocCard Card, string Text, int Mark);
+
+public sealed record OldVersion(long Id, DateTimeOffset Date, string Text);
+
+/// <summary>打开的一篇：文字，和它对应磁盘上的哪一版。</summary>
+public sealed record OpenedDoc(DocCard Card, string Text, string Version);
+
+/// <summary>扔进回收站的一个文件，<paramref name="Path"/> 是它原来的位置。</summary>
+public sealed record Binned(string Path, DateTimeOffset Date);
+
+public abstract record SaveResult
+{
+    public sealed record Written(string Version) : SaveResult;
+
+    /// <summary>磁盘上已经是别处来的新内容。合好再存，绝不盖掉。</summary>
+    public sealed record ChangedOnDisk(string Text, string Version) : SaveResult;
+}
+
+public abstract record LibraryEvent
+{
+    /// <summary>列表变了。</summary>
+    public sealed record Docs(PlaceId Place) : LibraryEvent;
+
+    public sealed record Status(PlaceId Place) : LibraryEvent;
+
+    /// <summary>这一篇在别处被改过，正开着的要并进来。</summary>
+    public sealed record Incoming(DocId Doc) : LibraryEvent;
+}
+
+/// <summary>放密码的地方。Windows 上是凭据管理器。可能从任何线程上来问。</summary>
+public interface ISecretStore
+{
+    string? Secret(string name);
+
+    /// <summary>空的就是删掉。</summary>
+    void Set(string name, string? secret);
+}

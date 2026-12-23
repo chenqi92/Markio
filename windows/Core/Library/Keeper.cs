@@ -1,0 +1,255 @@
+using System.Diagnostics;
+
+namespace Markio;
+
+/// <summary>跟上磁盘和远端的变化。</summary>
+internal sealed class Keeper(Sites sites)
+{
+    private bool isStarted;
+
+    public void Start()
+    {
+        if (isStarted) return;
+        isStarted = true;
+        foreach (var place in sites.Places) Mind(place.Id);
+    }
+
+    public async Task Stop()
+    {
+        isStarted = false;
+        await sites.Rest();
+    }
+
+    /// <summary>看一遍磁盘，远端的再同步一次。</summary>
+    public async Task Refresh(PlaceId place)
+    {
+        await Survey(place);
+        if (sites.IsRemote(place)) await Sync(place);
+    }
+
+    /// <summary>确认那一批是真删了，还是要从还有的那一边补回来。</summary>
+    public async Task AnswerHeld(PlaceId place, bool isGone)
+    {
+        var held = sites.Site(place).Status.Held;
+        if (held.Count == 0) return;
+        var engine = sites.EngineOf(place);
+        if (isGone) engine.Approve(held);
+        else engine.PutBack(held);
+        sites.Update(place, status => status with { Held = [] });
+        await Sync(place);
+    }
+
+    /// <summary>被叫停的是那一趟，不是等它的人：等的人要知道没看成，不能悄悄跟着停。</summary>
+    private static async Task Finish(Task turn)
+    {
+        try
+        {
+            await turn;
+        }
+        catch (OperationCanceledException)
+        {
+            throw new Trouble(TroubleCode.Other, "刚好停下来了，再试一次");
+        }
+    }
+
+    // 看一遍
+
+    public Task Survey(PlaceId place) => Finish(sites.Site(place).Surveys.Join(cancel => Look(place, cancel)));
+
+    /// <summary>名单要全才说得准的时候用：刚打开应用，第一遍还没看完就等一等。</summary>
+    public Task Surveyed(PlaceId place) => sites.Site(place).IsSurveyed ? Task.CompletedTask : Survey(place);
+
+    private async Task Look(PlaceId place, CancellationToken cancel)
+    {
+        // 多数时候一眨眼就看完了，不用让界面跟着闪。
+        var slow = new Chore(sites.Lane, async token =>
+        {
+            await Task.Delay(400, token);
+            sites.Update(place, status => status with { IsIndexing = true });
+        });
+        try
+        {
+            List<DocId> incoming;
+            try
+            {
+                incoming = await Walk(place, cancel);
+            }
+            catch (Trouble trouble) when (trouble.Code == TroubleCode.NotFound && sites.Find(place)?.Folder is not null)
+            {
+                // 自己建的文件夹在资源管理器里被改了名：重新找一遍。
+                sites.Site(place).Folder = null;
+                incoming = await Walk(place, cancel);
+            }
+            if (sites.Find(place) is not { } site) return;
+            site.IsSurveyed = true;
+            if (!sites.IsRemote(place)) sites.Update(place, status => status with { Trouble = null });
+            foreach (var doc in incoming) sites.Hub.Tell(new LibraryEvent.Incoming(doc));
+        }
+        catch (Exception error) when (error is not OperationCanceledException)
+        {
+            throw Noted(error, "这个文件夹", place);
+        }
+        finally
+        {
+            slow.Cancel();
+            await slow.Ended();
+            sites.Update(place, status => status with { IsIndexing = false });
+        }
+    }
+
+    private Task<List<DocId>> Walk(PlaceId place, CancellationToken cancel)
+    {
+        var survey = new Survey(place, sites.FolderOf(place), sites.Records, () => sites.Hub.DocsChanged(place));
+        return Task.Run(() => survey.Run(cancel), CancellationToken.None);
+    }
+
+    private Trouble Noted(Exception error, string what, PlaceId place)
+    {
+        var trouble = Trouble.Of(error, what);
+        sites.Update(place, status => status with { Trouble = trouble.Message });
+        return trouble;
+    }
+
+    // 同步
+
+    public Task Sync(PlaceId place) => Finish(sites.Site(place).Syncs.Join(cancel => Exchange(place, cancel)));
+
+    private async Task Exchange(PlaceId place, CancellationToken cancel)
+    {
+        sites.Update(place, status => status with { IsSyncing = true });
+        try
+        {
+            var engine = sites.EngineOf(place);
+            var report = await Task.Run(() => engine.Run(cancel), CancellationToken.None);
+            if (report.DidWork || report.Pulled.Count > 0 || report.Clashes.Count > 0) await Survey(place);
+            var now = DateTimeOffset.UtcNow;
+            sites.Update(place, status => status with
+            {
+                Held = [.. report.Held], Trouble = Words(report), LastSynced = report.Stopped is null ? now : status.LastSynced,
+            });
+            if (report.Stopped is { } stopped) throw stopped;
+            sites.MarkSynced(place, now);
+            Recheck(place);
+        }
+        catch (Exception error) when (error is not OperationCanceledException)
+        {
+            throw Noted(error, "同步", place);
+        }
+        finally
+        {
+            sites.Update(place, status => status with { IsSyncing = false });
+        }
+    }
+
+    private static string? Words(Engine.Report report)
+    {
+        if (report.Stopped is { } stopped) return stopped.Message;
+        if (report.Troubles.Count == 0) return null;
+        var (path, why) = report.Troubles.MinBy(one => one.Key, Paths.Sorting);
+        return $"“{Paths.Name(path)}”{(report.Troubles.Count > 1 ? $"等 {report.Troubles.Count} 个文件" : "")}没同步成：{why}";
+    }
+
+    // 一直看着
+
+    public void Mind(PlaceId place)
+    {
+        if (!isStarted) return;
+        var site = sites.Site(place);
+        site.Minding.Add(new Chore(sites.Lane, async cancel =>
+        {
+            while (!cancel.IsCancellationRequested)
+            {
+                Listen(place, site);
+                var began = Stopwatch.GetTimestamp();
+                // 没看成的原因已经写在状态里。
+                await IsDone(() => Survey(place));
+                // 看一遍很慢的（网络盘），隔久一点，别一直占着。
+                var pace = site.Watch is { IsBroken: false } ? sites.Pace.Look : sites.Pace.LookBlindly;
+                await Task.Delay(new[] { pace, Stopwatch.GetElapsedTime(began) * 10 }.Max(), cancel);
+            }
+        }));
+        if (!sites.IsRemote(place)) return;
+        site.Minding.Add(new Chore(sites.Lane, async cancel =>
+        {
+            var pause = sites.Pace.Sync;
+            while (!cancel.IsCancellationRequested)
+            {
+                // 连不上就越等越久，别一直敲门。
+                pause = await IsDone(() => Sync(place)) ? sites.Pace.Sync : new[] { pause * 2, sites.Pace.Sync * 15 }.Min();
+                await Task.Delay(pause, cancel);
+            }
+        }));
+    }
+
+    /// <summary>没在听、断了线、文件夹换了地方的，重新听起来。</summary>
+    private void Listen(PlaceId place, Site site)
+    {
+        if (sites.Find(place) != site || site.Folder is { } folder && site.Watch is { IsBroken: false } watch && watch.Root == folder.Root) return;
+        site.Watch?.Dispose();
+        site.Watch = null;
+        string root;
+        try
+        {
+            root = sites.FolderOf(place).Root;
+        }
+        catch (Exception error) when (error is Trouble or IOException or UnauthorizedAccessException)
+        {
+            // 够不着的，看一遍的时候会说原因。
+            return;
+        }
+        site.Watch = FolderWatch.Over(root, () => Stirred(place));
+    }
+
+    private async void Stirred(PlaceId place)
+    {
+        try
+        {
+            await sites.Lane.Run(() => IsDone(() => isStarted ? Survey(place) : Task.CompletedTask));
+        }
+        catch (Trouble)
+        {
+            // 已经关上了。
+        }
+    }
+
+    private static async Task<bool> IsDone(Func<Task> work)
+    {
+        try
+        {
+            await work();
+            return true;
+        }
+        catch (Trouble)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// 刚写过去的还没把握，过一会儿再看一眼。早点看清楚，别处的改动才不会被当成是没看见我写的。
+    /// </summary>
+    private void Recheck(PlaceId place)
+    {
+        if (!isStarted || sites.Find(place) is not { Recheck: null, Ledger.IsWaiting: true } site) return;
+        site.Recheck = new Chore(sites.Lane, async cancel =>
+        {
+            await Task.Delay(sites.Pace.Recheck, cancel);
+            site.Recheck = null;
+            await IsDone(() => Sync(place));
+        });
+    }
+
+    /// <summary>应用里刚写过，过一会儿同步出去。</summary>
+    public void SyncSoon(PlaceId place)
+    {
+        if (!isStarted || sites.Find(place) is not { } site || !sites.IsRemote(place)) return;
+        site.Waiting?.Cancel();
+        site.Waiting = new Chore(sites.Lane, async cancel =>
+        {
+            await Task.Delay(sites.Pace.Settle, cancel);
+            // 从这里起就不再是“等着的”了，接着写不能把正传着的那一趟叫停。
+            site.Waiting = null;
+            await IsDone(() => Sync(place));
+        });
+    }
+}

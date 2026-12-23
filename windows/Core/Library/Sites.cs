@@ -1,0 +1,193 @@
+using System.Globalization;
+
+namespace Markio;
+
+/// <summary>隔多久看一眼。</summary>
+internal sealed record Pace
+{
+    /// <summary>系统会说文件夹变了，偶尔漏掉一次也能补上。</summary>
+    public TimeSpan Look { get; init; } = TimeSpan.FromSeconds(30);
+
+    /// <summary>有的网络盘不会说，全靠自己看。</summary>
+    public TimeSpan LookBlindly { get; init; } = TimeSpan.FromSeconds(5);
+    public TimeSpan Sync { get; init; } = TimeSpan.FromMinutes(1);
+
+    /// <summary>写完以后歇一会儿再同步，接着写就接着等。</summary>
+    public TimeSpan Settle { get; init; } = TimeSpan.FromSeconds(2);
+
+    /// <summary>挡不住同时写的服务器，写完隔这么久回头核实一次。</summary>
+    public TimeSpan Recheck { get; init; } = Engine.Crossing + TimeSpan.FromSeconds(1);
+}
+
+/// <summary>一处来源正在用的东西。</summary>
+internal sealed class Site
+{
+    public Folder? Folder { get; set; }
+    public Ledger? Ledger { get; set; }
+    public Engine? Engine { get; set; }
+    public PlaceStatus Status { get; set; } = new();
+
+    /// <summary>打开应用以后看过一遍了，名单是全的。</summary>
+    public bool IsSurveyed { get; set; }
+    public Turns Surveys { get; } = new();
+    public Turns Syncs { get; } = new();
+    public List<Chore> Minding { get; } = [];
+    public Chore? Waiting { get; set; }
+    public Chore? Recheck { get; set; }
+    public FolderWatch? Watch { get; set; }
+
+    /// <summary>全停下来，等手上的收好尾。</summary>
+    public async Task Rest()
+    {
+        List<Chore> all = [.. Minding, .. new[] { Waiting, Recheck }.OfType<Chore>()];
+        Minding.Clear();
+        (Waiting, Recheck) = (null, null);
+        foreach (var chore in all) chore.Cancel();
+        await Task.WhenAll(Syncs.Stop(), Surveys.Stop());
+        foreach (var chore in all) await chore.Ended();
+        Watch?.Dispose();
+        Watch = null;
+    }
+}
+
+/// <summary>
+/// 全部来源的家底。原件永远是文件夹里的 Markdown，这里的目录和索引都能从文件重新算出来。
+/// </summary>
+/// <remarks>除了 <see cref="Records"/> 和 <see cref="Hub"/>，别的只在 <see cref="Lane"/> 上动。</remarks>
+internal sealed class Sites(string home, string files, string device, ISecretStore secrets, ITransport transport, Pace pace)
+{
+    private const string Synced = "synced";
+
+    // 第一次用到才打开，建资料库的那一下多半在画界面的线程上。
+    private Roster? roster;
+    private Records? records;
+    private Dictionary<PlaceId, Site>? all;
+
+    public Lane Lane { get; } = new();
+    public Hub Hub { get; } = new();
+    public Pace Pace => pace;
+    public string Device => device;
+
+    public Records Records => records ??= new Records(home);
+
+    private Roster Roster => roster ??= new Roster(home, files);
+
+    private Dictionary<PlaceId, Site> All => all ??= Roster.Entries.ToDictionary(entry => entry.Place.Id, _ => new Site());
+
+    /// <summary>都停了、都做完了才能叫。</summary>
+    public void Close()
+    {
+        foreach (var site in all?.Values.AsEnumerable() ?? []) site.Ledger?.Dispose();
+        records?.Dispose();
+        (transport as IDisposable)?.Dispose();
+    }
+
+    public static Trouble Unknown() => new(TroubleCode.NotFound, "这个来源已经断开了");
+
+    public static Trouble Gone() => new(TroubleCode.NotFound, "这一篇不在了，可能在别处被删掉或挪走了");
+
+    // 来源
+
+    public List<Place> Places => [.. Roster.Entries.Select(entry => entry.Place)];
+
+    /// <summary>断开了的，文件还在原处。</summary>
+    public IReadOnlyList<Roster.Entry> Left => Roster.Left;
+
+    public Site? Find(PlaceId place) => All.GetValueOrDefault(place);
+
+    public Site Site(PlaceId place) => Find(place) ?? throw Unknown();
+
+    public Place Place(PlaceId place) => Entry(place).Place;
+
+    private Roster.Entry Entry(PlaceId place) => Roster.Entries.FirstOrDefault(entry => entry.Place.Id == place) ?? throw Unknown();
+
+    public Place Join(Roster.Entry entry)
+    {
+        var sites = All;
+        Roster.Add(entry);
+        sites[entry.Place.Id] = new Site();
+        FolderOf(entry.Place.Id);
+        return entry.Place;
+    }
+
+    public void Change(Place place) => Roster.Change(Entry(place.Id) with { Place = place });
+
+    public Site? Drop(PlaceId place)
+    {
+        if (Find(place) is not { } site) return null;
+        Roster.Drop(place);
+        All.Remove(place);
+        return site;
+    }
+
+    public async Task Rest()
+    {
+        foreach (var site in All.Values.ToList()) await site.Rest();
+    }
+
+    public Folder FolderOf(PlaceId place) => Site(place).Folder ??= Roster.FolderOf(Entry(place));
+
+    /// <summary>要往里写的时候用。</summary>
+    public Folder Writable(PlaceId place)
+    {
+        var about = Place(place);
+        return about.IsReadOnly ? throw new Trouble(TroubleCode.ReadOnly, $"“{about.Name}”设成了只看不改") : FolderOf(place);
+    }
+
+    public void Update(PlaceId place, Func<PlaceStatus, PlaceStatus> work)
+    {
+        if (Find(place) is not { } site) return;
+        var status = work(site.Status);
+        if (status == site.Status) return;
+        site.Status = status;
+        Hub.Tell(new LibraryEvent.Status(place));
+    }
+
+    // 同步要用的
+
+    public bool IsRemote(PlaceId place) => Place(place).Origin is Origin.WebDav or Origin.S3;
+
+    /// <summary>不同步的来源没有。</summary>
+    public Ledger? LedgerOf(PlaceId place)
+    {
+        var site = Site(place);
+        if (!IsRemote(place)) return null;
+        if (site.Ledger is { } ready) return ready;
+        var ledger = site.Ledger = OpenLedger(place);
+        if (long.TryParse(ledger.Fact(Synced), CultureInfo.InvariantCulture, out var last))
+        {
+            Update(place, status => status with { LastSynced = DateTimeOffset.FromUnixTimeMilliseconds(last) });
+        }
+        return ledger;
+    }
+
+    public Ledger OpenLedger(PlaceId place) => new(Path.Combine(home, "sync", $"{place}.sqlite"));
+
+    public void MarkSynced(PlaceId place, DateTimeOffset date) =>
+        Passing.Try(() => Find(place)?.Ledger?.SetFact(Synced, date.ToUnixTimeMilliseconds().ToString(CultureInfo.InvariantCulture)));
+
+    /// <summary>应用里删的、改的名，不见了不用再问。</summary>
+    public void Allow(string path, PlaceId place) => LedgerOf(place)?.Allow(path);
+
+    public IRemote? Remote(Origin origin, string secret) => origin.Remote(secret, transport);
+
+    public Engine EngineOf(PlaceId place)
+    {
+        var site = Site(place);
+        if (site.Engine is { } ready) return ready;
+        var about = Place(place);
+        var ledger = LedgerOf(place) ?? throw Unknown();
+        var secret = secrets.Secret(SecretName(place)) ?? throw new Trouble(TroubleCode.BadCredentials, $"这台电脑上没有“{about.Name}”的密码，请断开以后重新连一次");
+        var remote = Remote(about.Origin, secret) ?? throw Unknown();
+        var records = Records;
+        return site.Engine = new Engine(FolderOf(place), remote, ledger, device)
+        {
+            IsWriting = !about.IsReadOnly,
+            Keep = (path, old) => records.Keep(old, path, place),
+        };
+    }
+
+    public void SetSecret(string? secret, PlaceId place) => secrets.Set(SecretName(place), secret);
+
+    private static string SecretName(PlaceId place) => $"place-{place}";
+}

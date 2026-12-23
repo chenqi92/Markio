@@ -19,7 +19,8 @@
 - **边写边排**：记号写完就收起来，光标移回去又露出来，存下来的始终是原文
 - **几处文档一个书架**：文件夹、iCloud 云盘、WebDAV、S3 放在一起看、一起搜，写回各自原来的地方
 - **多台设备一起改**：能合的自动合，合不上的两份都留着，由你来选
-- **手写**：Apple Pencil 和各种触控笔写在页面里，存成普通的 SVG，别处也看得到，回来还能接着写
+- **手写**：Apple Pencil 和各种触控笔写在页面里，存成普通的 SVG，别处也看得到，回来还能接着写；在 iPhone、iPad 上写的字搜得到
+- **不怕改错删错**：以前的版本挑一版放回来，删掉的在回收站里，几个平台放在同一个地方
 - **八套主题**：原生、纸墨、稿纸、青瓷、蓝晒、器材、书衣、高对比，书架上的封面跟着主题换画法
 
 ## 目录
@@ -51,7 +52,11 @@ xcodegen generate
 open Markio.xcodeproj
 ```
 
-只测文字引擎和资料库：`swift test --package-path apple/Core`
+```sh
+swift test --package-path apple/Core    # 文字引擎和资料库
+xcodebuild test -project apple/Markio.xcodeproj -scheme Markio -destination 'platform=iOS Simulator,name=iPhone 17'
+xcodebuild test -project apple/Markio.xcodeproj -scheme MarkioMac -destination 'platform=macOS'
+```
 
 ### 安卓
 

@@ -26,6 +26,7 @@ import com.welape.markio.design.LocalCovers
 import com.welape.markio.design.Look
 import com.welape.markio.design.Themed
 import com.welape.markio.editor.PageView
+import com.welape.markio.ink.InkCanvas
 import com.welape.markio.library.Library
 import com.welape.markio.model.AppModel
 import com.welape.markio.model.Shade
@@ -62,7 +63,7 @@ class Stagehand(skin: String = "native", isDark: Boolean = false, val shelf: Lib
 
     /** 正开着的那张纸。 */
     val page: PageView get() {
-        repeat(30) { find(activity.window.decorView)?.let { return it }; pass(100) }
+        repeat(30) { find<PageView>(activity.window.decorView)?.let { return it }; pass(100) }
         error("没有打开的文档")
     }
 
@@ -88,7 +89,12 @@ class Stagehand(skin: String = "native", isDark: Boolean = false, val shelf: Lib
     /** 和点了文里那张手写一样。 */
     fun ink(path: String) = page.editor.write(path)
 
-    private fun find(view: View): PageView? = view as? PageView ?: (view as? ViewGroup)?.children?.firstNotNullOfOrNull(::find)
+    /** 正写着的那张手写。 */
+    val paper: InkCanvas get() = checkNotNull(find(activity.window.decorView)) { "没有打开的手写" }
+
+    private inline fun <reified T : View> find(view: View): T? = generateSequence(listOf(view)) { row ->
+        row.flatMap { (it as? ViewGroup)?.children?.toList().orEmpty() }.ifEmpty { null }
+    }.flatten().filterIsInstance<T>().firstOrNull()
 
     /** 折叠屏开合、窗口拖大。 */
     fun resize(qualifiers: String) {

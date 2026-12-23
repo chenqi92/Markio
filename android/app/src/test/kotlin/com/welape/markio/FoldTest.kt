@@ -1,5 +1,8 @@
 package com.welape.markio
 
+import android.view.MotionEvent
+import com.welape.markio.ink.InkCanvas
+import com.welape.markio.ink.InkFile
 import kotlin.test.assertEquals
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
@@ -28,6 +31,37 @@ class FoldTest : OnScreen() {
         assertSame(page, stage.page)
         page.editor.undo()
         assertEquals("前面", page.text.toString())
+    }
+
+    /** 手写画到一半展开再合上：还是那张，画的都在，写好了就存进文件。 */
+    @Test fun unfoldingKeepsTheInk() {
+        val stage = Stagehand()
+        val doc = stage.put("一.md", "前面\n\n![](手写/草图.svg)")
+        stage.library.bytes["手写/草图.svg"] = InkFile(300f, 200f, listOf(InkFile.Stroke(InkFile.Pen.Ink, List(9) { InkFile.Point(20f + 20 * it, 40f, it / 60f, 3f) }))).svg()
+        stage.model.show(doc.id)
+        stage.pass(600)
+        stage.ink("手写/草图.svg")
+        stage.pass(600)
+        val paper = stage.paper
+        draw(paper, 120f)
+        stage.resize("w840dp-h700dp")
+        assertSame(paper, stage.paper)
+        draw(paper, 160f)
+        stage.shoot("手写-展开")
+        stage.resize("w390dp-h844dp")
+        assertSame(paper, stage.paper)
+        stage.tap("写好了")
+        assertEquals(3, InkFile.parse(stage.library.bytes.getValue("手写/草图.svg"))?.strokes?.size)
+    }
+
+    private fun draw(paper: InkCanvas, y: Float) {
+        val scale = paper.resources.displayMetrics.density
+        for (step in 0..10) {
+            val action = when (step) { 0 -> MotionEvent.ACTION_DOWN; 10 -> MotionEvent.ACTION_UP; else -> MotionEvent.ACTION_MOVE }
+            val pen = MotionEvent.PointerProperties().also { it.id = 0; it.toolType = MotionEvent.TOOL_TYPE_STYLUS }
+            val at = MotionEvent.PointerCoords().also { it.x = (40 + 20 * step) * scale; it.y = (y + 60) * scale; it.pressure = 0.6f; it.size = 1f }
+            paper.dispatchTouchEvent(MotionEvent.obtain(1000, 1000L + 8 * step, action, 1, arrayOf(pen), arrayOf(at), 0, 0, 1f, 1f, 0, 0, 0, 0))
+        }
     }
 
     /** 写完马上关掉又打开，看到的是刚写的。 */

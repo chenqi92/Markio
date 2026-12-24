@@ -9,26 +9,36 @@ namespace Markio.Ui;
 /// <summary>挑主题、管来源。</summary>
 internal static class SettingsDialog
 {
+    /// <summary>开出来以后键盘停在哪里。</summary>
+    private enum Stop { Top, Skin, Shade, Models }
+
     /// <param name="isAboutModels">直接看“模型”那一节。</param>
-    public static async Task Show(XamlRoot root, AppModel model, Wardrobe wardrobe, AddPlace adder, bool isAboutModels = false)
+    public static Task Show(XamlRoot root, AppModel model, Wardrobe wardrobe, AddPlace adder, bool isAboutModels = false) => Show(root, model, wardrobe, adder, isAboutModels ? Stop.Models : Stop.Top);
+
+    private static async Task Show(XamlRoot root, AppModel model, Wardrobe wardrobe, AddPlace adder, Stop stop)
     {
-        var column = new StackPanel { Width = 560, Margin = new Thickness(0, 0, 18, 0) };
+        var column = new StackPanel { Margin = new Thickness(0, 0, 18, 0) };
+        // 开着的时候窗口也会变窄。
+        void Fit(XamlRoot now, XamlRootChangedEventArgs? args) => column.Width = Menus.Wide(now, 560, 18);
+        Fit(root, null);
         var dialog = Menus.Dialog(root, "设置", Rows.Scroll(column));
         dialog.Resources["ContentDialogMaxWidth"] = 680.0;
         dialog.CloseButtonText = "好";
         dialog.DefaultButton = ContentDialogButton.Close;
         // 换主题要把界面重搭一遍，对话框也得换新的，先关上再开。
-        var isAgain = false;
-        void Then(Action act)
+        Stop? again = null;
+        void Then(Stop from, Action act)
         {
-            isAgain = true;
+            again = from;
             Menus.Close(dialog);
             act();
         }
         var sources = new Part();
         column.Children.Add(Make.Section("主题"));
-        column.Children.Add(Skins(wardrobe, skin => Then(() => wardrobe.Wear(skin))));
-        column.Children.Add(Shades(wardrobe, shade => Then(() => wardrobe.Light(shade))));
+        column.Children.Add(Skins(wardrobe, skin => Then(Stop.Skin, () => wardrobe.Wear(skin)), out var skin));
+        column.Children.Add(Shades(wardrobe, shade => Then(Stop.Shade, () => wardrobe.Light(shade)), out var shade));
+        // 换了主题再开的，停在刚挑的那一个上，键盘接着走。
+        Action first = stop switch { Stop.Skin => () => skin?.Focus(FocusState.Programmatic), Stop.Shade => () => shade.Focus(FocusState.Programmatic), _ => () => { } };
         column.Children.Add(Make.Section("写").With(it => it.Margin = new Thickness(0, 28, 0, 0)));
         column.Children.Add(Picks("打开时先看", [(ViewMode.Source, "源码"), (ViewMode.Both, "对照"), (ViewMode.Page, "排版")], () => model.OpensIn, view => model.OpensIn = view));
         column.Children.Add(Picks("存进文件", [(true, "自动"), (false, "按 Ctrl+S 才存")], () => model.SavesItself, isOn => model.SavesItself = isOn));
@@ -36,10 +46,15 @@ internal static class SettingsDialog
         {
             var name = Make.Section("模型").With(it => it.Margin = new Thickness(0, 28, 0, 0));
             column.Children.Add(name);
-            column.Children.Add(new Chat.ModelsPart(model, assistant));
+            var models = new Chat.ModelsPart(model, assistant);
+            column.Children.Add(models);
             column.Children.Add(new Chat.SensingPart(model, assistant));
             column.Children.Add(new Chat.ServingPart(model, assistant));
-            if (isAboutModels) name.Loaded += (_, _) => name.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false, VerticalAlignmentRatio = 0 });
+            if (stop == Stop.Models) first = () =>
+            {
+                models.Enter();
+                name.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false, VerticalAlignmentRatio = 0 });
+            };
         }
         column.Children.Add(Make.Section("来源").With(it => it.Margin = new Thickness(0, 28, 0, 6)));
         column.Children.Add(sources);
@@ -60,7 +75,17 @@ internal static class SettingsDialog
             return rows;
         });
         Build();
+        // 被别的对话框盖过再回来的，还停在原来那一格上。
+        Control? now = null, left = null;
+        column.GotFocus += (_, args) => now = args.OriginalSource as Control ?? now;
+        dialog.Closing += (_, _) => left = now;
+        dialog.Opened += (_, _) =>
+        {
+            if (left is { IsLoaded: true }) left.Focus(FocusState.Programmatic);
+            else first();
+        };
         model.Changed += Build;
+        root.Changed += Fit;
         try
         {
             await Menus.Show(dialog);
@@ -68,25 +93,17 @@ internal static class SettingsDialog
         finally
         {
             model.Changed -= Build;
+            root.Changed -= Fit;
         }
-        if (isAgain) await Show(root, model, wardrobe, adder);
+        if (again is { } next) await Show(root, model, wardrobe, adder, next);
     }
 
-    private static Grid Skins(Wardrobe wardrobe, Action<Skin> wear)
+    private static Tiles Skins(Wardrobe wardrobe, Action<Skin> wear, out Flat? now)
     {
-        const int across = 4;
-        var grid = new Grid { ColumnSpacing = 14, RowSpacing = 16, Margin = new Thickness(0, 14, 0, 22) };
-        for (var at = 0; at < across; at++) grid.ColumnDefinitions.Add(new ColumnDefinition());
-        for (var at = 0; at < wardrobe.All.Count; at++)
-        {
-            if (at % across == 0) grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            var skin = wardrobe.All[at];
-            var card = Card(skin, skin == wardrobe.Skin, () => wear(skin));
-            Grid.SetColumn(card, at % across);
-            Grid.SetRow(card, at / across);
-            grid.Children.Add(card);
-        }
-        return grid;
+        var all = new Tiles { Margin = new Thickness(0, 14, 0, 22) };
+        foreach (var skin in wardrobe.All) all.Children.Add(Card(skin, skin == wardrobe.Skin, () => wear(skin)));
+        now = all.Children.ElementAtOrDefault(wardrobe.All.ToList().IndexOf(wardrobe.Skin)) as Flat;
+        return all;
     }
 
     /// <summary>一套主题的小样：它自己的纸、字和封面。</summary>
@@ -112,18 +129,20 @@ internal static class SettingsDialog
     }
 
     /// <summary>三选一：跟随系统、白天、夜里。</summary>
-    private static Border Shades(Wardrobe wardrobe, Action<Shade> pick)
+    private static Border Shades(Wardrobe wardrobe, Action<Shade> pick, out Flat now)
     {
         Flat One(Shade shade, string name) => Choice(name, shade == wardrobe.Shade, () => pick(shade));
-        var line = Make.Line("*,*,*", 3, One(Shade.Auto, "跟随系统"), One(Shade.Light, "白天"), One(Shade.Dark, "夜里"));
+        Flat[] all = [One(Shade.Auto, "跟随系统"), One(Shade.Light, "白天"), One(Shade.Dark, "夜里")];
+        now = all[(int)wardrobe.Shade];
+        var line = Make.Line("*,*,*", 3, all);
         return new Border { Child = line, Background = Worn.Brush(Use.Sunk), Padding = new Thickness(3), CornerRadius = new CornerRadius(Math.Min(Worn.Skin.Radius, 10) + 3) };
     }
 
     /// <summary>左边说的是什么，右边几选一，点了马上算。</summary>
-    internal static Grid Picks<T>(string name, IReadOnlyList<(T Value, string Name)> all, Func<T> now, Action<T> pick) => Picks(name, all, now, pick, out _);
+    internal static Pair Picks<T>(string name, IReadOnlyList<(T Value, string Name)> all, Func<T> now, Action<T> pick) => Picks(name, all, now, pick, out _);
 
     /// <param name="look">点了以后过一会儿才算数、又可能反悔的，算完了叫一声，照实换样子。</param>
-    internal static Grid Picks<T>(string name, IReadOnlyList<(T Value, string Name)> all, Func<T> now, Action<T> pick, out Action look)
+    internal static Pair Picks<T>(string name, IReadOnlyList<(T Value, string Name)> all, Func<T> now, Action<T> pick, out Action look)
     {
         List<Flat> buttons = [];
         // 按钮留着只换样子：焦点在的那一个要是没了，键盘会跑到对话框底下去。
@@ -139,7 +158,7 @@ internal static class SettingsDialog
         Look();
         look = Look;
         var ground = new Border { Child = Make.Line(string.Join(',', all.Select(_ => "*")), 3, [.. buttons]), Background = Worn.Brush(Use.Sunk), Padding = new Thickness(3), CornerRadius = new CornerRadius(Math.Min(Worn.Skin.Radius, 10) + 3) };
-        return Make.Line("*,340", 12, Make.Words(name, Voice.Ui, 14.5), ground).With(it => it.Margin = new Thickness(0, 12, 0, 0));
+        return new Pair(name, ground);
     }
 
     private static Flat Choice(string name, bool isOn, Action act)

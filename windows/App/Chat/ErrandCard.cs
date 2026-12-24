@@ -3,8 +3,6 @@ using Markio.Design;
 using Markio.Text;
 using Markio.Ui.Side;
 using Microsoft.UI.Xaml;
-using Microsoft.UI.Xaml.Automation;
-using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Windows.System;
 
@@ -17,16 +15,17 @@ internal sealed partial class ErrandCard : Grid
     private readonly Action<string> copy;
     private readonly Action close;
     private readonly double zoom;
-    private readonly Part top = new(), told = new(), foot = new();
+    private readonly Part top, told = new(), foot;
     private readonly Border paper = new();
     private readonly ScrollViewer scroll;
-    private readonly ContentControl rest = new() { Width = 0, Height = 0, IsTabStop = true, UseSystemFocusVisuals = false };
+    private readonly Nook rest = new();
     private readonly LineField? words;
     private SlipPage? slip;
     private object? shown;
 
     /// <summary>刚说的话还没读给读屏听。</summary>
     private bool wasRunning;
+    private string heard = "";
 
     /// <summary>说的是哪一段，摆的时候挨着它。</summary>
     public Errand Errand => errand;
@@ -36,12 +35,14 @@ internal sealed partial class ErrandCard : Grid
     public ErrandCard(Errand errand, double zoom, Action<string> copy, Action close)
     {
         (this.errand, this.zoom, this.copy, this.close) = (errand, zoom, copy, close);
+        // 按了就换掉的按钮，键盘留在这张卡片上。
+        (top, foot) = (new Part { Lost = Rest }, new Part { Lost = Rest });
         scroll = Rows.Scroll(paper);
         if (errand.Job.NeedsWords)
         {
             words = new LineField("要怎么改", null, 14, 34)
             {
-                Text = errand.Words, Margin = new Thickness(14, 0, 14, 8),
+                Text = errand.Typed ?? errand.Words, Margin = new Thickness(14, 0, 14, 8),
                 Press = (key, _) =>
                 {
                     if (key != VirtualKey.Enter) return false;
@@ -49,10 +50,12 @@ internal sealed partial class ErrandCard : Grid
                     return true;
                 },
             };
+            words.Typed += now => errand.Typed = now;
         }
         var column = new Grid();
         foreach (var high in (GridLength[])[GridLength.Auto, GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto, GridLength.Auto]) column.RowDefinitions.Add(new RowDefinition { Height = high });
-        foreach (var (one, row) in (IEnumerable<(FrameworkElement?, int)>)[(top, 0), (words, 1), (scroll, 2), (told, 3), (foot, 4), (rest, 0)])
+        // 键盘停着的那一格排在最前面，再按 Tab 就是卡片里的头一个。
+        foreach (var (one, row) in (IEnumerable<(FrameworkElement?, int)>)[(rest, 0), (top, 0), (words, 1), (scroll, 2), (told, 3), (foot, 4)])
         {
             if (one is null) continue;
             SetRow(one, row);
@@ -63,12 +66,14 @@ internal sealed partial class ErrandCard : Grid
         (Background, BorderBrush, BorderThickness, CornerRadius) = (Worn.Brush(Use.Raised), Worn.Brush(Use.Line), new Thickness(1), new CornerRadius(Math.Min(Worn.Skin.RadiusLarge, 12)));
         (Shadow, Translation) = (new Microsoft.UI.Xaml.Media.ThemeShadow(), new System.Numerics.Vector3(0, 0, 32));
         this.Named(errand.Job.Name);
+        rest.Named(errand.Job.Name);
         errand.Changed += Look;
         errand.Editor.Changed += Settle;
         PreviewKeyDown += (_, args) =>
         {
             if (args.Key != VirtualKey.Enter || !rest.FocusState.HasFlag(FocusState.Programmatic) && !ReferenceEquals(args.OriginalSource, rest)) return;
-            args.Handled = CanMain && this.After(() => Main());
+            // 按住不放的，不是答应换上。
+            args.Handled = args.KeyStatus.WasKeyDown || errand.CanMain && this.After(() => Did(errand.Main()));
         };
         Look();
     }
@@ -76,7 +81,7 @@ internal sealed partial class ErrandCard : Grid
     /// <summary>键盘放进来：要先说怎么改的停在那个框里，别的回车就是换上。</summary>
     public void Enter()
     {
-        if (words is not null && errand.Text.Length == 0) words.Enter();
+        if (words is not null && errand.Text.Length == 0) words.Enter(isGoingOn: true);
         else if (rest.IsLoaded) rest.Focus(FocusState.Programmatic);
         else rest.Loaded += (_, _) => rest.Focus(FocusState.Programmatic);
     }
@@ -90,20 +95,26 @@ internal sealed partial class ErrandCard : Grid
         slip = null;
     }
 
-    private bool CanMain => !errand.IsRunning && (errand.CanReplace || errand.CanPut && errand.Job.Put != TaskPut.Show);
-
-    private bool Main() => CanMain && Did(errand.CanReplace ? errand.Replace() : errand.PutAfter());
-
-    private bool Did(bool isDone)
+    private void Did(bool isDone)
     {
         if (isDone) close();
-        return isDone;
+    }
+
+    /// <summary>重来、接着说：按钮马上要换掉，键盘先回到卡片上。</summary>
+    private void Rest() => rest.Focus(FocusState.Programmatic);
+
+    private void Again(Func<Task> act)
+    {
+        Rest();
+        _ = act();
     }
 
     private void Say()
     {
+        // 正说着的不算，写好的字留着，等它说完、停了再回车。
+        if (errand.IsRunning) return;
         if (words!.Text.Trim().Length > 0) _ = errand.Start(words.Text);
-        rest.Focus(FocusState.Programmatic);
+        Rest();
     }
 
     /// <summary>原文改过了，还换不换得了要重新看。字还在来的时候不用。</summary>
@@ -114,8 +125,7 @@ internal sealed partial class ErrandCard : Grid
 
     private void Look()
     {
-        // 没让发，也没有字，这张卡片没有用了。
-        if (errand is { IsRunning: false, End: EndKind.Stopped, Text.Length: 0 })
+        if (errand.IsMoot)
         {
             close();
             return;
@@ -123,7 +133,12 @@ internal sealed partial class ErrandCard : Grid
         Head();
         Paper();
         Foot();
-        if (wasRunning && !errand.IsRunning) FrameworkElementAutomationPeer.FromElement(told)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
+        if (wasRunning && !errand.IsRunning)
+        {
+            Aloud.Say(rest, $"{errand.Job.Name}，{(heard.Length > 0 ? heard : errand.End == EndKind.Stopped ? "停下了" : "说完了")}");
+            // 没让发的，写好的要求还在，接着改。
+            if (words is not null && errand.End == EndKind.Stopped && errand.Text.Length == 0) words.Enter(isGoingOn: true);
+        }
         wasRunning = errand.IsRunning;
     }
 
@@ -137,8 +152,8 @@ internal sealed partial class ErrandCard : Grid
         {
             var line = Make.Line("Auto,Auto", 3, Make.Words(language, Voice.Ui, 13, use: Use.Ink2), SideRow.Arrow(true, Use.Ink2, 13));
             line.Margin = new Thickness(7, 0, 5, 0);
-            var button = new Flat(line, $"翻译成{language}", () => { }) { Height = 26, AllowFocusOnInteraction = false };
-            button.Click += (_, _) => Menus.Of([.. Shared.Languages.Select(one => Menus.Toggle(one, one == language, () => _ = errand.Start(language: one)))]).ShowAt(button);
+            var button = new Flat(line, $"翻译成{language}", () => { }) { Height = 26, AllowFocusOnInteraction = false, IsEnabled = !errand.IsRunning };
+            button.Click += (_, _) => Menus.Of([.. Shared.Languages.Select(one => Menus.Toggle(one, one == language, () => Again(() => errand.Start(language: one))))]).Then(Rest).ShowAt(button);
             speaks = button;
         }
         UIElement? ring = errand.IsRunning ? new ProgressRing { Width = 14, Height = 14, MinWidth = 0, MinHeight = 0, Foreground = Worn.Brush(Use.Accent) } : null;
@@ -193,34 +208,36 @@ internal sealed partial class ErrandCard : Grid
         var one = errand;
         var isBare = !one.IsRunning && one.End is null;
         var (canReplace, canPut, isLost, text) = one.IsRunning || isBare ? default : (one.CanReplace, one.CanPut, one.IsLost, one.Text.Trim().Length > 0);
-        var (words, next) = one.End is { } end ? Ending.Of(end, one.Why) : default;
-        var isSame = !one.IsRunning && one.Pieces.Count > 0 && one.Pieces.All(it => it.Kind == ContrastKind.Same);
+        var (words, next) = one.End is { } end ? Ending.Of(end, one.Why, one.CanGoOn) : default;
+        var isSame = one.IsSame;
+        // 停在半路的，看得出为什么不能换。
+        words ??= text && one.End is not EndKind.Done ? "停下了，没说完" : null;
         List<string> notes = [.. Ending.Notes(one.IsRunning || isBare ? 0 : one.Hidden, one.IsRunning || isBare ? 0 : one.Left, one.IsLeftAhead)];
         if (isSame) notes.Insert(0, "没有要改的");
-        else if (one.IsOdd) notes.Add("没发送的那几处对不上了，只能拷贝或放在后面");
+        else if (one.IsMarked || one.IsOdd) notes.Add("没发送的那几处对不上了，只能拷贝" + (canPut ? "或放在后面" : ""));
         else if (isLost) notes.Add("原来的字已经改过了，只能拷贝");
+        else if (one.Left > 0 && canPut && one.Job.Put == TaskPut.Replace) notes[^1] += "，只能拷贝或放在后面";
         else if (text && one.Editor.IsLocked) notes.Add("这一篇只看不改，只能拷贝");
-        told.Show((Values<string>)[.. notes, words ?? ""], () =>
+        if (words is not null) notes.Insert(0, words);
+        heard = string.Join("，", notes);
+        told.Show(((Values<string>)[.. notes], words is null), () =>
         {
-            if (words is not null) notes.Insert(0, words);
             if (notes.Count == 0) return null;
-            var line = Make.Words(string.Join('\n', notes), Voice.Ui, 13, use: words is null || next == Ending.Next.GoOn ? Use.Ink2 : Use.Bad, leading: 1.45, lines: 6);
-            AutomationProperties.SetLiveSetting(line, AutomationLiveSetting.Polite);
+            var line = Make.Words(string.Join('\n', notes), Voice.Ui, 13, use: words is null || next == Ending.Next.GoOn || one.End == EndKind.Stopped ? Use.Ink2 : Use.Bad, leading: 1.45, lines: 6);
             return new Border { Child = line, Padding = new Thickness(PageMargin, 2, PageMargin, 6) };
         });
         foot.Show((one.IsRunning, isBare, canReplace, canPut, text, next, isSame), () =>
         {
             if (one.IsRunning || isBare) return null;
-            var isMain = canReplace && !isSame;
             var row = new Flow { Gap = 8, Margin = new Thickness(PageMargin - 4, 2, PageMargin - 4, 12) };
             void Put(bool isOn, string name, Action act, bool isFirst = false)
             {
                 if (isOn) row.Children.Add(Press.Of(name, act, isFirst));
             }
-            Put(isMain, "换上", () => Did(one.Replace()), true);
-            Put(canPut && !isSame, "放在后面", () => Did(one.PutAfter()), !isMain && one.Job.Put == TaskPut.After);
-            Put(next == Ending.Next.GoOn, "接着说", () => _ = one.GoOn());
-            Put(true, next == Ending.Next.Again ? "再试" : "重来", () => _ = one.Start());
+            Put(canReplace && !isSame, "换上", () => Did(one.Replace()), true);
+            Put(canPut && !isSame, "放在后面", () => Did(one.PutAfter()), one.Job.Put == TaskPut.After);
+            Put(next == Ending.Next.GoOn, "接着说", () => Again(one.GoOn));
+            Put(true, next == Ending.Next.Again ? "再试" : "重来", () => Again(() => one.Start(this.words?.Text.Trim() is { Length: > 0 } now ? now : null)));
             Put(text, "拷贝", () => copy(one.Text));
             Put(true, "不要", close);
             return row;

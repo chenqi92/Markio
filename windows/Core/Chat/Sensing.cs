@@ -12,6 +12,9 @@ public sealed class Sensing
     /// <summary>一次最多几段、一共多少。</summary>
     private const int MostParts = 32, MostBatch = 12_000;
 
+    /// <summary>连着这么多段都不肯，就不是哪一段的事了。</summary>
+    private const int MostRefused = 3;
+
     /// <summary>问的时候最多等它这么久，等不到就照字面的来。</summary>
     internal TimeSpan Patience { get; init; } = TimeSpan.FromSeconds(6);
 
@@ -64,12 +67,13 @@ public sealed class Sensing
         _ = Go();
     }
 
-    /// <summary>用这个模型算。人已经答应把整个库发过去了。</summary>
-    public Task Use(Pick pick)
+    /// <summary>用这个模型算。</summary>
+    /// <param name="route">人刚答应把整个库发到这里。以后换了地址，要重新答应一次。</param>
+    public Task Use(Pick pick, Route route)
     {
         // 换了模型，照旧的算出来的都用不上，别再花钱算下去。
         if (assistant.Setup.Senses is { } old && (old.Provider, old.Id) != (pick.Provider, pick.Id)) work?.Cancel();
-        assistant.Setup = assistant.Setup with { Senses = pick };
+        assistant.Setup = assistant.Setup with { Senses = pick, SensesAt = route.Door };
         return Restart();
     }
 
@@ -87,10 +91,18 @@ public sealed class Sensing
         return Go();
     }
 
+    /// <summary>关掉，正算着的也停。算好的留着，再打开用同一个模型的不用重来。</summary>
+    internal void Rest()
+    {
+        assistant.Setup = assistant.Setup with { Senses = null, SensesAt = null };
+        work?.Cancel();
+        Changed?.Invoke();
+    }
+
     /// <summary>不要了：关掉，算好的也都删掉。</summary>
     public async Task Clear()
     {
-        assistant.Setup = assistant.Setup with { Senses = null };
+        Rest();
         await Leave();
         await Task.Run(vectors.Clear);
         (done, total, Fault, IsPaused) = (0, 0, null, false);
@@ -138,8 +150,9 @@ public sealed class Sensing
             {
                 var pick = assistant.Setup.Senses!;
                 var route = await assistant.Route(pick);
-                // 答应的是那个地址，换了地址的要重新打开一次。
-                if (assistant.NeedsAsking(route)) throw new Trouble(TroubleCode.Other, "地址换过了，要重新打开一次");
+                mine.Token.ThrowIfCancellationRequested();
+                // 答应的是那个地址，换了地址的要重新打开一次。聊天答应过的不算。
+                if (route.Door != assistant.Setup.SensesAt) throw new Trouble(TroubleCode.Other, "地址换过了，要重新打开一次");
                 var filling = Task.Run(() => Fill(shelves, route, mine.Token), CancellationToken.None);
                 for (var last = Progress; !filling.IsCompleted;)
                 {
@@ -180,6 +193,8 @@ public sealed class Sensing
         var whole = marks.Select(mark => mark.Hash).Distinct().Count();
         (total, done) = (whole, whole - left.Count);
         var most = MostParts;
+        // 单独一段也不肯的。这一趟里有别的算成了，才知道是它的事，不是账户的事。
+        var (refused, isAble) = (new List<long>(), false);
         while (left.Count > 0)
         {
             cancel.ThrowIfCancellationRequested();
@@ -189,7 +204,7 @@ public sealed class Sensing
             var isWhole = true;
             foreach (var part in parts)
             {
-                var words = Budget.Fit(Cleaned.Of($"{part.Title}{(part.Section.Length > 0 ? $" › {part.Section}" : "")}\n{part.Text}"), MostSize).Kept;
+                var words = Budget.Fit(Cleaned.Of($"{part.Title}{(part.Section.Length > 0 ? $" › {part.Section}" : "")}\n") + Cleaned.Stored(part.Text, part.Sent), MostSize).Kept;
                 if (batch.Count > 0 && size + Budget.Size(words) > MostBatch)
                 {
                     isWhole = false;
@@ -203,9 +218,11 @@ public sealed class Sensing
                 try
                 {
                     var made = await assistant.Outlet.Vectors(route, batch.ConvertAll(one => one.Words), cancel).ConfigureAwait(false);
-                    vectors.Put(batch.Select((one, at) => (one.Hash, made[at])));
+                    vectors.Put([.. batch.Select((one, at) => (one.Hash, made[at])), .. refused.Select(hash => (hash, Array.Empty<float>()))]);
+                    refused.Clear();
+                    isAble = true;
                 }
-                catch (Outlet.TooMany)
+                catch (Outlet.TooMany wrong)
                 {
                     // 各家一次收几段不一样，嫌多就少给一点。一段也不肯的，跳过它。
                     if (batch.Count > 1)
@@ -214,13 +231,18 @@ public sealed class Sensing
                         continue;
                     }
                     // 头一段就不肯，是它不会算这个，不是这一段有什么不对。
-                    if (done == whole - left.Count && vectors.IsBlank) throw new Trouble(TroubleCode.BadServer, "它不会算这个，换一个模型");
-                    vectors.Put([(batch[0].Hash, [])]);
+                    if (vectors.IsBlank) throw new Trouble(TroubleCode.BadServer, "它不会算这个，换一个模型" + (wrong.More is { } more ? $"：{more}" : ""));
+                    refused.Add(batch[0].Hash);
+                    if (refused.Count == MostRefused) throw new Trouble(TroubleCode.BadServer, wrong.Message);
                 }
             }
             for (var taken = isWhole ? Math.Min(most, left.Count) : batch.Count; taken > 0; taken--) left.Dequeue();
-            Volatile.Write(ref done, whole - left.Count);
+            Volatile.Write(ref done, whole - left.Count - refused.Count);
         }
+        if (!isAble || refused.Count == 0) return;
+        // 不肯的排在最后，后面没有别的了，前面算成的也算数。
+        vectors.Put([.. refused.Select(hash => (hash, Array.Empty<float>()))]);
+        Volatile.Write(ref done, whole);
     }
 
     // 问
@@ -237,7 +259,7 @@ public sealed class Sensing
         try
         {
             var route = await assistant.Route(pick).ConfigureAwait(false);
-            if (assistant.NeedsAsking(route)) return null;
+            if (route.Door != assistant.Setup.SensesAt) return null;
             var vector = await assistant.Outlet.Vectors(route, [Cleaned.Of(question)], clock.Token, isPatient: false).ConfigureAwait(false);
             // 等回话的时候关掉了、清掉了，或者换了模型：旧的一串数没法比。
             if (assistant.Setup.Senses != pick) return null;

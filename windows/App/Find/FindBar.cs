@@ -2,8 +2,6 @@ using Markio.Design;
 using Markio.Ui.Side;
 using Markio.Writing;
 using Microsoft.UI.Xaml;
-using Microsoft.UI.Xaml.Automation;
-using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Windows.System;
@@ -32,14 +30,14 @@ internal sealed partial class FindBar : Grid
             VirtualKey.Enter => Go(isShift),
             VirtualKey.Down => Go(isBackward: false),
             VirtualKey.Up => Go(isBackward: true),
-            VirtualKey.Escape => Shut(),
+            VirtualKey.Escape => this.After(() => Shut()),
             _ => false,
         } };
-        filler = new LineField("换成") { MinWidth = 180, Press = (key, _) => key switch { VirtualKey.Enter => Replace(), VirtualKey.Escape => Shut(), _ => false } };
+        filler = new LineField("换成") { MinWidth = 180, Press = (key, _) => key switch { VirtualKey.Enter => Replace(), VirtualKey.Escape => this.After(() => Shut()), _ => false } };
         words.Typed += now => finding.Query = finding.Query with { Words = now };
         filler.Typed += now => finding.Filler = now;
         summary = Make.Digits("", 12.5, Use.Ink2);
-        AutomationProperties.SetLiveSetting(summary, AutomationLiveSetting.Polite);
+        Aloud.Follow(summary);
         RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         var top = Make.Line("*,Auto,Auto", 10, words, summary, tools);

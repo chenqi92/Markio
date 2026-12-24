@@ -11,7 +11,7 @@ internal static class Press
     {
         var button = new Button { Content = name, FontSize = 13, Padding = new Thickness(12, 4, 12, 5), MinHeight = 0, MinWidth = 0, VerticalAlignment = VerticalAlignment.Center, IsEnabled = isEnabled };
         if (isMain) button.Style = (Style)Application.Current.Resources["AccentButtonStyle"];
-        button.Click += (_, _) => act();
+        button.Runs(act);
         return button;
     }
 }

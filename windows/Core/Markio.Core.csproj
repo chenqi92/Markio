@@ -15,7 +15,7 @@
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="../../design/fonts/markio-math.woff2" LogicalName="markio-math.woff2" />
-    <EmbeddedResource Include="../../ai/providers.json;../../ai/tasks.json;../../ai/tools.json" LogicalName="%(Filename)%(Extension)" />
+    <EmbeddedResource Include="../../ai/providers.json;../../ai/tasks.json;../../ai/tools.json;../../ai/secrets.json" LogicalName="%(Filename)%(Extension)" />
     <InternalsVisibleTo Include="Markio.Tests" />
   </ItemGroup>
 </Project>

@@ -2,10 +2,9 @@ using Markio.Chat;
 using Markio.Design;
 using Markio.Ui.Side;
 using Microsoft.UI.Xaml;
-using Microsoft.UI.Xaml.Automation;
-using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Input;
 using Windows.System;
 
 namespace Markio.Ui.Chat;
@@ -17,7 +16,7 @@ internal sealed partial class ModelsPart : StackPanel
 
     private readonly AppModel model;
     private readonly Assistant assistant;
-    private readonly Part key = new(), pick = new(), trying = new();
+    private readonly Part key = new() { Stays = true }, pick = new() { Stays = true }, trying = new(), outcome = new();
     private Provider? provider;
     private bool hasKey, isChanging;
     private (bool IsRunning, string? Words, bool IsGood) tried;
@@ -32,9 +31,12 @@ internal sealed partial class ModelsPart : StackPanel
         Learn();
     }
 
+    /// <summary>键盘停在头一格上。</summary>
+    public void Enter() => (FocusManager.FindFirstFocusableElement(this) as Control)?.Focus(FocusState.Programmatic);
+
     // 摆
 
-    internal static Grid Row(string name, FrameworkElement what) => Make.Line("*,340", 12, Make.Words(name, Voice.Ui, 14.5).With(it => (it.VerticalAlignment, it.Margin) = (VerticalAlignment.Top, new Thickness(0, 6, 0, 0))), what).With(it => it.Margin = new Thickness(0, 12, 0, 0));
+    internal static Pair Row(string name, FrameworkElement what) => new(name, what, isTop: true);
 
     /// <summary>点了往下列的一格。</summary>
     internal static Flat Opens(string words, string name, bool isSet)
@@ -97,9 +99,11 @@ internal sealed partial class ModelsPart : StackPanel
     {
         if (provider is not { } own || address is null || address.Text.Trim() == assistant.BaseOf(own)) return true;
         assistant.SetBase(own, address.Text.Trim());
-        tried = default;
+        (tried, isChanging) = (default, false);
         Pick();
         Trying();
+        // 密钥跟着地址走，新地址填过没有要再看一眼。
+        Learn();
         return true;
     }
 
@@ -157,10 +161,12 @@ internal sealed partial class ModelsPart : StackPanel
     {
         if (provider is not { } own) return;
         var now = assistant.Now is { } one && one.Provider == own.Id ? one : null;
-        pick.Show((own.Id, now, hasKey), () =>
+        var isReady = hasKey || own.Keyless;
+        // 照能不能点来记：正点着它的时候换了地址，格子不能换成新的。
+        pick.Show((own.Id, now, isReady), () =>
         {
             var drop = Opens(now is null ? "挑一个" : now.Name.Length > 0 ? now.Name : now.Id, "模型", now is not null);
-            drop.IsEnabled = hasKey || own.Keyless;
+            drop.IsEnabled = isReady;
             list = drop;
             drop.Click += (_, _) =>
             {
@@ -187,19 +193,27 @@ internal sealed partial class ModelsPart : StackPanel
         var isReady = assistant.Now?.Provider == own.Id && (hasKey || own.Keyless);
         // 家里的机器多半没有加密，要知道；本机自己和自己说话不算。
         var isOpen = Uri.TryCreate(assistant.BaseOf(own), UriKind.Absolute, out var link) && link.Scheme == "http" && !link.IsLoopback;
-        trying.Show((isReady, tried, isOpen), () =>
+        // 按钮留着，只换后面那几个字：刚按过它，键盘还停在上面。
+        trying.Show((own.Id, isReady, isOpen), () =>
         {
             var note = isOpen ? Make.Line("19,*", 8, Make.Icon(Glyph.Unlocked, 17, Use.Need).With(it => it.VerticalAlignment = VerticalAlignment.Top), Make.Words("这个地址没有加密，密钥和笔记会被同一网络里的人看到", Voice.Ui, 13, use: Use.Need, leading: 1.4, lines: 3)) : null;
             if (!isReady) return note is null ? null : Row("", note);
-            var words = Make.Words(tried.Words ?? "", Voice.Ui, 13.5, use: tried.IsGood ? Use.Ok : Use.Bad, leading: 1.4, lines: 4);
-            AutomationProperties.SetLiveSetting(words, AutomationLiveSetting.Polite);
-            FrameworkElement end = tried.IsRunning ? new ProgressRing { Width = 16, Height = 16, MinWidth = 0, MinHeight = 0, HorizontalAlignment = HorizontalAlignment.Left, Foreground = Worn.Brush(Use.Accent) } : words;
-            return Row("", Make.Column(8, Make.Line("Auto,*", 12, Press.Of("试一下", Try, isEnabled: !tried.IsRunning), end), note));
+            (outcome.Parent as Panel)?.Children.Remove(outcome);
+            return Row("", Make.Column(8, Make.Line("Auto,*", 12, Press.Of("试一下", Try), outcome), note));
+        });
+        outcome.Show(tried, () =>
+        {
+            if (tried.IsRunning) return new ProgressRing { Width = 16, Height = 16, MinWidth = 0, MinHeight = 0, HorizontalAlignment = HorizontalAlignment.Left, Foreground = Worn.Brush(Use.Accent) };
+            if (tried.Words is not { } said) return null;
+            var words = Make.Words(said, Voice.Ui, 13.5, use: tried.IsGood ? Use.Ok : Use.Bad, leading: 1.4, lines: 4);
+            Aloud.Follow(words);
+            return words;
         });
     }
 
     private void Try() => _ = model.Attempt(async () =>
     {
+        if (tried.IsRunning) return;
         // 试的时候也是往那里发，头一次照样先问。
         var route = await assistant.Route();
         if (assistant.NeedsAsking(route))

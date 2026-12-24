@@ -31,4 +31,7 @@ public sealed record Talking
 
     /// <summary>意思相近也找：开着没有，用哪个模型。</summary>
     public Pick? Senses { get; init; }
+
+    /// <summary>答应过把整个库发到哪个地址。和聊天答应过的不是一回事。</summary>
+    public string? SensesAt { get; init; }
 }

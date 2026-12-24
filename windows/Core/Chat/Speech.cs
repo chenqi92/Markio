@@ -38,7 +38,8 @@ public abstract record Line
 
 /// <summary>一次要说的全部。</summary>
 /// <param name="System">先交代的。</param>
-public sealed record Speech(Cleaned? System, IReadOnlyList<Line> Lines, IReadOnlyList<Tool>? Tools = null);
+/// <param name="IsMute">前面用过工具的，单子不能不带，可是这次不许再用。</param>
+public sealed record Speech(Cleaned? System, IReadOnlyList<Line> Lines, IReadOnlyList<Tool>? Tools = null, bool IsMute = false);
 
 /// <summary>往哪里发、用哪个模型、拿什么密钥。</summary>
 /// <remarks>不用 record：它会把密钥写进 <see cref="object.ToString"/>，说不定哪天就进了日志。</remarks>
@@ -57,7 +58,9 @@ public sealed class Route(Provider provider, string model, string address, strin
     public string Host => Uri.TryCreate(Base, UriKind.Absolute, out var link) ? link.Host : Base;
 
     /// <summary>问过没有照它记：协议、主机、端口。</summary>
-    public string Door => Uri.TryCreate(Base, UriKind.Absolute, out var link) ? link.GetLeftPart(UriPartial.Authority).ToLowerInvariant() : Base;
+    public string Door { get; } = DoorOf(address);
+
+    internal static string DoorOf(string address) => Uri.TryCreate(address.Trim(), UriKind.Absolute, out var link) ? link.GetLeftPart(UriPartial.Authority).ToLowerInvariant() : address.Trim().TrimEnd('/');
 
     /// <summary>地址用不了的原因，空的是能用。</summary>
     public string? Fault => !Uri.TryCreate(Base, UriKind.Absolute, out var link) || link.Host.Length == 0 || link.Scheme is not ("http" or "https") ? "先填一个地址"
@@ -106,6 +109,7 @@ internal static class Phrasing
         if (speech.Tools is { Count: > 0 } tools)
         {
             body["tools"] = List(tools.Select(tool => new JsonObject { ["name"] = tool.Name, ["description"] = tool.Description, ["input_schema"] = tool.Input.DeepClone() }));
+            if (speech.IsMute) body["tool_choice"] = new JsonObject { ["type"] = "none" };
         }
         body["messages"] = List(speech.Lines.Select(line => line switch
         {
@@ -146,6 +150,7 @@ internal static class Phrasing
             {
                 ["type"] = "function", ["function"] = new JsonObject { ["name"] = tool.Name, ["description"] = tool.Description, ["parameters"] = tool.Input.DeepClone() },
             }));
+            if (speech.IsMute) body["tool_choice"] = "none";
         }
         var lines = new JsonArray();
         if (speech.System is { Text.Length: > 0 } system) lines.Add(new JsonObject { ["role"] = "system", ["content"] = system.Text });

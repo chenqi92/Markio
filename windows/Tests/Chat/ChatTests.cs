@@ -8,7 +8,7 @@ using Xunit;
 namespace Markio.Tests.Chat;
 
 /// <summary>面板、选中的字、提议的改动：从界面叫的那一层起，一直到本机上的假模型。</summary>
-public class ChatTests : DesktopBench
+public partial class ChatTests : DesktopBench
 {
     private sealed class Desktop(AppModel model, Desk desk, FakeModel fake, Assistant assistant, Secrets secrets, string home)
     {
@@ -138,7 +138,8 @@ public class ChatTests : DesktopBench
     {
         const string key = "钥匙-abc123";
         await it.Assistant.SetKey("custom", $" {key} \n");
-        Assert.Equal(key, it.Secrets.All["ai:custom"]);
+        // 记的是哪一家、哪个地址的。
+        Assert.Equal(key, it.Secrets.All[$"ai:custom http://127.0.0.1:{it.Fake.Port}"]);
         await it.Chat.Send("在吗");
         Assert.Equal($"Bearer {key}", it.Fake.Seen[^1].Headers["authorization"]);
         await it.Assistant.Leave();
@@ -147,6 +148,35 @@ public class ChatTests : DesktopBench
         Assert.Empty(it.Secrets.All);
         await it.Chat.Send("在吗");
         Assert.False(it.Fake.Seen[^1].Headers.ContainsKey("authorization"));
+    });
+
+    [Fact]
+    public void 换了地址_旧密钥不跟过去_换回来还认得() => With(async it =>
+    {
+        var (own, other) = (Shared.Provider("custom")!, Own(new FakeModel()));
+        await it.Assistant.SetKey("custom", "K1");
+        Assert.True(await it.Assistant.HasKey("custom"));
+        it.Assistant.SetBase(own, other.Base);
+        Assert.False(await it.Assistant.HasKey("custom"));
+        other.Answer = _ => FakeModel.Json(200, """{"data":[{"id":"m"}]}""");
+        Assert.Equal(["m"], (await it.Assistant.Names(own)).Select(one => one.Id));
+        await it.Assistant.Senses(own);
+        other.Answer = _ => FakeModel.Says("好");
+        Assert.Null(await it.Assistant.Try());
+        await it.Chat.Send("在吗");
+        Assert.Equal((4, "好"), (other.Seen.Count, it.Last.Text));
+        Assert.All(other.Seen, one => Assert.False(one.Headers.ContainsKey("authorization")));
+        // 新地址有新地址的密钥。
+        await it.Assistant.SetKey("custom", "K2");
+        await it.Chat.Send("在吗");
+        Assert.Equal("Bearer K2", other.Seen[^1].Headers["authorization"]);
+        // 只改了路径的还是那一处。
+        it.Assistant.SetBase(own, other.Base + "/beta/");
+        Assert.True(await it.Assistant.HasKey("custom"));
+        it.Assistant.SetBase(own, it.Fake.Base);
+        await it.Chat.Send("在吗");
+        Assert.Equal("Bearer K1", it.Fake.Seen[^1].Headers["authorization"]);
+        Assert.DoesNotContain("K1", it.Assistant.Setup.ToString());
     });
 
     [Fact]
@@ -191,6 +221,57 @@ public class ChatTests : DesktopBench
         Assert.True(it.Last.Dropped > 0);
         Assert.True(it.Fake.Seen[^1].Body!["messages"]!.AsArray().Sum(one => Budget.Size(one!["content"]!.GetValue<string>())) < 900);
     }, ("长.md", string.Concat(Enumerable.Repeat("一二三四五六七八九\n", 200))));
+
+    [Fact]
+    public void 几兆的一篇_不整个洗完才发_停也不用等() => With(async it =>
+    {
+        var log = string.Concat(Enumerable.Repeat("2026-12-24 08:00 INFO worker-7 平常的一行日志，没有什么可说的\n", 120_000)) + "```\n末尾\n```\n";
+        var route = await it.Assistant.Route();
+        it.Assistant.Allow(route);
+        var whole = await Timed(() => Task.Run(() => Cleaned.Of(log)));
+        var all = new Span(0, log.Length);
+        foreach (var words in (string[])["总结", "再短一点"])
+        {
+            var used = await Timed(() => it.Chat.Now.Ask(route, 2_000, words, [], [new("日志", log, all)]));
+            Assert.True(used < whole / 2, $"整个洗要 {whole}，问一句用了 {used}");
+            Assert.Contains("【日志】", it.LastAsked);
+        }
+        // 只选了末尾几个字，整篇都要认一遍；停下来不等它认完。
+        var stopped = await Timed(async () =>
+        {
+            var asking = it.Chat.Now.Ask(route, 2_000, "这一句", [], [new("日志", log, all with { Start = log.Length - 6 })]);
+            await Task.Delay(20);
+            it.Chat.Now.Stop();
+            await asking;
+        });
+        Assert.Equal((EndKind.Stopped, 2), (it.Last.End, it.Fake.Seen.Count));
+        Assert.True(stopped < whole / 2, $"整个洗要 {whole}，停下来用了 {stopped}");
+
+        static async Task<TimeSpan> Timed(Func<Task> work)
+        {
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            await work();
+            return watch.Elapsed;
+        }
+    });
+
+    [Fact]
+    public void 想的过程只在一轮工具里还给它_别处都不带() => With(async it =>
+    {
+        it.Chat.Now.Reads = true;
+        var uses = FakeModel.Uses(("list_tags", "{}"));
+        it.Fake.Next.Enqueue(uses with { Parts = [FakeModel.Thinks("先看标签").Parts[0], .. uses.Parts] });
+        it.Fake.Next.Enqueue(FakeModel.Thinks("看完了", "没有标签。"));
+        await it.Chat.Send("有哪些标签");
+        Assert.Equal(["先看标签"], Kept());
+        await it.Chat.Send("那就算了");
+        Assert.Empty(Kept());
+        it.Assistant.Use(new Pick("custom", "另一个", ""));
+        await it.Chat.Send("还在吗");
+        Assert.Empty(Kept());
+
+        List<string> Kept() => [.. it.Fake.Seen[^1].Body!["messages"]!.AsArray().Select(one => one!["reasoning_content"]?.GetValue<string>()).OfType<string>()];
+    }, ("茶.md", Tea));
 
     [Fact]
     public void 停下来的字留着_重来换掉它_前面的重来不动原来的() => With(async it =>
@@ -387,7 +468,7 @@ public class ChatTests : DesktopBench
 
     [Theory]
     [InlineData(EndKind.Done, null, null, Ending.Next.Nothing), InlineData(EndKind.Stopped, null, null, Ending.Next.Nothing), InlineData(EndKind.Long, null, "太长，到这里断了", Ending.Next.GoOn)]
-    [InlineData(EndKind.Failed, "密钥不对", "密钥不对", Ending.Next.Again), InlineData(EndKind.Cut, null, "连接断了", Ending.Next.Again), InlineData(EndKind.Refused, null, "这一段它不肯答", Ending.Next.Nothing)]
+    [InlineData(EndKind.Failed, "密钥不对", "密钥不对", Ending.Next.Again), InlineData(EndKind.Cut, null, "连接断了", Ending.Next.Again), InlineData(EndKind.Cut, "等了很久", "等了很久", Ending.Next.Again), InlineData(EndKind.Refused, null, "这一段它不肯答", Ending.Next.Nothing)]
     public void 说完了没有_写什么_接着能做什么(EndKind end, string? why, string? words, Ending.Next next) => Assert.Equal((words, next), Ending.Of(end, why));
 
     // 自己翻
@@ -426,6 +507,22 @@ public class ChatTests : DesktopBench
         await it.Chat.Send("还有呢");
         Assert.DoesNotContain(it.Fake.Seen[^1].Body!["messages"]!.AsArray(), one => one!["role"]!.GetValue<string>() == "tool" || one["tool_calls"] is not null);
     }, ("茶.md", Tea));
+
+    [Fact]
+    public void 翻笔记时藏掉的_也说得出几处() => With(async it =>
+    {
+        it.Chat.Now.Reads = true;
+        it.Fake.Next.Enqueue(FakeModel.Uses(("read_note", """{"path":"家里.md"}""")));
+        it.Fake.Next.Enqueue(FakeModel.Uses(("search_notes", """{"query":"机身型号"}"""), ("list_tags", "{}")));
+        it.Fake.Next.Enqueue(FakeModel.Says("好"));
+        await it.Chat.Send("家里的密码是什么");
+        Assert.All(it.Fake.Seen, one => Assert.DoesNotMatch("芝麻|abc12345|xyz98765", one.Raw));
+        Assert.Equal((3, 0), (it.Last.Hidden, ((Turn.Asked)it.Chat.Now.Turns[^2]).Hidden));
+        // 重来的不和上一次的加在一起。
+        it.Fake.Next.Enqueue(FakeModel.Uses(("read_note", """{"path":"家里.md"}""")));
+        await it.Chat.Again(it.Last);
+        Assert.Equal(2, it.Last.Hidden);
+    }, ("家里.md", "# 家里\n\n```server\n地址: nas\n暗号: 芝麻开门\n```\n\n密码：abc12345\n"), ("设备.md", "# 设备\n\n口令：xyz98765，机身型号在底下。\n"));
 
     [Fact]
     public void 一直翻个不停的_到十六次停下() => With(async it =>
@@ -560,7 +657,68 @@ public class ChatTests : DesktopBench
         Assert.Equal((true, false, true), (errand.IsOdd, errand.CanReplace, errand.CanPut));
         // 整段都是账号的不发。
         ((Paper)Surface(editor)).Choose(editor.Draft.Text.IndexOf("abc", StringComparison.Ordinal), editor.Draft.Text.IndexOf("abc", StringComparison.Ordinal) + 8);
+        var before = it.Fake.Seen.Count;
+        errand = await Do(it, "polish");
+        Assert.Equal((before, EndKind.Failed), (it.Fake.Seen.Count, errand.End));
+        Assert.Contains("没有发", errand.Why);
     }, ("记.md", "路由器密码：abc12345\n"));
+
+    [Fact]
+    public void 两处密钥_模型换了先后_各回各的位置() => With(async it =>
+    {
+        var editor = await it.Open("记.md");
+        ((Paper)Surface(editor)).Choose(0, editor.Draft.Length);
+        // 收到什么就把那两句对调着答回来。
+        it.Fake.Answer = ask => ask.Body!["messages"]!.AsArray()[^1]!["content"]!.GetValue<string>().Trim().Split('\n') is [.., var one, var two] ? FakeModel.Says(two + "\n" + one) : FakeModel.Says("好");
+        var errand = await Do(it, "polish");
+        Assert.DoesNotMatch("aaa1111|bbb2222", it.Fake.Seen[^1].Raw);
+        Assert.Equal((2, true, "NAS 密码：bbb2222\n路由器密码：aaa1111\n"), (errand.Hidden, errand.CanReplace, errand.Text));
+        // 对不上号的换不上；占位的字也不写进笔记。
+        it.Fake.Answer = _ => FakeModel.Says($"密码：{Cleaned.Key}、{Cleaned.Key}");
+        await errand.Start();
+        Assert.Equal((true, false, false), (errand.IsOdd, errand.CanReplace, errand.CanPut));
+        // 少了一处的不能换掉原文，放在后面不要紧，原文还在。
+        it.Fake.Answer = ask => FakeModel.Says(ask.Body!["messages"]!.AsArray()[^1]!["content"]!.GetValue<string>().Trim().Split('\n')[^1]);
+        await errand.Start();
+        Assert.Equal((true, false, true, "NAS 密码：bbb2222\n"), (errand.IsOdd, errand.CanReplace, errand.CanPut, errand.Text));
+    }, ("记.md", "路由器密码：aaa1111\nNAS 密码：bbb2222\n"));
+
+    [Fact]
+    public void 等着点发的时候正文变了_还是照开始那一份洗() => With(async it =>
+    {
+        var editor = await it.Open("家.md");
+        var text = editor.Draft.Text;
+        ((Paper)Surface(editor)).Choose(text.IndexOf("用户", StringComparison.Ordinal), text.Length);
+        it.Chat.Consent = _ =>
+        {
+            editor.Swap(Span.At(0), "加一行\n");
+            return Task.FromResult(true);
+        };
+        var errand = await Do(it, "polish");
+        Assert.DoesNotContain("芝麻", it.Fake.Seen[^1].Raw);
+        Assert.Equal((1, EndKind.Done), (errand.Hidden, errand.End));
+        // 摆着的时候前面又写了字，再来一遍也一样。
+        editor.Swap(Span.At(0), "再加一行\n");
+        await errand.Start();
+        Assert.Equal((2, 1), (it.Fake.Seen.Count, errand.Hidden));
+        Assert.DoesNotContain("芝麻", it.Fake.Seen[^1].Raw);
+    }, ("家.md", "# 家\n\n```server\n地址: nas\n用户: 小陈\n暗号: 芝麻开门\n```\n\n后面\n"));
+
+    [Fact]
+    public void 太长的续写_藏掉的还说得出_换得回来() => With(async it =>
+    {
+        it.Assistant.Use(new Pick("custom", "m", "M", 1000));
+        var editor = await it.Open("长.md");
+        ((Paper)Surface(editor)).Choose(editor.Draft.Length);
+        it.Fake.Next.Enqueue(FakeModel.Says($"密码还是{Cleaned.Key}"));
+        var errand = await Do(it, "continue");
+        Assert.DoesNotMatch("abc12345|xyz98765", it.Fake.Seen[^1].Raw);
+        Assert.True(errand.Left > 0);
+        Assert.Equal((1, "密码还是abc12345"), (errand.Hidden, errand.Text));
+        Assert.True(errand.PutAfter());
+        Assert.DoesNotContain("没有发送", editor.Draft.Text);
+        Assert.EndsWith("末尾一句密码还是abc12345", editor.Draft.Text);
+    }, ("长.md", "口令：xyz98765\n" + string.Concat(Enumerable.Repeat("一二三四五六七八九\n", 200)) + "密码：abc12345\n末尾一句"));
 
     [Fact]
     public void 只看不改的来源_看得到换不了_自己说的要先说() => With(async it =>

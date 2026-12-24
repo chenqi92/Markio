@@ -124,14 +124,14 @@ internal sealed class Lookup(Sites sites, Keeper keeper)
         // 打分按两个字一块。只问一个字的对不上，照平常的搜索找，不然写过的也会说成没写过。
         if (found.Count == 0 && asked.Count > 0 && asked.TrueForAll(word => word.EnumerateRunes().Count() == 1))
         {
-            output.AddRange((await Search(question, most * 4)).Where(one => one.Range is not null && within?.Contains(one.Card.Id) != false).Take(most).Select(one => new Passage(one.Card, "", one.Snippet, one.Range!.Value, 0, 0, one.Snippet, one.Marks)));
+            output.AddRange((await Search(question, most * 4)).Where(one => within?.Contains(one.Card.Id) != false).Select(one => one.Passage).OfType<Passage>().Take(most));
             return new Sought(output.Count > 0 ? Match.Maybe : Match.Nothing, output);
         }
         foreach (var one in found)
         {
             if (Records.Shelf.Card(one.Doc) is not { } card) continue;
             var (quote, marks) = Question.Quote(one.Text, asked, 150);
-            output.Add(new Passage(card, one.Section, one.Text, one.Range, one.Score, one.Cover, quote.Replace('\n', ' ').Replace('\t', ' '), [.. marks]));
+            output.Add(new Passage(card, one.Section, one.Text, one.Range, one.Score, one.Cover, quote.Replace('\n', ' ').Replace('\t', ' '), [.. marks]) { Sent = one.Sent });
         }
         // 字面对不上、意思相近的，算“也许”。
         var match = Question.Judge(output.Select(one => one.Cover));
@@ -241,6 +241,6 @@ internal sealed class Lookup(Sites sites, Keeper keeper)
         var snippet = lead + text[start..end].Replace('\n', ' ') + (end < text.Length ? "…" : "");
         var shift = lead.Length - start;
         var shown = marks.Where(mark => mark.Start >= start && mark.End <= end).Select(mark => new Span(mark.Start + shift, mark.End + shift));
-        return new Found(card, snippet, [.. shown], range);
+        return new Found(card, snippet, [.. shown], range) { Whole = (text, block.Sent) };
     }
 }

@@ -27,7 +27,7 @@ internal sealed partial class AskBox : Grid
     private readonly AppModel model;
     private readonly Hands hands;
     private readonly ChatState chat;
-    private readonly Part with = new(), foot = new();
+    private readonly Part with, foot;
     private readonly TextBox box;
     private bool isComposing;
 
@@ -37,6 +37,7 @@ internal sealed partial class AskBox : Grid
     public AskBox(AppModel model, Hands hands, ChatState chat)
     {
         (this.model, this.hands, this.chat) = (model, hands, chat);
+        (with, foot) = (new Part { Lost = Enter }, new Part { Lost = Enter });
         box = new Platform.Field
         {
             Template = (ControlTemplate)XamlReader.Load(Shape), PlaceholderText = "问点什么", PlaceholderForeground = Worn.Brush(Use.Ink3), FontSize = 14.5, FontFamily = Worn.Family(Voice.Ui), Foreground = Worn.Brush(Use.Ink),
@@ -70,6 +71,9 @@ internal sealed partial class AskBox : Grid
 
     private static bool IsHeld(VirtualKey key) => Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(key).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
 
+    /// <summary>念一句。上面答的字一直在换，这个框一直在。</summary>
+    public void Tell(string words) => Aloud.Say(box, words);
+
     public void Enter()
     {
         if (box.IsLoaded) Now(null, null);
@@ -94,8 +98,16 @@ internal sealed partial class AskBox : Grid
         }
         box.Text = "";
         Sent?.Invoke();
-        // 没让发的，写好的话放回来。
-        if (!await chat.Send(words) && box.Text.Length == 0) box.Text = words;
+        var isSent = false;
+        try
+        {
+            isSent = await chat.Send(words);
+        }
+        finally
+        {
+            // 没让发的、没问成的、出了错的，写好的话放回来。等的时候又写了的，接在它后面。
+            if (!isSent) box.Text = chat.Words = chat.Words.Length == 0 ? words : $"{words}\n{chat.Words}";
+        }
     });
 
     // 摆
@@ -115,7 +127,8 @@ internal sealed partial class AskBox : Grid
         foot.Show((isRunning, isEmpty, used, chat.Now.Reads, hasDoc), () =>
         {
             var add = Flat.Icon(Glyph.Add, "带上什么", () => { }, 19);
-            add.Click += (_, _) => Menu().ShowAt(add);
+            // 挑了一样，这一排就换成新的了，键盘回到写字的那一格。
+            add.Click += (_, _) => Menu().Then(Enter).ShowAt(add);
             var jobs = hasDoc ? Flat.Icon(Glyph.Edit, "在这一篇里做", () => { }, 18) : null;
             if (jobs is not null) jobs.Click += (_, _) => Menus.Of([.. hands.JobItems]).ShowAt(jobs);
             var reads = chat.Now.Reads ? SideRow.Lit(Make.Icon(Glyph.Search, 17, Use.WashInk).With(it => it.HorizontalAlignment = HorizontalAlignment.Center), "正让它自己翻笔记，点了关掉", true, () => chat.Now.Reads = false, 36, Use.Wash).With(it => it.Height = 30) : null;

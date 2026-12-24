@@ -8,6 +8,45 @@ public static class Citing
     /// <summary>点了跳到第几段，写在链接的地址里。</summary>
     public const string Scheme = "markio-cite:";
 
+    /// <summary>那一段现在在哪里：开头还是那几个字的，有好几处就要离原来最近的。改没了的是空的。</summary>
+    internal static Markio.Text.Span? Find(Cite cite, string text)
+    {
+        if (cite.Opening.Length == 0) return null;
+        var (pieces, best) = (Reading.Pieces(text), (Markio.Text.Span?)null);
+        for (var at = 0; at < pieces.Count; at++)
+        {
+            var start = pieces[at].Range.Start;
+            if (best is { } known && Math.Abs(known.Start - cite.Start) <= Math.Abs(start - cite.Start)) continue;
+            if (Last(at) is not (>= 0 and var last)) continue;
+            // 原来有多长，亮起来的也差不多长。
+            while (last + 1 < pieces.Count && pieces[last + 1].Section == pieces[at].Section && pieces[last + 1].Range.End - start <= cite.End - cite.Start) last++;
+            best = new Markio.Text.Span(start, pieces[last].Range.End);
+        }
+        // 一处密钥跨着好几块的，一块块对不上，照原来的位置整段再对一次。
+        if (best?.Start != cite.Start && cite.Start < cite.End && cite.End <= text.Length && Reading.Washed(text, new(cite.Start, cite.End))?.StartsWith(cite.Opening, StringComparison.Ordinal) == true) return new(cite.Start, cite.End);
+        return best;
+
+        // 从这一块起一块一块对，对到哪一块为止。
+        int Last(int at)
+        {
+            var left = cite.Opening.AsSpan();
+            for (var next = at; next < pieces.Count && pieces[next].Section == pieces[at].Section; next++)
+            {
+                // 夹在一段中间的图表，段落里没有它的字。
+                if (next > at && pieces[next].IsLone) continue;
+                var own = pieces[next].Text;
+                if (left[0] != own[0] && left[0] != Cleaned.Key[0]) return -1;
+                own = Cleaned.Of(own).Text;
+                if (left.Length <= own.Length) return own.AsSpan().StartsWith(left) ? next : -1;
+                if (!left.StartsWith(own) || left[own.Length] != '\n') return -1;
+                left = left[(own.Length + 1)..];
+                if (left.IsEmpty) return next;
+                if (pieces[at].IsLone) return -1;
+            }
+            return -1;
+        }
+    }
+
     /// <summary>屏幕上摆的样子。</summary>
     /// <param name="isGrowing">还在往外说：末尾半个编号先不给看，不然会闪一下。</param>
     public static string Shown(string text, IReadOnlyCollection<int> known, bool isGrowing = false) => Turned(text, known, number => $"[\\[{number}\\]]({Scheme}{number})", isGrowing);

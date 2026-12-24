@@ -30,18 +30,42 @@ public sealed class Chats(string folder)
     {
         try
         {
-            var file = PathOf(id);
-            if (Stamp(file) is not { } stamp) return null;
-            if (read.TryGetValue(id, out var ready) && ready.Stamp == stamp) return ready.File;
-            var one = JsonSerializer.Deserialize<ChatFile>(File.ReadAllBytes(file), Shape);
-            if (one is null || one.Id != id) return null;
+            return Load(id);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            // 这会儿打不开的不列。
+            return null;
+        }
+    }
+
+    /// <summary>没有的、坏了的是空的，坏了的也不删。打不开的抛。</summary>
+    private ChatFile? Load(Guid id)
+    {
+        var file = PathOf(id);
+        if (Stamp(file) is not { } stamp) return null;
+        if (read.TryGetValue(id, out var ready) && ready.Stamp == stamp) return ready.File;
+        try
+        {
+            if (JsonSerializer.Deserialize<ChatFile>(File.ReadAllBytes(file), Shape) is not { } one || one.Id != id) return null;
             read[id] = (stamp, one);
             return one;
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or NotSupportedException)
+        catch (Exception error) when (error is JsonException or NotSupportedException)
         {
-            // 坏了的不列，也不删。
             return null;
+        }
+    }
+
+    /// <summary>读不出来的挪到一边，不盖掉，也许还救得回几句。</summary>
+    private void Aside(Guid id)
+    {
+        for (var turn = 1;; turn++)
+        {
+            var there = Path.Combine(folder, turn == 1 ? $"{id}.bad" : $"{id} {turn}.bad");
+            if (File.Exists(there)) continue;
+            File.Move(PathOf(id), there);
+            return;
         }
     }
 
@@ -54,7 +78,8 @@ public sealed class Chats(string folder)
     }
 
     /// <summary>名字、问的、答的里面有这几个字的，最近说过的在前。空的是全部。</summary>
-    public IReadOnlyList<ChatCard> All(string words = "")
+    /// <param name="unsaved">还没存进去的，也得找得到。</param>
+    public IReadOnlyList<ChatCard> All(string words = "", IReadOnlyList<ChatFile>? unsaved = null)
     {
         var wanted = words.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
         bool Has(ChatFile file, string word) => file.Name.Contains(word, StringComparison.OrdinalIgnoreCase) || file.Turns.Any(turn => turn switch
@@ -63,7 +88,11 @@ public sealed class Chats(string folder)
             Turn.Said it => it.Text,
             _ => "",
         } is var text && text.Contains(word, StringComparison.OrdinalIgnoreCase));
-        lock (gate) return [.. Files().Where(file => wanted.All(word => Has(file, word))).Select(file => new ChatCard(file.Id, file.Name, file.Changed))];
+        lock (gate)
+        {
+            var all = Files().Where(file => unsaved?.Any(one => one.Id == file.Id) != true).Concat(unsaved ?? []).OrderByDescending(one => one.Changed);
+            return [.. all.Where(file => wanted.All(word => Has(file, word))).Select(file => new ChatCard(file.Id, file.Name, file.Changed))];
+        }
     }
 
     public ChatFile? Open(Guid id)
@@ -76,24 +105,21 @@ public sealed class Chats(string folder)
         }
     }
 
-    /// <summary>存。返回真正存进去的，别处又写过的已经合在里面。已经在别处删掉的不再写出来，返回空。</summary>
+    /// <summary>存。返回真正存进去的，别处又写过的已经合在里面。已经在别处删掉的不再写出来，返回空。没存进去的抛。</summary>
     public ChatFile? Save(ChatFile one)
     {
         if (one.Turns.Count == 0) return one;
         lock (gate)
         {
             var (file, now) = (PathOf(one.Id), Stamp(PathOf(one.Id)));
-            if (known.TryGetValue(one.Id, out var last) && now != last)
+            if (known.TryGetValue(one.Id, out var last) && now is null) return null;
+            // 别处写过的、头一次见就已经有了的，都不盖掉。
+            if (now is not null && now != last)
             {
-                if (now is null) return null;
-                if (Read(one.Id) is { } other) one = Merged(one, other);
+                if (Load(one.Id) is { } other) one = Merged(one, other);
+                else Aside(one.Id);
             }
-            // 头一次见就已经有了的，也不盖掉。
-            else if (last is null && now is not null && Read(one.Id) is { } old) one = Merged(one, old);
-            Directory.CreateDirectory(folder);
-            var draft = Path.Combine(folder, $".{one.Id}.new");
-            File.WriteAllBytes(draft, JsonSerializer.SerializeToUtf8Bytes(one, Shape));
-            File.Move(draft, file, overwrite: true);
+            Disk.Save(file, JsonSerializer.SerializeToUtf8Bytes(one, Shape), "这次对话");
             known[one.Id] = Stamp(file) ?? "";
             read[one.Id] = (known[one.Id], one);
             return one;
@@ -118,7 +144,8 @@ public sealed class Chats(string folder)
             // 记着它有过，正说着的那一边就不会又写出来。
             known[id] = "删了";
             read.Remove(id);
-            File.Delete(PathOf(id));
+            // 从没存进去过的，文件夹都可能还没有。
+            if (File.Exists(PathOf(id))) File.Delete(PathOf(id));
         }
     }
 }

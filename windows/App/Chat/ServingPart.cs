@@ -2,8 +2,6 @@ using Markio.Chat;
 using Markio.Design;
 using Markio.Text;
 using Microsoft.UI.Xaml;
-using Microsoft.UI.Xaml.Automation;
-using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 
 namespace Markio.Ui.Chat;
@@ -13,13 +11,13 @@ internal sealed partial class ServingPart : StackPanel
 {
     private readonly AppModel model;
     private readonly Serving serving;
-    private readonly Part more = new();
+    private readonly Part more = new() { Stays = true };
     private readonly TextBlock said = Make.Words("", Voice.Ui, 13, use: Use.Ok);
 
     public ServingPart(AppModel model, Assistant assistant)
     {
         (this.model, serving) = (model, assistant.Serving);
-        AutomationProperties.SetLiveSetting(said, AutomationLiveSetting.Polite);
+        Aloud.Follow(said);
         Children.Add(SettingsDialog.Picks("给别的 AI 工具用", [(false, "关"), (true, "开")], () => assistant.Setup.Serves, isOn => _ = model.Attempt(() => serving.Turn(isOn))));
         Children.Add(more);
         Loaded += (_, _) =>
@@ -37,7 +35,7 @@ internal sealed partial class ServingPart : StackPanel
             : !serving.IsOpen ? null
             : Make.Column(8, Make.Words(serving.Address, Voice.Mono, 13, use: Use.Ink2).With(it => it.IsTextSelectionEnabled = true),
                 Make.Line("Auto,Auto,*", 8, Press.Of("拷贝配置", () => _ = model.Attempt(Copy)), Press.Of("换令牌", () => _ = model.Attempt(Renew)), said));
-        return what is null ? null : Make.Line("*,340", 12, null, what).With(it => it.Margin = new Thickness(0, 10, 0, 0));
+        return what is null ? null : new Pair("", what);
     });
 
     private async Task Copy()

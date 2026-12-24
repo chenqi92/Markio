@@ -50,7 +50,7 @@ internal sealed class RemoteDialog
                 break;
         }
         var form = Make.Column(12, mending is null ? name : null, address, isS3 ? bucket : null, isS3 ? prefix : null, isS3 ? region : null, user, secret, notes);
-        form.Width = 380;
+        form.Width = Menus.Wide(root, 380, 14);
         dialog = Menus.Dialog(root, mending?.Name ?? (isS3 ? "S3" : "WebDAV"), Rows.Scroll(form.With(it => it.Margin = new Thickness(0, 0, 14, 0))));
         (dialog.PrimaryButtonText, dialog.CloseButtonText) = ("连接", "取消");
         dialog.PrimaryButtonClick += (sender, args) =>

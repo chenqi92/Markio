@@ -364,16 +364,17 @@ internal sealed partial class EditorView : IPane
     /// <summary>退出键：卡片摆着先收卡片，查找那一条开着就关上。</summary>
     public bool Escape()
     {
-        if (card is not null)
+        if (card is not null) return body.After(() =>
         {
             Drop();
             Write();
-            return true;
-        }
+        });
         if (editor?.Finding.IsShown != true) return false;
-        editor.Finding.Close();
-        Write();
-        return true;
+        return body.After(() =>
+        {
+            editor?.Finding.Close();
+            Write();
+        });
     }
 
     /// <summary>写着的手写先放进文章里。没放成返回假，这时候别走，笔画还都在。</summary>

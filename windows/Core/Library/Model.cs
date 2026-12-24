@@ -93,14 +93,40 @@ public sealed record Moved(string Path, int Links);
 /// <summary>搜到、引用到的一处。</summary>
 /// <param name="Snippet">命中的那一段，<paramref name="Marks"/> 是要标出来的地方。</param>
 /// <param name="Range">这一段在原文的哪里，跳过去用。只有题目对得上时没有。</param>
-public sealed record Found(DocCard Card, string Snippet, Values<Span> Marks, Span? Range);
+public sealed record Found(DocCard Card, string Snippet, Values<Span> Marks, Span? Range)
+{
+    /// <summary>这一段全部的字，和照整篇洗过的那一份。</summary>
+    internal (string Text, string? Sent)? Whole { get; init; }
+
+    /// <summary>当成能回答问题的一段。摘录是截短了给人看的，前面的“密码：”也许已经截掉了，不能拿去发。</summary>
+    internal Passage? Passage => Range is { } range && Whole is var (text, sent) ? new Passage(Card, "", text, range, 0, 0, Snippet, Marks) { Sent = sent } : null;
+}
 
 /// <summary>能回答一个问题的一段。</summary>
 /// <param name="Section">在哪一节里，没有就是空的。</param>
 /// <param name="Range">在原文的哪里，跳过去用。</param>
 /// <param name="Cover">问题里要紧的词，这一段里有几成。</param>
 /// <param name="Quote">最相关的一两句，<paramref name="Marks"/> 是问到的字。</param>
-public sealed record Passage(DocCard Card, string Section, string Text, Span Range, double Score, double Cover, string Quote, Values<Span> Marks);
+public sealed record Passage(DocCard Card, string Section, string Text, Span Range, double Score, double Cover, string Quote, Values<Span> Marks)
+{
+    /// <summary>特别长的一段，发出去的时候最多给这么多。</summary>
+    private const int Most = 4_000;
+
+    /// <summary>照整篇洗过的，和 <see cref="Text"/> 不一样的才有。</summary>
+    public string? Sent { get; init; }
+
+    /// <summary>能发出去的那一份。特别长的只给头一处问到的前后。</summary>
+    internal Chat.Cleaned Given
+    {
+        get
+        {
+            var all = Chat.Cleaned.Stored(Text, Sent);
+            if (Chat.Budget.Size(all) <= Most) return all;
+            var at = Marks.Count > 0 ? all.Text.IndexOf(Quote[Marks[0].Start..Marks[0].End], StringComparison.Ordinal) : 0;
+            return Chat.Budget.Fit(all.Tail(at - 200), Most).Kept;
+        }
+    }
+}
 
 /// <param name="Match">找到的能不能当答案。</param>
 public sealed record Sought(Chat.Match Match, IReadOnlyList<Passage> Found);
@@ -182,7 +208,8 @@ public abstract record LibraryEvent
 /// <param name="Hash">照内容算的，内容一样就一样。</param>
 public sealed record PartMark(long Key, long Hash);
 
-public sealed record PartText(long Key, long Hash, string Title, string Section, string Text);
+/// <param name="Sent">照整篇洗过的，和 <paramref name="Text"/> 一样的是空的。发出去只用它。</param>
+public sealed record PartText(long Key, long Hash, string Title, string Section, string Text, string? Sent = null);
 
 /// <summary>放密码的地方。Windows 上是凭据管理器。可能从任何线程上来问。</summary>
 public interface ISecretStore

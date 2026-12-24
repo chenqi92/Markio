@@ -50,6 +50,25 @@ internal static class Disk
         stream.Flush(flushToDisk: true);
     }
 
+    /// <summary>先在旁边写好、落到盘上，再换名过去。断电、写不下的时候原来的还在。</summary>
+    public static void Save(string file, byte[] data, string what)
+    {
+        MakeFolder(file);
+        var draft = Path.Combine(Path.GetDirectoryName(file)!, $".{Path.GetFileNameWithoutExtension(file)}.new");
+        // 上次写到一半留下的。
+        Drop(draft);
+        try
+        {
+            Create(draft, data);
+            Busy.Wait(what, () => File.Move(draft, file, overwrite: true));
+        }
+        catch
+        {
+            Drop(draft);
+            throw;
+        }
+    }
+
     /// <summary>用 <paramref name="draft"/> 换掉 <paramref name="file"/>。创建时间、权限这些跟着原来的走。</summary>
     public static void Replace(string draft, string file, string what) => Busy.Wait(what, () =>
     {

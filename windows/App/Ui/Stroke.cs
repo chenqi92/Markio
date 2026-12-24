@@ -1,9 +1,10 @@
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls.Primitives;
 
 namespace Markio.Ui;
 
-/// <summary>要把键盘交给正文的回车。</summary>
+/// <summary>要把键盘交到别处去的按键。</summary>
 internal static class Stroke
 {
     /// <summary>
@@ -15,4 +16,11 @@ internal static class Stroke
         at.DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () => act());
         return true;
     }
+
+    /// <summary>点了按钮做什么。是用键盘按的，也等这一下走完：按钮常常跟着就没了，键盘会跳到正文里去。</summary>
+    public static void Runs(this ButtonBase button, Action act) => button.Click += (_, _) =>
+    {
+        if (button.FocusState is FocusState.Keyboard or FocusState.Programmatic) button.After(act);
+        else act();
+    };
 }

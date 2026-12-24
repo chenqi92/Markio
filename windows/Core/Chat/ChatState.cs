@@ -14,7 +14,7 @@ public sealed class ChatState
     private bool isBare;
 
     /// <summary>改过、还能撤的那几次，按哪一句记。关了应用就没有了，旧的一版还在“以前的版本”里。</summary>
-    private readonly Dictionary<Guid, (ReplaceReport Report, IReadOnlyList<Guid> Changes)> reports = [];
+    private readonly Dictionary<Guid, ReplaceReport> reports = [];
 
     public Assistant Assistant { get; }
 
@@ -124,8 +124,15 @@ public sealed class ChatState
         model.Show(made.Id);
     }
 
-    /// <summary>放到正开着的那一篇的光标处。</summary>
-    public bool Insert(Turn.Said said) => model.EditorOf(model.Doc) is { IsLocked: false } editor && editor.Swap(editor.Selected, Now.Plain(said).Trim());
+    /// <summary>放到正开着的那一篇的光标处。选着字的放在它后面，不盖掉。</summary>
+    public bool Insert(Turn.Said said)
+    {
+        if (model.EditorOf(model.Doc) is not { IsLocked: false } editor || Now.Plain(said).Trim() is not { Length: > 0 } words) return false;
+        var edit = Aim.Insert(editor.Draft.Text, editor.Selected, words, editor.Draft.IsPlain);
+        if (editor.Swap(edit.Range, edit.Text) is not { } there) return false;
+        editor.Reveal(there, isAfter: true);
+        return true;
+    }
 
     public bool CanInsert => model.EditorOf(model.Doc) is { IsLocked: false };
 
@@ -215,9 +222,10 @@ public sealed class ChatState
         if (words.Trim().Length == 0 || Now.IsRunning) return false;
         var (own, carried) = (Now, With);
         if (await Ready() is not { } route) return false;
-        // 找的、翻的是存进去的，手上写到一半的先存好。
-        if (own.Reads || carried.Any(one => one.IsSought)) await model.SaveAll(TimeSpan.FromSeconds(3));
+        await Stored(own, carried);
         var texts = await Texts(carried);
+        // 等的时候别的窗口先问了，或者删掉了。
+        if (own.IsRunning || own.IsGone) return false;
         with.RemoveAll(one => one.Kind == CarryKind.Chosen);
         var work = own.Ask(route, Room, words.Trim(), [.. carried.Select(Settled)], texts);
         Changed?.Invoke();
@@ -228,14 +236,18 @@ public sealed class ChatState
         static Carry Settled(Carry one) => one.Kind == CarryKind.Here ? one with { Kind = CarryKind.Doc } : one;
     }
 
-    private async Task<IReadOnlyList<(string Name, string Text, Span Range)>> Texts(IReadOnlyList<Carry> carried)
+    /// <summary>找的、翻的是存进去的，手上写到一半的先存好。</summary>
+    private Task Stored(Conversation own, IReadOnlyList<Carry> carried) => own.Reads || carried.Any(one => one.IsSought) ? model.SaveAll(TimeSpan.FromSeconds(3)) : Task.CompletedTask;
+
+    private async Task<IReadOnlyList<Shown>> Texts(IReadOnlyList<Carry> carried)
     {
-        var all = new List<(string, string, Span)>();
+        var all = new List<Shown>();
         var seen = new HashSet<DocId>();
         // 选中的最要紧，先放。
         foreach (var one in carried.OrderBy(one => one.Kind != CarryKind.Chosen))
         {
-            if (one is { Kind: CarryKind.Chosen, Whole: { } whole }) all.Add(($"{one.Path} 里选中的", whole, one.Range));
+            if (one is { Kind: CarryKind.Chosen, Whole: { } whole }) all.Add(new($"{one.Path} 里选中的", whole, one.Range, IsChosen: true));
+            else if (one is { Kind: CarryKind.Chosen, Sent: { } sent }) all.Add(new($"{one.Path} 里选中的", sent, new Span(0, sent.Length), IsChosen: true, IsWashed: true, one.Left));
             else if (one.Kind is CarryKind.Here or CarryKind.Doc && one.Doc is { } id) await Add(id);
             else if (one.Kind == CarryKind.Tabs) foreach (var tab in model.Tabs.List.ToList()) await Add(tab.Id);
         }
@@ -246,13 +258,13 @@ public sealed class ChatState
             if (!seen.Add(id)) return;
             if (model.Editors.FirstOrDefault(editor => editor.Doc == id && !editor.IsClosed) is { } editor)
             {
-                all.Add((editor.Card.Path, editor.Draft.Text, new Span(0, editor.Draft.Length)));
+                all.Add(new(editor.Card.Path, editor.Draft.Text, new Span(0, editor.Draft.Length)));
                 return;
             }
             try
             {
                 var opened = await model.Library.Open(id, isQuiet: true);
-                all.Add((opened.Card.Path, opened.Text, new Span(0, opened.Text.Length)));
+                all.Add(new(opened.Card.Path, opened.Text, new Span(0, opened.Text.Length)));
             }
             catch (Trouble)
             {
@@ -261,14 +273,16 @@ public sealed class ChatState
         }
     }
 
-    /// <summary>重来一遍。最后那一句的换掉原来的回答；前面的照样再问一次，原来的不动。</summary>
+    /// <summary>重来一遍。最后那一句的换掉原来的回答；前面的、改动已经写进笔记的，照样再问一次，原来的不动。</summary>
     public async Task Again(Turn.Said said)
     {
         var at = Now.Turns.ToList().FindIndex(turn => turn.Id == said.Id);
         if (at < 1 || Now.IsRunning || Now.Turns[at - 1] is not Turn.Asked asked) return;
         var own = Now;
         if (await Ready() is not { } route) return;
-        if (at == own.Turns.Count - 1 && said.From is not null) await own.Again(route, Room);
+        await Stored(own, asked.With);
+        var isWritten = own.SaidOf(said.Id) is not { } now || now.Changes.Any(one => own.IsTaken(one.Id) || now.Settled.GetValueOrDefault(one.Id));
+        if (at == own.Turns.Count - 1 && said.From is not null && !isWritten) await own.Again(route, Room, Texts);
         else await own.Ask(route, Room, asked.Text, asked.With, await Texts(asked.With));
     }
 
@@ -283,7 +297,13 @@ public sealed class ChatState
     public async Task GoOn()
     {
         var own = Now;
-        if (!own.IsRunning && await Ready() is { } route) await own.GoOn(route, Room);
+        // 什么都没有的，没有可接着的，就是重来。
+        if (own.Turns is [.., Turn.Said { CanGoOn: false } said]) await Again(said);
+        else if (!own.IsRunning && own.Turns is [.., Turn.Asked asked, _] && await Ready() is { } route)
+        {
+            await Stored(own, asked.With);
+            await own.GoOn(route, Room, Texts);
+        }
     }
 
     // 提议的改动
@@ -294,6 +314,9 @@ public sealed class ChatState
     /// <summary>写进去以后原来那一行就没了，头一次看到的样子记着。</summary>
     private readonly Dictionary<Guid, IReadOnlyList<Contrast.Piece>> pieces = [];
 
+    /// <summary>这一篇现在的样子。开着的照手上的。</summary>
+    private async Task<string> TextOf(DocId id) => model.Editors.FirstOrDefault(editor => editor.Doc == id && !editor.IsClosed)?.Draft.Text ?? (await model.Library.Open(id, isQuiet: true)).Text;
+
     private async Task<IReadOnlyList<Contrast.Piece>> Compared(Proposal one)
     {
         if (one.Kind != ProposalKind.Edit) return [new Contrast.Piece(one.New.EvenLines().Trim('\n'), ContrastKind.Fresh)];
@@ -301,7 +324,7 @@ public sealed class ChatState
         try
         {
             var id = await model.Library.IdOf(one.Path, one.Place);
-            text = model.Editors.FirstOrDefault(editor => editor.Doc == id && !editor.IsClosed)?.Draft.Text ?? (await model.Library.Open(id, isQuiet: true)).Text;
+            text = await TextOf(id);
         }
         catch (Trouble)
         {
@@ -318,10 +341,31 @@ public sealed class ChatState
         });
     }
 
-    /// <summary>这几处写进去。写了的、没写成的都说出来。</summary>
+    /// <summary>这几处写进去。写了的、没写成的都说出来。一点就占住，再点不会写两遍。</summary>
     public async Task Apply(Turn.Said said, IReadOnlyList<Proposal> changes)
     {
         var own = Now;
+        var mine = own.Take(own.SaidOf(said.Id)?.Waiting.Select(one => one.Id).Intersect(changes.Select(one => one.Id)) ?? []);
+        try
+        {
+            if (mine.Count > 0) await Write(own, said, [.. changes.Where(one => mine.Contains(one.Id))]);
+        }
+        finally
+        {
+            own.Free(mine);
+        }
+        Changed?.Invoke();
+    }
+
+    /// <summary>前面点的还在写，排着，不丢掉这一下。</summary>
+    private async Task Turned()
+    {
+        while (model.Side.Sweep.IsWriting) await Task.Delay(20);
+    }
+
+    private async Task Write(Conversation own, Turn.Said said, IReadOnlyList<Proposal> changes)
+    {
+        await Turned();
         if (await model.Side.Sweep.Apply(changes) is not { } report) return;
         // 整个文件没改成的，里面的几处都没成。
         var missed = report.Skipped.Where(one => one.Proposal is not null).Select(one => one.Proposal!.Value).ToHashSet();
@@ -330,29 +374,45 @@ public sealed class ChatState
         if (done.Count > 0 && report.CanUndo)
         {
             // 一处一处点的，连成一次才能一起撤。
-            var last = reports.GetValueOrDefault(said.Id);
-            reports[said.Id] = last.Report is null ? (report, done) : (report.After(last.Report), [.. last.Changes, .. done]);
+            reports[said.Id] = reports.TryGetValue(said.Id, out var last) ? report.After(last) : report;
             own.Settle(said.Id, done, isDone: true);
         }
         if (report.Skipped.Count > 0) model.Say($"{Path.GetFileName(report.Skipped[0].Path)}：{report.Skipped[0].Why}");
-        Changed?.Invoke();
     }
 
-    /// <summary>这几处不要。</summary>
-    public void Refuse(Turn.Said said, IReadOnlyList<Proposal> changes) => Now.Settle(said.Id, changes.Select(one => one.Id), isDone: false);
+    /// <summary>这几处不要。已经定了的、正写着的不算。</summary>
+    public void Refuse(Turn.Said said, IReadOnlyList<Proposal> changes)
+    {
+        var own = Now;
+        var left = own.SaidOf(said.Id)?.Waiting.Select(one => one.Id).Intersect(changes.Select(one => one.Id)).Where(one => !own.IsTaken(one)).ToList();
+        if (left is { Count: > 0 }) own.Settle(said.Id, left, isDone: false);
+    }
 
     public bool CanUndo(Turn.Said said) => reports.ContainsKey(said.Id);
 
-    /// <summary>这一句里改过的全部改回去。</summary>
+    /// <summary>这一句里改过的全部改回去。没撤成的还算改了，留着能再试。</summary>
     public async Task Undo(Turn.Said said)
     {
-        if (!reports.TryGetValue(said.Id, out var last)) return;
-        var own = Now;
-        if (await model.Side.Sweep.Undo(last.Report) is not { } report) return;
-        reports.Remove(said.Id);
-        if (report.Skipped.Count > 0) model.Say($"{Path.GetFileName(report.Skipped[0].Path)}：{report.Skipped[0].Why}");
-        if (report.Files.Count > 0) own.Unsettle(said.Id, last.Changes);
+        if (!reports.Remove(said.Id, out var last)) return;
+        var (own, left) = (Now, last);
+        var mine = own.Take(last.Undo.SelectMany(step => step.Proposals));
         Changed?.Invoke();
+        try
+        {
+            await Turned();
+            if (await model.Side.Sweep.Undo(last) is not { } report) return;
+            left = last with { Undo = report.Stuck };
+            var stuck = report.Stuck.SelectMany(step => step.Proposals).ToHashSet();
+            own.Unsettle(said.Id, last.Undo.SelectMany(step => step.Proposals).Where(one => !stuck.Contains(one)));
+            if (report.Skipped.Count > 0) model.Say($"{Path.GetFileName(report.Skipped[0].Path)}：{report.Skipped[0].Why}");
+        }
+        finally
+        {
+            // 撤的时候又写进去了别的几处，接在一起。
+            if (left.CanUndo) reports[said.Id] = reports.TryGetValue(said.Id, out var fresh) ? fresh.After(left) : left;
+            own.Free(mine);
+            Changed?.Invoke();
+        }
     }
 
     // 在一篇里做一件事
@@ -363,7 +423,8 @@ public sealed class ChatState
         if (model.EditorOf(model.Doc) is not { } editor) return null;
         var made = new Errand(this, editor, job, language);
         if (!made.IsEmpty) return made;
-        model.Say(job.On == TaskOn.Selection ? "先选中几个字" : "这一篇还是空的");
+        // 光标在最前面的，不是这一篇空着。
+        model.Say(job.On == TaskOn.Selection ? "先选中几个字" : editor.Draft.Text.Trim().Length > 0 ? "光标前面还没有字" : "这一篇还是空的");
         return null;
     }
 
@@ -377,7 +438,7 @@ public sealed class ChatState
         return [.. model.Docs.Where(card => card.Original is null && (Paths.Same(Path.GetFileNameWithoutExtension(card.File), name) || Paths.Same(card.Name, name)))];
     }
 
-    /// <summary>去看编号是几的那一段，那一段亮一下。</summary>
+    /// <summary>去看编号是几的那一段，那一段亮一下。那一篇后来改过的，照开头那几个字找它挪到了哪里。</summary>
     public void Go(int number)
     {
         if (Now.CiteOf(number) is not { } cite) return;
@@ -385,7 +446,11 @@ public sealed class ChatState
         {
             // 后来在别处改过名的照编号找，不在了的照位置找。
             var id = model.Known(cite.Doc) is not null ? cite.Doc : await model.Library.IdOf(cite.Path, cite.Place);
-            model.Show(id, new Span(cite.Start, cite.End));
+            var text = await TextOf(id);
+            // 老的对话没记开头，只看位置还在不在。
+            var at = cite.Opening.Length > 0 ? await Task.Run(() => Citing.Find(cite, text)) : cite.End <= text.Length ? new Span(cite.Start, cite.End) : null;
+            model.Show(id, at);
+            if (at is null) model.Say("这一段后来改过了");
         });
     }
 }

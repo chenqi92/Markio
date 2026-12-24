@@ -60,11 +60,22 @@ public sealed class Draft
     /// <summary>一共多少个字，不用抄一份就知道。</summary>
     public int Length => Document.Text.Count;
 
+    /// <summary>这一篇头一个换行是哪种，新写的照它来。</summary>
+    public string Newline => Document.Text.Newline;
+
     /// <summary>几个字，不用抄整篇。出界的收回来。</summary>
     public string Words(Span range)
     {
         range = Clamped(range);
         return known is null ? Document.Text.Text(range) : known[range.Start..range.End];
+    }
+
+    /// <summary>排好的那一面会停在一对换行符中间，两头都退到它们前面，不把一对拆开。</summary>
+    public Span Whole(Span range)
+    {
+        var text = Document.Text;
+        int Back(int at) => at > 0 && at < Length && text[at - 1] == '\r' && text[at] == '\n' ? at - 1 : at;
+        return new Span(Back(range.Start), Back(range.End));
     }
 
     /// <summary>每一行从哪里开始，头一次用到时才算，以后跟着改。要拿到别的线程上去的先 <see cref="LineIndex.Copy"/>。</summary>
@@ -85,11 +96,12 @@ public sealed class Draft
     // 改
 
     /// <summary>屏幕上已经改了，来说一声。连着打的字合成一步撤销。</summary>
-    public void Edit(Span range, string with)
+    /// <param name="isTied">上一步改到一半，这一次是接着补的，撤销的时候一起撤。</param>
+    public void Edit(Span range, string with, bool isTied = false)
     {
         range = Clamped(range);
         if (range.IsEmpty && with.Length == 0) return;
-        Type(new Step([new Step.Patch(range.Start, Document.Text.Text(range), with)]));
+        Type(new Step([new Step.Patch(range.Start, Document.Text.Text(range), with)]) { IsTied = isTied });
     }
 
     /// <summary>几处一起改，算一步撤销。</summary>
@@ -158,10 +170,11 @@ public sealed class Draft
     }
 
     /// <summary>整篇换成这样，只动不一样的地方，算一步撤销。一样就是空的。</summary>
-    public TextChange? Replace(string with)
+    /// <param name="isTied">和上一步算在一起。</param>
+    public TextChange? Replace(string with, bool isTied = false)
     {
         if (Holds(with)) return null;
-        var step = Step.Between(Text, with);
+        var step = new Step(Step.Between(Text, with).Patches) { IsTied = isTied };
         Commit(step);
         return new TextChange(step.Edits);
     }
@@ -183,6 +196,9 @@ public sealed class Draft
 
     public bool CanRedo => undone.Count > 0;
 
+    /// <summary>刚撤的、刚重做的只是一步里的一截，还要接着往下走。</summary>
+    public bool IsHalfway => undone.Count > 0 && undone[^1].IsTied;
+
     public TextChange? Undo() => Go(done, undone, isBack: true);
 
     public TextChange? Redo() => Go(undone, done, isBack: false);
@@ -196,7 +212,8 @@ public sealed class Draft
         var step = isBack ? own.Inverse : own;
         Change(step.Patches);
         (State, typed) = (step.States.To, null);
-        return new TextChange(step.Edits, step.Carets);
+        // 补的那一截没有自己的光标，跟着字走。
+        return new TextChange(step.Edits, own.IsTied ? [] : step.Carets);
     }
 
     /// <summary>打的字、退的格，接得上就和上一步算在一起。</summary>

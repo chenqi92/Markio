@@ -59,6 +59,9 @@ internal sealed class Hearing(Wire wire)
 
     public bool IsOver => isOver;
 
+    /// <summary>回来的是网页，不是接口。对面不会这么说，是这里认出来的。</summary>
+    public const string WebPage = "web_page";
+
     public IReadOnlyList<Heard> Feed(ReadOnlySpan<byte> bytes)
     {
         heard.Clear();
@@ -68,6 +71,8 @@ internal sealed class Hearing(Wire wire)
             if (bytes.Length == 0) return heard;
             isStarted = true;
             if (bytes[0] is (byte)'{') whole = new MemoryStream();
+            // 要登录的、填错了地方的，回来的是一张网页。
+            else if (bytes[0] is (byte)'<') Fail(WebPage, "");
         }
         if (whole is not null)
         {
@@ -112,7 +117,7 @@ internal sealed class Hearing(Wire wire)
             if (data.Length > 0) data.Append('\n');
             data.Append(Encoding.UTF8.GetString(words));
             // 有的家两条之间不空行。
-            if (data[^1] is '}' or ']') TryDispatch();
+            if (data.Length > 0 && data[^1] is '}' or ']') TryDispatch();
         }
         line.SetLength(0);
     }
@@ -177,6 +182,9 @@ internal sealed class Hearing(Wire wire)
         heard.Add(new Heard.Thinking(words));
     }
 
+    /// <summary>有的家写成一张表，有的家就一句话。</summary>
+    private void Fail(JsonNode error) => Fail(CodeOf(error), Text((error as JsonObject)?["message"]) ?? Text(error) ?? "");
+
     private void Fail(string code, string message)
     {
         fault = (code, message);
@@ -190,9 +198,11 @@ internal sealed class Hearing(Wire wire)
         isOver = true;
         Drain();
         var tools = wire == Wire.Messages ? Finished() : Assembled();
+        var kind = end ?? EndKind.Cut;
+        // 出错、断了的那一次说的都不作数，工具一个都不做。
+        if (kind is EndKind.Failed or EndKind.Cut) tools = [];
         foreach (var call in tools) heard.Add(new Heard.Tool(call));
         if (hasUsage) heard.Add(new Heard.Usage(read, wrote));
-        var kind = end ?? EndKind.Cut;
         // 停法写成 stop，可是有工具要做；说要用工具，可是没有一个是完整的。
         if (kind == EndKind.Done && tools.Count > 0) kind = EndKind.Tool;
         else if (kind == EndKind.Tool && tools.Count == 0) kind = EndKind.Cut;
@@ -253,7 +263,7 @@ internal sealed class Hearing(Wire wire)
                 Over();
                 break;
             case "error":
-                Fail(Text(node["error"]?["type"]) ?? "", Text(node["error"]?["message"]) ?? "");
+                Fail(node["error"] ?? node);
                 break;
         }
     }
@@ -322,7 +332,7 @@ internal sealed class Hearing(Wire wire)
     {
         if (node["error"] is { } error)
         {
-            Fail(CodeOf(error), Text(error["message"]) ?? Text(error) ?? "");
+            Fail(error);
             return;
         }
         if (node["usage"] is JsonObject usage)
@@ -333,9 +343,9 @@ internal sealed class Hearing(Wire wire)
         if (node["choices"] is not JsonArray { Count: > 0 } choices || choices[0] is not JsonObject choice) return;
         // 一次给完的写在 message 里。
         if ((choice["delta"] ?? choice["message"]) is JsonObject delta) Delta(delta);
-        if (choice["error"] is JsonObject wrong)
+        if (choice["error"] is { } wrong)
         {
-            Fail(CodeOf(wrong), Text(wrong["message"]) ?? "");
+            Fail(wrong);
             return;
         }
         if (Text(choice["finish_reason"]) is { } reason) end = Reason(reason);
@@ -484,8 +494,8 @@ internal sealed class Hearing(Wire wire)
         if (Parse(Encoding.UTF8.GetString(whole!.GetBuffer(), 0, (int)whole.Length)) is not { } node) return;
         if (wire == Wire.Completions || node["error"] is not null)
         {
-            if (wire == Wire.Completions) Take(node);
-            else Fail(Text(node["error"]?["type"]) ?? "", Text(node["error"]?["message"]) ?? "");
+            if (node["error"] is { } error) Fail(error);
+            else Take(node);
             return;
         }
         if (node["content"] is not JsonArray blocks) return;

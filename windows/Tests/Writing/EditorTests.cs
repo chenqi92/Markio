@@ -354,6 +354,101 @@ public class EditorTests : DesktopBench
         Assert.Equal("😀😀", open.Editor.Draft.Text);
     });
 
+    /// <summary>排好的那一面把 \r 画成空格，按 End 停在它后面、\n 前面。</summary>
+    [Theory]
+    [InlineData("第一行好的\r\n第二行\r\n", 0), InlineData("第一行你好\r\n第二行\r\n", 1), InlineData("第一行\r\n\r\n\r\n第二行\r\n", 2), InlineData("第一行\r\n第二行\r\n第二行\r\n", 3), InlineData("**第一行**\r\n第二行\r\n", 4), InlineData("第一行好的\r\n第二行\r\n", 5)]
+    public void 行尾写字_不从这里断成两行(string want, int way) => Writing("第一行\r\n第二行\r\n", async open =>
+    {
+        var (editor, paper) = (open.Editor, open.Paper);
+        paper.Choose(way == 4 ? 0 : 4, 4);
+        paper.IsLate = way == 5;
+        if (way is 0 or 5)
+        {
+            paper.Put("好");
+            await Task.Yield();
+            Assert.Equal("第一行好\r\n第二行\r\n", paper.Text);
+            // 接着打的，光标已经在前面了。
+            paper.Put("的");
+        }
+        else if (way == 1)
+        {
+            // 拼音还没定下来的时候不能动屏幕上的字，定下来再挪。
+            editor.IsComposing = true;
+            paper.Put("n");
+            await Task.Yield();
+            Assert.Equal("第一行\rn\n第二行\r\n", paper.Text);
+            paper.Choose(4, 5);
+            paper.Put("你");
+            editor.IsComposing = false;
+            await Task.Yield();
+            paper.Put("好");
+        }
+        else if (way == 2) editor.Press(TextKey.Enter);
+        else if (way == 3) editor.Insert("\r\n第二行");
+        else editor.Press(TextKey.Strong);
+        Assert.True(await editor.SaveNow());
+        Assert.Equal(want, open.Desk.Folder.Text("记.md"));
+        Assert.Equal((want, want), (editor.Draft.Text, paper.Text));
+        while (editor.Draft.CanUndo)
+        {
+            editor.Undo();
+            // 撤到半路也不能停在拆开的地方，这时候存了就断成两行。
+            Assert.Equal(paper.Text.Count(it => it == '\r'), paper.Text.Split("\r\n").Length - 1);
+        }
+        Assert.Equal("第一行\r\n第二行\r\n", paper.Text);
+    });
+
+    [Fact]
+    public void 拼得再慢_撤销也不停在拆开的地方() => Writing("第一行\r\n第二行\r\n", async open =>
+    {
+        var (editor, paper, now) = (open.Editor, open.Paper, TimeSpan.Zero);
+        editor.Draft.Clock = () => now += TimeSpan.FromSeconds(2);
+        paper.Choose(4);
+        paper.Compose("h");
+        paper.Compose("ha");
+        paper.Commit("hao");
+        Assert.True(await editor.SaveNow());
+        Assert.Equal("第一行hao\r\n第二行\r\n", open.Disk);
+        paper.Put("的");
+        Assert.True(await editor.SaveNow());
+        for (var turn = 0; turn < 2; turn++)
+        {
+            foreach (var want in (string[])["第一行hao\r\n第二行\r\n", "第一行\r\n第二行\r\n"])
+            {
+                editor.Undo();
+                Assert.Equal((want, want), (paper.Text, editor.Draft.Text));
+                Assert.True(await editor.SaveNow());
+                Assert.Equal(want, open.Disk);
+            }
+            foreach (var want in (string[])["第一行hao\r\n第二行\r\n", "第一行hao的\r\n第二行\r\n"])
+            {
+                editor.RedoStep();
+                Assert.Equal((want, want), (paper.Text, editor.Draft.Text));
+            }
+        }
+    });
+
+    [Fact]
+    public void 别处来的换行补齐了_撤销还是一次() => Writing("第一行\r\n第二行\r\n", async open =>
+    {
+        // 文本框自己放进来的换行，编辑器事先不知道。
+        open.Paper.Choose(3);
+        open.Paper.Put("甲\n乙");
+        Assert.True(await open.Editor.SaveNow());
+        Assert.Equal(("第一行甲\r\n乙\r\n第二行\r\n", open.Disk), (open.Paper.Text, open.Paper.Text));
+        open.Editor.Undo();
+        Assert.Equal("第一行\r\n第二行\r\n", open.Paper.Text);
+        open.Editor.RedoStep();
+        // 光标跟着字走，不停在补换行的地方。
+        Assert.Equal(("第一行甲\r\n乙\r\n第二行\r\n", Span.At(7)), (open.Paper.Text, open.Paper.Selection));
+        // 放回一份换行不一样的旧版本，也是撤一次。
+        open.Editor.Replace("旧的\n第二行\n");
+        Assert.True(await open.Editor.SaveNow());
+        Assert.Equal("旧的\r\n第二行\r\n", open.Disk);
+        open.Editor.Undo();
+        Assert.Equal("第一行甲\r\n乙\r\n第二行\r\n", open.Paper.Text);
+    });
+
     [Fact]
     public void 粘贴的回车都换成一种() => Writing("头尾", open =>
     {

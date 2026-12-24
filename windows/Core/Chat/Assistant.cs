@@ -30,7 +30,7 @@ public sealed class Assistant
     {
         (this.secrets, this.memory, this.web, Chats) = (secrets, memory, web, new Chats(Path.Combine(home, "chats")));
         // 口子自己核对，不靠叫的人记得问。
-        Outlet = new Outlet(web, door => memory.Talking.Allowed.Contains(door)) { Rest = rest ?? Task.Delay };
+        Outlet = new Outlet(web, door => memory.Talking.Allowed.Contains(door), door => memory.Talking.SensesAt == door) { Rest = rest ?? Task.Delay };
         (Serving, Sensing) = (new Serving(this, secrets), new Sensing(this, home));
     }
 
@@ -61,9 +61,19 @@ public sealed class Assistant
     /// <summary>以前的对话。</summary>
     public async Task<IReadOnlyList<ChatCard>> History(string words = "")
     {
-        await Task.WhenAll(open.Values.Select(one => one.Save()));
-        return await Task.Run(() => Chats.All(words));
+        var unsaved = await Settle();
+        return await Task.Run(() => Chats.All(words, [.. unsaved.Select(one => one.File)]));
     }
+
+    /// <summary>都存一遍，返回还是没存进去的。</summary>
+    private async Task<List<Conversation>> Settle()
+    {
+        await Task.WhenAll(open.Values.Select(one => one.Save()));
+        return [.. open.Values.Where(one => one.Unsaved is not null)];
+    }
+
+    /// <summary>要走了，再存一遍：还没存进去、也没说过不要了的头一次对话。都好了是空的。</summary>
+    public async Task<Conversation?> Unsaved() => (await Settle()).Find(one => !one.IsGivenUp);
 
     public async Task Rename(Guid id, string name, ILibrary library)
     {
@@ -122,29 +132,42 @@ public sealed class Assistant
 
     // 密钥
 
-    private static string NameOf(string provider) => $"ai:{provider}";
+    /// <summary>密钥跟着地址走：地址改到别处的，另外记一份。换回来还认得，只改了路径的不算换。</summary>
+    private string NameOf(string provider) =>
+        Shared.Provider(provider) is { } one && Chat.Route.DoorOf(BaseOf(one)) is var door && door != Chat.Route.DoorOf(one.Base) ? $"ai:{provider} {door}" : $"ai:{provider}";
 
     /// <summary>系统的凭据可能要等一下，不占着界面。</summary>
-    private Task<string> Key(string provider) => Task.Run(() => secrets.Secret(NameOf(provider)) ?? "");
+    private Task<string> Key(string provider)
+    {
+        // 名字照这会儿的地址定下来，等的时候改了地址也不会拿错。
+        var name = NameOf(provider);
+        return Task.Run(() => secrets.Secret(name) ?? "");
+    }
 
     public async Task<bool> HasKey(string provider) => (await Key(provider)).Length > 0;
 
     /// <summary>空的就是删掉。</summary>
     public async Task SetKey(string provider, string? key)
     {
-        await Task.Run(() => secrets.Set(NameOf(provider), key?.Trim() is { Length: > 0 } own ? own : null));
-        names.Remove(DoorOf(provider));
+        var (name, door) = (NameOf(provider), DoorOf(provider));
+        await Task.Run(() => secrets.Set(name, key?.Trim() is { Length: > 0 } own ? own : null));
+        names.Remove(door);
         Changed?.Invoke();
     }
 
-    /// <summary>不用模型了：回到什么都不发的样子。密钥、用过哪几个都还在。</summary>
-    public void Rest() => Setup = Setup with { Now = null };
+    /// <summary>不用模型了：回到什么都不发的样子，后台算意思的也停下。密钥、用过哪几个都还在。</summary>
+    public void Rest()
+    {
+        Setup = Setup with { Now = null };
+        Sensing.Rest();
+    }
 
     /// <summary>密钥删掉。没有它就用不了的那一家，正用着的、用过的也一起忘掉。</summary>
     public async Task DropKey(Provider provider)
     {
         await SetKey(provider.Id, null);
         if (provider.Keyless) return;
+        if (Setup.Senses?.Provider == provider.Id) Sensing.Rest();
         Setup = Setup with { Now = Setup.Now?.Provider == provider.Id ? null : Setup.Now, Used = [.. Setup.Used.Where(one => one.Provider != provider.Id)] };
     }
 
@@ -157,9 +180,9 @@ public sealed class Assistant
     public async Task<Route> Route(Pick? pick = null)
     {
         if ((pick ?? Now) is not { } own || Shared.Provider(own.Provider) is not { } provider) throw new Trouble(TroubleCode.Other, "先选一个模型");
-        var key = await Key(provider.Id);
+        var (address, key) = (BaseOf(provider), await Key(provider.Id));
         if (key.Length == 0 && !provider.Keyless) throw new Trouble(TroubleCode.BadCredentials, $"先填 {provider.Name} 的密钥");
-        var route = new Route(provider, own.Id, BaseOf(provider), key);
+        var route = new Route(provider, own.Id, address, key);
         return route.Fault is { } fault ? throw new Trouble(TroubleCode.Other, fault) : route;
     }
 

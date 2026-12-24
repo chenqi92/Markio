@@ -29,8 +29,8 @@ public class SensingTests : LibraryBench
 
         public async Task On(string model = "v1")
         {
-            Assistant.Allow(await Assistant.Route(new Pick("custom", model, "")));
-            await Sensing.Use(new Pick("custom", model, ""));
+            var pick = new Pick("custom", model, "");
+            await Sensing.Use(pick, await Assistant.Route(pick));
         }
     }
 
@@ -68,7 +68,8 @@ public class SensingTests : LibraryBench
         Assert.Equal(Match.Nothing, (await it.Sensing.Ask(it.Desk.Library, "解渴", 12, null, default)).Match);
         Assert.Empty(it.Fake.Seen);
         // 选了可是没答应过这个地址。
-        await it.Sensing.Use(new Pick("custom", "v1", ""));
+        it.Assistant.Setup = it.Assistant.Setup with { Senses = new Pick("custom", "v1", "") };
+        await it.Sensing.Restart();
         Assert.Contains("重新打开", it.Sensing.Fault);
         await it.Sensing.Ask(it.Desk.Library, "解渴", 12, null, default);
         Assert.Empty(it.Fake.Seen);
@@ -89,6 +90,8 @@ public class SensingTests : LibraryBench
         // 字面、意思都对的排在最前。
         var both = await it.Sensing.Ask(it.Desk.Library, "龙井", 12, null, default);
         Assert.Equal((Match.Clear, "水温"), (both.Match, both.Found[0].Section));
+        // 名次从 1 数起，第 n 名加 1/(60+n)。
+        Assert.Equal(1 / 61.0 + 1 / 61.0, both.Found[0].Score, 1e-9);
         // 哪样都不沾的，还是没写过。
         Assert.Equal(Match.Nothing, (await it.Sensing.Ask(it.Desk.Library, "指纹解锁", 12, null, default)).Match);
         // 对面不在了，照字面的来。
@@ -144,6 +147,70 @@ public class SensingTests : LibraryBench
     }, ("账号.md", "# 账号\n\n普通的一句。\n\n```server\n暗号: 紫砂壶\n```\n\n密钥是 sk-abcdefghijklmnopqrstuvwxyz123456 这个。\n"));
 
     [Fact]
+    public void 私钥的正文自己成一段_也不发() => With(async it =>
+    {
+        it.Sensing.Begin(it.Desk.Library);
+        await it.On();
+        var all = string.Join('\n', it.Fake.Seen.Select(one => one.Raw));
+        Assert.Contains("普通的一句", all);
+        Assert.DoesNotContain("lQdG", all);
+        // 问整个库的时候给模型看的也一样，藏了几处说得出。
+        var given = await Gathered.Of(it.Desk.Library, (words, most, scope) => it.Desk.Library.Ask(words, most, scope), "lQdGBF3 abcdefgh", null, [], [new Carry(CarryKind.All, "整个库")], 50_000, 1, false, default);
+        Assert.NotEmpty(given.Cites);
+        Assert.DoesNotContain("lQdG", given.Given.Text);
+        Assert.True(given.Hidden > 0);
+    }, ("钥匙.md", $"# 钥匙\n\n普通的一句。\n\n{LibraryTests.Pgp}\n"));
+
+    [Fact]
+    public void 只答应过聊天的地址_不发整个库() => With(async it =>
+    {
+        it.Sensing.Begin(it.Desk.Library);
+        await it.On();
+        var other = Own(new FakeModel { Answer = Made });
+        it.Assistant.SetBase(Shared.Provider("custom")!, other.Base);
+        // 聊天的那一问答应了新地址，不算答应发整个库。
+        it.Assistant.Allow(await it.Assistant.Route(new Pick("custom", "m", "")));
+        await it.Sensing.Restart();
+        await it.Sensing.Ask(it.Desk.Library, "解渴", 12, null, default);
+        Assert.Empty(other.Seen);
+        Assert.Contains("重新打开", it.Sensing.Fault);
+    }, ("茶.md", Tea));
+
+    [Fact]
+    public void 不用模型了_后台也不再发() => With(async it =>
+    {
+        it.Sensing.Calm = TimeSpan.FromMilliseconds(80);
+        it.Sensing.Begin(it.Desk.Library);
+        await it.On();
+        it.Assistant.Use(new Pick("custom", "m", ""));
+        var before = it.Sent.Count;
+        var changed = 0;
+        it.Sensing.Changed += () => changed++;
+        it.Assistant.Rest();
+        Assert.True(changed > 0);
+        await it.Desk.Edit("茶.md", Tea.Replace("八十度", "八十五度"));
+        await Task.Delay(300);
+        await it.Sensing.Ask(it.Desk.Library, "解渴", 12, null, default);
+        Assert.Equal((before, false), (it.Sent.Count, it.Sensing.IsOn));
+        // 算好的留着，再打开不用从头来。
+        await it.On();
+        Assert.Equal(["茶 › 水温\n龙井八十五度。"], it.Sent.Skip(before).SelectMany(one => one).Select(one => one.Trim()));
+    }, ("茶.md", Tea));
+
+    [Fact]
+    public void 正算着的时候不用模型了_手上这一批以后就不发() => With(async it =>
+    {
+        it.Sensing.Begin(it.Desk.Library);
+        var asked = 0;
+        it.Fake.Answer = ask => ++asked == 2 ? new FakeModel.Reply([], 200) { Hangs = true } : Made(ask);
+        var running = it.On();
+        await Handy.Until(() => Task.FromResult(it.Fake.Seen.Count == 2), "问到第二回");
+        it.Assistant.Rest();
+        await running;
+        Assert.Equal((2, false, null), (it.Sent.Count, it.Sensing.IsRunning, it.Sensing.Fault));
+    }, [.. Enumerable.Range(0, 70).Select(at => ($"{at}.md", $"# 第 {at} 篇\n\n喝茶的第 {at} 天。\n"))]);
+
+    [Fact]
     public void 停得下来_接着算没算完的_清了什么都不剩() => With(async it =>
     {
         it.Sensing.Begin(it.Desk.Library);
@@ -192,6 +259,62 @@ public class SensingTests : LibraryBench
         await it.Sensing.Restart();
         Assert.Contains("密钥不对", it.Sensing.Fault);
     }, [.. Enumerable.Range(0, 12).Select(at => ($"{at}.md", $"# 第 {at} 篇\n\n喝茶的第 {at} 天。\n"))]);
+
+    [Theory]
+    [InlineData("""{"error":{"code":"Arrearage","message":"Access denied"}}""", "余额", 1), InlineData("""{"error":{"message":"API key not valid"}}""", "API key not valid", 10)]
+    public void 算到一半账户出了问题_停下来说原因_好了接着算(string wrong, string want, int most) => With(async it =>
+    {
+        it.Sensing.Begin(it.Desk.Library);
+        await it.On();
+        for (var at = 0; at < 5; at++) await it.Desk.Edit($"{at}.md", $"# 第 {at} 篇\n\n改过的第 {at} 天。\n");
+        var before = it.Sent.Count;
+        it.Fake.Answer = _ => FakeModel.Json(400, wrong);
+        await it.Sensing.Restart();
+        Assert.Contains(want, it.Sensing.Fault);
+        Assert.InRange(it.Sent.Count - before, 1, most);
+        before = it.Sent.Count;
+        it.Fake.Answer = Made;
+        await it.Sensing.Restart();
+        Assert.Null(it.Sensing.Fault);
+        Assert.Equal(5, it.Sent.Skip(before).SelectMany(one => one).Distinct().Count(one => one.Contains("改过的")));
+        before = it.Sent.Count;
+        await it.Sensing.Restart();
+        Assert.Equal(before, it.Sent.Count);
+    }, [.. Enumerable.Range(0, 12).Select(at => ($"{at}.md", $"# 第 {at} 篇\n\n喝茶的第 {at} 天。\n"))]);
+
+    [Fact]
+    public void 只有一两段不肯的_后面又算成了才跳过它() => With(async it =>
+    {
+        it.Sensing.Begin(it.Desk.Library);
+        await it.On();
+        await it.Desk.Edit("3.md", "# 第 3 篇\n\n改过的第 3 天。\n");
+        it.Fake.Answer = _ => FakeModel.Json(400, "{}");
+        await it.Sensing.Restart();
+        // 就这一段，说不准是它不行还是账户不行，下次还问。
+        var before = it.Sent.Count;
+        it.Fake.Answer = Made;
+        await it.Sensing.Restart();
+        Assert.Equal(before + 1, it.Sent.Count);
+    }, [.. Enumerable.Range(0, 5).Select(at => ($"{at}.md", $"# 第 {at} 篇\n\n喝茶的第 {at} 天。\n"))]);
+
+    [Fact]
+    public void 不肯的排在最后_前面算成了也跳过它() => With(async it =>
+    {
+        it.Sensing.Begin(it.Desk.Library);
+        await it.On();
+        it.Fake.Answer = ask => ask.Body!["input"]!.AsArray().Any(one => one!.GetValue<string>().Contains("太长")) ? FakeModel.Json(400, "{}") : Made(ask);
+        await it.Desk.Edit("3.md", "# 第 3 篇\n\n太长的第 3 天。\n");
+        await it.Sensing.Restart();
+        // 只有它一段的那一趟，说不准是谁的事。
+        Assert.Equal((4, 5), it.Sensing.Progress);
+        // 新改的排在前面，不肯的总是最后一段。
+        await it.Desk.Edit("1.md", "# 第 1 篇\n\n改过的第 1 天。\n");
+        await it.Sensing.Restart();
+        Assert.Equal((null, (5, 5)), (it.Sensing.Fault, it.Sensing.Progress));
+        var before = it.Sent.Count;
+        await it.Sensing.Restart();
+        Assert.Equal((before, (5, 5)), (it.Sent.Count, it.Sensing.Progress));
+    }, [.. Enumerable.Range(0, 5).Select(at => ($"{at}.md", $"# 第 {at} 篇\n\n喝茶的第 {at} 天。\n"))]);
 
     [Fact]
     public async Task 压成一个字节一个数_像不像几乎不变_坏了重来()

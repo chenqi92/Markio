@@ -96,7 +96,8 @@ internal sealed partial class LineField : Grid
     }
 
     /// <summary>光标放进来，原来的字都选上，直接打就换掉。</summary>
-    public void Enter()
+    /// <param name="isGoingOn">接着写的，光标放在末尾，不选。</param>
+    public void Enter(bool isGoingOn = false)
     {
         if (!Box.IsLoaded)
         {
@@ -104,12 +105,13 @@ internal sealed partial class LineField : Grid
             return;
         }
         Box.Focus(FocusState.Programmatic);
-        Box.SelectAll();
+        if (isGoingOn) Box.Select(Box.Text.Length, 0);
+        else Box.SelectAll();
 
         void Later(object sender, RoutedEventArgs args)
         {
             Box.Loaded -= Later;
-            Enter();
+            Enter(isGoingOn);
         }
     }
 }

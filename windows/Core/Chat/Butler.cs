@@ -24,6 +24,28 @@ public sealed class Butler(ILibrary library, int room, bool reads = false, Scope
 
     public IReadOnlyList<Proposal> Proposals => proposals;
 
+    /// <summary>上回提过、人还没点的。这回照改过以后的样子接着提，不重提。</summary>
+    private readonly List<Proposal> before = [];
+
+    /// <summary>接着上回往下翻。</summary>
+    public async Task Recall(IEnumerable<Proposal> waiting)
+    {
+        before.AddRange(waiting);
+        var ids = (await Cards().ConfigureAwait(false)).GroupBy(card => (card.Place, card.Path)).ToDictionary(same => same.Key, same => same.First().Id);
+        foreach (var one in before.Where(one => one.Kind != ProposalKind.Create))
+        {
+            if (!ids.TryGetValue((one.Place, one.Path), out var id)) continue;
+            try
+            {
+                if (one.Applied(await Text(id).ConfigureAwait(false)) is { } next) drafts[id] = next;
+            }
+            catch (Trouble)
+            {
+                // 打不开的，真要改的时候会说。
+            }
+        }
+    }
+
     /// <summary>做完的一次。</summary>
     /// <param name="Step">界面上写的一句：找了什么，读了哪一篇。</param>
     public sealed record Deed(Cleaned Text, bool IsError, string Step);
@@ -39,10 +61,9 @@ public sealed class Butler(ILibrary library, int room, bool reads = false, Scope
             foreach (var (key, _) in input) if (own.Input["properties"]?[key] is null) throw new Wrong($"{name} 没有 {key} 这个参数");
             var (words, said) = await Do(name, input, cancel).ConfigureAwait(false);
             step = said;
-            var cleaned = Cleaned.Of(words);
             // 剩下一丁点的，给半句话还不如说够了。
             var rest = room - spent;
-            var (kept, left) = Budget.Fit(cleaned, rest < 200 && Budget.Size(cleaned) > rest ? 0 : rest);
+            var (kept, left) = Budget.Fit(words, rest < 200 && Budget.Size(words) > rest ? 0 : rest);
             spent += Budget.Size(kept);
             if (left > 0) kept += Cleaned.Of(kept.Text.Length == 0 ? "读过的已经够多了，装不下更多。就用读到的回答。" : $"\n（后面还有 {left} 字装不下了，就用读到的回答。）");
             return new Deed(kept, false, step);
@@ -53,7 +74,7 @@ public sealed class Butler(ILibrary library, int room, bool reads = false, Scope
         }
     }
 
-    private Task<(string Words, string Step)> Do(string name, JsonObject input, CancellationToken cancel) => name switch
+    private Task<(Cleaned Words, string Step)> Do(string name, JsonObject input, CancellationToken cancel) => name switch
     {
         "search_notes" => Search(Need(input, "query"), May(input, "folder"), May(input, "tag"), cancel),
         "read_note" => Read(Need(input, "path"), Number(input, "from") ?? 1),
@@ -133,7 +154,7 @@ public sealed class Butler(ILibrary library, int room, bool reads = false, Scope
 
     // 读
 
-    private async Task<(string, string)> Search(string query, string? folder, string? tag, CancellationToken cancel)
+    private async Task<(Cleaned, string)> Search(string query, string? folder, string? tag, CancellationToken cancel)
     {
         var step = $"找“{query}”";
         var cards = await Inside(folder, await Cards().ConfigureAwait(false)).ConfigureAwait(false);
@@ -148,37 +169,37 @@ public sealed class Butler(ILibrary library, int room, bool reads = false, Scope
         if (found.Count == 0)
         {
             var ids = cards.Select(card => card.Id).ToHashSet();
-            found = [.. (await library.Search(query, 30).ConfigureAwait(false)).Where(one => ids.Contains(one.Card.Id) && one.Range is not null).Take(12).Select(one => new Passage(one.Card, "", one.Snippet, one.Range!.Value, 0, 0, one.Snippet, one.Marks))];
+            found = [.. (await library.Search(query, 30).ConfigureAwait(false)).Where(one => ids.Contains(one.Card.Id)).Select(one => one.Passage).OfType<Passage>().Take(12)];
         }
-        if (found.Count == 0) return ("没有找到。换一种说法，或者换几个词再找。", step);
+        if (found.Count == 0) return (Cleaned.Of("没有找到。换一种说法，或者换几个词再找。"), step);
         var names = await Names(await Cards().ConfigureAwait(false)).ConfigureAwait(false);
-        var output = new List<string>();
+        var output = new List<Cleaned>();
         foreach (var one in found)
         {
             cancel.ThrowIfCancellationRequested();
             var line = LineOf(await Text(one.Card.Id).ConfigureAwait(false), one.Range.Start);
-            output.Add($"{names(one.Card)}{(one.Section.Length > 0 ? $" › {one.Section}" : "")}（第 {line} 行）\n{one.Text}");
+            output.Add(Cleaned.Of($"{names(one.Card)}{(one.Section.Length > 0 ? $" › {one.Section}" : "")}（第 {line} 行）\n") + one.Given);
         }
-        return (string.Join("\n\n", output), step);
+        return (Cleaned.Join("\n\n", output), step);
     }
 
-    private async Task<(string, string)> Read(string path, int from)
+    private async Task<(Cleaned, string)> Read(string path, int from)
     {
         var (card, name) = await Find(path).ConfigureAwait(false);
         var text = await Text(card.Id).ConfigureAwait(false);
         var starts = new LineIndex(text);
-        if (from > starts.Count) return ($"这一篇一共 {starts.Count} 行。", $"读 {name}");
+        if (from > starts.Count) return (Cleaned.Of($"这一篇一共 {starts.Count} 行。"), $"读 {name}");
         var (first, last) = (Math.Max(0, from - 1), Math.Max(0, from - 1));
         var size = 0;
         while (last < starts.Count && (last == first || size + Budget.Size(text.AsSpan(starts.Start(last), LineEnd(last) - starts.Start(last))) <= MostRead)) size += Budget.Size(text.AsSpan(starts.Start(last), LineEnd(last++) - starts.Start(last - 1)));
-        // 从账号块中间接着读的，整篇一起看才认得出来。
-        var words = Cleaned.Of(text, new Span(starts.Start(first), LineEnd(last - 1))).Text;
-        return (last < starts.Count ? $"{words}\n（到第 {last} 行，一共 {starts.Count} 行。接着读用 from={last + 1}。）" : words.Length > 0 ? words : "（空的）", $"读 {name}");
+        // 从账号块、私钥中间接着读的，整篇一起看才认得出来。
+        var words = Cleaned.Of(text, new Span(starts.Start(first), LineEnd(last - 1)));
+        return (last < starts.Count ? words + Cleaned.Of($"\n（到第 {last} 行，一共 {starts.Count} 行。接着读用 from={last + 1}。）") : words.Text.Length > 0 ? words : Cleaned.Of("（空的）"), $"读 {name}");
 
         int LineEnd(int line) => line + 1 < starts.Count ? starts.Start(line + 1) : text.Length;
     }
 
-    private async Task<(string, string)> List(string? folder)
+    private async Task<(Cleaned, string)> List(string? folder)
     {
         var goal = Bare(folder ?? "");
         var step = goal.Length > 0 ? $"看 {goal} 里有什么" : "看有哪些笔记";
@@ -191,11 +212,11 @@ public sealed class Butler(ILibrary library, int room, bool reads = false, Scope
         return (Listed([.. folders, .. files], "个"), step);
     }
 
-    private static string Listed(List<string> all, string unit) => all.Count == 0 ? "什么都没有。" : string.Join('\n', all.Take(MostListed)) + (all.Count > MostListed ? $"\n还有 {all.Count - MostListed} {unit}没列。" : "");
+    private static Cleaned Listed(List<string> all, string unit) => Cleaned.Of(all.Count == 0 ? "什么都没有。" : string.Join('\n', all.Take(MostListed)) + (all.Count > MostListed ? $"\n还有 {all.Count - MostListed} {unit}没列。" : ""));
 
-    private async Task<(string, string)> Tags() => (Listed([.. (await library.Tags().ConfigureAwait(false)).Select(tag => $"{tag.Name} {tag.Count}")], "个"), "看有哪些标签");
+    private async Task<(Cleaned, string)> Tags() => (Listed([.. (await library.Tags().ConfigureAwait(false)).Select(tag => $"{tag.Name} {tag.Count}")], "个"), "看有哪些标签");
 
-    private async Task<(string, string)> Tasks(string? folder, CancellationToken cancel)
+    private async Task<(Cleaned, string)> Tasks(string? folder, CancellationToken cancel)
     {
         var cards = await Inside(folder, await Cards().ConfigureAwait(false)).ConfigureAwait(false);
         var ids = cards.Select(card => card.Id).ToHashSet();
@@ -209,17 +230,17 @@ public sealed class Butler(ILibrary library, int room, bool reads = false, Scope
             output.AddRange(same.Select(todo => $"{names(todo.Card)} 第 {LineOf(text, todo.Mark)} 行：{todo.Text}"));
         }
         if (todos.Count > MostListed) output.Add($"还有 {todos.Count - MostListed} 件没列。");
-        return (output.Count == 0 ? "没有没做完的待办。" : string.Join('\n', output), "看待办");
+        return (Cleaned.Of(output.Count == 0 ? "没有没做完的待办。" : string.Join('\n', output)), "看待办");
     }
 
     // 提议
 
-    private const string Noted = "记下了，等人点头才会写进去。";
+    private static readonly Cleaned Noted = Cleaned.Of("记下了，等人点头才会写进去。");
 
     /// <summary>占位的那几个字不是真的内容，写进笔记就把原来的密钥弄没了。</summary>
     private static void Refuse(params ReadOnlySpan<string> texts)
     {
-        foreach (var text in texts) if (text.Contains(Cleaned.Account, StringComparison.Ordinal) || text.Contains(Cleaned.Key, StringComparison.Ordinal)) throw new Wrong("“没有发送”那几处是占位的，不能写进笔记。改不带它的那一小段");
+        foreach (var text in texts) if (Cleaned.HasMarks(text)) throw new Wrong("“没有发送”那几处是占位的，不能写进笔记。改不带它的那一小段");
     }
 
     private async Task Writable(DocCard card, string name)
@@ -227,7 +248,7 @@ public sealed class Butler(ILibrary library, int room, bool reads = false, Scope
         if ((await library.Places().ConfigureAwait(false)).FirstOrDefault(place => place.Id == card.Place)?.IsReadOnly != false) throw new Wrong($"{name} 所在的地方只看不改");
     }
 
-    private async Task<(string, string)> Edit(string path, string old, string now)
+    private async Task<(Cleaned, string)> Edit(string path, string old, string now)
     {
         Refuse(old, now);
         var (card, name) = await Find(path).ConfigureAwait(false);
@@ -243,7 +264,7 @@ public sealed class Butler(ILibrary library, int room, bool reads = false, Scope
         return (Noted, step);
     }
 
-    private async Task<(string, string)> Append(string path, string text)
+    private async Task<(Cleaned, string)> Append(string path, string text)
     {
         Refuse(text);
         var (card, name) = await Find(path).ConfigureAwait(false);
@@ -254,7 +275,7 @@ public sealed class Butler(ILibrary library, int room, bool reads = false, Scope
         return (Noted, $"提议在 {name} 末尾加一段");
     }
 
-    private async Task<(string, string)> Create(string path, string text)
+    private async Task<(Cleaned, string)> Create(string path, string text)
     {
         Refuse(text);
         var goal = Bare(path);
@@ -268,7 +289,7 @@ public sealed class Butler(ILibrary library, int room, bool reads = false, Scope
         if (!Paths.IsDoc(goal)) goal += ".md";
         if (!Paths.IsSound(goal)) throw new Wrong($"{goal} 不能当名字");
         var cards = await library.Docs().ConfigureAwait(false);
-        if (cards.Any(card => card.Place == place.Id && Paths.Same(card.Path, goal)) || proposals.Exists(one => one.Kind == ProposalKind.Create && one.Place == place.Id && Paths.Same(one.Path, goal))) throw new Wrong($"已经有 {goal} 了，换个名字，或者改那一篇");
+        if (cards.Any(card => card.Place == place.Id && Paths.Same(card.Path, goal)) || before.Concat(proposals).Any(one => one.Kind == ProposalKind.Create && one.Place == place.Id && Paths.Same(one.Path, goal))) throw new Wrong($"已经有 {goal} 了，换个名字，或者改那一篇");
         proposals.Add(new Proposal(Guid.NewGuid(), ProposalKind.Create, place.Id, goal, "", text));
         return (Noted, $"提议新建 {goal}");
     }

@@ -39,7 +39,7 @@ internal sealed partial class Flat : Button
         UseSystemFocusVisuals = true;
         this.Named(name);
         if (hasTip) ToolTipService.SetToolTip(this, name);
-        Click += (_, _) => act();
+        this.Runs(act);
     }
 
     /// <summary>一个图标的按钮。</summary>

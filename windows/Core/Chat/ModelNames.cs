@@ -5,7 +5,20 @@ namespace Markio.Chat;
 
 /// <summary>名单里的一个模型。</summary>
 /// <param name="Context">上下文多长，没说的是空的。</param>
-public sealed record ModelName(string Id, string Name, int? Context = null);
+public sealed record ModelName(string Id, string Name, int? Context = null)
+{
+    /// <summary>名字里有这几个字的。打全了的排最前面，回车选的就是它；名单上没有的，照打的那样也能用，放在最后。</summary>
+    public static IReadOnlyList<ModelName> Matching(IReadOnlyList<ModelName> all, string words)
+    {
+        var goal = words.Trim();
+        if (goal.Length == 0) return all;
+        bool Has(string name) => name.Contains(goal, StringComparison.OrdinalIgnoreCase);
+        bool Is(string name) => name.Equals(goal, StringComparison.OrdinalIgnoreCase);
+        List<ModelName> found = [.. all.Where(one => Has(one.Id) || Has(one.Name)).OrderBy(one => one.Id == goal ? 0 : Is(one.Id) ? 1 : Is(one.Name) ? 2 : 3)];
+        if (all.All(one => one.Id != goal)) found.Add(new ModelName(goal, ""));
+        return found;
+    }
+}
 
 /// <summary>有哪些模型，问对面要。</summary>
 internal static class ModelNames
@@ -24,6 +37,7 @@ internal static class ModelNames
             await using var flow = await web.Open(new HttpAsk("GET", next, Phrasing.Headers(route, false)), Outlet.Patience, cancel).ConfigureAwait(false);
             var body = await flow.Text(16 << 20, cancel).ConfigureAwait(false);
             if (flow.Status is < 200 or >= 300) throw new Trouble(TroubleCode.BadServer, Mishap.Of(flow.Status, body, null, int.MaxValue).Words);
+            if (Outlet.IsPage(body)) throw new Trouble(TroubleCode.BadServer, Mishap.Of(Hearing.WebPage, "").Words);
             JsonNode? node;
             try
             {

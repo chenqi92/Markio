@@ -9,7 +9,8 @@ namespace Markio.Ui.Chat;
 /// <summary>以前的对话：找、打开、改名、存成一篇、删。</summary>
 internal static class ChatList
 {
-    public static void Show(FrameworkElement at, AppModel model, ChatState chat)
+    /// <param name="shut">收起来以后键盘去哪里：打开它的那个按钮多半已经换成新的了。</param>
+    public static void Show(FrameworkElement at, AppModel model, ChatState chat, Action shut)
     {
         const double wide = 316;
         var rows = new FixedRows(36) { Height = 36 };
@@ -19,6 +20,7 @@ internal static class ChatList
         words.Typed += now => _ = Look(now);
         flyout.Content = Make.Column(0, words, rows).With(it => it.Width = wide);
         flyout.Opened += (_, _) => words.Enter();
+        flyout.Then(shut);
         _ = Look("");
         flyout.ShowAt(at, new FlyoutShowOptions { Placement = FlyoutPlacementMode.BottomEdgeAlignedLeft });
 

@@ -56,6 +56,9 @@ public sealed partial class Editor
     private CancellationTokenSource? outlining;
     private bool isClosed, isFocused, isComposing, wasLocked;
 
+    /// <summary>在一对换行符中间打了字，前面的那个 <c>\r</c> 落在哪里。</summary>
+    private int? torn;
+
     /// <summary>屏幕上涂的是哪一次，那时光标在哪里。</summary>
     private int ticket;
     private Span openAt = Nowhere;
@@ -95,6 +98,7 @@ public sealed partial class Editor
             isComposing = value;
             if (!value && !isClosed && !IsSaved) ScheduleSave();
             if (!value && isFitDue) FitDiagrams();
+            if (!value && torn is not null) MendSoon();
             if (!value && !isClosed) Titles.Stirred();
         }
     }
@@ -246,7 +250,10 @@ public sealed partial class Editor
         if (head > 0 && char.IsHighSurrogate(old[head - 1])) head--;
         if (tail > 0 && char.IsLowSurrogate(old[old.Length - tail])) tail--;
         var (range, with) = (new Span(head, old.Length - tail), now[head..(now.Length - tail)]);
-        Draft.Edit(range, with);
+        // 光标报得早一步晚一步，算出来的头就差一个字，两处都看。已经拆开的，补好以前打的都算同一步。
+        var isHalf = torn is not null;
+        foreach (var at in (int[])[range.Start - 1, range.Start]) if (IsPair(old, at) && at < now.Length && now[at] == '\r' && !IsPair(now, at)) torn = at;
+        Draft.Edit(range, with, isTied: isHalf);
         Sheet.Edit(range, with.Length, now);
         typedAt = range.Start + with.Length;
         openAt = Moved(openAt, new TextEdit(range, with));
@@ -255,6 +262,30 @@ public sealed partial class Editor
         Hold();
         Share([new TextEdit(range, with)]);
         ScheduleSave();
+        if (torn is not null) MendSoon();
+    }
+
+    private static bool IsPair(string text, int at) => at >= 0 && at + 1 < text.Length && text[at] == '\r' && text[at + 1] == '\n';
+
+    /// <summary>屏幕正说着字变了，这时候不能回头改它，等它说完。</summary>
+    private async void MendSoon()
+    {
+        await Task.Yield();
+        if (!isClosed) Mend();
+    }
+
+    /// <summary>行尾打的字落在 <c>\r</c> 和 <c>\n</c> 中间的，挪到前面去，不然存的时候从这里断成两行。拼着字的等拼完。</summary>
+    private void Mend()
+    {
+        if (torn is not { } at || IsComposing) return;
+        torn = null;
+        var text = Draft.Text;
+        if (at >= text.Length || text[at] != '\r' || text.IndexOf('\n', at) is not (> 0 and var end) || end == at + 1) return;
+        var edit = new TextEdit(new Span(at, end), text[(at + 1)..end] + "\r");
+        int Back(int place) => place > at && place <= end ? place - 1 : place;
+        var select = new Span(Back(PageChosen.Start), Back(PageChosen.End));
+        Draft.Edit(edit.Range, edit.Text, isTied: true);
+        Apply(new TextChange([edit], select));
     }
 
     public void SelectionChanged(ISurface? from = null)
@@ -309,36 +340,44 @@ public sealed partial class Editor
     public void Insert(string words)
     {
         if (surface is null || IsLocked) return;
-        var (range, clean) = (surface.Selection, words.EvenLines());
+        var (range, clean) = (Draft.Whole(surface.Selection), Lined(words));
         Draft.Edit(range, clean);
         Apply(new TextChange([new TextEdit(range, clean)], Span.At(range.Start + clean.Length)));
         ScheduleSave();
     }
 
-    /// <summary>这一段换成别的字，算一步撤销。正拼着字、锁着的时候不换，返回假。</summary>
-    public bool Swap(Span range, string words)
+    /// <summary>换行照这一篇的来。写成别的，存盘时还要再改一遍，撤销就要多按一下。</summary>
+    private string Lined(string words) => Coding.Newline == Newline.Mixed ? words.EvenLines().Replace("\n", Draft.Newline, StringComparison.Ordinal) : Coding.Unify(words);
+
+    /// <summary>这一段换成别的字，算一步撤销，返回新字在哪里。正拼着字、锁着的时候不换，返回空。</summary>
+    public Span? Swap(Span range, string words)
     {
-        if (IsLocked || IsAnyComposing || range.Start < 0 || range.End > Draft.Length) return false;
-        var edit = new TextEdit(range, words.EvenLines());
+        if (IsLocked || IsAnyComposing || range.Start < 0 || range.End > Draft.Length) return null;
+        var edit = new TextEdit(range, Lined(words));
         var change = new TextChange([edit], Span.At(range.Start + edit.Text.Length));
         Draft.Edit(change, [Picked]);
         Apply(change);
         ScheduleSave();
-        return true;
+        return new Span(range.Start, range.Start + edit.Text.Length);
     }
 
-    public void Undo() => Step(IsLocked ? null : Draft.Undo());
+    public void Undo() => Step(Draft.Undo);
 
-    public void RedoStep() => Step(IsLocked ? null : Draft.Redo());
+    public void RedoStep() => Step(Draft.Redo);
 
-    private void Step(TextChange? change)
+    private void Step(Func<TextChange?> go)
     {
-        if (change is null) return;
-        Apply(change, isFresh: false);
-        if (change.Select is { } select)
+        var (isDone, select) = (false, (Span?)null);
+        while (!IsLocked && (!isDone || Draft.IsHalfway) && go() is { } change)
         {
-            surface?.Show(select);
-            code?.Show(select);
+            Apply(change, isFresh: false);
+            (isDone, select) = (true, change.Select ?? select);
+        }
+        if (!isDone) return;
+        if (select is { } here)
+        {
+            surface?.Show(here);
+            code?.Show(here);
         }
         ScheduleSave();
     }
@@ -437,7 +476,7 @@ public sealed partial class Editor
     private Span PageChosen => surface?.Selection ?? left?.Select ?? default;
 
     /// <summary>选着哪里，看是哪一面在写。纸撤走了，就是撤走那时候选着的。</summary>
-    private Span Picked => IsCoding ? Carets.All[Carets.Main].Range : PageChosen;
+    private Span Picked => IsCoding ? Carets.All[Carets.Main].Range : Draft.Whole(PageChosen);
 
     /// <summary>选着哪里。</summary>
     public Span Selected => Picked;

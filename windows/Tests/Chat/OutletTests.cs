@@ -108,6 +108,105 @@ public class OutletTests : Bench
         Assert.Equal([1, 3, 1, 3], waits);
     }
 
+    /// <summary>接下来了却一直没有动静的那种对面。</summary>
+    private sealed class Mute(int? status, string said = "") : IStreams
+    {
+        public int Asked { get; private set; }
+
+        public Task<HttpFlow> Open(HttpAsk ask, TimeSpan patience, CancellationToken cancel)
+        {
+            Asked++;
+            if (status is not { } own) throw new Trouble(TroubleCode.Slow, "等了很久，服务器没有回应");
+            var left = System.Text.Encoding.UTF8.GetBytes(said);
+            return Task.FromResult(new HttpFlow(own, HttpAsk.Table(), (into, _) =>
+            {
+                if (left.Length == 0) throw new Trouble(TroubleCode.Slow, "等了很久，服务器没有回应");
+                left.CopyTo(into);
+                (var size, left) = (left.Length, []);
+                return ValueTask.FromResult(size);
+            }, () => { }));
+        }
+    }
+
+    [Theory]
+    [InlineData(null, "", EndKind.Failed), InlineData(200, "", EndKind.Cut), InlineData(200, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"半句\"}}]}\n\n", EndKind.Cut)]
+    public async Task 等太久的_不自己重发_说的是等了很久(int? status, string said, EndKind end)
+    {
+        var mute = new Mute(status, said);
+        var outlet = new Outlet(mute, _ => true, _ => true) { Rest = (wait, _) => Task.Run(() => waits.Add(wait.TotalSeconds)) };
+        var all = new List<Heard>();
+        await foreach (var one in outlet.Say(Route(), Hello, default)) all.Add(one);
+        Assert.Equal((end, "等了很久，它没有回应", said.Length > 0 ? "半句" : ""), (End(all).Kind, End(all).Message, Text(all)));
+        Assert.Equal("等了很久，它没有回应", Ending.Of(End(all).Kind, End(all).Message).Words);
+        Assert.Equal("等了很久，它没有回应", (await Assert.ThrowsAsync<Trouble>(() => outlet.Vectors(Route(), [Cleaned.Of("茶")], default))).Message);
+        Assert.Equal((2, 0), (mute.Asked, waits.Count));
+    }
+
+    [Fact]
+    public async Task 接下来以后断了的_一次都不自己重发()
+    {
+        model.Answer = _ => FakeModel.Says() with { Parts = [": 还在\n\n"], Breaks = true };
+        Assert.Equal((EndKind.Cut, "连接断了", 1), (End(await Say()).Kind, End(await Say()).Message, model.Seen.Count - 1));
+        Assert.Equal("连接断了", (await Assert.ThrowsAsync<Trouble>(() => new Outlet(web, _ => true, _ => true) { Rest = (_, _) => Task.Run(() => waits.Add(0)) }.Vectors(Route(), [Cleaned.Of("茶")], default))).Message);
+        Assert.Equal(3, model.Seen.Count);
+        Assert.Empty(waits);
+    }
+
+    [Theory]
+    [InlineData("<!doctype html><html>登录</html>"), InlineData("\uFEFF\n  <html><body>data: 首页</body></html>")]
+    public async Task 地址回的是网页_说是网页(string page)
+    {
+        const string want = "这个地址回的是网页，不是接口";
+        model.Answer = _ => FakeModel.Json(200, page);
+        foreach (var wire in (Wire[])[Wire.Completions, Wire.Messages])
+        {
+            var all = await Say(Route(wire));
+            Assert.Equal((EndKind.Failed, want, ""), (End(all).Kind, End(all).Message, Text(all)));
+        }
+        Assert.Equal(want, await Outlet().Try(Route(), default));
+        Assert.Equal(want, (await Assert.ThrowsAsync<Trouble>(() => ModelNames.All(Route(), web, default))).Message);
+        Assert.Equal(want, (await Assert.ThrowsAsync<Trouble>(() => new Outlet(web, _ => true, _ => true).Vectors(Route(), [Cleaned.Of("茶")], default))).Message);
+        Assert.Equal(5, model.Seen.Count);
+        Assert.Empty(waits);
+    }
+
+    [Fact]
+    public async Task 流里的错只是一句话_说得出是什么_不自己重发()
+    {
+        foreach (var said in (string[])["data: {\"error\":\"model is broken\"}\n\n", "data: {\"error\":\"model is broken\"}\n\ndata: [DONE]\n\n", "{\"error\":\"model is broken\"}"])
+        {
+            foreach (var wire in (Wire[])[Wire.Completions, Wire.Messages])
+            {
+                if (wire == Wire.Messages && said[0] == 'd') continue;
+                model.Next.Enqueue(new FakeModel.Reply([said]));
+                Assert.Equal((EndKind.Failed, "对面出错了，等一会儿再试：model is broken"), (End(await Say(Route(wire))).Kind, End(await Again()).Message));
+                Task<List<Heard>> Again()
+                {
+                    model.Next.Enqueue(new FakeModel.Reply([said]));
+                    return Say(Route(wire));
+                }
+            }
+        }
+        model.Next.Enqueue(new FakeModel.Reply(["event: error\ndata: {\"type\":\"error\",\"error\":\"model is broken\"}\n\n"]));
+        Assert.Equal("对面出错了，等一会儿再试：model is broken", End(await Say(Route(Wire.Messages))).Message);
+        Assert.Empty(waits);
+        // 说得出是哪一种的，照那一种说。
+        model.Next.Enqueue(new FakeModel.Reply(["data: {\"error\":{\"code\":\"context_length_exceeded\",\"message\":\"too long\"}}\n\n"]));
+        Assert.Equal("太长了，它装不下", End(await Say()).Message);
+    }
+
+    [Fact]
+    public async Task 断在工具半路的_再试时前一次的全扔掉()
+    {
+        var uses = FakeModel.Uses(("append_note", """{"path":"茶.md","text":"水"}"""));
+        model.Next.Enqueue(new FakeModel.Reply([uses.Parts[0], "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":7,\"completion_tokens\":7}}\n\ndata: {\"error\":{\"message\":\"Overloaded\",\"code\":529}}\n\n"]));
+        model.Next.Enqueue(FakeModel.Ends("stop", "好"));
+        var all = await Say();
+        Assert.Equal(("好", 2), (Text(all), model.Seen.Count));
+        Assert.Empty(all.OfType<Heard.Tool>());
+        Assert.Empty(all.OfType<Heard.Usage>());
+    }
+
     [Fact]
     public async Task 随时能停_那一头知道人走了()
     {
@@ -138,7 +237,7 @@ public class OutletTests : Bench
         Assert.All(model.Seen, one => Assert.Equal(("K", "2026-10-21", false), (one.Headers["x-api-key"], one.Headers["anthropic-version"], one.Headers.ContainsKey("authorization"))));
         model.Answer = _ => FakeModel.Json(401, "{}");
         Assert.Equal("密钥不对，或者没有权限", (await Assert.ThrowsAsync<Trouble>(() => ModelNames.All(Route(), web, default))).Message);
-        model.Answer = _ => FakeModel.Json(200, "<html>登录</html>");
+        model.Answer = _ => FakeModel.Json(200, "OK");
         Assert.Equal("这个地址给的不是模型名单", (await Assert.ThrowsAsync<Trouble>(() => ModelNames.All(Route(), web, default))).Message);
     }
 
@@ -152,5 +251,19 @@ public class OutletTests : Bench
         var route = Route(key: "真的密钥");
         Assert.DoesNotContain("真的密钥", $"{route} {route.Speaker} {route.Door}");
         Assert.DoesNotContain("K", JsonNode.Parse(Phrasing.Of(route, Hello).Body!)!.ToJsonString());
+    }
+
+    [Fact]
+    public void 带着工具单子_不许用的写明白()
+    {
+        Line[] lines = [new Line.Asked(Cleaned.Of("翻")), new Line.Said(null, "", [new Call("c0", "list_tags", [])]), new Line.Found([new CallResult("c0", Cleaned.Of("没有标签"))])];
+        foreach (var (id, want) in new[] { ("anthropic", """{"type":"none"}"""), ("custom", "\"none\"") })
+        {
+            var provider = Shared.Provider(id)!;
+            var route = new Route(provider, "m", provider.Base.Length > 0 ? provider.Base : "http://127.0.0.1:1/v1", "K");
+            JsonNode Body(bool isMute) => JsonNode.Parse(Phrasing.Of(route, new Speech(null, lines, Shared.Tools, isMute)).Body!)!;
+            Assert.Equal(want, Body(true)["tool_choice"]!.ToJsonString());
+            Assert.Null(Body(false)["tool_choice"]);
+        }
     }
 }

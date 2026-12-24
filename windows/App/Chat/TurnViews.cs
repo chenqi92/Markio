@@ -5,7 +5,6 @@ using Markio.Ui.Side;
 using Markio.Writing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
-using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 
 namespace Markio.Ui.Chat;
@@ -40,7 +39,7 @@ internal sealed partial class SaidView : StackPanel
 
     private readonly ChatPane pane;
     private readonly ChatState chat;
-    private readonly Part mind = new(), steps = new(), changes = new(), end = new(), acts = new();
+    private readonly Part mind = new() { Stays = true }, steps = new() { Stays = true }, changes, end, acts;
     private readonly StackPanel paper = new() { Spacing = 4 };
     private readonly List<Sheet> sheets = [];
     private TextBlock? thoughts;
@@ -54,13 +53,19 @@ internal sealed partial class SaidView : StackPanel
     public SaidView(ChatPane pane, ChatState chat)
     {
         (this.pane, this.chat, Padding, Spacing) = (pane, chat, new Thickness(0, 8, 0, 6), 4);
+        // 点了就没有了的按钮，键盘回到写字的那一格。
+        (changes, end, acts) = (new Part { Lost = pane.Enter }, new Part { Lost = pane.Enter }, new Part { Lost = pane.Enter });
         foreach (var one in (UIElement[])[mind, steps, paper, changes, end, acts]) Children.Add(one);
     }
 
     public void Show(Turn.Said said, bool isLast, bool isRunning)
     {
-        if (ReferenceEquals(said, Said) && this.isRunning == isRunning && isLastOne == isLast) return;
-        var hasEnded = this.isRunning && !isRunning;
+        if (ReferenceEquals(said, Said) && this.isRunning == isRunning && isLastOne == isLast)
+        {
+            // 字没变，提议的几处可能正写着。
+            Changes();
+            return;
+        }
         (Said, this.isRunning, isLastOne) = (said, isRunning, isLast);
         Mind();
         Steps();
@@ -68,7 +73,6 @@ internal sealed partial class SaidView : StackPanel
         Changes();
         End();
         Acts();
-        if (hasEnded) FrameworkElementAutomationPeer.FromElement(acts)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
     }
 
     private bool isLastOne;
@@ -120,7 +124,7 @@ internal sealed partial class SaidView : StackPanel
     {
         var all = Said.Steps.ToList();
         var isBusy = isRunning && Said.Rounds.Count > 0 && (Said.Rounds[^1].Calls.Count > 0 || Said.Rounds[^1].Text.Length == 0);
-        steps.Show((all.Count, areStepsOpen, isBusy), () =>
+        steps.Show((all.Count, areStepsOpen, isBusy, isRunning), () =>
         {
             if (all.Count == 0) return null;
             UIElement? ring = isBusy ? new ProgressRing { Width = 14, Height = 14, MinWidth = 0, MinHeight = 0, Foreground = Worn.Brush(Use.Ink2) } : null;
@@ -243,9 +247,9 @@ internal sealed partial class SaidView : StackPanel
             return;
         }
         var canUndo = chat.CanUndo(Said);
-        changes.Show(((Values<Guid>)[.. all.Select(one => one.Id)], (Values<(Guid, bool)>)[.. Said.Settled.Select(one => (one.Key, one.Value)).OrderBy(one => one.Key)], isRunning, canUndo), () =>
+        changes.Show(((Values<Guid>)[.. all.Select(one => one.Id)], (Values<Guid>)[.. all.Select(one => one.Id).Where(chat.Now.IsTaken)], (Values<(Guid, bool)>)[.. Said.Settled.Select(one => (one.Key, one.Value)).OrderBy(one => one.Key)], isRunning, canUndo), () =>
         {
-            var waiting = Said.Waiting.ToList();
+            var waiting = Said.Waiting.Where(one => !chat.Now.IsTaken(one.Id)).ToList();
             var column = Make.Column(8, [.. all.Select(One)]);
             column.Margin = new Thickness(Side, 6, Side, 4);
             var row = new Flow { Gap = 8 };
@@ -272,8 +276,9 @@ internal sealed partial class SaidView : StackPanel
         var (verb, yes) = one.Kind switch { ProposalKind.Create => ("新建", "新建"), ProposalKind.Append => ("加在末尾", "加上"), _ => ("改", "改") };
         var name = Make.Words($"{verb}　{one.Path}", Voice.Ui, 13, 600);
         ToolTipService.SetToolTip(name, one.Path);
-        UIElement? state = Said.Settled.TryGetValue(one.Id, out var isDone)
-            ? Make.Row(4, isDone ? Make.Icon(Glyph.Check, 16, Use.Ok) : null, Make.Words(isDone ? "改好了" : "没改", Voice.Ui, 12.5, use: Use.Ink2)) : null;
+        UIElement? state = chat.Now.IsTaken(one.Id)
+            ? new ProgressRing { Width = 14, Height = 14, MinWidth = 0, MinHeight = 0, Foreground = Worn.Brush(Use.Accent) }.Named("正在写")
+            : Said.Settled.TryGetValue(one.Id, out var isDone) ? Make.Row(4, isDone ? Make.Icon(Glyph.Check, 16, Use.Ok) : null, Make.Words(isDone ? "改好了" : "没改", Voice.Ui, 12.5, use: Use.Ink2)) : null;
         var words = new Border { MinHeight = 20 };
         _ = Fill();
         var row = state is not null || isRunning ? null : Make.Row(8, Press.Of(yes, () => Settle([one], isDone: true)), Press.Of("不要", () => Settle([one], isDone: false)));
@@ -291,17 +296,16 @@ internal sealed partial class SaidView : StackPanel
 
     private void End()
     {
-        var (words, next) = isRunning ? (null, Ending.Next.Nothing) : Ending.Of(Said.End, Said.Why);
-        List<string> notes = [.. words is null ? [] : new[] { words }, .. isRunning ? [] : Ending.Notes(0, 0, dropped: Said.Dropped)];
+        var next = isRunning ? Ending.Next.Nothing : Ending.Of(Said.End, Said.Why, Said.CanGoOn).Next;
+        List<string> notes = isRunning ? [] : [.. Ending.Notes(Said)];
         end.Show((string.Join('\n', notes), next, isLastOne), () =>
         {
             if (notes.Count == 0) return null;
             var say = Make.Words(string.Join('\n', notes), Voice.Ui, 13, use: next == Ending.Next.Again ? Use.Bad : Use.Ink2, leading: 1.45, lines: 6);
-            AutomationProperties.SetLiveSetting(say, AutomationLiveSetting.Polite);
             var press = !isLastOne ? null : next switch
             {
                 Ending.Next.GoOn => Press.Of("接着说", () => _ = pane.Model.Attempt(chat.GoOn)),
-                Ending.Next.Again => Press.Of("再试", () => _ = pane.Model.Attempt(() => chat.Again(Said))),
+                Ending.Next.Again or Ending.Next.Redo => Press.Of(next == Ending.Next.Again ? "再试" : "重来", () => _ = pane.Model.Attempt(() => chat.Again(Said))),
                 _ => null,
             };
             return Make.Line("*,Auto", 10, say, press).With(it => it.Margin = new Thickness(Side, 2, Side, 2));

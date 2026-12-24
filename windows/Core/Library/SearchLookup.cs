@@ -8,7 +8,8 @@ internal sealed partial class SearchIndex
     /// <param name="Block">命中最多的那一段。只有名字对得上的没有。</param>
     public sealed record Hit(DocId Doc, Passage? Block);
 
-    public sealed record Passage(string Text, Span Range, IReadOnlyList<Span> Marks);
+    /// <param name="Sent">照整篇洗过的，和 <paramref name="Text"/> 一样的是空的。</param>
+    public sealed record Passage(string Text, string? Sent, Span Range, IReadOnlyList<Span> Marks);
 
     public sealed record Mention(DocId Doc, string Target, Span Range, Passage? Block);
 
@@ -42,7 +43,7 @@ internal sealed partial class SearchIndex
     private static Passage? Best(List<Terms> words, long key, Database db)
     {
         var (best, most) = ((Passage?)null, 0);
-        foreach (var block in db.Rows("SELECT text, start, end FROM blocks WHERE doc = ?1 ORDER BY seq", ReadPassage, key))
+        foreach (var block in db.Rows("SELECT text, sent, start, end FROM blocks WHERE doc = ?1 ORDER BY seq", ReadPassage, key))
         {
             var folded = new Terms(block.Text);
             var marks = words.ConvertAll(folded.Find);
@@ -54,7 +55,7 @@ internal sealed partial class SearchIndex
         return best;
     }
 
-    private static Passage ReadPassage(Database.Row row) => new(row.Text(0), new Span(row.Int(1), row.Int(2)), []);
+    private static Passage ReadPassage(Database.Row row) => new(row.Text(0), row.Maybe(1), new Span(row.Int(2), row.Int(3)), []);
 
     /// <summary>最后一段名字对得上的链接。是不是真的指过来，还要看解析的结果。</summary>
     public List<Mention> Mentions(IEnumerable<string> tails, PlaceId place) => Ask(db =>
@@ -69,7 +70,7 @@ internal sealed partial class SearchIndex
             foreach (var (doc, target, label, range, key) in links)
             {
                 if (doc is not { } id) continue;
-                var block = db.Rows("SELECT text, start, end FROM blocks WHERE doc = ?1 AND start <= ?2 AND end >= ?3 ORDER BY start DESC, seq DESC LIMIT 1",
+                var block = db.Rows("SELECT text, sent, start, end FROM blocks WHERE doc = ?1 AND start <= ?2 AND end >= ?3 ORDER BY start DESC, seq DESC LIMIT 1",
                     ReadPassage, key, range.Start, range.End).FirstOrDefault();
                 if (block is not null) block = block with { Marks = [.. new Terms(block.Text).Find(new Terms(label ?? target)).Take(1)] };
                 output.Add(new Mention(id, target, range, block));

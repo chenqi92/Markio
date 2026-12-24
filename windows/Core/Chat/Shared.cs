@@ -63,6 +63,17 @@ public sealed record ChatTask(string Id, string Name, string Keys, TaskOn On, Ta
 /// <param name="Writes">只是提议，要人点了才写。</param>
 public sealed record Tool(string Name, string Description, JsonObject Input, bool Writes = false);
 
+/// <summary>像密钥的一种样子。</summary>
+/// <param name="Hide">换掉的是第几组，0 是整个。</param>
+/// <param name="Stop">后面紧跟着这些字符的不算。</param>
+internal sealed record SecretRule(string Name, string Pattern, int Hide, SecretNeeds? Needs = null, string Stop = "");
+
+/// <summary>换掉的字里至少要有几个数字、大写、小写。</summary>
+internal sealed record SecretNeeds(int Digit = 0, int Upper = 0, int Lower = 0);
+
+/// <param name="Columns">表格里名字带着这些字的列，整列换掉。</param>
+internal sealed record SecretFile(string About, IReadOnlyList<SecretRule> Rules, IReadOnlyList<string> Columns);
+
 /// <summary>几端共用的那几份名单，编译的时候放进来的。</summary>
 public static class Shared
 {
@@ -81,6 +92,7 @@ public static class Shared
     private static readonly Lazy<ProviderFile> providers = new(() => Read<ProviderFile>("providers.json"));
     private static readonly Lazy<TaskFile> tasks = new(() => Read<TaskFile>("tasks.json"));
     private static readonly Lazy<ToolFile> tools = new(() => Read<ToolFile>("tools.json"));
+    private static readonly Lazy<SecretFile> secrets = new(() => Read<SecretFile>("secrets.json"));
 
 #if CN_ONLY
     public static IReadOnlyList<Provider> Providers { get; } = [.. providers.Value.Providers.Where(one => one.Cn)];
@@ -98,6 +110,9 @@ public static class Shared
     /// <summary>做一件事时先交代的，和让它自己翻笔记时先交代的。</summary>
     public static string TaskSystem => tasks.Value.System;
     public static string ToolSystem => tools.Value.System;
+
+    /// <summary>什么算密钥。</summary>
+    internal static SecretFile Secrets => secrets.Value;
 
     public static Provider? Provider(string? id) => Providers.FirstOrDefault(one => one.Id == id);
 

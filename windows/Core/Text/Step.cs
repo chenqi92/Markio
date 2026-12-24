@@ -19,6 +19,9 @@ internal sealed class Step(List<Step.Patch> patches)
 
     public Step(List<Patch> patches, Values<Span> before, Values<Span> after) : this(patches) => (Before, After) = (before, after);
 
+    /// <summary>补在上一步后面的，撤销、重做的时候一起走，不停在两步中间。</summary>
+    public bool IsTied { get; init; }
+
     /// <summary>改之前、改之后各是哪一份文字，见 <see cref="Draft.State"/>。</summary>
     public (long From, long To) States { get; set; }
 

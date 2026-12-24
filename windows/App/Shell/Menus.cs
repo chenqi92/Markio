@@ -82,11 +82,21 @@ internal static class Menus
     }
 
     /// <summary>对话框的样子跟着主题。</summary>
-    public static ContentDialog Dialog(XamlRoot root, string title, UIElement? content) => new()
+    public static ContentDialog Dialog(XamlRoot root, string title, UIElement? content)
     {
-        XamlRoot = root, Title = Make.Words(title, Voice.Heading, 19, Math.Max(500, Worn.Skin.Type.HeadingWeight), Use.Heading, lines: 3), Content = content,
-        RequestedTheme = Worn.Look.IsDark ? ElementTheme.Dark : ElementTheme.Light, DefaultButton = ContentDialogButton.Primary,
-    };
+        var dialog = new ContentDialog
+        {
+            XamlRoot = root, Title = Make.Words(title, Voice.Heading, 19, Math.Max(500, Worn.Skin.Type.HeadingWeight), Use.Heading, lines: 3), Content = content,
+            RequestedTheme = Worn.Look.IsDark ? ElementTheme.Dark : ElementTheme.Light, DefaultButton = ContentDialogButton.Primary,
+        };
+        // 打开它的那一下回车还按着，不能接着就替人答了。
+        dialog.PreviewKeyDown += (_, args) => args.Handled |= args.Key == VirtualKey.Enter && args.KeyStatus.WasKeyDown;
+        return dialog;
+    }
+
+    /// <summary>对话框里的东西最多这么宽。窗口窄的时候跟着窄，两边不会切掉。</summary>
+    /// <param name="edge">对话框自己的边以外，还让出多少。</param>
+    public static double Wide(XamlRoot root, double most, double edge = 0) => Math.Clamp(root.Size.Width - 66 - edge, 200, most);
 
     private static readonly Layers layers = new();
 
@@ -104,8 +114,21 @@ internal static class Menus
         }
     }
 
+    /// <summary>有对话框开着：迟到的“光标放回正文”不算，键盘归对话框。</summary>
+    public static bool IsAsking => !layers.IsEmpty;
+
     /// <summary>对话框关上了，键盘该回原来的地方。</summary>
     public static event Action? Closed;
+
+    /// <summary>菜单收起来以后，打开它的按钮多半已经换成新的了，键盘去哪里。从菜单里开了对话框的，键盘归对话框。</summary>
+    public static T Then<T>(this T flyout, Action act) where T : Microsoft.UI.Xaml.Controls.Primitives.FlyoutBase
+    {
+        flyout.Closed += (_, _) =>
+        {
+            if (layers.IsEmpty) act();
+        };
+        return flyout;
+    }
 
     /// <summary>不等人点，自己关上。被别的盖着的，也不再摆回来。</summary>
     public static void Close(ContentDialog dialog) => layers.Close(dialog);
@@ -121,7 +144,7 @@ internal static class Menus
     /// <summary>问一个名字。没改、空着都不算。</summary>
     public static async Task<string?> AskName(XamlRoot root, string title, string old)
     {
-        var field = new TextBox { Text = old, MinWidth = 340 }.Named(title);
+        var field = new TextBox { Text = old, MinWidth = Wide(root, 340) }.Named(title);
         var dialog = Dialog(root, title, field);
         (dialog.PrimaryButtonText, dialog.CloseButtonText) = ("好", "取消");
         field.Loaded += (_, _) =>

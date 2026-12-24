@@ -1,7 +1,6 @@
 using Markio.Design;
 using Markio.Ui.Side;
 using Microsoft.UI.Xaml;
-using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 
 namespace Markio.Ui.Editing;
@@ -16,7 +15,7 @@ internal static class ParcelDialog
         var list = new StackPanel();
         var scroll = Rows.Scroll(list).With(it => it.Height = Math.Min(330, root.Size.Height - 330));
         var about = Make.Words("", Voice.Ui, 13.5, 600, Use.Ink);
-        AutomationProperties.SetLiveSetting(about, Microsoft.UI.Xaml.Automation.Peers.AutomationLiveSetting.Polite);
+        Aloud.Follow(about);
         var linked = new CheckBox { Content = Make.Words("链接指到的几篇也带上", Voice.Ui, 14), MinHeight = 28, MinWidth = 0 }.Named("链接指到的几篇也带上");
         linked.Click += (_, _) => _ = parcel.Look(linked.IsChecked == true);
         var bar = new ProgressBar { Minimum = 0, Maximum = 1, Visibility = Visibility.Collapsed };

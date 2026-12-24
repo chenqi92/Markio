@@ -16,7 +16,7 @@ internal sealed partial class SensingPart : StackPanel
     private readonly Assistant assistant;
     private readonly Sensing sensing;
     private readonly Part choice = new();
-    private readonly Grid state;
+    private readonly Pair state;
     private readonly TextBlock said = Make.Words("", Voice.Ui, 13.5, leading: 1.4, lines: 3);
     private readonly Button act;
     private Flat? drop;
@@ -27,6 +27,10 @@ internal sealed partial class SensingPart : StackPanel
 
     /// <summary>点了开，模型还没挑好。</summary>
     private bool isChoosing;
+
+    /// <summary>上次摆的时候开着没有，停在半路是为什么。</summary>
+    private bool wasOn;
+    private string? fault;
 
     public SensingPart(AppModel model, Assistant assistant)
     {
@@ -39,11 +43,22 @@ internal sealed partial class SensingPart : StackPanel
         Children.Add(state);
         Loaded += (_, _) =>
         {
-            sensing.Changed += State;
+            sensing.Changed += Follow;
             Choice();
             State();
         };
-        Unloaded += (_, _) => sensing.Changed -= State;
+        Unloaded += (_, _) => sensing.Changed -= Follow;
+    }
+
+    /// <summary>上面选了“不用模型”，这里也跟着关。</summary>
+    private void Follow()
+    {
+        if (wasOn != sensing.IsOn)
+        {
+            look();
+            Choice();
+        }
+        State();
     }
 
     /// <summary>另一种说法的那一家没有这一样。</summary>
@@ -87,9 +102,8 @@ internal sealed partial class SensingPart : StackPanel
         var route = await assistant.Route(pick);
         // 这一次发的是整个库，和问一句不一样，换一次问一次。
         if (!await Menus.Ask(XamlRoot, $"整个库的字会发到 {route.Host}", null, "开")) return;
-        assistant.Allow(route);
         isChoosing = false;
-        _ = sensing.Use(pick);
+        _ = sensing.Use(pick, route);
         look();
         Choice();
         State();
@@ -98,14 +112,18 @@ internal sealed partial class SensingPart : StackPanel
     /// <summary>一秒变几次，只换字：整行重搭的话，停在“停”上的键盘会跑到对话框底下去。</summary>
     private void State()
     {
+        wasOn = sensing.IsOn;
         state.Visibility = sensing.IsOn ? Visibility.Visible : Visibility.Collapsed;
         if (!sensing.IsOn) return;
         var (done, total) = sensing.Progress;
-        var isDone = !sensing.IsRunning && sensing.Fault is null && !sensing.IsPaused;
-        // 数字一直在变，不一声声念；出错才念。
-        AutomationProperties.SetLiveSetting(said, sensing.Fault is null ? AutomationLiveSetting.Off : AutomationLiveSetting.Polite);
+        // 有几段对面没肯算的，不能说都算好了。
+        var isDone = !sensing.IsRunning && sensing.Fault is null && !sensing.IsPaused && done >= total;
         said.Text = sensing.Fault ?? (isDone ? $"{total:N0} 段都算好了" : total == 0 ? "正在看有哪些段落" : $"{(sensing.IsPaused ? "停在" : "算了")} {done:N0} / {total:N0} 段");
         said.Foreground = Worn.Brush(sensing.Fault is not null ? Use.Bad : isDone ? Use.Ok : Use.Ink2);
+        // 数字一直在变，不一声声念；停在半路才念。
+        AutomationProperties.SetLiveSetting(said, sensing.Fault is null ? AutomationLiveSetting.Off : AutomationLiveSetting.Polite);
+        if (sensing.Fault is not null && sensing.Fault != fault) Aloud.Tell(said);
+        fault = sensing.Fault;
         act.Content = sensing.IsRunning ? "停" : sensing.Fault is null ? "接着算" : "再试";
         if (isDone && act.FocusState != FocusState.Unfocused) drop?.Focus(FocusState.Programmatic);
         act.Visibility = isDone ? Visibility.Collapsed : Visibility.Visible;

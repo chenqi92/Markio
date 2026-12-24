@@ -17,7 +17,7 @@ public class CaseTests : Bench
     /// <summary>哪个文件归谁跑。名单照磁盘上的来：多出来一个没有人跑的，这一条就不过。</summary>
     private static readonly Dictionary<string, Action<JsonObject>> Runners = new()
     {
-        ["clean.json"] = Clean, ["errors.json"] = Errors, ["find.json"] = Find, ["models.json"] = Models, ["request.json"] = Requests, ["stream.json"] = Streams, ["tidy.json"] = Tidy,
+        ["after.json"] = Afters, ["clean.json"] = Clean, ["errors.json"] = Errors, ["find.json"] = Find, ["held.json"] = Held, ["models.json"] = Models, ["place.json"] = Places, ["request.json"] = Requests, ["stream.json"] = Streams, ["tidy.json"] = Tidy,
     };
 
     public static TheoryData<string> Files => [.. Directory.GetFiles(Path.Combine(Folder, "cases")).Select(file => Path.GetFileName(file)!).Union(Runners.Keys).Order()];
@@ -36,6 +36,8 @@ public class CaseTests : Bench
         Assert.Equal(Read("tasks.json")["tasks"]!.AsArray().Select(it => it!["id"]!.GetValue<string>()), Shared.Tasks.Select(it => it.Id));
         Assert.Equal(Read("tools.json")["tools"]!.AsArray().Select(it => it!["name"]!.GetValue<string>()), Shared.Tools.Select(it => it.Name));
         foreach (var (one, node) in Shared.Tools.Zip(Read("tools.json")["tools"]!.AsArray())) Assert.True(JsonNode.DeepEquals(one.Input, node!["input"]));
+        Assert.Equal(Read("secrets.json")["rules"]!.AsArray().Select(it => it!["pattern"]!.GetValue<string>()), Shared.Secrets.Rules.Select(it => it.Pattern));
+        Assert.Equal(Read("secrets.json")["columns"]!.AsArray().Count, Shared.Secrets.Columns.Count);
         Assert.All(Shared.Providers, one => Assert.True(one.Base.Length == 0 ? one.Local : one.Local || one.Base.StartsWith("https://", StringComparison.Ordinal)));
         Assert.True(Shared.Provider("custom") is { Local: true, Keyless: true });
         // 不认识的字段要报错，不能悄悄漏掉。
@@ -82,9 +84,70 @@ public class CaseTests : Bench
         }
     }
 
+    /// <summary>几十兆的一篇只洗到装得下的那一行，藏掉的要和洗整篇时一样。</summary>
+    [Theory]
+    [InlineData("cases/clean.json")]
+    [InlineData("cases/held.json")]
+    public void 断在哪一行_藏的都和整篇一样(string file)
+    {
+        foreach (var one in Read(file)["cases"]!.AsArray().Cast<JsonObject>())
+        {
+            var text = Words(one["text"]);
+            for (var at = text.IndexOf('\n'); at >= 0; at = text.IndexOf('\n', at + 1)) Same(one, Cleaned.Of(text, new Span(0, at)).Text, Cleaned.Of(text[..at]).Text);
+        }
+    }
+
+    private static void Held(JsonObject file)
+    {
+        foreach (var one in All(file, "text", "part", "out", "replies"))
+        {
+            var (text, part) = (Words(one["text"]), one["part"] is { } own ? Words(own) : null);
+            var from = part is null ? 0 : text.IndexOf(part, StringComparison.Ordinal);
+            Assert.True(from >= 0, $"“{one["name"]}”里没有这一段");
+            var cleaned = Cleaned.Of(text, new Span(from, from + (part ?? text).Length)).Numbered();
+            Same(one, Words(one["out"]), cleaned.Text);
+            foreach (var reply in one["replies"]!.AsArray().Cast<JsonObject>())
+            {
+                Known(reply, "text", "out");
+                Same(one, reply["out"]?.GetValue<string>(), cleaned.Restore(Words(reply["text"])));
+            }
+        }
+    }
+
     private static void Tidy(JsonObject file)
     {
-        foreach (var one in All(file, "before", "text", "out")) Same(one, Words(one["out"]), Tidied.Of(Words(one["text"]), Words(one["before"])));
+        foreach (var one in All(file, "before", "text", "out", "isAfter")) Same(one, Words(one["out"]), Tidied.Of(Words(one["text"]), Words(one["before"]), one["isAfter"]?.GetValue<bool>() == true));
+    }
+
+    /// <summary>【】括着的那一段，和去掉以后的字。没有括着的是空的。</summary>
+    private static (string Text, Span? Range) Picked(string text)
+    {
+        var (from, to) = (text.IndexOf('【'), text.IndexOf('】'));
+        return from < 0 ? (text, null) : (text.Remove(to, 1).Remove(from, 1), new Span(from, to - 1));
+    }
+
+    private static void Places(JsonObject file)
+    {
+        foreach (var one in All(file, "was", "now"))
+        {
+            var ((was, range), (now, want)) = (Picked(Words(one["was"])), Picked(Words(one["now"])));
+            Same(one, want, Aim.Place(was, range!.Value, now));
+        }
+    }
+
+    private static void Afters(JsonObject file)
+    {
+        foreach (var one in All(file, "text", "line"))
+        {
+            // 换行是一个字还是两个字，都是那一行。
+            foreach (var newline in (string[])["\n", "\r\n"])
+            {
+                var (text, range) = Picked(Words(one["text"]).Replace("\n", newline));
+                var at = Aim.After(text, range!.Value);
+                Same(one, one["line"]!.GetValue<int>(), text.AsSpan(0, at).Count('\n') + 1);
+                Assert.True(at == text.Length || text.AsSpan(at).StartsWith(newline), $"“{one["name"]}”不在行尾");
+            }
+        }
     }
 
     private static void Errors(JsonObject file)

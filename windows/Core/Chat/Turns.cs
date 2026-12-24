@@ -27,12 +27,25 @@ public sealed record Carry(CarryKind Kind, string Name, PlaceId? Place = null, s
     [JsonIgnore] public Span Range { get; init; }
     [JsonIgnore] public string? Whole { get; init; }
 
+    /// <summary>选中的字洗过的那一份。这一份存着，关了再开也能重来。</summary>
+    public string? Sent { get; init; }
+
+    /// <summary>那一份当时就没给全，少了多少字。</summary>
+    public int Left { get; init; }
+
     /// <summary>要先去找的，不是整篇给它看。</summary>
     [JsonIgnore] public bool IsSought => Kind is CarryKind.Folder or CarryKind.Tag or CarryKind.All;
 }
 
 /// <summary>给它看过的一段，回答里写 <c>[Number]</c> 指的就是它。</summary>
-public sealed record Cite(int Number, DocId Doc, PlaceId Place, string Path, string Name, string Section, int Start, int End);
+public sealed record Cite(int Number, DocId Doc, PlaceId Place, string Path, string Name, string Section, int Start, int End)
+{
+    /// <summary>这一段开头最多记这么多个字。</summary>
+    internal const int MostOpening = 60;
+
+    /// <summary>这一段的开头，洗过的。那一篇后来改过，照它找现在在哪里。</summary>
+    public string Opening { get; init; } = "";
+}
 
 /// <summary>要用工具的回答是一轮一轮来的。</summary>
 public sealed record Round(string Text, string Thinking)
@@ -47,6 +60,9 @@ public sealed record Round(string Text, string Thinking)
     /// <summary>接着上一轮没说完的往下说，中间不另起一段。</summary>
     public bool Follows { get; init; }
 
+    /// <summary>用的工具都做完了。没做完的那半轮带回去，对面不认。</summary>
+    [JsonIgnore] public bool IsDone => Calls.Count > 0 && Calls.All(call => Results.Any(one => one.Id == call.Id));
+
     /// <summary>原样的一块块，和 <see cref="Keep"/> 一样，只还给说这话的那个模型。</summary>
     public JsonArray? Content { get; init; }
     public JsonObject? Keep { get; init; }
@@ -59,6 +75,12 @@ public abstract record Turn(Guid Id, DateTimeOffset At)
     public sealed record Asked(Guid Id, DateTimeOffset At, string Text) : Turn(Id, At)
     {
         public IReadOnlyList<Carry> With { get; init; } = [];
+
+        /// <summary>要给它看的还没备好就停下了、出错了。重来的时候要从头备，不能只发一句话。</summary>
+        public bool IsRaw { get; init; }
+
+        /// <summary>前面给过、这次没再给一遍的是哪几篇。前面的带不上了，就要补给它。</summary>
+        public IReadOnlyList<string> Seen { get; init; } = [];
 
         /// <summary>一起给它看的，洗过的。</summary>
         public string Given { get; init; } = "";
@@ -88,11 +110,20 @@ public abstract record Turn(Guid Id, DateTimeOffset At)
         /// <summary>太长，前面有几句没带上。</summary>
         public int Dropped { get; init; }
 
+        /// <summary>前面有几问附着的正文装不下，只带了问答。这次又给了一遍的不算。</summary>
+        public int Bared { get; init; }
+
+        /// <summary>自己翻笔记翻到的账号、密钥，没给它看几处。</summary>
+        public int Hidden { get; init; }
+
         /// <summary>提议的改动，和已经定下来的：改了，还是不要。</summary>
         public IReadOnlyList<Proposal> Changes { get; init; } = [];
         public IReadOnlyDictionary<Guid, bool> Settled { get; init; } = new Dictionary<Guid, bool>();
 
         [JsonIgnore] public string Text => Rounds.Aggregate("", (all, it) => it.Follows ? all + it.Text : it.Text.Trim().Length == 0 ? all : all.Trim().Length == 0 ? it.Text : $"{all.TrimEnd('\n')}\n\n{it.Text.TrimStart('\n')}");
+
+        /// <summary>有说过的、翻过的，才谈得上接着说。</summary>
+        [JsonIgnore] public bool CanGoOn => Text.Trim().Length > 0 || Rounds.Any(it => it.IsDone);
         [JsonIgnore] public string Thinking => string.Join("\n\n", Rounds.Select(it => it.Thinking.Trim()).Where(it => it.Length > 0));
         [JsonIgnore] public IEnumerable<string> Steps => Rounds.SelectMany(it => it.Steps);
         [JsonIgnore] public IEnumerable<Proposal> Waiting => Changes.Where(it => !Settled.ContainsKey(it.Id));

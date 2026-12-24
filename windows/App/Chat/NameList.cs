@@ -16,10 +16,10 @@ internal static class NameList
     /// <param name="pull">去拉一次，真的是重新拉。</param>
     public static void Show(Flat at, string? now, Func<bool, Task<IReadOnlyList<ModelName>>> pull, Action<ModelName> choose)
     {
-        const double wide = 340;
+        var wide = Math.Min(340, at.XamlRoot!.Size.Width - 40);
         var rows = new FixedRows(32) { Height = 200 };
         var flyout = new Flyout { FlyoutPresenterStyle = Panels.Of(new Thickness(6), wide + 14) };
-        var (all, shown, isLooking, why) = ((IReadOnlyList<ModelName>)[], (IReadOnlyList<ModelName>)[], true, (string?)null);
+        var (all, shown, isLooking, why, on) = ((IReadOnlyList<ModelName>)[], (IReadOnlyList<ModelName>)[], true, (string?)null, 0);
         LineField words = null!;
         var again = Flat.Icon(Glyph.Sync, "重新拉名单", () => Pull(true), 16).With(it => (it.Width, it.Height) = (28, 24));
         words = new LineField("找，或者直接写名字", again, 14, 32)
@@ -27,8 +27,16 @@ internal static class NameList
             Margin = new Thickness(4, 4, 4, 6),
             Press = (key, _) =>
             {
-                if (key != VirtualKey.Enter || shown.Count == 0) return false;
-                Choose(shown[0]);
+                if (shown.Count == 0 || key is not (VirtualKey.Enter or VirtualKey.Down or VirtualKey.Up)) return false;
+                if (key == VirtualKey.Enter)
+                {
+                    Choose(shown[on]);
+                    return true;
+                }
+                on = Math.Clamp(on + (key == VirtualKey.Down ? 1 : -1), 0, shown.Count - 1);
+                Rows();
+                rows.Reveal(on);
+                Aloud.Say(words.Box, Called(shown[on]));
                 return true;
             },
         };
@@ -59,23 +67,30 @@ internal static class NameList
 
         void List()
         {
-            var goal = words.Text.Trim();
-            List<ModelName> found = [.. all.Where(one => goal.Length == 0 || one.Id.Contains(goal, StringComparison.OrdinalIgnoreCase) || one.Name.Contains(goal, StringComparison.OrdinalIgnoreCase))];
-            // 打全了名单里的一个，就是它；没有一样的，末尾给一条照打的用。
-            if (goal.Length > 0 && !all.Any(one => one.Id.Equals(goal, StringComparison.Ordinal))) found.Add(new ModelName(goal, ""));
-            shown = found;
+            shown = ModelName.Matching(all, words.Text);
+            // 没打字的时候停在正用着的那个上面。
+            on = words.Text.Trim().Length > 0 ? 0 : Math.Max(0, shown.ToList().FindIndex(one => one.Id == now));
             rows.Say(shown.Count > 0 ? null : isLooking ? new ProgressRing { Width = 22, Height = 22, HorizontalAlignment = HorizontalAlignment.Center, Foreground = Worn.Brush(Use.Accent) }
                 : Make.Words(why ?? "名单是空的，直接写名字", Voice.Ui, 13.5, use: why is null ? Use.Ink2 : Use.Bad, leading: 1.45, lines: 5).With(it => (it.HorizontalAlignment, it.Margin) = (HorizontalAlignment.Center, new Thickness(14, 0, 14, 0))));
             rows.Height = Math.Clamp(shown.Count * rows.High + 4, 110, 340);
-            rows.Show(shown.Count, one => (shown[one], shown[one].Id == now), one =>
+            Rows();
+            rows.Reveal(on);
+        }
+
+        // 名单里没有的，说清楚是照打的用。
+        string Called(ModelName it) => !all.Contains(it) ? $"用“{it.Id}”" : it.Name.Length > 0 ? it.Name : it.Id;
+
+        void Rows()
+        {
+            rows.Show(shown.Count, one => (shown[one], shown[one].Id == now, one == on), one =>
             {
-                var (it, isNow) = (shown[one], shown[one].Id == now);
-                var isOwn = !all.Contains(it);
-                var name = isOwn ? $"用“{it.Id}”" : it.Name.Length > 0 ? it.Name : it.Id;
-                var line = Make.Line("*,Auto,18", 8, Make.Words(name, Voice.Ui, 13.5, isNow ? 600 : 400), it.Context is { } most ? Make.Digits(most >= 1_000_000 ? $"{most / 1_000_000.0:0.#}M" : $"{most / 1000}K", 12) : null, isNow ? Make.Icon(Glyph.Check, 16, Use.Accent) : null);
+                var (it, isNow, isOn) = (shown[one], shown[one].Id == now, one == on);
+                var name = Called(it);
+                var line = Make.Line("*,Auto,18", 8, Make.Words(name, Voice.Ui, 13.5, isNow ? 600 : 400, isOn ? Use.WashInk : Use.Ink), it.Context is { } most ? Make.Digits(most >= 1_000_000 ? $"{most / 1_000_000.0:0.#}M" : $"{most / 1000}K", 12) : null, isNow ? Make.Icon(Glyph.Check, 16, Use.Accent) : null);
                 line.Padding = new Thickness(10, 0, 8, 0);
-                var row = new Flat(line, name, () => Choose(it)) { HorizontalAlignment = HorizontalAlignment.Stretch };
-                if (it.Id != name && !isOwn) ToolTipService.SetToolTip(row, it.Id);
+                var row = new Flat(line, name, () => Choose(it)) { HorizontalAlignment = HorizontalAlignment.Stretch, IsTabStop = false };
+                if (isOn) row.Background = Worn.Brush(Use.Wash);
+                if (it.Id != name && all.Contains(it)) ToolTipService.SetToolTip(row, it.Id);
                 return row;
             });
         }

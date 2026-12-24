@@ -6,7 +6,8 @@ namespace Markio.Chat;
 
 /// <summary>往外说话的唯一一个口子。</summary>
 /// <param name="allowed">这个地址问过人了没有。</param>
-internal sealed class Outlet(IStreams web, Func<string, bool> allowed)
+/// <param name="sensed">人答应过把整个库发到这个地址没有。不说就是没有。</param>
+internal sealed class Outlet(IStreams web, Func<string, bool> allowed, Func<string, bool>? sensed = null)
 {
     /// <summary>想得久的模型、本机刚装模型的，头一个字要等好几分钟。人随时能停。</summary>
     public static TimeSpan Patience { get; } = TimeSpan.FromMinutes(5);
@@ -38,33 +39,38 @@ internal sealed class Outlet(IStreams web, Func<string, bool> allowed)
     }
 
     /// <summary>对面嫌一次给得太多，或者不认得。</summary>
-    internal sealed class TooMany(string message) : Exception(message);
+    /// <param name="more">对面的原话。</param>
+    internal sealed class TooMany(string message, string? more) : Exception(message)
+    {
+        public string? More => more;
+    }
 
     /// <summary>每一段的意思算成一串数，照给的先后。</summary>
     /// <param name="isPatient">在后台慢慢算的，对面嫌快就多等几回；人正等着的不等。</param>
     /// <exception cref="TooMany">给少一点也许就行。</exception>
     public async Task<IReadOnlyList<float[]>> Vectors(Route route, IReadOnlyList<Cleaned> words, CancellationToken cancel, bool isPatient = true)
     {
-        if (!allowed(route.Door)) throw new InvalidOperationException("这个地址还没问过");
+        if (sensed?.Invoke(route.Door) != true) throw new InvalidOperationException("没答应过把整个库发到这个地址");
         if (route.Provider.Wire != Wire.Completions) throw new Trouble(TroubleCode.Other, "这一家不会算这个");
         var body = new JsonObject { ["model"] = route.Model, ["input"] = new JsonArray([.. words.Select(one => (JsonNode)one.Text)]) };
         var ask = new HttpAsk("POST", Phrasing.Link(route, "/embeddings"), Phrasing.Headers(route, true), System.Text.Encoding.UTF8.GetBytes(body.ToJsonString(Phrasing.Plain)));
         for (var tries = 0; ; tries++)
         {
             Mishap wrong;
-            var (status, said) = (0, "");
+            var status = 0;
             try
             {
                 await using var flow = await web.Open(ask, Patience, cancel).ConfigureAwait(false);
-                (status, said) = (flow.Status, await flow.Text(64 << 20, cancel).ConfigureAwait(false));
-                if (status is >= 200 and < 300) return Read(said, words.Count);
-                wrong = Mishap.Of(status, said, flow.Header("Retry-After"), tries);
+                status = flow.Status;
+                if (status is >= 200 and < 300) return Read(await flow.Text(64 << 20, cancel).ConfigureAwait(false), words.Count);
+                wrong = Mishap.Of(status, await Words(flow, cancel).ConfigureAwait(false), flow.Header("Retry-After"), tries);
             }
-            catch (Trouble trouble) when (status is not (>= 200 and < 300))
+            catch (Trouble trouble) when (status == 0 || trouble.IsAway)
             {
-                wrong = trouble.Code is TroubleCode.Offline or TroubleCode.Slow ? Mishap.Of(0, "", null, tries) : new Mishap(trouble.Message);
+                wrong = status == 0 ? Mishap.Of(trouble, tries) : Mishap.Lost(trouble);
             }
-            if (status is 400 or 413 or 422) throw new TooMany(wrong.Words);
+            // 账户的事，给得再少也不行。
+            if (status is 400 or 413 or 422 && !wrong.IsBroke) throw new TooMany(wrong.Words, wrong.More);
             // 名额是一分钟一分钟给的，几千段要等上好几回。
             var wait = wrong.Wait ?? (status is 429 or 503 or 529 && isPatient && tries < 10 ? TimeSpan.FromSeconds(20) : null);
             if (wait is null || !isPatient) throw new Trouble(TroubleCode.BadServer, wrong.Words);
@@ -72,8 +78,25 @@ internal sealed class Outlet(IStreams web, Func<string, bool> allowed)
         }
     }
 
+    /// <summary>没成的原话。说到一半断了的，就当没说。</summary>
+    private static async Task<string> Words(HttpFlow flow, CancellationToken cancel)
+    {
+        try
+        {
+            return await flow.Text(1 << 16, cancel).ConfigureAwait(false);
+        }
+        catch (Trouble)
+        {
+            return "";
+        }
+    }
+
+    /// <summary>该是一张表的地方，回来的是一张网页。</summary>
+    internal static bool IsPage(string body) => body.AsSpan().TrimStart("\uFEFF \r\n\t") is ['<', ..];
+
     private static IReadOnlyList<float[]> Read(string body, int count)
     {
+        if (IsPage(body)) throw new Trouble(TroubleCode.BadServer, Mishap.Of(Hearing.WebPage, "").Words);
         try
         {
             using var node = JsonDocument.Parse(body);
@@ -103,16 +126,14 @@ internal sealed class Outlet(IStreams web, Func<string, bool> allowed)
             }
             catch (Trouble trouble)
             {
-                wrong = Mishap.Of(0, "", null, tries);
-                // 证书不对、地址写错的，再试也一样。
-                if (trouble.Code is not (TroubleCode.Offline or TroubleCode.Slow)) wrong = new Mishap(trouble.Message);
+                wrong = Mishap.Of(trouble, tries);
             }
             if (flow is not null)
             {
                 await using var _ = flow;
                 if (flow.Status is >= 200 and < 300)
                 {
-                    var (chunk, isOpen) = (new byte[16_384], true);
+                    var (chunk, isOpen, lost) = (new byte[16_384], true, (Trouble?)null);
                     while (isOpen && !hearing.IsOver)
                     {
                         var size = 0;
@@ -120,30 +141,27 @@ internal sealed class Outlet(IStreams web, Func<string, bool> allowed)
                         {
                             size = await flow.Read(chunk, cancel).ConfigureAwait(false);
                         }
-                        catch (Trouble)
+                        catch (Trouble trouble)
                         {
                             // 半路断了，照没说完收尾。
+                            lost = trouble;
                         }
                         isOpen = size > 0;
-                        foreach (var one in (isOpen ? hearing.Feed(chunk.AsSpan(0, size)) : hearing.Close()).ToList())
+                        List<Heard> fresh = [.. isOpen ? hearing.Feed(chunk.AsSpan(0, size)) : hearing.Close()];
+                        if (fresh is [.., Heard.End { Kind: EndKind.Failed or EndKind.Cut } end])
                         {
-                            if (one is not Heard.End { Kind: EndKind.Failed or EndKind.Cut } end)
-                            {
-                                yield return one;
-                                continue;
-                            }
-                            wrong = end.Kind == EndKind.Cut ? new Mishap("连接断了", null, tries < 2 ? TimeSpan.FromSeconds(1) : null) : Mishap.Of(end.Code ?? "", end.Message ?? "", tries);
+                            wrong = end.Kind == EndKind.Cut ? Mishap.Lost(lost) : Mishap.Of(end.Code ?? "", end.Message ?? "", tries);
                             // 出来过字的一次都不重试，不然人看见的会忽然没了又重来。
-                            if (hearing.HasSpoken || wrong.Wait is null)
-                            {
-                                yield return end with { Message = wrong.Words };
-                                yield break;
-                            }
+                            if (hearing.HasSpoken) wrong = wrong with { Wait = null };
+                            // 还要再试的，这一次的全扔掉。
+                            if (wrong.Wait is null) fresh[^1] = end with { Message = wrong.Words };
+                            else fresh.Clear();
                         }
+                        foreach (var one in fresh) yield return one;
                     }
-                    if (wrong is null) yield break;
+                    if (wrong?.Wait is null) yield break;
                 }
-                else wrong = Mishap.Of(flow.Status, await flow.Text(1 << 16, cancel).ConfigureAwait(false), flow.Header("Retry-After"), tries);
+                else wrong = Mishap.Of(flow.Status, await Words(flow, cancel).ConfigureAwait(false), flow.Header("Retry-After"), tries);
             }
             if (wrong!.Wait is not { } wait)
             {

@@ -5,17 +5,33 @@ namespace Markio.Chat;
 /// <summary>找能回答一句话的几段。</summary>
 public delegate Task<Sought> Seeking(string question, int most, Scope? scope);
 
+/// <summary>把带着的几样读出来，洗之前的。</summary>
+internal delegate Task<IReadOnlyList<Shown>> Fetching(IReadOnlyList<Carry> with);
+
+/// <summary>给它看的一篇，或者人选中的一段，洗之前的。</summary>
+/// <param name="IsChosen">人选中的。前面整篇给过的也再给一遍，不然不知道问的是哪一段。</param>
+/// <param name="IsWashed">存着的是洗过的那一份，原样已经没有了。</param>
+/// <param name="Left">那一份当时就没给全，少了多少字。</param>
+internal sealed record Shown(string Name, string Text, Span Range, bool IsChosen = false, bool IsWashed = false, int Left = 0);
+
 /// <summary>问之前把要给它看的备齐：整篇的读出来，要找的先找几段编上号，都洗过、都不超过装得下的。</summary>
 /// <param name="Given">空的是什么都没带。</param>
 /// <param name="Left">没给它看的字数。</param>
 /// <param name="Hidden">没发出去几处。</param>
-internal sealed record Gathered(Cleaned Given, int Left, int Hidden, IReadOnlyList<Cite> Cites)
+/// <param name="Chosen">人选中的字，洗过的，和没给它看的字数。没选就是空的。</param>
+internal sealed record Gathered(Cleaned Given, int Left, int Hidden, IReadOnlyList<Cite> Cites, (string Text, int Left)? Chosen = null)
 {
     /// <summary>一次最多给几段。</summary>
     private const int MostParts = 12;
 
     /// <summary>编了号的段落前面交代的。</summary>
     private const string Rule = "下面是从笔记里找出来的段落，前面编了号。回答只根据它们，每句话后面写上根据的是哪一段，写成 [3] 这样，一句话根据几段就写几个。它们没说到的就直说笔记里没写，不要编。";
+
+    /// <summary>一篇前面写上是哪一篇。</summary>
+    public static string Head(string name) => $"【{name}】\n";
+
+    /// <summary>再长也装不下，从头看这么多个字符就够了。</summary>
+    public static long Most(int room) => Math.Max(0L, room) * 8 + 64;
 
     /// <summary>说好了只在这里面找。</summary>
     public static Scope? ScopeOf(IReadOnlyList<Carry> with, IReadOnlyList<DocCard> tagged)
@@ -38,24 +54,42 @@ internal sealed record Gathered(Cleaned Given, int Left, int Hidden, IReadOnlyLi
         return [.. all.DistinctBy(card => card.Id)];
     }
 
+    /// <summary>洗过、放得下的那些，和没给它看的字数。</summary>
+    private static (Cleaned Kept, int Left) Fitted(Shown one, int room)
+    {
+        var (_, text, range, _, isWashed, missing) = one;
+        if (isWashed) return Budget.Fit(Cleaned.Stored(text, text), room) is var (all, less) ? (all, less + missing) : default;
+        // 几十兆的日志不用整个洗一遍，反正装不下。断在一行的末尾，写到一半的密码单看认不出来。
+        var cut = (int)Math.Min(range.End, range.Start + Most(room));
+        cut = cut < range.End && text.IndexOf('\n', cut, range.End - cut) is >= 0 and var stop ? stop : range.End;
+        var (kept, left) = Budget.Fit(Cleaned.Of(cut < range.End ? text[..cut] : text, range with { End = cut }), room);
+        return (kept, left + Budget.Count(text.AsSpan(cut, range.End - cut)));
+    }
+
+    /// <summary>选中的字洗一份能存的。原样不存。</summary>
+    public static Carry Washed(Carry one, int room)
+    {
+        if (one is not { Kind: CarryKind.Chosen, Whole: { } whole, Sent: null }) return one;
+        var (kept, left) = Fitted(new Shown("", whole, one.Range), room);
+        return one with { Sent = kept.Text, Left = left };
+    }
+
     /// <param name="seek">怎么找。</param>
     /// <param name="question">照它去找。</param>
     /// <param name="before">上一句问的。这一句自己找不到几段的，连着上一句再找：“那岩茶呢”单看不知道在问什么。</param>
     /// <param name="texts">整篇给它看的，洗之前的。选中的只给那一段。</param>
     /// <param name="first">编号从几起。一次对话里不重复，后面的回答还能指回前面的段落。</param>
     /// <param name="isSeeking">让它自己翻笔记的，不先替它找。</param>
-    public static async Task<Gathered> Of(ILibrary library, Seeking seek, string question, string? before, IReadOnlyList<(string Name, string Text, Span Range)> texts, IReadOnlyList<Carry> with, int room, int first, bool isSeeking, CancellationToken cancel)
+    public static async Task<Gathered> Of(ILibrary library, Seeking seek, string question, string? before, IReadOnlyList<Shown> texts, IReadOnlyList<Carry> with, int room, int first, bool isSeeking, CancellationToken cancel)
     {
-        var (all, cites, left, hidden) = (new List<Cleaned>(), new List<Cite>(), 0, 0);
-        foreach (var (name, text, range) in texts)
+        var (all, cites, left, hidden, chosen) = (new List<Cleaned>(), new List<Cite>(), 0, 0, ((string, int)?)null);
+        foreach (var one in texts)
         {
             cancel.ThrowIfCancellationRequested();
-            // 几十兆的日志不用整个洗一遍，反正装不下。
-            var cut = Math.Min(range.End, range.Start + (int)Math.Min(int.MaxValue / 2, Math.Max(0L, room) * 8 + 64));
-            var (kept, more) = Budget.Fit(Cleaned.Of(cut < range.End ? text[..cut] : text, range with { End = cut }), room);
-            more += Budget.Count(text.AsSpan(cut, range.End - cut));
+            var (kept, more) = Fitted(one, room);
+            if (one.IsChosen) chosen = (kept.Text, more);
             (left, hidden, room) = (left + more, hidden + kept.Count, room - Budget.Size(kept));
-            if (kept.Text.Trim().Length > 0) all.Add(Cleaned.Of($"【{name}】\n") + kept);
+            if (kept.Text.Trim().Length > 0) all.Add(Cleaned.Of(Head(one.Name)) + kept);
         }
         if (!isSeeking && with.Any(one => one.IsSought))
         {
@@ -66,14 +100,14 @@ internal sealed record Gathered(Cleaned Given, int Left, int Hidden, IReadOnlyLi
             foreach (var one in found)
             {
                 var number = first + cites.Count;
-                var words = Cleaned.Of($"[{number}] {one.Card.Name}{(one.Section.Length > 0 ? $" › {one.Section}" : "")}\n{one.Text}");
+                var words = Cleaned.Of($"[{number}] {one.Card.Name}{(one.Section.Length > 0 ? $" › {one.Section}" : "")}\n") + one.Given;
                 if (Budget.Size(words) > room) break;
                 (room, hidden) = (room - Budget.Size(words), hidden + words.Count);
                 parts.Add(words);
-                cites.Add(new Cite(number, one.Card.Id, one.Card.Place, one.Card.Path, one.Card.Name, one.Section, one.Range.Start, one.Range.End));
+                cites.Add(new Cite(number, one.Card.Id, one.Card.Place, one.Card.Path, one.Card.Name, one.Section, one.Range.Start, one.Range.End) { Opening = Cleaned.Stored(one.Text, one.Sent).Head(Cite.MostOpening).Text });
             }
             if (parts.Count > 0) all.Add(Cleaned.Of(Rule + "\n\n") + Cleaned.Join("\n\n", parts));
         }
-        return new Gathered(Cleaned.Join("\n\n", all), left, hidden, cites);
+        return new Gathered(Cleaned.Join("\n\n", all), left, hidden, cites, chosen);
     }
 }

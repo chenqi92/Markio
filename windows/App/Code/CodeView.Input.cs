@@ -53,7 +53,7 @@ internal sealed partial class CodeView
         void Now(object sender, RoutedEventArgs args)
         {
             box.Loaded -= Now;
-            box.Focus(FocusState.Programmatic);
+            if (!Menus.IsAsking) box.Focus(FocusState.Programmatic);
         }
     }
 

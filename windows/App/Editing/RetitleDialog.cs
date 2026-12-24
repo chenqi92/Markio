@@ -2,7 +2,6 @@ using Markio.Design;
 using Markio.Ui.Side;
 using Markio.Writing;
 using Microsoft.UI.Xaml;
-using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Windows.System;
 
@@ -26,7 +25,7 @@ internal static class RetitleDialog
         var list = new StackPanel();
         var scroll = Rows.Scroll(list).With(it => it.Height = Math.Min(320, root.Size.Height - 340));
         var about = Make.Words("", Voice.Ui, 13, use: Use.Ink2, leading: 1.4, lines: 2);
-        AutomationProperties.SetLiveSetting(about, Microsoft.UI.Xaml.Automation.Peers.AutomationLiveSetting.Polite);
+        Aloud.Follow(about);
         ContentDialog dialog = null!;
         var isDone = false;
         var name = old is null ? null : new LineField("新的标题", null, 15, 34)

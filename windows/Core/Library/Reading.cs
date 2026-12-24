@@ -1,4 +1,5 @@
 using System.Text;
+using Markio.Chat;
 using Markio.Text;
 
 namespace Markio;
@@ -19,7 +20,11 @@ internal sealed class Reading
     private const int PartLength = 260;
 
     /// <summary>能拿来回答问题的一段：从第几块到第几块，在哪一节里。</summary>
-    public sealed record Part(int First, int Last, string Section, string Text, Span Range);
+    public sealed record Part(int First, int Last, string Section, string Text, Span Range)
+    {
+        /// <summary>照整篇洗过的，和 <see cref="Text"/> 不一样的才有。要发出去的只用它：私钥中间的一段，单看认不出来。</summary>
+        public string? Sent { get; init; }
+    }
 
     public string Hash { get; }
     public string? Title { get; }
@@ -27,6 +32,9 @@ internal sealed class Reading
     public int Words { get; }
     public IReadOnlyList<string> Aliases { get; } = [];
     public List<Block> Blocks { get; } = [];
+
+    /// <summary>有密钥的那几块洗过以后的样子，照 <see cref="Blocks"/> 里的第几块记。</summary>
+    public Dictionary<int, string> Sent { get; } = [];
     public List<Mention> Links { get; } = [];
     public List<string> Tags { get; } = [];
     public List<Chore> Todos { get; } = [];
@@ -55,17 +63,27 @@ internal sealed class Reading
             if (!task.IsDone) Todos.Add(new Chore(task.Text, task.Mark.Start));
         }
         Excerpt = Opening();
-        Cut(about.Headings);
+        var holes = Holes.In(text, about.Blocks);
+        if (holes.Count > 0) foreach (var (at, block) in Blocks.Index()) if (Washed(text, block.Range, holes) is { } sent) Sent[at] = sent;
+        Cut(about.Headings, range => Washed(text, range, holes));
     }
 
+    /// <summary>原文里的这一段洗过以后去掉标记的字。没有要藏的就是空的。</summary>
+    private static string? Washed(string text, Span range, IReadOnlyList<Hole> holes) =>
+        Holes.Near(holes, range) < 0 ? null : string.Join('\n', Analysis.Analyze(Cleaned.Of(text, range, holes).Text).Blocks.Where(block => block.Kind != BlockKind.Credential && block.Text.Length > 0).Select(block => block.Text));
+
+    /// <summary>原文里的这一段发出去是什么字。没有要藏的就是空的。</summary>
+    public static string? Washed(string text, Span range) => Washed(text, range, Holes.In(text));
+
     /// <summary>切成能拿来回答的段落。标题自己不算一段，写在它底下那几段的“哪一节”里。</summary>
-    private void Cut(IReadOnlyList<Heading> headings)
+    /// <param name="wash">原文里的一段洗过以后的样子。</param>
+    private void Cut(IReadOnlyList<Heading> headings, Func<Span, string?> wash)
     {
         var (first, last, size, section) = (-1, -1, 0, (int?)null);
         for (var at = 0; at < Blocks.Count; at++)
         {
             var block = Blocks[at];
-            if (block.Kind is BlockKind.Heading or BlockKind.Diagram) continue;
+            if (IsLone(block)) continue;
             if (first >= 0 && (block.Section != section || size + block.Text.Length > PartLength)) Flush();
             if (first < 0) (first, section, size) = (at, block.Section, 0);
             (last, size) = (at, size + block.Text.Length);
@@ -75,10 +93,22 @@ internal sealed class Reading
         void Flush()
         {
             var name = section is { } own && own < headings.Count ? headings[own].Text.Trim() : "";
-            var inside = Blocks[first..(last + 1)].Where(block => block.Kind is not (BlockKind.Heading or BlockKind.Diagram)).ToList();
-            Parts.Add(new Part(first, last, name == Title ? "" : name, string.Join('\n', inside.Select(block => block.Text)), new Span(inside[0].Range.Start, inside.Max(block => block.Range.End))));
+            var inside = Blocks[first..(last + 1)].Where(block => !IsLone(block)).ToList();
+            var range = new Span(inside[0].Range.Start, inside.Max(block => block.Range.End));
+            Parts.Add(new Part(first, last, name == Title ? "" : name, string.Join('\n', inside.Select(block => block.Text)), range) { Sent = wash(range) });
             first = -1;
         }
+    }
+
+    /// <summary>标题、图表不和别的凑成一段。只问一个字的，单独一块也拿来回答。</summary>
+    private static bool IsLone(Block block) => block.Kind is BlockKind.Heading or BlockKind.Diagram;
+
+    /// <summary>能拿来回答的一块一块，字是洗过的。段落就是这样一块块凑起来的。</summary>
+    public static IReadOnlyList<(Span Range, int? Section, string Text, bool IsLone)> Pieces(string text)
+    {
+        var blocks = Analysis.Analyze(text).Blocks;
+        var holes = Holes.In(text, blocks);
+        return [.. blocks.Where(block => block.Kind != BlockKind.Credential && block.Text.Length > 0).Select(block => (block.Range, block.Section, Washed(text, block.Range, holes) is { Length: > 0 } sent ? sent : block.Text, IsLone(block)))];
     }
 
     /// <summary>去掉空白的字数。</summary>

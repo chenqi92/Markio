@@ -101,6 +101,7 @@ public sealed partial class Editor
     /// </summary>
     public async Task<bool> Save()
     {
+        Mend();
         if (root is not null) return await root.Save();
         if (Model.SavesItself) return await SaveNow();
         unsaved = null;
@@ -126,6 +127,7 @@ public sealed partial class Editor
     /// </summary>
     public async Task<bool> SaveNow()
     {
+        Mend();
         if (root is not null) return await root.SaveNow();
         await writing.WaitAsync();
         try
@@ -170,7 +172,7 @@ public sealed partial class Editor
         var isEven = Coding.Newline == Newline.Lf ? !text.Contains('\r') : text.AsSpan().Count("\r\n") is var pairs && pairs == text.AsSpan().Count('\n') && pairs == text.AsSpan().Count('\r');
         if (isEven) return;
         var even = Coding.Unify(text);
-        if (Draft.Replace(even) is { } change) Apply(change);
+        if (Draft.Replace(even, isTied: true) is { } change) Apply(change);
         (saved, savedState) = (saved with { Text = even }, Draft.State);
     }
 

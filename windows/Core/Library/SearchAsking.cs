@@ -9,7 +9,8 @@ namespace Markio;
 internal sealed partial class SearchIndex
 {
     /// <param name="Cover">问题里要紧的词，这一段里有几成。</param>
-    public sealed record Answer(DocId Doc, string Section, string Text, Span Range, double Score, double Cover);
+    /// <param name="Sent">照整篇洗过的，和 <paramref name="Text"/> 一样的是空的。</param>
+    public sealed record Answer(DocId Doc, string Section, string Text, string? Sent, Span Range, double Score, double Cover);
 
     /// <summary>改过几次。每一段多长记在内存里，变了才重新取。</summary>
     private int changes;
@@ -25,17 +26,17 @@ internal sealed partial class SearchIndex
         {
             var (section, body) = (Question.Bits(part.Section), Question.Bits(part.Text));
             var size = body.Count + section.Count(word => !body.Contains(word)) + names.Count(word => !body.Contains(word) && !section.Contains(word));
-            db.Run("INSERT INTO parts (doc, start, end, size, hash, title, section, text) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)", key, part.Range.Start, part.Range.End, size, HashOf(title, part), title, part.Section, part.Text);
+            db.Run("INSERT INTO parts (doc, start, end, size, hash, title, section, text, sent) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)", key, part.Range.Start, part.Range.End, size, HashOf(title, part), title, part.Section, part.Text, part.Sent);
             db.Run("INSERT INTO asks (rowid, title, section, body) VALUES (?1, ?2, ?3, ?4)", db.LastId, Token(names), Token(section), Token(body));
         }
     }
 
-    private static long HashOf(string title, Reading.Part part) => BitConverter.ToInt64(SHA256.HashData(Encoding.UTF8.GetBytes($"{title}\0{part.Section}\0{part.Text}")));
+    private static long HashOf(string title, Reading.Part part) => BitConverter.ToInt64(SHA256.HashData(Encoding.UTF8.GetBytes($"{title}\0{part.Section}\0{part.Text}{(part.Sent is { } sent ? $"\0{sent}" : "")}")));
 
     public List<PartMark> Parts() => Ask(db => db.Rows("SELECT key, hash FROM parts", row => new PartMark(row.Long(0), row.Long(1))));
 
-    public List<PartText> Parts(IReadOnlyList<long> keys) => Ask(db => keys.SelectMany(key => db.Rows("SELECT key, hash, title, section, text FROM parts WHERE key = ?1",
-        row => new PartText(row.Long(0), row.Long(1), row.Text(2), row.Text(3), row.Text(4)), key)).ToList());
+    public List<PartText> Parts(IReadOnlyList<long> keys) => Ask(db => keys.SelectMany(key => db.Rows("SELECT key, hash, title, section, text, sent FROM parts WHERE key = ?1",
+        row => new PartText(row.Long(0), row.Long(1), row.Text(2), row.Text(3), row.Text(4), row.Maybe(5)), key)).ToList());
 
     private static string Token(IEnumerable<string> terms) => string.Join(' ', terms.Select(Token));
 
@@ -87,22 +88,22 @@ internal sealed partial class SearchIndex
             foreach (var (key, score, cover) in ranked)
             {
                 if (output.Count == most) break;
-                foreach (var (doc, section, text, range) in db.Rows("SELECT docs.doc, parts.section, parts.text, parts.start, parts.end FROM parts JOIN docs ON docs.key = parts.doc WHERE parts.key = ?1",
-                    row => (row.Id(0), row.Text(1), row.Text(2), new Span(row.Int(3), row.Int(4))), key))
+                foreach (var (doc, section, text, sent, range) in db.Rows("SELECT docs.doc, parts.section, parts.text, parts.sent, parts.start, parts.end FROM parts JOIN docs ON docs.key = parts.doc WHERE parts.key = ?1",
+                    row => (row.Id(0), row.Text(1), row.Text(2), row.Maybe(3), new Span(row.Int(4), row.Int(5))), key))
                 {
-                    if (doc is { } id) output.Add(new Answer(id, section, text, range, score, total > 0 ? cover / total : 0));
+                    if (doc is { } id) output.Add(new Answer(id, section, text, sent, range, score, total > 0 ? cover / total : 0));
                 }
             }
             return (output, asked);
         });
     }
 
-    /// <summary>两份名次合成一份。两边的分数没法直接比，只看各排第几：都靠前的最前，只在一边靠前的也上得来。</summary>
+    /// <summary>两份名次合成一份。两边的分数没法直接比，只看各排第几，第 n 名加 1/(60+n)：都靠前的最前，只在一边靠前的也上得来。</summary>
     private static List<(long Key, double Score, double Cover)> Joined(List<(long Key, double Score, double Cover)> literal, List<long> near)
     {
         const double calm = 60;
-        var all = literal.Index().ToDictionary(it => it.Item.Key, it => (Score: 1 / (calm + it.Index), it.Item.Cover));
-        foreach (var (at, key) in near.Index()) all[key] = all.GetValueOrDefault(key) is var old ? (old.Score + 1 / (calm + at), old.Cover) : default;
+        var all = literal.Index().ToDictionary(it => it.Item.Key, it => (Score: 1 / (calm + it.Index + 1), it.Item.Cover));
+        foreach (var (at, key) in near.Index()) all[key] = all.GetValueOrDefault(key) is var old ? (old.Score + 1 / (calm + at + 1), old.Cover) : default;
         return [.. all.OrderByDescending(it => it.Value.Score).ThenBy(it => it.Key).Select(it => (it.Key, it.Value.Score, it.Value.Cover))];
     }
 

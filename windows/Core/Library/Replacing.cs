@@ -14,13 +14,20 @@ public sealed record ReplaceReport
 
     /// <param name="Version">改完是哪一版，现在还是它才改回去。</param>
     /// <param name="IsNew">是新建的，改回去就是放进回收站。</param>
-    internal sealed record Back(PlaceId Place, DocId Doc, string Version, List<TextEdit> Edits, bool IsNew = false);
+    internal sealed record Back(PlaceId Place, DocId Doc, string Version, List<TextEdit> Edits, bool IsNew = false)
+    {
+        /// <summary>写进去的是提议的哪几处。</summary>
+        public IReadOnlyList<Guid> Proposals { get; init; } = [];
+    }
 
     public IReadOnlyList<Changed> Files { get; init; } = [];
     public IReadOnlyList<Skip> Skipped { get; init; } = [];
 
     /// <summary>怎么改回去。</summary>
     internal IReadOnlyList<Back> Undo { get; init; } = [];
+
+    /// <summary>撤销的时候，哪几步没撤成。</summary>
+    internal IReadOnlyList<Back> Stuck { get; init; } = [];
 
     /// <summary>一共改了几处。</summary>
     public int Count => Files.Sum(one => one.Count);
@@ -135,7 +142,7 @@ internal sealed class Replacing(Sites sites, Keeper keeper, Lookup lookup, Docs 
     public async Task<ReplaceReport> Undo(ReplaceReport report, CancellationToken cancel)
     {
         string PathOf(ReplaceReport.Back step) => Records.Shelf.KnownOf(step.Doc)?.Path ?? report.Files.FirstOrDefault(one => one.Doc == step.Doc)?.Path ?? "";
-        var done = await Rewrite(report.Undo.Where(step => !step.IsNew).Select(step => new Job(step.Place, PathOf(step), step.Doc, _ => step.Edits, step.Version)), cancel);
+        var done = await Rewrite(report.Undo.Where(step => !step.IsNew).Select(step => new Job(step.Place, PathOf(step), step.Doc, _ => step.Edits, step.Version) { Step = step }), cancel);
         foreach (var step in report.Undo.Where(step => step.IsNew))
         {
             var path = PathOf(step);
@@ -148,7 +155,7 @@ internal sealed class Replacing(Sites sites, Keeper keeper, Lookup lookup, Docs 
             }
             catch (Exception error) when (error is Trouble or IOException or UnauthorizedAccessException or DatabaseFailure or Folder.Changed)
             {
-                done = done with { Skipped = [.. done.Skipped, new ReplaceReport.Skip(step.Place, path, Trouble.Of(error, $"“{Paths.Name(path)}”").Message)] };
+                done = done with { Skipped = [.. done.Skipped, new ReplaceReport.Skip(step.Place, path, Trouble.Of(error, $"“{Paths.Name(path)}”").Message)], Stuck = [.. done.Stuck, step] };
             }
         }
         return done;
@@ -159,7 +166,7 @@ internal sealed class Replacing(Sites sites, Keeper keeper, Lookup lookup, Docs 
     {
         var missed = new Dictionary<Guid, ReplaceReport.Skip>();
         var done = await Rewrite(all.Where(one => one.Kind != ProposalKind.Create).GroupBy(one => $"{one.Place}/{one.Path}", Paths.It)
-            .Select(same => new Job(same.First().Place, same.First().Path, null, text => Edits([.. same], text))), cancel);
+            .Select(same => new Job(same.First().Place, same.First().Path, null, text => Edits([.. same], text)) { Proposals = () => [.. same.Select(one => one.Id).Where(id => !missed.ContainsKey(id))] }), cancel);
         foreach (var one in all.Where(one => one.Kind == ProposalKind.Create))
         {
             try
@@ -167,7 +174,7 @@ internal sealed class Replacing(Sites sites, Keeper keeper, Lookup lookup, Docs 
                 if (cancel.IsCancellationRequested) throw new Trouble(TroubleCode.Other, "停下了，还没改到");
                 var card = await docs.Create(one.Place, Paths.Folder(one.Path), Paths.Stem(one.Path), one.New);
                 var version = Digest.Version(await docs.Read(card.Path, card.Place));
-                done = done with { Files = [.. done.Files, new ReplaceReport.Changed(card.Place, card.Path, card.Id, 1)], Undo = [.. done.Undo, new ReplaceReport.Back(card.Place, card.Id, version, [], IsNew: true)] };
+                done = done with { Files = [.. done.Files, new ReplaceReport.Changed(card.Place, card.Path, card.Id, 1)], Undo = [.. done.Undo, new ReplaceReport.Back(card.Place, card.Id, version, [], IsNew: true) { Proposals = [one.Id] }] };
             }
             catch (Exception error) when (error is Trouble or IOException or UnauthorizedAccessException or DatabaseFailure or Folder.Changed)
             {
@@ -213,12 +220,19 @@ internal sealed class Replacing(Sites sites, Keeper keeper, Lookup lookup, Docs 
     /// <summary>要改的一个文件。</summary>
     /// <param name="Edit">改哪几处，从前往后排。不能改就抛出为什么。</param>
     /// <param name="Version">必须还是这一版。</param>
-    public sealed record Job(PlaceId Place, string Path, DocId? Doc, Func<string, IReadOnlyList<TextEdit>> Edit, string? Version = null);
+    public sealed record Job(PlaceId Place, string Path, DocId? Doc, Func<string, IReadOnlyList<TextEdit>> Edit, string? Version = null)
+    {
+        /// <summary>撤的是哪一步。</summary>
+        public ReplaceReport.Back? Step { get; init; }
+
+        /// <summary>写进去以后问，写的是提议的哪几处。</summary>
+        public Func<IReadOnlyList<Guid>> Proposals { get; init; } = () => [];
+    }
 
     /// <summary>一个个改。停下来了，没改到的也说出来。</summary>
     public async Task<ReplaceReport> Rewrite(IEnumerable<Job> jobs, CancellationToken cancel)
     {
-        var (changed, skipped, undo) = (new List<ReplaceReport.Changed>(), new List<ReplaceReport.Skip>(), new List<ReplaceReport.Back>());
+        var (changed, skipped, undo, stuck) = (new List<ReplaceReport.Changed>(), new List<ReplaceReport.Skip>(), new List<ReplaceReport.Back>(), new List<ReplaceReport.Back>());
         foreach (var job in jobs.ToList())
         {
             try
@@ -226,19 +240,25 @@ internal sealed class Replacing(Sites sites, Keeper keeper, Lookup lookup, Docs 
                 if (cancel.IsCancellationRequested) throw new Trouble(TroubleCode.Other, "停下了，还没改到");
                 if (await Rewrite(job) is not var (one, back)) continue;
                 changed.Add(one);
-                undo.Add(back);
+                undo.Add(back with { Proposals = job.Proposals() });
             }
             catch (OperationCanceledException)
             {
-                skipped.Add(new ReplaceReport.Skip(job.Place, job.Path, "停下了，还没改到"));
+                Miss(job, "停下了，还没改到");
             }
             catch (Exception error) when (error is Trouble or IOException or UnauthorizedAccessException or DatabaseFailure or Folder.Changed)
             {
-                skipped.Add(new ReplaceReport.Skip(job.Place, job.Path, Trouble.Of(error, $"“{Paths.Name(job.Path)}”").Message));
+                Miss(job, Trouble.Of(error, $"“{Paths.Name(job.Path)}”").Message);
             }
         }
         foreach (var place in changed.Select(one => one.Place).Distinct()) if (sites.Find(place) is not null) docs.Wrote(place);
-        return new ReplaceReport { Files = changed, Skipped = skipped, Undo = undo };
+        return new ReplaceReport { Files = changed, Skipped = skipped, Undo = undo, Stuck = stuck };
+
+        void Miss(Job job, string why)
+        {
+            skipped.Add(new ReplaceReport.Skip(job.Place, job.Path, why));
+            if (job.Step is { } step) stuck.Add(step);
+        }
     }
 
     private async Task<(ReplaceReport.Changed, ReplaceReport.Back)?> Rewrite(Job job)

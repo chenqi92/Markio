@@ -125,7 +125,7 @@ internal sealed partial class QuickBox : Grid
                 on = Math.Clamp(on + (key == VirtualKey.PageDown ? Most - 1 : 1 - Most), 0, Math.Max(0, found.Count - 1));
                 break;
             case VirtualKey.Enter: Pick(IsHeld); return true;
-            case VirtualKey.Escape: close(); return true;
+            case VirtualKey.Escape: return this.After(close);
             default: return false;
         }
         Build();

@@ -1,8 +1,6 @@
 using Markio.Design;
 using Markio.Text;
 using Microsoft.UI.Xaml;
-using Microsoft.UI.Xaml.Automation;
-using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Documents;
 using Windows.System;
@@ -163,7 +161,7 @@ internal sealed partial class SearchPane : Grid, IPart
         var sweep = Sweep;
         var about = sweep.Failure ?? (sweep.Count > 0 ? $"{sweep.Files.Count} 个文件，{sweep.Count:N0} 处" + (sweep.IsPaused ? "，太多了，先列这些" : "") : sweep.IsDone && sweep.Quotes.Count == 0 ? "没有找到" : "");
         var words = Make.Words(about, Voice.Ui, 12.5, use: sweep.Failure is null ? Use.SideInk2 : Use.Bad, leading: 1.35, lines: 3);
-        AutomationProperties.SetLiveSetting(words, AutomationLiveSetting.Polite);
+        Aloud.Follow(words);
         Button? act = sweep.IsPaused ? Small("接着找", () => _ = sweep.More()) : sweep.IsWriting || sweep.IsRunning && sweep.Count > 0 ? Small("停", sweep.Stop) : null;
         var all = sweep.IsReplacing ? Small("全部替换", () => _ = sweep.ReplaceAll()).With(it => it.IsEnabled = sweep.CanReplace) : null;
         var ring = sweep.IsRunning || sweep.IsWriting ? new ProgressRing { Width = 13, Height = 13, MinWidth = 0, MinHeight = 0, Foreground = Worn.Brush(Use.SideInk2) } : null;
@@ -293,7 +291,7 @@ internal static class ReportBox
     public static StackPanel Of(Sweeping sweep, ReplaceReport report)
     {
         var name = Make.Words(report.Files.Count == 0 ? "一处也没改" : $"改了 {report.Files.Count} 个文件里的 {report.Count} 处", Voice.Ui, 12.5, 600, Use.SideInk, 1.35, lines: 2);
-        AutomationProperties.SetLiveSetting(name, AutomationLiveSetting.Polite);
+        Aloud.Follow(name);
         var undo = sweep.IsWriting ? SearchPane.Small("停", sweep.Stop) : report.CanUndo ? SearchPane.Small("撤销", () => _ = sweep.Undo()) : null;
         var close = Flat.Icon(Glyph.Close, "收起", sweep.Forget, 14, Use.SideInk2).With(it => (it.Width, it.Height) = (22, 22));
         var box = Make.Column(3, Make.Line("*,Auto,Auto", 4, name, undo, close));

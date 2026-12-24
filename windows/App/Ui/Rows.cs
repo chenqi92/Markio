@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
 
 namespace Markio.Ui;
 
@@ -10,14 +11,32 @@ internal sealed partial class Part : Grid
 {
     private object? key;
 
+    /// <summary>键盘停在里面，里面的马上要换掉：先去哪里。不说的话，系统会把它放到窗口最前面的那个按钮上。</summary>
+    public Action? Lost { get; init; }
+
+    /// <summary>换了还停在这里面，停在头一个能停的上。</summary>
+    public bool Stays { get; init; }
+
     public void Show(object now, Func<UIElement?> make)
     {
         if (now.Equals(key)) return;
         key = now;
+        var isInside = (Lost is not null || Stays) && IsInside;
+        if (isInside) Lost?.Invoke();
         Children.Clear();
         var one = make();
         if (one is not null) Children.Add(one);
         Visibility = one is null ? Visibility.Collapsed : Visibility.Visible;
+        if (isInside && Stays && one is FrameworkElement fresh) fresh.Loaded += (_, _) => (FocusManager.FindFirstFocusableElement(fresh) as Control)?.Focus(FocusState.Programmatic);
+    }
+
+    private bool IsInside
+    {
+        get
+        {
+            for (var at = XamlRoot is { } root ? FocusManager.GetFocusedElement(root) as DependencyObject : null; at is not null; at = VisualTreeHelper.GetParent(at)) if (ReferenceEquals(at, this)) return true;
+            return false;
+        }
     }
 }
 

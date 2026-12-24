@@ -104,7 +104,7 @@ public sealed partial class Editor
         else
         {
             top = surface is { IsPut: false } own ? own.Top : surface is null ? left?.Top ?? top : top;
-            Carets = new Carets([surface?.Selection ?? left?.Select ?? Carets.Ranges[Carets.Main]]);
+            Carets = new Carets([Draft.Whole(surface?.Selection ?? left?.Select ?? Carets.Ranges[Carets.Main])]);
         }
     }
 

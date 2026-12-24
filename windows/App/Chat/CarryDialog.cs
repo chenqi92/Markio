@@ -50,7 +50,8 @@ internal static class CarryDialog
             if (isOn) row.Background = Worn.Brush(Use.Wash);
             return row;
         }
-        var words = new LineField("找", null, 14, 32)
+        LineField? words = null;
+        words = new LineField("找", null, 14, 32)
         {
             Press = (key, _) =>
             {
@@ -60,6 +61,7 @@ internal static class CarryDialog
                     on = Math.Clamp(on + (key == VirtualKey.Down ? 1 : -1), 0, Math.Max(0, all.Count - 1));
                     Build();
                     rows.Reveal(on);
+                    if (on < all.Count) Aloud.Say(words!.Box, all[on].Name);
                 }
                 else return false;
                 return true;

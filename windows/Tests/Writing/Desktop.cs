@@ -114,6 +114,9 @@ internal sealed class Paper(Editor editor) : ISurface
 
     public void Center(int place) => Centered = place;
 
+    /// <summary>有的文本框先说字变了，光标过一下才动。</summary>
+    public bool IsLate { get; set; }
+
     /// <summary>一个字一个字地打。回车先问编辑器。</summary>
     public void Type(string words)
     {
@@ -127,8 +130,10 @@ internal sealed class Paper(Editor editor) : ISurface
     public void Put(string words)
     {
         var at = Selection.Start;
-        (Text, Selection) = (Text[..at] + words + Text[Selection.End..], Span.At(at + words.Length));
+        (Text, var select) = (Text[..at] + words + Text[Selection.End..], Span.At(at + words.Length));
+        if (!IsLate) Selection = select;
         editor.Heard(Text);
+        if (IsLate) Selection = select;
         editor.SelectionChanged();
     }
 

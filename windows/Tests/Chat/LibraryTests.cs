@@ -115,6 +115,32 @@ public class LibraryTests : LibraryBench
         foreach (var (name, input) in (IEnumerable<(string, string)>)[("search_notes", "{}"), ("list_tags", """{"x":1}"""), ("没有这个", "{}"), ("list_notes", """{"folder":"没有"}""")]) Assert.True((await Run(butler, name, input)).IsError);
     }
 
+    /// <summary>假的私钥，拆开写免得被当成泄露。头后面空着一行，正文自己成一段。</summary>
+    internal static string Pgp { get; } = "-----BEGIN PGP PRI" + "VATE KEY BLOCK-----\n\n" + string.Concat(Enumerable.Range(0, 8).Select(at => $"lQdGBF{at}/abcdefgh/ijklmnopqrstuvwxyz/ABCDEFGHIJKLMNOPQRSTUVWXYZ/+{at}\n")) + "=abcd\n-----END PGP PRI" + "VATE KEY BLOCK-----";
+
+    [Fact]
+    public async Task 密钥从中间读起_搜到的只是半截_都认得出来()
+    {
+        // 摘录从命中的前面一点开始截，正好截掉“密码”两个字的一半。
+        var line = "这台放在客厅的设备平常不用去管它，坏了再说。password: Kx7mQ2vR9tLp4wZ，机身型号" + string.Concat(Enumerable.Repeat("说明", 80));
+        var desk = await Desk(("钥匙.md", $"# 钥匙\n\n开头。\n\n{Pgp}\n\n末尾一句。\n"), ("设备.md", $"# 设备\n\n{line}\n"), ("家里.md", "# 家里\n\n```server\n地址: nas\n暗号: 芝麻开门\n```\n\n密码：abc12345\n"));
+        var butler = new Butler(desk.Library, 50_000);
+        var read = await Run(butler, "read_note", """{"path":"钥匙","from":9}""");
+        Assert.DoesNotContain("lQdG", read.Text.Text);
+        Assert.Contains("末尾一句", read.Text.Text);
+        Assert.Equal(1, read.Text.Count);
+        foreach (var query in (string[])["lQdGBF3", "abcdefgh", "末尾一句"]) Assert.DoesNotContain("ijklmn", (await Run(butler, "search_notes", $$"""{"query":"{{query}}"}""")).Text.Text);
+
+        Assert.DoesNotContain("Kx7mQ2", (await Run(butler, "search_notes", """{"query":"机"}""")).Text.Text);
+        var given = await Gathered.Of(desk.Library, (words, most, scope) => desk.Library.Ask(words, most, scope), "机", null, [], [new Carry(CarryKind.All, "整个库")], 50_000, 1, false, default);
+        Assert.Contains("机身型号", given.Given.Text);
+        Assert.DoesNotContain("Kx7mQ2", given.Given.Text);
+        Assert.Equal(1, given.Hidden);
+
+        // 藏掉几处，读回去的也说得出来。
+        Assert.Equal(2, (await Run(butler, "read_note", """{"path":"家里"}""")).Text.Count);
+    }
+
     [Fact]
     public async Task 要改的只是提议_一篇里前后几处对得上()
     {

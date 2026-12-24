@@ -259,6 +259,21 @@ internal sealed partial class MainWindow : Window
         {
             if (!await UnsavedDialog.Ask(root.XamlRoot, model, first)) return false;
         }
+        // 对话几个窗口共用，最后一个走的才问。
+        if (this.first is { } own ? own is { isHidden: true, others.Count: 1 } : !isHidden && others.Count == 0) return await CanLeaveChats();
+        return true;
+    }
+
+    private async Task<bool> CanLeaveChats()
+    {
+        while (model.Assistant is { } assistant && await assistant.Unsaved() is { } lost)
+        {
+            var dialog = Menus.Dialog(root.XamlRoot, $"“{lost.Name}”这次对话还没存进去", Make.Words($"{lost.Unsaved}。不要了的话，说过的就找不回来了。", Voice.Ui, 14, use: Use.Ink2, leading: 1.5, lines: 6));
+            (dialog.PrimaryButtonText, dialog.SecondaryButtonText, dialog.CloseButtonText) = ("再试一次", "不要了", "取消");
+            var answer = await Menus.Show(dialog);
+            if (answer == ContentDialogResult.None) return false;
+            if (answer == ContentDialogResult.Secondary) lost.GiveUp();
+        }
         return true;
     }
 

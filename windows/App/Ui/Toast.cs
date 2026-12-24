@@ -1,6 +1,5 @@
 using Markio.Design;
 using Microsoft.UI.Xaml;
-using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 
@@ -13,7 +12,7 @@ internal sealed partial class Toast : ContentControl
     public Toast(string text, string? act = null, Action? run = null, bool isGood = false)
     {
         var words = Make.Words(text, Voice.Ui, 14, 500, Use.Ink, 1.45, lines: 4);
-        AutomationProperties.SetLiveSetting(words, AutomationLiveSetting.Assertive);
+        Aloud.Follow(words, AutomationLiveSetting.Assertive);
         Content = new Border
         {
             Child = Make.Line("Auto,*,Auto", 10, act is null && !isGood ? Make.Icon(Glyph.Trouble, 19, Use.Need) : Make.Icon(Glyph.Check, 19, Use.Ok), words, act is null ? null : Side.SearchPane.Small(act, run ?? (() => { }))), Background = Worn.Brush(Use.Raised), BorderBrush = Worn.Brush(Use.Line), BorderThickness = new Thickness(1),

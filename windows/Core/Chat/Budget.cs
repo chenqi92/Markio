@@ -45,6 +45,19 @@ public static class Budget
         return (kept, Count(text.Text.AsSpan(kept.Text.Length)));
     }
 
+    /// <summary>从尾上往前放到放得下为止，是从哪里起。从一行的开头起，差得太多才从中间起。</summary>
+    public static int Tail(string text, int room)
+    {
+        var (from, quarters, all) = (text.Length, 0L, Math.Max(0, room) * 4L);
+        for (; from > 0; from--)
+        {
+            var one = text[from - 1];
+            if (!char.IsLowSurrogate(one)) quarters += one >= 0x2E80 ? 4 : 1;
+            if (quarters > all) break;
+        }
+        return from > 0 && text.IndexOf('\n', from - 1) is >= 0 and var end && end + 1 - from < (text.Length - from) / 10 ? end + 1 : from;
+    }
+
     /// <summary>有多少字，和底下那一条数的一样：空白不算。</summary>
     public static int Count(ReadOnlySpan<char> text)
     {

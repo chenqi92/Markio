@@ -152,10 +152,14 @@ internal sealed partial class PageView : Grid, ISurface
         if (scroll is not null) Later();
     }
 
+    /// <summary>字是程序自己换的，半路上听见的不算人打的：<c>\r</c> 在屏幕上是空格，会当成打了一个空格。</summary>
+    private bool isOwn;
+
     /// <summary>锁着的文本框程序自己也改不了，改的时候先松开。</summary>
     private void Loosen(Action act)
     {
-        var was = box.IsReadOnly;
+        var (was, before) = (box.IsReadOnly, isOwn);
+        isOwn = true;
         if (was) box.IsReadOnly = false;
         try
         {
@@ -164,6 +168,7 @@ internal sealed partial class PageView : Grid, ISurface
         finally
         {
             if (was) box.IsReadOnly = true;
+            isOwn = before;
         }
     }
 
@@ -176,7 +181,7 @@ internal sealed partial class PageView : Grid, ISurface
         void Now(object sender, RoutedEventArgs args)
         {
             box.Loaded -= Now;
-            box.Focus(FocusState.Programmatic);
+            if (!Menus.IsAsking) box.Focus(FocusState.Programmatic);
         }
     }
 
@@ -534,7 +539,7 @@ internal sealed partial class PageView : Grid, ISurface
     {
         box.TextChanging += (_, args) =>
         {
-            if (args.IsContentChanging) Hear();
+            if (args.IsContentChanging && !isOwn) Hear();
         };
         box.TextCompositionStarted += (_, _) =>
         {

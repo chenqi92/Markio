@@ -4,6 +4,7 @@ using Markio.Text;
 using Markio.Ui.Side;
 using Markio.Writing;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Windows.System;
@@ -16,11 +17,12 @@ internal sealed partial class ChatPane : Grid
     private readonly Hands hands;
     private readonly ChatState chat;
     private readonly Action close;
-    private readonly Part head = new(), empty = new() { VerticalAlignment = VerticalAlignment.Center };
+    private readonly Part head, empty = new() { VerticalAlignment = VerticalAlignment.Center }, lost;
     private readonly StackPanel turns = new() { Padding = new Thickness(0, 0, 0, 18) };
     private readonly ScrollViewer scroll;
     private readonly AskBox ask;
     private readonly List<(Guid Id, FrameworkElement View)> live = [];
+    private readonly Reporting reporting = new();
     private Conversation shown;
 
     /// <summary>看着最底下，字多了跟着往下。往上翻了就不跟。</summary>
@@ -36,10 +38,11 @@ internal sealed partial class ChatPane : Grid
         (Model, this.hands, this.chat, this.close, shown) = (model, hands, chat, close, chat.Now);
         Background = Worn.Brush(Use.Page);
         ask = new AskBox(model, hands, chat);
+        (head, lost) = (new Part { Lost = ask.Enter }, new Part { Lost = ask.Enter });
         ask.Sent += () => isAtEnd = true;
         scroll = Rows.Scroll(turns);
-        foreach (var high in (GridLength[])[GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto]) RowDefinitions.Add(new RowDefinition { Height = high });
-        foreach (var (one, row) in (IEnumerable<(FrameworkElement, int)>)[(head, 0), (scroll, 1), (empty, 1), (ask, 2)])
+        foreach (var high in (GridLength[])[GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto, GridLength.Auto]) RowDefinitions.Add(new RowDefinition { Height = high });
+        foreach (var (one, row) in (IEnumerable<(FrameworkElement, int)>)[(head, 0), (scroll, 1), (empty, 1), (lost, 2), (ask, 3)])
         {
             SetRow(one, row);
             Children.Add(one);
@@ -100,7 +103,9 @@ internal sealed partial class ChatPane : Grid
         }
         Head();
         Turns();
+        if (reporting.Of(shown) is { } words) ask.Tell(words);
         Empty();
+        Lost();
         ask.Look();
         Later();
     }
@@ -111,9 +116,9 @@ internal sealed partial class ChatPane : Grid
     {
         var pick = chat.Assistant.Now;
         var name = Named(shown.Name, "以前的对话", 14, 600, Use.Ink);
-        name.Click += (_, _) => ChatList.Show(name, Model, chat);
+        name.Click += (_, _) => ChatList.Show(name, Model, chat, ask.Enter);
         var speaks = pick is null ? null : Named(pick.Name.Length > 0 ? pick.Name : pick.Id, "换模型", 12.5, 400, Use.Ink2).With(it => (it.MaxWidth, it.HorizontalAlignment) = (150, HorizontalAlignment.Right));
-        if (speaks is not null) speaks.Click += (_, _) => Models().ShowAt(speaks, new FlyoutShowOptions { Placement = FlyoutPlacementMode.BottomEdgeAlignedRight });
+        if (speaks is not null) speaks.Click += (_, _) => Models().Then(ask.Enter).ShowAt(speaks, new FlyoutShowOptions { Placement = FlyoutPlacementMode.BottomEdgeAlignedRight });
         var line = Make.Line("*,Auto,Auto,Auto", 2, name, speaks, Flat.Icon(Glyph.NewChat, "新的对话", chat.Start, 18).With(Small), Flat.Icon(Glyph.Close, "收起", close, 18).With(Small));
         (line.Padding, line.Height) = (new Thickness(10, 0, 8, 0), 42);
         return Make.Column(0, line, Make.Hairline());
@@ -205,6 +210,16 @@ internal sealed partial class ChatPane : Grid
             if (view is SaidView said) said.See(from - said.ActualOffset.Y, from - said.ActualOffset.Y + high);
         }
     }
+
+    // 没存进去
+
+    private void Lost() => lost.Show(shown.Unsaved ?? "", () =>
+    {
+        if (shown.Unsaved is not { } why) return null;
+        var words = Make.Words(why, Voice.Ui, 13, use: Use.Bad, leading: 1.45, lines: 4);
+        Aloud.Follow(words, AutomationLiveSetting.Assertive);
+        return Make.Line("*,Auto", 10, words, Press.Of("再试", () => _ = shown.Save())).With(it => it.Margin = new Thickness(18, 8, 14, 6));
+    });
 
     // 还没说过话
 

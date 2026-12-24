@@ -34,11 +34,30 @@ internal sealed class Keeper(Sites sites)
     /// <summary>写过还没传出去的，不等了，现在就传一趟。没传成的原因在状态里，下次接着来。</summary>
     public Task Flush() => Task.WhenAll(sites.Places.Select(async place =>
     {
-        if (sites.Find(place.Id) is not { IsDirty: true, IsLockedOut: false } site) return;
-        site.Waiting?.Cancel();
-        site.Waiting = null;
-        await IsDone(() => Sync(place.Id));
+        if (sites.Find(place.Id) is not { IsDirty: true, IsStuck: false } site) return;
+        await IsDone(() => Hurry(place.Id, site));
     }));
+
+    /// <summary>不再等停笔，马上传一趟。</summary>
+    private Task Hurry(PlaceId place, Site site)
+    {
+        site.Waiting?.Cancel();
+        (site.Waiting, site.IsUrgent) = (null, true);
+        return Sync(place);
+    }
+
+    /// <summary>离开了这一处的一篇。写过就推的早就在传了，攒着的这时候推。</summary>
+    public void Depart(PlaceId place)
+    {
+        if (!isStarted || sites.Find(place) is not { IsDirty: true, IsStuck: false } site || !sites.IsBatched(place)) return;
+        site.Waiting?.Cancel();
+        site.IsUrgent = true;
+        site.Waiting = new Chore(sites.Lane, async _ =>
+        {
+            site.Waiting = null;
+            await IsDone(() => Sync(place));
+        });
+    }
 
     /// <summary>这台电脑上写过、还没传出去的有几个。</summary>
     public async Task<int> Unsent(PlaceId place)
@@ -51,7 +70,10 @@ internal sealed class Keeper(Sites sites)
     public async Task Refresh(PlaceId place)
     {
         await Survey(place);
-        if (sites.IsRemote(place)) await Sync(place);
+        if (!sites.IsRemote(place)) return;
+        // 太大、服务器没收的，人点了就再试一次。
+        if (sites.IsBatched(place)) sites.LedgerOf(place)?.Lighten();
+        await Hurry(place, sites.Site(place));
     }
 
     /// <summary>确认那一批是真删了，还是要从还有的那一边补回来。</summary>
@@ -63,7 +85,7 @@ internal sealed class Keeper(Sites sites)
         if (isGone) engine.Approve(held);
         else engine.PutBack(held);
         sites.Update(place, status => status with { Held = [] });
-        await Sync(place);
+        await Hurry(place, sites.Site(place));
     }
 
     /// <summary>被叫停的是那一趟，不是等它的人：等的人要知道没看成，不能悄悄跟着停。</summary>
@@ -148,25 +170,32 @@ internal sealed class Keeper(Sites sites)
         if (site.IsSwapping) throw new OperationCanceledException();
         // 传着的时候又写的，算下一趟的。
         var written = site.Written;
+        // 正写着的先不推，只把对面的取进来。攒着的来源才这样。
+        var isPatient = sites.IsBatched(place) && !site.IsUrgent;
+        var isHolding = isPatient && site.LastWrite is { } last && Stopwatch.GetElapsedTime(last) < sites.Pace.Pause;
+        (site.IsUrgent, site.IsOverfull) = (false, false);
         sites.Update(place, status => status with { IsSyncing = true });
         try
         {
             var engine = sites.EngineOf(place);
-            var report = await Task.Run(() => engine.Run(cancel), CancellationToken.None);
+            var report = await Task.Run(() => engine.Run(cancel, isHolding, isPatient ? sites.Pace.Pause : TimeSpan.Zero), CancellationToken.None);
             if (report.DidWork || report.Pulled.Count > 0 || report.Clashes.Count > 0) await Survey(place);
             var now = DateTimeOffset.UtcNow;
             sites.Update(place, status => status with
             {
-                Held = [.. report.Held], Trouble = Words(report), Kind = report.Stopped?.Code, LastSynced = report.Stopped is null ? now : status.LastSynced,
+                Held = [.. report.Held], Trouble = Words(report), Kind = report.Stopped?.Code ?? (report.Refused is null ? null : TroubleCode.NoPermission), Refused = report.Refused,
+                Untouched = [.. report.Untouched], LastSynced = report.Stopped is null ? now : status.LastSynced,
             });
             if (report.Stopped is { } stopped) throw stopped;
-            if (report.Troubles.Count == 0) site.Sent = written;
+            if (report.Troubles.Count == 0 && (report.Refused is not null || !report.IsWaiting)) site.Sent = written;
             sites.MarkSynced(place, now);
             Recheck(place);
         }
         catch (Exception error) when (error is not OperationCanceledException)
         {
-            throw Noted(error, "同步", place);
+            var trouble = Noted(error, "同步", place);
+            site.IsOverfull = trouble.Code == TroubleCode.TooLarge && sites.IsBatched(place);
+            throw trouble;
         }
         finally
         {
@@ -177,6 +206,7 @@ internal sealed class Keeper(Sites sites)
     private static string? Words(Engine.Report report)
     {
         if (report.Stopped is { } stopped) return stopped.Message;
+        if (report.Refused is { } no) return no.Length == 0 ? "服务器不让写，改成只收了" : $"服务器不让写，改成只收了：{no}";
         if (report.Troubles.Count == 0) return null;
         var (path, why) = report.Troubles.MinBy(one => one.Key, Paths.Sorting);
         return $"“{Paths.Name(path)}”{(report.Troubles.Count > 1 ? $"等 {report.Troubles.Count} 个文件" : "")}没同步成：{why}";
@@ -211,7 +241,7 @@ internal sealed class Keeper(Sites sites)
             {
                 // 连不上就越等越久，别一直敲门。密码不对的，敲多了会被对面拉黑，等人来填。
                 var longest = sites.Pace.Sync * 15;
-                pause = await IsDone(() => Sync(place)) ? sites.Pace.Sync : site.IsLockedOut ? longest : new[] { pause * 2, longest }.Min();
+                pause = site.IsOverfull || await IsDone(() => Sync(place)) ? sites.Pace.Sync : site.IsLockedOut ? longest : new[] { pause * 2, longest }.Min();
                 await Task.Delay(pause, cancel);
             }
         }));
@@ -280,11 +310,15 @@ internal sealed class Keeper(Sites sites)
     {
         if (sites.Find(place) is not { } site || !sites.IsRemote(place)) return;
         site.Written++;
-        if (!isStarted || site.IsLockedOut) return;
+        site.LastWrite = Stopwatch.GetTimestamp();
+        var isBatched = sites.IsBatched(place);
+        if (!isStarted || site.IsStuck) return;
         site.Waiting?.Cancel();
         site.Waiting = new Chore(sites.Lane, async cancel =>
         {
-            await Task.Delay(sites.Pace.Settle, cancel);
+            await Task.Delay(isBatched ? sites.Pace.Pause : sites.Pace.Settle, cancel);
+            // 时候到了就是到了，不用再比一遍钟。
+            if (isBatched) site.IsUrgent = true;
             // 从这里起就不再是“等着的”了，接着写不能把正传着的那一趟叫停。
             site.Waiting = null;
             await IsDone(() => Sync(place));

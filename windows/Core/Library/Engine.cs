@@ -17,6 +17,9 @@ internal sealed partial class Engine(Folder folder, IRemote remote, Ledger ledge
         /// <summary>没同步成的，和原因。</summary>
         public Dictionary<string, string> Troubles { get; } = Paths.Table<string>();
 
+        /// <summary>对面有、这里不碰的，和原因。不算没同步成。</summary>
+        public List<Untouched> Untouched { get; } = [];
+
         /// <summary>少了一大批，等人确认的。</summary>
         public List<string> Held { get; set; } = [];
 
@@ -25,6 +28,12 @@ internal sealed partial class Engine(Folder folder, IRemote remote, Ledger ledge
 
         /// <summary>这一趟动过东西。</summary>
         public bool DidWork { get; set; }
+
+        /// <summary>对面不让写了，它的原话。</summary>
+        public string? Refused { get; set; }
+
+        /// <summary>本地有要传的，这一趟说好了先不传。</summary>
+        public bool IsWaiting { get; set; }
     }
 
     /// <summary>写完隔这么久再看还在，才算没被同时写的人盖掉。看过之前少了的都补回去，不去猜是谁删的。</summary>
@@ -48,17 +57,22 @@ internal sealed partial class Engine(Folder folder, IRemote remote, Ledger ledge
     public Action<int, int> Progress { get; init; } = (_, _) => { };
 
     /// <summary>同步到没有事可做。连目录都列不出来才报错，单个文件的失败记在结果里。</summary>
-    public async Task<Report> Run(CancellationToken cancel = default)
+    /// <param name="isHolding">这一趟只把对面的取进来，本地的先不动对面。攒着的来源才用得上。</param>
+    /// <param name="pause">这么久之内刚写过的先不传，多半是别的程序正写着。</param>
+    public async Task<Report> Run(CancellationToken cancel = default, bool isHolding = false, TimeSpan pause = default)
     {
         ledger.Belong(remote.Identity);
-        var (traits, report) = (await Connect(cancel), new Report());
+        batch?.Use(ledger);
+        var (traits, report) = (await Connect(cancel), new Report { Refused = Refusal });
         const int most = 6;
         for (var round = 1; round <= most; round++)
         {
             report.Troubles.Clear();
-            var again = await Go(traits, report, cancel);
+            var again = await Go(traits, report, isHolding, pause, round == most, cancel);
             if (again.Count == 0 || report.Stopped is not null) break;
             if (round < most) continue;
+            // 正好在最后一趟知道对面不让写的，不用再等谁。
+            if (report.Refused is not null) break;
             foreach (var path in again) report.Troubles[path] = "一直有人在改，先放一放";
             // 也可能是服务器换了脾气，下次重新试一遍它会什么。
             ledger.Traits = null;
@@ -81,8 +95,8 @@ internal sealed partial class Engine(Folder folder, IRemote remote, Ledger ledge
             return known;
         }
         var traits = await remote.Probe(IsWriting, cancel);
-        // 只读时没试过写，以后能写了要重新试。
-        if (IsWriting) ledger.Traits = traits;
+        // 只读时没试过写，以后能写了要重新试。Git 会什么是定好的，不用。
+        if (IsWriting || batch is not null) ledger.Traits = traits;
         return traits;
     }
 
@@ -90,13 +104,42 @@ internal sealed partial class Engine(Folder folder, IRemote remote, Ledger ledge
 
     /// <summary>一趟里大家共用的。</summary>
     /// <param name="Leaving">上次去删、没等到回音的。</param>
+    /// <param name="Heavy">单独推也太大的，和当时的内容。</param>
     /// <param name="Hashes">本地每个文件的内容。</param>
-    private sealed record Pass(RemoteTraits Traits, Dictionary<string, List<Ledger.Sent>> Sent, HashSet<string> Leaving, Dictionary<string, string> Hashes)
+    private sealed record Pass(
+        RemoteTraits Traits, Dictionary<string, List<Ledger.Sent>> Sent, HashSet<string> Leaving, Dictionary<string, string> Heavy, Dictionary<string, string> Hashes)
     {
         public HashSet<string> Held { get; set; } = [];
 
+        /// <summary>只取不传：还没到推的时候，或者对面不让写了。本地删的、改名的也都先放着。</summary>
+        public bool IsHolding { get; init; }
+
+        /// <summary>这么久之内刚写过的先放着。</summary>
+        public TimeSpan Pause { get; init; }
+
+        /// <summary>有刚写过的在等，删的也跟着等：可能是同一篇挪了地方，不能旧的先没了，新的还没到。</summary>
+        public bool IsPausing { get; set; }
+
+        /// <summary>攒着还没推的。</summary>
+        public List<Staged> Basket { get; } = [];
+
+        /// <summary>取来的、还没记进账本的。</summary>
+        public List<Action> Landed { get; } = [];
+
         /// <summary>换了名字的，旧名字不算丢了。</summary>
         public HashSet<string> Renamed { get; } = Paths.Set();
+
+        /// <summary>本地新冒出来、照规矩不推的。</summary>
+        public List<Item> Strays { get; } = [];
+
+        /// <summary>应用里挪过去的，那里照规矩不推，也还是原来那一篇。</summary>
+        public HashSet<string> Moved { get; } = Paths.Set();
+
+        /// <summary>挪到了推不上去的地方，对面原来那份先不删：原来在哪里，现在在哪里。</summary>
+        public Dictionary<string, string> Kept { get; } = Paths.Table<string>();
+
+        /// <summary>本地哪一个文件正好是对面的这一份内容。</summary>
+        public Dictionary<string, string> Twins { get; } = [];
 
         public List<Ledger.Sent> SentTo(string path) => Sent.GetValueOrDefault(path) ?? [];
     }
@@ -109,25 +152,59 @@ internal sealed partial class Engine(Folder folder, IRemote remote, Ledger ledge
         /// <summary>还要再来一趟的。</summary>
         public string? Again { get; set; }
         public bool DidWork { get; set; }
+
+        /// <summary>有要传的，先放着。</summary>
+        public bool IsWaiting { get; set; }
     }
 
-    private async Task<HashSet<string>> Go(RemoteTraits traits, Report report, CancellationToken cancel)
+    private async Task<HashSet<string>> Go(RemoteTraits traits, Report report, bool isHolding, TimeSpan pause, bool isLast, CancellationToken cancel)
     {
         var local = folder.List();
         var there = await remote.List(cancel);
-        var pass = new Pass(traits, ledger.AllSent(), ledger.Leaving(), Hashes(folder, ledger, local.Items, Now(), cancel));
+        var pass = new Pass(traits, ledger.AllSent(), ledger.Leaving(), batch is null ? [] : ledger.Heavy(), Hashes(folder, ledger, local.Items, Now(), cancel))
+        {
+            IsHolding = isHolding || report.Refused is not null, Pause = pause,
+        };
+        report.Untouched.Clear();
+        if (batch is not null) report.Untouched.AddRange(there.Unseen.OrderBy(one => one.Key, Paths.Sorting).Select(one => new Untouched(one.Key, one.Value)));
         var items = Pair(ledger.Bases(), local, there, pass, report);
-        var again = await FollowRenames(items, pass, cancel);
+        try
+        {
+            return await Go(items, pass, report, isLast, cancel);
+        }
+        finally
+        {
+            Record(pass);
+        }
+    }
+
+    private async Task<HashSet<string>> Go(List<Item> items, Pass pass, Report report, bool isLast, CancellationToken cancel)
+    {
+        var again = await FollowRenames(items, pass, report, cancel);
+        // 仓库里写明了不要的，新的不传。早就在里面的、从里面挪过去的照常。
+        items.RemoveAll(item => item is { Base: null, Remote: null } && IsIgnored(item, pass));
+        FindTwins(items, pass);
         report.Held = HoldBack(items, pass);
         pass.Held = Paths.Set(report.Held);
         if (again.Count > 0) report.DidWork = true;
 
         // 最近动过的先做，人多半正等着它。
         var (busy, count) = (items.Where(item => IsBusy(item, pass)).ToHashSet(), 0);
-        foreach (var stage in items.OrderByDescending(item => item.Touched).GroupBy(item => item.Stage).OrderBy(stage => stage.Key))
+        List<Item> all = [.. items.OrderByDescending(item => item.Touched).OrderBy(item => item.Stage)];
+        batch?.Expect(Wanted(all, pass));
+        foreach (var stage in all.GroupBy(item => item.Stage))
         {
-            if (report.Stopped is null) await Work(stage, pass, report, again, Tell, cancel);
+            if (report.Stopped is not null) break;
+            if (stage.Key == Stage.Removing)
+            {
+                KeepUnsent(stage, items, pass, report, again);
+                pass.IsPausing = pass.Pause > TimeSpan.Zero && report.IsWaiting;
+            }
+            // 推不上去的，剩下的重看一趟再说。
+            if (!await Work(stage, pass, report, again, Tell, cancel)) return again;
         }
+        // 反正还要再来一趟的，到时候一起推，少一个提交。
+        if (report.Stopped is null && (again.Count == 0 || isLast)) await Submit(pass, report, again, cancel);
         return again;
 
         void Tell(Item item)
@@ -145,12 +222,28 @@ internal sealed partial class Engine(Folder folder, IRemote remote, Ledger ledge
         _ => !pass.Held.Contains(item.Path),
     };
 
-    private async Task Work(IEnumerable<Item> items, Pass pass, Report report, HashSet<string> again, Action<Item> tell, CancellationToken cancel)
+    /// <summary>返回要不要接着做后面的。</summary>
+    private async Task<bool> Work(IEnumerable<Item> items, Pass pass, Report report, HashSet<string> again, Action<Item> tell, CancellationToken cancel)
     {
-        var (rest, offline) = (new Queue<Item>(items), 0);
-        await Crowd.Run<(Item Item, Outcome? Outcome, Exception? Error)>(Width, () =>
+        var (rest, offline, going) = (new Queue<Item>(items), 0, 0L);
+        while (true)
         {
-            if (report.Stopped is not null || !rest.TryDequeue(out var item)) return null;
+            await Some();
+            if (report.Stopped is not null || rest.Count == 0 && !IsFull(0)) return true;
+            // 攒满了，手上的都收好尾才停下来，先推一次。
+            if (!await Submit(pass, report, again, cancel)) return false;
+        }
+
+        // 再放一个就超了的，先不放：太大的单独推，不连累别的。
+        bool IsFull(long more) => batch is not null && batch.Load + going is var load && (load >= most || load > 0 && load + more > most);
+
+        static long Weight(Item item) => item.Local is null || item.Hash == item.Base?.Hash ? 0 : item.Size;
+
+        Task Some() => Crowd.Run<(Item Item, Outcome? Outcome, Exception? Error)>(Width, () =>
+        {
+            if (report.Stopped is not null || !rest.TryPeek(out var item) || IsFull(Weight(item))) return null;
+            rest.Dequeue();
+            going += Weight(item);
             return async token =>
             {
                 try
@@ -165,6 +258,7 @@ internal sealed partial class Engine(Folder folder, IRemote remote, Ledger ledge
         }, done =>
         {
             var path = done.Item.Path;
+            going -= Weight(done.Item);
             tell(done.Item);
             if (done.Outcome is { } outcome)
             {
@@ -173,6 +267,7 @@ internal sealed partial class Engine(Folder folder, IRemote remote, Ledger ledge
                 if (outcome.Clash is { } clash) report.Clashes.Add(clash);
                 if (outcome.Again is { } more) again.Add(more);
                 report.DidWork |= outcome.DidWork;
+                report.IsWaiting |= outcome.IsWaiting;
             }
             // 列完目录以后又有人动过，再看一趟就好。
             else if (done.Error is Folder.Changed or Refused { IsChanged: true }) again.Add(path);
@@ -191,8 +286,9 @@ internal sealed partial class Engine(Folder folder, IRemote remote, Ledger ledge
     /// <summary>和说好的不一样的有几个。只看这台电脑上的，不用问对面。</summary>
     public static int Unsent(Folder folder, Ledger ledger)
     {
-        var bases = ledger.Bases();
-        return Hashes(folder, ledger, folder.List().Items, DateTimeOffset.UtcNow, default).Count(one => bases.GetValueOrDefault(one.Key)?.Hash != one.Value);
+        var (bases, isIgnored) = (ledger.Bases(), GitRemote.IgnoringOf(ledger));
+        return Hashes(folder, ledger, folder.List().Items, DateTimeOffset.UtcNow, default)
+            .Count(one => bases.GetValueOrDefault(one.Key) is { } agreed ? agreed.Hash != one.Value : !isIgnored(one.Key));
     }
 
     /// <summary>本地每个文件的内容。大小和时间都没变的用上次算好的。</summary>

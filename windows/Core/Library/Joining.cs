@@ -95,7 +95,7 @@ internal sealed class Joining(Sites sites, Keeper keeper)
         }
         finally
         {
-            (site.Folder, site.Engine, site.IsSurveyed, site.IsSwapping) = (null, null, false, false);
+            (site.Folder, site.Engine, site.IsSurveyed, site.IsSwapping, site.IsOverfull) = (null, null, false, false, false);
             if (sites.Find(place) == site) keeper.Mind(place);
         }
         sites.Hub.DocsChanged(place);
@@ -123,16 +123,22 @@ internal sealed class Joining(Sites sites, Keeper keeper)
     public async Task<Place> Remote(string name, Origin origin, string secret)
     {
         var label = Label(name);
-        var (remote, traits) = await Probed(origin, secret, isWriting: true);
+        var key = sites.KeyFor(secret);
+        var (remote, traits) = await Probed(origin, key, isWriting: true);
         CheckFree(remote);
         var id = sites.Left.FirstOrDefault(entry => IsAt(entry.Place, remote))?.Place.Id ?? Guid.NewGuid();
-        sites.SetSecret(secret, id);
+        var saved = key.Secret;
+        sites.SetSecret(saved, id);
         using (var ledger = sites.OpenLedger(id))
         {
             ledger.Belong(remote.Identity);
             ledger.Traits = traits;
+            Engine.Forgive(ledger);
         }
-        return Join(new Roster.Entry(new Place(id, label, origin)));
+        var place = sites.Join(new Roster.Entry(new Place(id, label, remote.Settled ?? origin)));
+        sites.Adopt(key, id, saved);
+        keeper.Mind(id);
+        return place;
     }
 
     /// <summary>改地址、换密码。不成就还是老样子。</summary>
@@ -141,24 +147,36 @@ internal sealed class Joining(Sites sites, Keeper keeper)
     {
         var about = sites.Place(place);
         if (!sites.IsRemote(place)) throw new Trouble(TroubleCode.Other, $"“{about.Name}”不是连着服务器的");
-        var key = (secret is { Length: > 0 } ? secret : sites.Secret(place)) ?? throw new Trouble(TroubleCode.BadCredentials, "要填密码");
+        // 没换密码的接着用正用着的那一个：令牌同时只能有一个人在换。
+        var key = (secret is { Length: > 0 } ? sites.KeyFor(secret) : sites.KeyOf(place)) ?? throw new Trouble(TroubleCode.BadCredentials, "要填密码");
         var (remote, traits) = await Probed(origin, key, isWriting: !about.IsReadOnly);
         CheckFree(remote, place);
         await Swap(place, () =>
         {
-            sites.SetSecret(key, place);
-            sites.Change(sites.Place(place) with { Origin = origin });
+            var saved = key.Secret;
+            sites.SetSecret(saved, place);
+            sites.Adopt(key, place, saved);
+            sites.Change(sites.Place(place) with { Origin = remote.Settled ?? origin });
             var ledger = sites.LedgerOf(place)!;
             // 换到了别处，以前说好的就都不算数，两边重新对一遍。
             ledger.Belong(remote.Identity);
             if (!about.IsReadOnly) ledger.Traits = traits;
+            Engine.Forgive(ledger);
             sites.Site(place).Written++;
         });
     }
 
-    private async Task<(IRemote, RemoteTraits)> Probed(Origin origin, string secret, bool isWriting)
+    /// <summary>对面说过不让写、改成只收了的，再试一次。</summary>
+    public Task Retry(PlaceId place)
     {
-        var remote = sites.Remote(origin, secret) ?? throw new Trouble(TroubleCode.BadServer, "没有填服务器地址");
+        if (sites.LedgerOf(place) is not { } ledger) return Task.CompletedTask;
+        Engine.Forgive(ledger);
+        return keeper.Refresh(place);
+    }
+
+    private async Task<(IRemote, RemoteTraits)> Probed(Origin origin, Key key, bool isWriting)
+    {
+        var remote = sites.Remote(origin, key) ?? throw new Trouble(TroubleCode.BadServer, "没有填服务器地址");
         try
         {
             return (remote, await remote.Probe(isWriting, CancellationToken.None));

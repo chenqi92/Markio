@@ -10,10 +10,11 @@ internal sealed class Scratch : IDisposable
 
     public Scratch()
     {
-        // 放在内存里快很多。
-        var home = Directory.Exists("/dev/shm") ? "/dev/shm" : Path.GetTempPath();
-        Root = Directory.CreateDirectory(Path.Combine(home, $"markio-{Guid.NewGuid():N}")).FullName;
+        Root = Directory.CreateDirectory(Path.Combine(Home, $"markio-{Guid.NewGuid():N}")).FullName;
     }
+
+    /// <summary>放在内存里快很多。要看真的磁盘有多慢，用 <c>MARKIO_SCRATCH</c> 指一个文件夹。</summary>
+    public static string Home { get; } = Environment.GetEnvironmentVariable("MARKIO_SCRATCH") is { Length: > 0 } own ? own : Directory.Exists("/dev/shm") ? "/dev/shm" : Path.GetTempPath();
 
     public void Dispose() => Directory.Delete(Root, recursive: true);
 

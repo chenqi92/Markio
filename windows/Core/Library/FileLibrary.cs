@@ -81,6 +81,23 @@ public sealed class FileLibrary : ILibrary
 
     public Task<Place> AddFolder(string path, string? name = null) => Do(() => joining.Picked(path, name));
 
+    // 打开网页要在叫的人那条线程上，所以不上单行道。
+
+    public Task<Grant> SignIn(Service service, string? app, Func<Uri, Task> open, CancellationToken cancel = default) => sites.SignIn.Browser(service, app, open, cancel);
+
+    public Task<DeviceCode> AskCode(Service service, string? app, CancellationToken cancel = default) => sites.SignIn.Code(service, app, cancel);
+
+    public Task<Grant> SignIn(DeviceCode code, CancellationToken cancel = default) => sites.SignIn.Wait(code, cancel);
+
+    public Task<GitRepo> Survey(Origin.Git origin, string secret, CancellationToken cancel = default) => Do(() =>
+    {
+        var remote = (GitRemote)sites.Remote(origin, sites.KeyFor(secret))!;
+        // 大仓库光是把目录读一遍也要一会儿，别的不能跟着等。
+        return Task.Run(() => remote.Survey(cancel), cancel);
+    });
+
+    public Task Retry(PlaceId place) => Do(() => joining.Retry(place));
+
     public Task<Place> AddRemote(string name, Origin origin, string secret) => Do(() => joining.Remote(name, origin, secret));
 
     public Task Reconnect(PlaceId place, Origin origin, string? secret) => Do(() => joining.Reconnect(place, origin, secret));
@@ -142,6 +159,11 @@ public sealed class FileLibrary : ILibrary
     public Task<int> Move(DocId id, string path) => Do(() => moving.Move(id, path));
 
     public Task Trash(DocId id) => Do(() => docs.Trash(id));
+
+    public Task Depart(DocId id) => Do(() =>
+    {
+        if (sites.Records.Shelf.KnownOf(id) is { } known) keeper.Depart(known.Place);
+    });
 
     public Task Tidy(DocId id) => Do(() => docs.Tidy(id, path => moving.Move(id, path)));
 

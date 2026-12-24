@@ -13,7 +13,7 @@ public class SimulationTests
     /// <summary><paramref name="seed"/> 给了就只跑这一个。</summary>
     internal static async Task Play(Func<Func<DateTimeOffset>, IFakeServer> server, bool losesBooks = false, int days = 30, ulong? seed = null, bool isMixed = false)
     {
-        var failures = new List<string>();
+        var (failures, holds, cuts, isBatched) = (new List<string>(), 0, 0, false);
         var (from, count) = seed is { } only ? (only, 1) : (From, Seeds);
         for (var next = from; next < from + (ulong)count; next++)
         {
@@ -27,8 +27,10 @@ public class SimulationTests
                 failures.Add($"种子 {next}：{(error is InvalidOperationException ? error.Message : error)}");
                 if (Environment.GetEnvironmentVariable("MARKIO_LOG") is { } file) File.WriteAllLines(file, world.Log);
             }
+            (holds, cuts, isBatched) = (holds + world.Holds, cuts + world.Cuts, world.IsBatched);
         }
         Assert.True(failures.Count == 0, string.Join('\n', failures));
+        Assert.True(!isBatched || holds > 0 && cuts > 0, $"只收不推 {holds} 趟，半路关掉 {cuts} 次：没测到");
     }
 
     [Fact]
@@ -52,6 +54,13 @@ public class SimulationTests
     [Fact]
     public Task 连标记都不给的服务器() =>
         Play(now => new FakeDav(new() { Tag = null, GuardsPut = false, GuardsDelete = false, GuardsMove = false, Tears = true, TellsTag = false }, now));
+
+    /// <summary>三台设备，四十轮，对面是真的 git。</summary>
+    [GitTheory, InlineData("sha1"), InlineData("sha256")]
+    public Task Git仓库(string format) => Play(_ => new FakeGit(format), losesBooks: true, days: 40);
+
+    [GitFact]
+    public Task Git仓库有的磁盘不分大小写() => Play(_ => new FakeGit(), days: 40, isMixed: true);
 
     [Fact]
     public Task 有的磁盘不分大小写() => Play(now => new FakeDav(now: now), isMixed: true);

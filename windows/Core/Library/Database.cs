@@ -25,6 +25,9 @@ internal sealed class Database : IDisposable
     private SqliteConnection? connection;
     private int depth;
 
+    /// <summary>落过几次盘。</summary>
+    public int Commits { get; private set; }
+
     /// <summary>里面的都能重新算出来：打不开、坏了、结构变了，一律扔掉重来。</summary>
     public static Database Disposable(string path, int layout, string schema)
     {
@@ -157,6 +160,7 @@ internal sealed class Database : IDisposable
     public void Run(string sql, params object?[] values) => Healing(() =>
     {
         var command = Prepared(sql, values);
+        if (depth == 0) Commits++;
         return Guarded(command.ExecuteNonQuery);
     });
 
@@ -176,6 +180,7 @@ internal sealed class Database : IDisposable
             {
                 var output = work();
                 Do("COMMIT");
+                Commits++;
                 return output;
             }
             catch

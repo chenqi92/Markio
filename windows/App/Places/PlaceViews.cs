@@ -38,7 +38,8 @@ internal static class PlaceViews
         Menus.Item("现在同步", Design.Glyph.Sync, () => model.Run(() => model.Library.Refresh(place.Id))),
         place.Origin switch
         {
-            Origin.Own => null,
+            // 仓库的连接页还没有。
+            Origin.Own or Origin.Git => null,
             Origin.Folder => Menus.Item("重新选文件夹…", Design.Glyph.Move, () => _ = adder.Mend(place, root)),
             _ => Menus.Item("改地址和密码…", Design.Glyph.Settings, () => _ = adder.Mend(place, root)),
         },
@@ -68,7 +69,7 @@ internal static class PlaceViews
         Look();
         model.StatusChanged += Look;
         menu.Closed += (_, _) => model.StatusChanged -= Look;
-        if (place.Origin is Origin.WebDav or Origin.S3) _ = model.Attempt(async () =>
+        if (place.Origin is Origin.WebDav or Origin.S3 or Origin.Git) _ = model.Attempt(async () =>
         {
             unsent = await model.Library.Unsent(place.Id);
             Look();

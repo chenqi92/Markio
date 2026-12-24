@@ -91,7 +91,7 @@ internal sealed class Moving(Sites sites, Keeper keeper, Lookup lookup, Docs doc
         var tails = Paths.Set([.. inside, now, .. moved.SelectMany(row => row.Aliases)]).Select(SearchIndex.Tail).ToList();
         var mentions = (await lookup.Ask(index => index.Mentions(tails, place), isWaiting: true)).Select(mention => mention.Doc).ToHashSet();
         // 应用里改的名，旧名字不见了不用再问。
-        sites.Allow(inside, place);
+        sites.Move([.. inside.Select(path => (path, Links.Moved(path, old, now)))], place);
         await files.Run(folder =>
         {
             try

@@ -9,8 +9,8 @@ internal sealed partial class Engine
         {
             case { Base: { } agreed, Local: { } local, Remote: { } file }: return await Follow(item, agreed, local, file, pass, cancel);
             case { Base: null, Local: { } local, Remote: { } file }: return await Meet(item, local, file, pass, cancel);
-            case { Base: null, Local: { } local }: return await Offer(item.Path, local, pass, cancel);
-            case { Base: null, Remote: { } file }: return await Take(file, pass, cancel);
+            case { Base: null, Local: { } local }: return await Offer(item, local, pass, cancel);
+            case { Base: null, Remote: { } file }: return await Take(item, file, pass, cancel);
             case { Base: { } agreed, Local: { } local }: return await GoneThere(item, agreed, local, pass, cancel);
             case { Base: { } agreed, Remote: { } file }: return await GoneHere(item, agreed, file, pass, cancel);
             default:
@@ -25,7 +25,7 @@ internal sealed partial class Engine
         var (outcome, agreed, hash) = (new Outcome(), old, item.Hash);
         if (!old.IsAt(file))
         {
-            var (theirs, version) = await remote.Read(file.Path, file.Version, cancel);
+            var (theirs, version) = await Fetch(item, file, pass, cancel);
             (agreed, hash) = Absorb(item, local, file.Path, theirs, version, pass, outcome);
         }
         else if (pass.SentTo(item.Path) is var sent && sent.Exists(IsOver))
@@ -33,19 +33,41 @@ internal sealed partial class Engine
             // 过了这么久还是我写的那一版，没有被谁盖掉。
             ledger.Agree(agreed, null, sent.Where(one => !IsOver(one)));
         }
+        else if (batch is not null && pass.SentTo(item.Path).Exists(one => Now() - one.At > HalfSent))
+        {
+            // 那一次推送没有回音，过了这么久对面还是老样子，不会再来了。
+            ledger.Agree(agreed, null);
+        }
         if (!IsWriting || hash == agreed.Hash) return outcome;
-        await Push(item.Path, local, file.Path, agreed, pass, cancel);
-        outcome.DidWork = true;
+        if (pass.IsHolding || IsFresh(item, pass)) outcome.IsWaiting = true;
+        else
+        {
+            await Push(item, local, file.Path, agreed, pass, cancel);
+            outcome.DidWork = true;
+        }
         return outcome;
     }
 
+    /// <summary>刚写过，多半还没写完，这一趟先不传。时间写在以后的说不准，不等它。</summary>
+    private bool IsFresh(Item item, Pass pass) => pass.Pause > TimeSpan.Zero && item.Written is { } written && Now() - written is var age && age >= TimeSpan.Zero && age < pass.Pause;
+
     /// <summary>本地的写过去。先记下打算写什么，没等到回音时才说得清成没成。</summary>
-    private async Task Push(string path, string local, string there, Ledger.Base? over, Pass pass, CancellationToken cancel)
+    private async Task Push(Item item, string local, string there, Ledger.Base? over, Pass pass, CancellationToken cancel)
     {
+        var path = item.Path;
+        if (batch?.Objection(there, item.Size) is { } no) throw no;
         var mine = folder.Read(local);
         var hash = Digest.Version(mine);
         if (hash == over?.Hash) return;
+        if (pass.Heavy.GetValueOrDefault(path) == hash) throw new Trouble(TroubleCode.TooLarge, TooHeavy);
         var sent = new Ledger.Sent(path, over?.Hash, hash, Now());
+        if (batch is not null)
+        {
+            var next = new Ledger.Base(path, there, hash, await remote.Write(mine, there, over?.Version, pass.Traits, cancel));
+            var text = TextOf(mine, path);
+            lock (pass.Basket) pass.Basket.Add(new Staged(path, () => ledger.Intend(sent, text), () => ledger.Agree(next, text), Withdrawing(sent, pass)) { There = there, Hash = hash });
+            return;
+        }
         ledger.Intend(sent, TextOf(mine, path));
         RemoteVersion version;
         try
@@ -64,18 +86,21 @@ internal sealed partial class Engine
     }
 
     /// <summary>本地的新文件。</summary>
-    private async Task<Outcome> Offer(string path, string local, Pass pass, CancellationToken cancel)
+    private async Task<Outcome> Offer(Item item, string local, Pass pass, CancellationToken cancel)
     {
-        if (!IsWriting) return new Outcome();
-        await Push(path, local, Paths.Composed(local), null, pass, cancel);
+        var there = Paths.Composed(local);
+        if (!IsWriting || IsIgnored(item, pass)) return new Outcome();
+        if (pass.IsHolding || IsFresh(item, pass)) return new Outcome { IsWaiting = true };
+        await Push(item, local, there, null, pass, cancel);
         return new Outcome { DidWork = true };
     }
 
     /// <summary>对面的新文件。</summary>
-    private async Task<Outcome> Take(RemoteFile file, Pass pass, CancellationToken cancel)
+    private async Task<Outcome> Take(Item item, RemoteFile file, Pass pass, CancellationToken cancel)
     {
         var path = file.Path;
-        var (theirs, version) = await remote.Read(path, file.Version, cancel);
+        if (batch is not null) CheckRoom(path);
+        var (theirs, version) = await Fetch(item, file, pass, cancel);
         var agreed = new Ledger.Base(path, path, Digest.Version(theirs), version);
         if (pass.SentTo(path).Exists(one => one.Mine == agreed.Hash))
         {
@@ -85,7 +110,7 @@ internal sealed partial class Engine
         }
         WaitForRest(path, null, theirs, version, pass);
         Land(theirs, path);
-        ledger.Agree(agreed, TextOf(theirs, path));
+        Note(pass, () => ledger.Agree(agreed, TextOf(theirs, path)));
         return new Outcome { Pulled = path, DidWork = true };
     }
 
@@ -98,8 +123,7 @@ internal sealed partial class Engine
         }
         catch (Folder.Changed) when (folder.Find(path) is not null && !folder.Has(path))
         {
-            // 不分大小写的磁盘上，Tea.md 和 tea.md 只放得下一个。
-            throw new Trouble(TroubleCode.Exists, "和另一个文件只差大小写，这台设备上放不下");
+            throw Twin();
         }
     }
 
@@ -107,10 +131,10 @@ internal sealed partial class Engine
     private async Task<Outcome> Meet(Item item, string local, RemoteFile file, Pass pass, CancellationToken cancel)
     {
         var outcome = new Outcome();
-        var (theirs, version) = await remote.Read(file.Path, file.Version, cancel);
-        Absorb(item, local, file.Path, theirs, version, pass, outcome);
-        // 登记好了，合出来的下一趟再写过去。
-        if (outcome.DidWork) outcome.Again = item.Path;
+        var (theirs, version) = await Fetch(item, file, pass, cancel);
+        var (agreed, hash) = Absorb(item, local, file.Path, theirs, version, pass, outcome);
+        // 登记好了，合出来的下一趟再写过去。攒着推的，本地接着改过的也别等到下次。
+        if (outcome.DidWork || batch is not null && IsWriting && hash != agreed.Hash) outcome.Again = item.Path;
         return outcome;
     }
 
@@ -122,8 +146,11 @@ internal sealed partial class Engine
         if (!isUntouched)
         {
             if (!IsWriting) return new Outcome();
-            ledger.Forget(item.Path);
-            return await Offer(item.Path, local, pass, cancel);
+            // 还不到推的时候、整个都没了还在问人的，先记着它原来是有的。
+            if (pass.IsHolding || batch is not null && (pass.Held.Contains(item.Path) || IsFresh(item, pass))) return new Outcome { IsWaiting = true };
+            // 攒着推的等收下了再换：没推成就忘了的话，对面又放回来时没有原来的可比，一句会写成两句。
+            if (batch is null || batch.Ignores(Paths.Composed(local))) ledger.Forget(item.Path);
+            return await Offer(item, local, pass, cancel);
         }
         if (pass.Held.Contains(item.Path)) return new Outcome();
         if (await remote.Look(agreed.There, cancel) is not null) throw Refused.Changed();
@@ -142,12 +169,14 @@ internal sealed partial class Engine
         {
             // 只读的来源是对面的样子，少了就补回来。
             ledger.Forget(item.Path);
-            return await Take(file, pass, cancel);
+            return await Take(item, file, pass, cancel);
         }
+        if (pass.IsHolding || pass.IsPausing) return new Outcome { IsWaiting = true };
         var version = file.Version;
         if (!agreed.Version.IsSame(version) || !agreed.Version.IsSettled)
         {
-            (var theirs, version) = await remote.Read(file.Path, file.Version, cancel);
+            if (batch is not null) CheckRoom(file.Path);
+            (var theirs, version) = await Fetch(item, file, pass, cancel);
             var hash = Digest.Version(theirs);
             if (hash != agreed.Hash && !pass.SentTo(item.Path).Exists(one => one.Mine == hash))
             {
@@ -159,8 +188,20 @@ internal sealed partial class Engine
         }
         // 只看大小写也一样的：改名只改了大小写时，旧名字问起来还是“在”。
         if (folder.Has(item.Path)) throw Refused.Changed();
-        if (ledger.Text(agreed.Hash) is { } old) Keep(item.Path, old);
-        ledger.Leave(item.Path);
+        if (pass.Kept.TryGetValue(item.Path, out var now)) throw new Trouble(TroubleCode.Other, $"挪到了“{now}”，那里推不上去，仓库里原来那份还留着");
+        var old = ledger.Text(agreed.Hash);
+        if (batch is not null)
+        {
+            await remote.Remove(file.Path, version, pass.Traits, cancel);
+            // 上次去删也没有回音的，这一次没删，不等于那一次没删成。
+            var isOld = pass.Leaving.Contains(item.Path);
+            lock (pass.Basket) pass.Basket.Add(new Staged(item.Path, Leave, () => ledger.Forget(item.Path), () =>
+            {
+                if (!isOld) ledger.Stay(item.Path);
+            }));
+            return new Outcome { DidWork = true };
+        }
+        Leave();
         try
         {
             await remote.Remove(file.Path, version, pass.Traits, cancel);
@@ -172,5 +213,11 @@ internal sealed partial class Engine
         }
         ledger.Forget(item.Path);
         return new Outcome { DidWork = true };
+
+        void Leave()
+        {
+            if (old is not null) Keep(item.Path, old);
+            ledger.Leave(item.Path);
+        }
     }
 }

@@ -12,8 +12,17 @@ internal sealed class Rig(IFakeServer server) : IDisposable
 
     /// <summary>报过的进度：做完第几件，一共几件。</summary>
     public List<(int Done, int All)> Steps { get; } = [];
+
+    /// <summary>歇过几次、各歇多久，不真的等。</summary>
+    public List<TimeSpan> Rests { get; } = [];
     public IFakeServer Server => server;
-    public Folder Folder => new(Disk.Root);
+    public Folder Folder => IsBlind ? Blind.Over(Disk.Root) : new(Disk.Root);
+
+    /// <summary>照 Windows 的磁盘来：不分大小写，有的名字不许用。</summary>
+    public bool IsBlind { get; init; }
+    public int Width { get; init; } = 1;
+    public TimeSpan Gap { get; init; }
+    public string Name { get; init; } = "书房";
 
     public void Dispose()
     {
@@ -24,14 +33,19 @@ internal sealed class Rig(IFakeServer server) : IDisposable
     /// <summary>翻开同步记录看一眼，用完要关。</summary>
     public Ledger Ledger() => new(Books.File("同步.sqlite"));
 
-    public async Task<Engine.Report> Sync(IRemote? remote = null, ITransport? over = null, bool isApproving = false)
+    public async Task<Engine.Report> Sync(IRemote? remote = null, ITransport? over = null, bool isApproving = false, bool isHolding = false, TimeSpan pause = default)
     {
         using var ledger = Ledger();
-        var engine = new Engine(Folder, remote ?? server.Over(over ?? server), ledger, "书房")
+        var engine = new Engine(Folder, remote ?? server.Over(over ?? server), ledger, Name)
         {
-            Width = 1, Now = Clock.Now, Keep = (_, old) => Kept.Add(old.Text()), Progress = (done, all) => Steps.Add((done, all)),
+            Width = Width, Gap = Gap, Rest = (time, _) =>
+            {
+                Rests.Add(time);
+                Clock.Pass(time.TotalSeconds);
+                return Task.CompletedTask;
+            }, Now = Clock.Now, Keep = (_, old) => Kept.Add(old.Text()), Progress = (done, all) => Steps.Add((done, all)),
         };
-        var report = await engine.Run();
+        var report = await engine.Run(isHolding: isHolding, pause: pause);
         if (isApproving) engine.Approve(report.Held);
         return report;
     }

@@ -75,6 +75,7 @@ public sealed partial class AppModel
         set
         {
             if (doc == value) return;
+            if (doc is { } left) _ = Left(left);
             doc = value;
             if (value is { } id && IsDesk) Tabs.Touch(id);
             Moved?.Invoke();
@@ -340,10 +341,25 @@ public sealed partial class AppModel
         try
         {
             await Library.Tidy(id);
+            await Library.Depart(id);
         }
         catch (Exception)
         {
             // 下次离开时再试。
+        }
+    }
+
+    /// <summary>换到别的一篇了，原来那一篇先存好，再说一声不写了。</summary>
+    private async Task Left(DocId id)
+    {
+        try
+        {
+            if (EditorOf(id) is { } editor) await editor.Save();
+            await Library.Depart(id);
+        }
+        catch (Exception)
+        {
+            // 过一会儿自己也会存、会传。
         }
     }
 

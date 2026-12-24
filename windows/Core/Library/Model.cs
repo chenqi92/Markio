@@ -12,6 +12,7 @@ public sealed record Place(PlaceId Id, string Name, Origin Origin, bool IsReadOn
 [JsonDerivedType(typeof(Folder), "folder")]
 [JsonDerivedType(typeof(WebDav), "webdav")]
 [JsonDerivedType(typeof(S3), "s3")]
+[JsonDerivedType(typeof(Git), "git")]
 public abstract record Origin
 {
     /// <summary>应用自己建的文件夹，资源管理器里也看得见。</summary>
@@ -23,6 +24,14 @@ public abstract record Origin
     public sealed record WebDav(string Address, string User) : Origin;
 
     public sealed record S3(string Endpoint, string Region, string Bucket, string Prefix, string KeyId) : Origin;
+
+    /// <summary>Git 仓库里的一条分支。</summary>
+    /// <param name="Address">网页地址、<c>git@</c> 开头的都认，连上以后换成真正用的那个。</param>
+    /// <param name="Branch">空的是对面默认的那一条，连上以后写明是哪一条。</param>
+    /// <param name="Path">仓库里的哪个文件夹，空的是整个。</param>
+    /// <param name="User">有的地方光有令牌不够，还要账号名。</param>
+    /// <param name="Author">提交时写的名字，和 <paramref name="Mail"/> 一样，空着就照账号名写一个。</param>
+    public sealed record Git(string Address, string Branch = "", string Path = "", string User = "", string Author = "", string Mail = "") : Origin;
 }
 
 /// <summary>一处来源这会儿怎么样。</summary>
@@ -38,11 +47,17 @@ public sealed record PlaceStatus
     /// <summary>没同步成是哪一种原因，照它带人去修。只是一两个文件的事，这里是空的。</summary>
     public TroubleCode? Kind { get; init; }
 
+    /// <summary>对面不让写了（受保护的分支这类），它的原话。这时只收不发，人点了再试才接着发。</summary>
+    public string? Refused { get; init; }
+
     /// <summary>这一趟要做的不少，做到第几件了。几件小事一眨眼就完，不说。</summary>
     public Progress? Progress { get; init; }
 
     /// <summary>对面少了一大批，等人确认是不是真删了：确认之前两边都不删。</summary>
     public Values<string> Held { get; init; }
+
+    /// <summary>对面有、这里不碰的：链接、别的仓库、名字看不懂的这些。原样留在对面，不算出错。</summary>
+    public Values<Untouched> Untouched { get; init; }
 
     /// <summary>
     /// 要不要人来管。密码不对、文件夹没了，等多久都好不了；连不上的多半过一会儿自己就好，一整天都没好才说。
@@ -54,6 +69,9 @@ public sealed record PlaceStatus
         _ => false,
     };
 }
+
+/// <summary>对面有、这里不碰的一个。</summary>
+public sealed record Untouched(string Path, string Why);
 
 /// <summary>一共 <paramref name="All"/> 件，做完了 <paramref name="Done"/> 件。</summary>
 public sealed record Progress(int Done, int All);

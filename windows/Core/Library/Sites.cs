@@ -18,6 +18,12 @@ internal sealed record Pace
     /// <summary>挡不住同时写的服务器，写完隔这么久回头核实一次。</summary>
     public TimeSpan Recheck { get; init; } = Engine.Crossing + TimeSpan.FromSeconds(1);
 
+    /// <summary>攒着推的，停笔这么久才推。</summary>
+    public TimeSpan Pause { get; init; } = TimeSpan.FromSeconds(30);
+
+    /// <summary>两次推送至少隔这么久。</summary>
+    public TimeSpan Gap { get; init; } = TimeSpan.FromSeconds(15);
+
     /// <summary>刚叫醒过，这么久之内不再从头来。</summary>
     public TimeSpan Doze { get; init; } = TimeSpan.FromSeconds(10);
 }
@@ -38,11 +44,26 @@ internal sealed class Site
     public int Sent { get; set; }
     public bool IsDirty => Written > Sent;
 
+    /// <summary>应用里上次写是什么时候。</summary>
+    public long? LastWrite { get; set; }
+
+    /// <summary>不等停笔了，下一趟就推：离开了那一篇、切到了后台、点了“现在同步”。</summary>
+    public bool IsUrgent { get; set; }
+
+    /// <summary>递给对面的凭据。令牌会换，全应用只能有这一个在换。</summary>
+    public Key? Key { get; set; }
+
     /// <summary>正换到别的地方去，这会儿不看也不同步。</summary>
     public bool IsSwapping { get; set; }
 
     /// <summary>密码不对，在等人来填。</summary>
     public bool IsLockedOut => Status.Kind == TroubleCode.BadCredentials;
+
+    /// <summary>仓库大得这台电脑放不下。再试也一样，还每次都要拉几百 MB，等人来点。</summary>
+    public bool IsOverfull { get; set; }
+
+    /// <summary>自己不用再试了，等人来。</summary>
+    public bool IsStuck => IsLockedOut || IsOverfull;
     public Turns Surveys { get; } = new();
     public Turns Syncs { get; } = new();
     public List<Chore> Minding { get; } = [];
@@ -66,6 +87,8 @@ internal sealed class Site
         foreach (var chore in all) chore.Cancel();
         await Task.WhenAll(Syncs.Stop(), Surveys.Stop());
         foreach (var chore in all) await chore.Ended();
+        // 正换着令牌的，等新的存好：旧的已经作废，丢了就要重新登录。没有回音的不一直等。
+        if (Key is { } key) await Task.WhenAny(key.Settled(), Task.Delay(TimeSpan.FromSeconds(5)));
         Watch?.Dispose();
         Watch = null;
     }
@@ -86,6 +109,12 @@ internal sealed class Sites(string home, string files, string device, ISecretSto
     private Marks? marks;
     private Sessions? sessions;
     private Dictionary<PlaceId, Site>? all;
+    private readonly Vault vault = new(secrets);
+
+    /// <summary>登录换来的，照拿来时的样子找正用着的那一个。</summary>
+    private readonly Dictionary<string, Key> grants = [];
+
+    public SignIn SignIn { get; } = new(transport);
 
     public Lane Lane { get; } = new();
     public Hub Hub { get; } = new();
@@ -185,12 +214,13 @@ internal sealed class Sites(string home, string files, string device, ISecretSto
         if (Find(place) is not { } site) return null;
         Roster.Drop(place);
         All.Remove(place);
+        site.Key = null;
         return site;
     }
 
     public async Task Rest()
     {
-        foreach (var site in All.Values.ToList()) await site.Rest();
+        await Task.WhenAll(All.Values.ToList().Select(site => site.Rest()));
     }
 
     public Folder FolderOf(PlaceId place) => Site(place).Folder ??= Roster.FolderOf(Entry(place));
@@ -213,7 +243,10 @@ internal sealed class Sites(string home, string files, string device, ISecretSto
 
     // 同步要用的
 
-    public bool IsRemote(PlaceId place) => Place(place).Origin is Origin.WebDav or Origin.S3;
+    public bool IsRemote(PlaceId place) => Place(place).Origin is Origin.WebDav or Origin.S3 or Origin.Git;
+
+    /// <summary>写的先攒着，停笔一会儿再一起推的。</summary>
+    public bool IsBatched(PlaceId place) => Place(place).Origin is Origin.Git;
 
     /// <summary>不同步的来源没有。</summary>
     public Ledger? LedgerOf(PlaceId place)
@@ -238,7 +271,16 @@ internal sealed class Sites(string home, string files, string device, ISecretSto
     /// <summary>应用里删的、改的名，不见了不用再问。</summary>
     public void Allow(IEnumerable<string> paths, PlaceId place) => LedgerOf(place)?.Allow(paths);
 
+    /// <summary>应用里挪的：不用再问，攒着推的还要记下挪到了哪里，挪的时候改过链接也认得出是同一篇。</summary>
+    public void Move(IReadOnlyList<(string Old, string Now)> all, PlaceId place)
+    {
+        Allow(all.Select(one => one.Old), place);
+        if (IsBatched(place)) LedgerOf(place)?.Move(all);
+    }
+
     public IRemote? Remote(Origin origin, string secret) => origin.Remote(secret, transport);
+
+    public IRemote? Remote(Origin origin, Key key) => origin.Remote(key.Secret, transport, key);
 
     public Engine EngineOf(PlaceId place)
     {
@@ -246,12 +288,13 @@ internal sealed class Sites(string home, string files, string device, ISecretSto
         if (site.Engine is { } ready) return ready;
         var about = Place(place);
         var ledger = LedgerOf(place) ?? throw Unknown();
-        var secret = Secret(place) ?? throw new Trouble(TroubleCode.BadCredentials, $"这台电脑上没有“{about.Name}”的密码，重新填一次就好");
-        var remote = Remote(about.Origin, secret) ?? throw Unknown();
+        var key = KeyOf(place) ?? throw new Trouble(TroubleCode.BadCredentials, $"这台电脑上没有“{about.Name}”的密码，重新填一次就好");
+        var remote = Remote(about.Origin, key) ?? throw Unknown();
         var records = Records;
         return site.Engine = new Engine(FolderOf(place), remote, ledger, device)
         {
             IsWriting = !about.IsReadOnly,
+            Gap = pace.Gap,
             Keep = (path, old) => records.Keep(old, path, place),
             Progress = (done, all) => Tell(place, done, all),
         };
@@ -268,9 +311,45 @@ internal sealed class Sites(string home, string files, string device, ISecretSto
         });
     }
 
-    public string? Secret(PlaceId place) => secrets.Secret(SecretName(place));
+    private string? Secret(PlaceId place) => vault.Secret(SecretName(place));
 
-    public void SetSecret(string? secret, PlaceId place) => secrets.Set(SecretName(place), secret);
+    public void SetSecret(string? secret, PlaceId place) => vault.Set(SecretName(place), secret);
+
+    /// <summary>没有存着密码就是空的。</summary>
+    public Key? KeyOf(PlaceId place)
+    {
+        var site = Site(place);
+        if (site.Key is null && Secret(place) is { } secret) Adopt(KeyFor(secret), place, secret);
+        return site.Key;
+    }
+
+    /// <summary>
+    /// 同一次登录只有一个在用：看仓库、连上、两处来源用同一份的，都是它。令牌换一次旧的就作废，各换各的，先换的那一份就丢了。
+    /// </summary>
+    public Key KeyFor(string secret)
+    {
+        if (Grant.Of(secret) is null) return new Key(secret, SignIn);
+        if (!grants.TryGetValue(secret, out var key)) grants[secret] = key = new Key(secret, SignIn);
+        return key;
+    }
+
+    /// <summary>从现在起这一处就用它。换了新的令牌，也由它存回密钥库。</summary>
+    /// <param name="saved">密钥库里现在存着的。</param>
+    public void Adopt(Key key, PlaceId place, string saved)
+    {
+        var site = Site(place);
+        if (site.Key != key)
+        {
+            site.Key = key;
+            // 断开了的、换过密码的，晚到的回音不能把新的盖掉。
+            key.Store += secret =>
+            {
+                if (site.Key == key) SetSecret(secret, place);
+            };
+        }
+        // 定下来之前就换过的，补存一次。
+        if (key.Secret is var now && now != saved) SetSecret(now, place);
+    }
 
     private static string SecretName(PlaceId place) => $"place-{place}";
 }

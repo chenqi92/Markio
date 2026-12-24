@@ -62,6 +62,9 @@ internal sealed record RemoteTraits
     /// <summary>S3 的桶名要放在主机名里。</summary>
     public bool IsHostStyle { get; init; }
 
+    /// <summary>写、删、改名先攒着，一趟做完再一起推过去。</summary>
+    public bool IsBatched { get; init; }
+
     /// <summary>能先写到旁边，再在对面核对过版本以后换上去。</summary>
     public bool CanSwap(RemoteVersion? old) => CanMove && (old is null ? GuardsNewMove : GuardsMove && old.Condition is not null);
 
@@ -84,6 +87,9 @@ internal interface IRemote
     /// <summary>以前试出来的，这次直接用。</summary>
     void Recall(RemoteTraits traits) { }
 
+    /// <summary>连上以后才知道的补全了的来源，名单里记这一份。</summary>
+    Origin? Settled => null;
+
     /// <summary>拿不到、看不懂都要报错，绝不能给一份空的。</summary>
     Task<RemoteListing> List(CancellationToken cancel);
 
@@ -103,11 +109,52 @@ internal interface IRemote
     Task Move(string from, string to, RemoteVersion version, RemoteTraits traits, CancellationToken cancel);
 }
 
+/// <summary>
+/// 攒着的那一种。<see cref="IRemote.Write"/>、<see cref="IRemote.Remove"/>、<see cref="IRemote.Move"/> 只放进篮子，版本当场就知道；
+/// <see cref="Submit"/> 才真的写过去，要么全成，要么一样都没动。
+/// </summary>
+/// <remarks>版本的标记是照内容算的：内容一样，标记就一样。</remarks>
+internal interface IBatching : IRemote
+{
+    /// <summary>目录、规矩这些记在账本里，下次不用再问。</summary>
+    void Use(Ledger ledger);
+
+    /// <summary>这一趟看到的是哪一次写完以后的样子。</summary>
+    string? Head { get; }
+
+    string TagOf(byte[] data);
+
+    /// <summary>对面写明了不要的。已经在对面的照常同步。</summary>
+    bool Ignores(string path);
+
+    /// <summary>这个文件不能推的原因，不用读内容就知道。</summary>
+    Trouble? Objection(string path, long size);
+
+    /// <summary>接下来要取哪些、照什么先后，好合在一起要。</summary>
+    void Expect(IEnumerable<RemoteFile> files);
+
+    /// <summary>篮子里攒了多少字节。</summary>
+    long Load { get; }
+
+    /// <summary>其中这个位置上的有多少。内容对面已经有的是零。</summary>
+    long Weight(string path);
+
+    void Drop();
+
+    /// <summary>推过去。对面明说整个不收的（没有权限、太大）抛 <see cref="Refused"/>。</summary>
+    Task<GitVerdict> Submit(CancellationToken cancel);
+
+    /// <summary>推成了，从现在起照新的样子算。和记账放在一个事务里。</summary>
+    void Accept();
+}
+
 internal static class Remotes
 {
     /// <summary>本机的没有另一头。地址看不懂的说清楚。</summary>
-    public static IRemote? Remote(this Origin origin, string secret, ITransport transport) => origin switch
+    /// <param name="key">令牌要换的，一处来源得一直用同一个。</param>
+    public static IRemote? Remote(this Origin origin, string secret, ITransport transport, Key? key = null) => origin switch
     {
+        Origin.Git git => new GitRemote(git, key ?? new Key(secret, new SignIn(transport)), transport),
         Origin.WebDav dav => new WebDav(Address(dav.Address), dav.User, secret, transport),
         Origin.S3 s3 => new S3(Address(s3.Endpoint), s3.Region, s3.Bucket, s3.Prefix, s3.KeyId, secret, transport),
         _ => null,
@@ -128,6 +175,7 @@ internal static class Remotes
 /// <summary>存成文字的几样东西。写明了有哪些，裁剪过的应用里也认得。</summary>
 [JsonSourceGenerationOptions(WriteIndented = true, IgnoreReadOnlyProperties = true, RespectNullableAnnotations = true, RespectRequiredConstructorParameters = true)]
 [JsonSerializable(typeof(RemoteTraits))]
+[JsonSerializable(typeof(GitRemote.Home))]
 [JsonSerializable(typeof(Roster.Page))]
 [JsonSerializable(typeof(Rescue))]
 [JsonSerializable(typeof(List<Star>))]

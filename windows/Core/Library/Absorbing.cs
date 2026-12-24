@@ -25,13 +25,16 @@ internal sealed partial class Engine
             hash = Weave(item, local, theirs, StartOf(item, theirs, sent, pass), outcome);
             outcome.DidWork = true;
         }
-        ledger.Agree(agreed, TextOf(theirs, item.Path), Remaining(sent, version, pass));
+        List<Ledger.Sent> remaining = Remaining(sent, version, pass);
+        // 本地没有动过的，记晚一点也不要紧：断了再看一遍，还是一样。
+        if (isMine) Note(pass, () => ledger.Agree(agreed, TextOf(theirs, item.Path), remaining));
+        else ledger.Agree(agreed, TextOf(theirs, item.Path), remaining);
         return (agreed, hash);
     }
 
-    /// <summary>断在半路的那一次，对面留下了前半截。</summary>
+    /// <summary>断在半路的那一次，对面留下了前半截。攒着推的不会有一半：短了就是真的有人删了。</summary>
     private bool IsHalf(Ledger.Sent sent, byte[] theirs) =>
-        !sent.IsHeard && ledger.Text(sent.Mine) is { } mine && mine.Length > theirs.Length && mine.AsSpan().StartsWith(theirs);
+        batch is null && !sent.IsHeard && ledger.Text(sent.Mine) is { } mine && mine.Length > theirs.Length && mine.AsSpan().StartsWith(theirs);
 
     /// <summary>挡不住同时写的服务器上，还得继续盯着的那几次。</summary>
     private List<Ledger.Sent> Remaining(List<Ledger.Sent> sent, RemoteVersion version, Pass pass)
@@ -141,7 +144,8 @@ internal sealed partial class Engine
     /// </summary>
     private void WaitForRest(string path, byte[]? before, byte[] theirs, RemoteVersion version, Pass pass)
     {
-        if (!pass.Traits.MayTear && IsWriting || !Paths.IsDoc(path) || !Traces.LooksCut(before, theirs)) return;
+        // 攒着推的要么整个都在，要么都不在，不会只有一半。
+        if (batch is not null || !pass.Traits.MayTear && IsWriting || !Paths.IsDoc(path) || !Traces.LooksCut(before, theirs)) return;
         // 对面的钟可能快，那样永远显得刚写不久，所以也从第一次看见时算起。
         var now = Now();
         var first = suspects.GetOrAdd($"{path} {Digest.Version(theirs)}", now);

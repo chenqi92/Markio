@@ -1,9 +1,9 @@
 namespace Markio;
 
 /// <summary>
-/// 是哪一种错。<c>Offline</c> 是根本连不上，<c>Slow</c> 是连上了，等很久也没有回应，<c>Unencodable</c> 是有字存不进这种编码。
+/// 是哪一种错。<c>Offline</c> 是根本连不上，<c>Slow</c> 是连上了，等很久也没有回应，<c>Unencodable</c> 是有字存不进这种编码，<c>Cancelled</c> 是人自己不要了。
 /// </summary>
-public enum TroubleCode { NotFound, Exists, InvalidName, NoPermission, ReadOnly, Offline, Slow, BadCredentials, BadServer, TooLarge, Unreadable, Unencodable, Other }
+public enum TroubleCode { NotFound, Exists, InvalidName, NoPermission, ReadOnly, Offline, Slow, BadCredentials, BadServer, TooLarge, Unreadable, Unencodable, Other, Cancelled }
 
 /// <summary>说得清楚的错误，<see cref="Exception.Message"/> 直接给人看。</summary>
 public sealed class Trouble(TroubleCode code, string message, Exception? cause = null) : Exception(message, cause)
@@ -74,5 +74,7 @@ internal sealed class Refused : Exception
 
     public static Refused Changed() => new(true, new Trouble(TroubleCode.Other, "刚刚在别处被改过"));
 
-    public static Refused No(TroubleCode code, string message) => new(false, new Trouble(code, message));
+    public static Refused No(TroubleCode code, string message) => No(new Trouble(code, message));
+
+    public static Refused No(Trouble trouble) => new(false, trouble);
 }

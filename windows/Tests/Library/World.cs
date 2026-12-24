@@ -43,13 +43,24 @@ internal sealed partial class World : IDisposable
 
     /// <summary>同步记录偶尔会坏掉、从头再来。挡不住同时写的服务器上，丢了记录就看不出谁盖了谁，不测这个。</summary>
     private readonly bool losesBooks;
+
+    /// <summary>对面是攒着推的：还没停笔的时候只收不推。</summary>
+    public bool IsBatched { get; }
     private int count;
+
+    /// <summary>半路被关掉过几次。</summary>
+    private int cuts;
+
+    /// <summary>只收不推的有几趟，半路被关掉的有几次：一次都没有，就等于没测到。</summary>
+    public int Holds { get; private set; }
+    public int Cuts => cuts;
 
     public List<string> Log { get; } = [];
 
     public World(ulong seed, Func<Func<DateTimeOffset>, IFakeServer> server, bool losesBooks = false, bool isMixed = false)
     {
         (dice, this.server, this.losesBooks, this.isMixed) = (new Dice(seed), server(clock.Now), losesBooks, isMixed);
+        IsBatched = this.server is FakeGit;
         devices = [new("手机", false), new("电脑", isMixed), new("平板", isMixed)];
     }
 
@@ -177,7 +188,7 @@ internal sealed partial class World : IDisposable
     private (Engine, Ledger) Open(int who, ITransport transport)
     {
         var ledger = new Ledger(devices[who].Books.File("同步.sqlite"));
-        return (new Engine(devices[who].Folder, server.Over(transport), ledger, devices[who].Name) { Width = 1, Now = clock.Now }, ledger);
+        return (new Engine(devices[who].Folder, server.Over(transport), ledger, devices[who].Name) { Width = 1, Now = clock.Now, Rest = (_, _) => Task.CompletedTask }, ledger);
     }
 
     private void BreakNetwork(int odds)
@@ -200,13 +211,16 @@ internal sealed partial class World : IDisposable
     {
         var going = Enumerable.Range(0, devices.Count).Where(_ => Percent(66)).ToList();
         if (going.Count == 0) return;
-        var limits = new List<int>();
+        var (limits, holds) = (new List<int>(), new List<bool>());
         foreach (var who in going)
         {
-            limits.Add(Percent(33) ? dice.Roll(1, 39) : int.MaxValue);
+            // Git 一趟也就几个请求，数到几十就碰不上了。
+            limits.Add(Percent(33) ? dice.Roll(1, IsBatched ? 8 : 39) : int.MaxValue);
+            holds.Add(IsBatched && Percent(40));
+            if (holds[^1]) Holds++;
             var isLost = losesBooks && Percent(5);
             if (isLost) Database.Delete(devices[who].Books.File("同步.sqlite"));
-            Log.Add($"{devices[who].Name}：{(isLost ? "记录坏了，从头" : "")}同步{(limits[^1] == int.MaxValue ? "" : $"，到第 {limits[^1]} 个请求被关掉")}");
+            Log.Add($"{devices[who].Name}：{(isLost ? "记录坏了，从头" : "")}{(holds[^1] ? "只收不推" : "同步")}{(limits[^1] == int.MaxValue ? "" : $"，到第 {limits[^1]} 个请求被关掉")}");
         }
         var stage = new Stage(going.Count, count =>
         {
@@ -219,11 +233,12 @@ internal sealed partial class World : IDisposable
             var (engine, ledger) = Open(who, new Line(who, stage, server, limits[at], (ask, result) => Trace(who, ask, result)));
             try
             {
-                await engine.Run();
+                await engine.Run(isHolding: holds[at]);
             }
             catch (Exception error) when (error is OperationCanceledException or Trouble or Refused)
             {
                 // 关掉的、断网的，下回再来。
+                if (error is OperationCanceledException) Interlocked.Increment(ref cuts);
             }
             finally
             {

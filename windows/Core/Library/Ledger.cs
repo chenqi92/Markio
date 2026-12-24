@@ -27,7 +27,18 @@ internal sealed class Ledger(string file) : IDisposable
     /// <summary>再大的不留原文，合不了就两份都留。</summary>
     public const int MostText = 4 << 20;
 
-    private readonly Database db = Database.Precious(file, layout: 1, """
+    private readonly Database db = Open(file);
+
+    private static Database Open(string file)
+    {
+        // 后来才有的。不改结构的版本号：旧版本的应用照样打得开。
+        const string later = """
+        CREATE TABLE IF NOT EXISTS trees (id TEXT PRIMARY KEY, data BLOB);
+        CREATE TABLE IF NOT EXISTS strays (path TEXT PRIMARY KEY, hash TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS moves (path TEXT PRIMARY KEY, now TEXT);
+        CREATE TABLE IF NOT EXISTS heavy (path TEXT PRIMARY KEY, hash TEXT);
+        """;
+        var db = Database.Precious(file, layout: 1, $"""
         CREATE TABLE bases (path TEXT PRIMARY KEY, there TEXT, hash TEXT, tag TEXT, weak INTEGER, size INTEGER, modified INTEGER, settled INTEGER);
         CREATE TABLE sent (id INTEGER PRIMARY KEY, path TEXT, before TEXT, mine TEXT, at INTEGER, heard INTEGER);
         CREATE TABLE texts (hash TEXT PRIMARY KEY, text BLOB);
@@ -35,10 +46,20 @@ internal sealed class Ledger(string file) : IDisposable
         CREATE TABLE leaving (path TEXT PRIMARY KEY);
         CREATE TABLE hashes (path TEXT PRIMARY KEY, stamp TEXT, hash TEXT);
         CREATE TABLE facts (name TEXT PRIMARY KEY, value TEXT);
-        CREATE INDEX sent_path ON sent (path)
+        CREATE INDEX sent_path ON sent (path);
+        {later}
         """);
+        db.Run(later);
+        return db;
+    }
 
     public void Dispose() => db.Dispose();
+
+    /// <summary>落过几次盘。真的磁盘上一次要好几毫秒，几千篇不能一篇一次。</summary>
+    public int Commits => db.Commits;
+
+    /// <summary>几样一起记，要么都记下，要么都没记。</summary>
+    public void Together(Action work) => db.Transaction(work);
 
     private static string Key(string path) => Paths.Composed(path);
 
@@ -50,7 +71,7 @@ internal sealed class Ledger(string file) : IDisposable
         if (Fact("identity") == identity) return;
         db.Transaction(() =>
         {
-            foreach (var table in (string[])["bases", "sent", "texts", "allowed", "leaving", "facts"]) db.Run($"DELETE FROM {table}");
+            foreach (var table in (string[])["bases", "sent", "texts", "allowed", "leaving", "facts", "trees", "strays", "moves", "heavy"]) db.Run($"DELETE FROM {table}");
             SetFact("identity", identity);
         });
     }
@@ -107,7 +128,7 @@ internal sealed class Ledger(string file) : IDisposable
     {
         foreach (var path in paths)
         {
-            foreach (var table in (string[])["bases", "sent", "allowed", "leaving"]) db.Run($"DELETE FROM {table} WHERE path = ?1", Key(path));
+            foreach (var table in (string[])["bases", "sent", "allowed", "leaving", "moves"]) db.Run($"DELETE FROM {table} WHERE path = ?1", Key(path));
         }
     });
 
@@ -183,6 +204,75 @@ internal sealed class Ledger(string file) : IDisposable
 
     /// <summary>对面明说没删。</summary>
     public void Stay(string path) => db.Run("DELETE FROM leaving WHERE path = ?1", Key(path));
+
+    // 挪了地方、推不上去的
+
+    /// <summary>早就看见过、照规矩不推的那些，和当时的内容。以后新冒出来的、换了内容的，才可能是刚挪过去的。</summary>
+    public Dictionary<string, string> Strays()
+    {
+        var all = Paths.Table<string>();
+        foreach (var (path, hash) in db.Rows("SELECT path, hash FROM strays", row => (row.Text(0), row.Text(1)))) all[path] = hash;
+        return all;
+    }
+
+    public void SetStrays(IReadOnlyDictionary<string, string> known, IReadOnlyDictionary<string, string> now)
+    {
+        var (gone, changed) = (known.Keys.Where(path => !now.ContainsKey(path)).ToList(), now.Where(one => known.GetValueOrDefault(one.Key) != one.Value).ToList());
+        if (gone.Count + changed.Count == 0) return;
+        db.Transaction(() =>
+        {
+            foreach (var path in gone) db.Run("DELETE FROM strays WHERE path = ?1", Key(path));
+            foreach (var (path, hash) in changed) db.Run("INSERT OR REPLACE INTO strays VALUES (?1, ?2)", Key(path), hash);
+        });
+    }
+
+    /// <summary>应用里挪过、还没告诉对面的：原来在哪里，现在在哪里。</summary>
+    public Dictionary<string, string> Moves()
+    {
+        var all = Paths.Table<string>();
+        foreach (var (old, now) in db.Rows("SELECT path, now FROM moves", row => (row.Text(0), row.Text(1)))) all[old] = now;
+        return all;
+    }
+
+    /// <summary>接着挪的，还从最早的那里算起；挪回来的就不算挪过。对面从来没有的不用记。</summary>
+    public void Move(IEnumerable<(string Old, string Now)> all) => db.Transaction(() =>
+    {
+        foreach (var (old, now) in all)
+        {
+            if (db.Rows("SELECT path FROM moves WHERE now = ?1", row => row.Text(0), Key(old)).FirstOrDefault() is not { } first)
+            {
+                db.Run("INSERT OR IGNORE INTO moves SELECT ?1, ?2 WHERE EXISTS (SELECT 1 FROM bases WHERE path = ?1)", Key(old), Key(now));
+            }
+            else if (first == Key(now)) db.Run("DELETE FROM moves WHERE path = ?1", first);
+            else db.Run("UPDATE moves SET now = ?2 WHERE path = ?1", first, Key(now));
+        }
+    });
+
+    /// <summary>单独推也太大、服务器不收的，和当时的内容。</summary>
+    public Dictionary<string, string> Heavy()
+    {
+        var all = Paths.Table<string>();
+        foreach (var (path, hash) in db.Rows("SELECT path, hash FROM heavy", row => (row.Text(0), row.Text(1)))) all[path] = hash;
+        return all;
+    }
+
+    public void SetHeavy(string path, string hash) => db.Run("INSERT OR REPLACE INTO heavy VALUES (?1, ?2)", Key(path), hash);
+
+    /// <summary>人说再试一次，也许服务器肯收了。</summary>
+    public void Lighten() => db.Run("DELETE FROM heavy");
+
+    // 对面的目录
+
+    /// <summary>Git 仓库里每一级目录的原样字节，照编号放。没变过的下次不用再取。</summary>
+    public Dictionary<string, byte[]> Trees() => db.Rows("SELECT id, data FROM trees", row => (row.Text(0), row.Data(1))).ToDictionary(one => one.Item1, one => one.Item2);
+
+    /// <summary>换成这些，不在里面的不留。</summary>
+    public void SetTrees(IReadOnlyDictionary<string, byte[]> all) => db.Transaction(() =>
+    {
+        var known = db.Rows("SELECT id FROM trees", row => row.Text(0)).ToHashSet();
+        foreach (var id in known) if (!all.ContainsKey(id)) db.Run("DELETE FROM trees WHERE id = ?1", id);
+        foreach (var (id, data) in all) if (!known.Contains(id)) db.Run("INSERT INTO trees VALUES (?1, ?2)", id, data);
+    });
 
     // 本地内容
 

@@ -13,6 +13,9 @@ internal sealed partial class Engine
         public string? Hash { get; set; }
         public RemoteFile? Remote { get; set; }
 
+        /// <summary>本地有多少字节。</summary>
+        public long Size { get; set; }
+
         /// <summary>本地什么时候写的。</summary>
         public DateTimeOffset? Written { get; set; }
 
@@ -53,7 +56,7 @@ internal sealed partial class Engine
                 report.Troubles[item.Path] = "这台设备上有两个名字看起来一样的文件，只同步了一个";
                 continue;
             }
-            (item.Local, item.Hash, item.Written) = (file.Path, pass.Hashes.GetValueOrDefault(file.Path), file.Modified);
+            (item.Local, item.Hash, item.Written, item.Size) = (file.Path, pass.Hashes.GetValueOrDefault(file.Path), file.Modified, file.Size);
             // 没下载的、读不出来的，内容不知道，先不动它。
             if (item.Hash is null) item.IsUnclear = true;
         }
@@ -81,6 +84,7 @@ internal sealed partial class Engine
             // 两边都没有，也没说好过：那一次没写成，或者写完又删了。
             if (!items.ContainsKey(path) && there.Why(path) is null && !local.Hides(path)) ledger.Forget(path);
         }
+        pass.Strays.AddRange(items.Values.Where(IsStray).OrderBy(item => item.Path, Paths.Sorting));
         return [.. items.Values.Where(item => !item.IsUnclear).OrderBy(item => item.Path, Paths.Sorting)];
 
         Item At(string path)
@@ -109,21 +113,29 @@ internal sealed partial class Engine
         static string Key(string path) => Paths.Composed(Paths.Join(Paths.Folder(path).ToUpperInvariant(), Paths.Name(path)));
     }
 
+    /// <summary>问了还没答的，一行一个。</summary>
+    private const string HeldFact = "held";
+
     /// <summary>一下子少了一大批，或者全没了：先不删，等人确认。</summary>
+    /// <remarks>攒着推的一直问到人答了为止：仓库清空以后，中间改过一篇、别人补回来一篇，少的看着不多了，也不算答过。</remarks>
     private List<string> HoldBack(List<Item> items, Pass pass)
     {
-        var allowed = ledger.Allowed();
+        var (allowed, asked) = (ledger.Allowed(), batch is null ? null : ledger.Fact(HeldFact));
+        var open = Paths.Set(asked?.Split('\n') ?? []);
         var known = items.FindAll(item => item.Base is not null && (item.Local is not null || item.Remote is not null));
         var held = new List<string>();
         Look(known.Where(item => item.Remote is null));
         if (IsWriting) Look(known.Where(item => item.Local is null));
         held.Sort(Paths.Order);
+        var asking = held.Count == 0 ? null : string.Join('\n', held);
+        if (batch is not null && asking != asked) ledger.SetFact(HeldFact, asking);
         return held;
 
         void Look(IEnumerable<Item> missing)
         {
             var paths = missing.Select(item => item.Path).Where(path => !allowed.Contains(path) && !pass.Renamed.Contains(path)).ToList();
-            if (paths.Count > 0 && (paths.Count == known.Count || paths.Count >= 5 && paths.Count * 10 > known.Count)) held.AddRange(paths);
+            if (paths.Count == 0) return;
+            held.AddRange(paths.Count == known.Count || paths.Count >= 5 && paths.Count * 10 > known.Count ? paths : paths.Where(open.Contains));
         }
     }
 }

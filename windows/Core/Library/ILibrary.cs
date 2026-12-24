@@ -28,6 +28,25 @@ public interface ILibrary : IAsyncDisposable
     /// <summary>连得上才加进来，密码不对、地址不通都会抛 <see cref="Trouble"/>。</summary>
     Task<Place> AddRemote(string name, Origin origin, string secret);
 
+    // 登录。换来的 Grant.Secret 当密码交给 AddRemote、Reconnect。
+
+    /// <summary>用系统浏览器登录。在本机等它回来，五分钟没回来、点了不同意都会抛 <see cref="Trouble"/>。</summary>
+    /// <param name="app">名单里没有编号的，要人填自己登记的。</param>
+    /// <param name="open">把网页打开。</param>
+    Task<Grant> SignIn(Service service, string? app, Func<Uri, Task> open, CancellationToken cancel = default);
+
+    /// <summary>到网页上去填几位字的那种登录，先要这几位。</summary>
+    Task<DeviceCode> AskCode(Service service, string? app, CancellationToken cancel = default);
+
+    /// <summary>等人在网页上填好那几位。</summary>
+    Task<Grant> SignIn(DeviceCode code, CancellationToken cancel = default);
+
+    /// <summary>连接之前看看这个仓库：有哪些分支，这条分支上有哪些文件夹。地址先用 <see cref="GitAddress.Read"/> 认一遍。</summary>
+    Task<GitRepo> Survey(Origin.Git origin, string secret, CancellationToken cancel = default);
+
+    /// <summary>对面不让写、改成只收了的来源，再试一次能不能写。</summary>
+    Task Retry(PlaceId place);
+
     /// <summary>
     /// 改地址、换密码。先连上试一遍，成了才记下，不成就还是老样子。换到了另一处的，两边重新对一遍，谁也不删。编号不变，以前的版本都还在。
     /// </summary>
@@ -216,6 +235,9 @@ public interface ILibrary : IAsyncDisposable
 
     /// <summary>进这个来源的回收站，能还原。</summary>
     Task Trash(DocId id);
+
+    /// <summary>离开了这一篇，字都存好了。攒着推的来源（Git）不再等停笔，有要传的马上去传，不等它传完。</summary>
+    Task Depart(DocId id);
 
     /// <summary>写完离开时收拾一下还叫“未命名”的：一个字都没写过就不留，写了的拿开头那句当名字。</summary>
     Task Tidy(DocId id);

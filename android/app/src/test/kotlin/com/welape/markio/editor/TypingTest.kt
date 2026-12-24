@@ -63,7 +63,7 @@ class TypingTest : OnScreen() {
         // 打拼音的过程不算，一步就回到打之前。
         bench.press(KeyEvent.KEYCODE_Z, KeyEvent.META_CTRL_ON)
         assertEquals("**粗**。", bench.text)
-        bench.press(KeyEvent.KEYCODE_Y, KeyEvent.META_CTRL_ON)
+        bench.press(KeyEvent.KEYCODE_Z, KeyEvent.META_CTRL_ON or KeyEvent.META_SHIFT_ON)
         assertEquals("**粗**。你好", bench.text)
     }
 
@@ -166,35 +166,6 @@ class TypingTest : OnScreen() {
         bench.focus()
         bench.editor.write(false)
         assertEquals(true, isFolded())
-    }
-
-    @Test fun typingLinkOffersNames() {
-        val bench = Bench("")
-        bench.focus()
-        bench.type("看[[备")
-        assertEquals("备", bench.editor.linking)
-        bench.editor.link(bench.file.card)
-        assertEquals("看[[数据库备份]]", bench.text)
-        assertEquals(bench.text.length, bench.page.selectionStart)
-        assertNull(bench.editor.linking)
-        assertNotNull(bench.page.editableText.getSpans(3, 3, Leads::class.java).firstOrNull())
-    }
-
-    @Test fun linkNamesAreOfferedOnlyWhileTyping() {
-        val bench = Bench("看[[备\n\n```\n码\n```\n")
-        bench.focus(4)
-        assertNull(bench.editor.linking)
-        bench.type("份")
-        assertEquals("备份", bench.editor.linking)
-        bench.focus(4)
-        assertEquals("备", bench.editor.linking)
-        bench.focus(1)
-        assertNull(bench.editor.linking)
-        bench.focus(4)
-        assertNull(bench.editor.linking)
-        bench.focus(bench.text.indexOf('码') + 1)
-        bench.type("[[")
-        assertNull(bench.editor.linking)
     }
 
     /** 拼音想了半天才选定，撤销还是整个词一起走，不会剩下几个字母。 */

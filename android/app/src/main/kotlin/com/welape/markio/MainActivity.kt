@@ -1,8 +1,11 @@
 package com.welape.markio
 
+import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
 import android.view.KeyEvent
+import android.view.KeyboardShortcutGroup
+import android.view.Menu
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -18,16 +21,21 @@ import com.welape.markio.design.LocalCovers
 import com.welape.markio.design.Look
 import com.welape.markio.design.Skin
 import com.welape.markio.design.Themed
-import com.welape.markio.model.AppModel.Section
 import com.welape.markio.model.Shade
+import com.welape.markio.platform.open
+import com.welape.markio.platform.receive
+import com.welape.markio.platform.toGift
+import com.welape.markio.platform.toOpen
 import com.welape.markio.settings.Wardrobe
 import com.welape.markio.shelf.LocalWardrobe
+import com.welape.markio.shell.Act
 import com.welape.markio.shell.Root
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(saved: Bundle?) {
         super.onCreate(saved)
         val app = application as MarkioApp
+        if (saved == null) take(intent)
         setContent {
             var skin by remember { mutableStateOf(app.skins.firstOrNull { it.id == app.memory.skin } ?: app.skins.first()) }
             var shade by remember { mutableStateOf(app.memory.shade) }
@@ -46,15 +54,29 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
-    /** 接了键盘的时候。正文里的几个由编辑器先收。 */
-    override fun onKeyShortcut(code: Int, event: KeyEvent): Boolean {
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        take(intent)
+    }
+
+    /** 别的应用让打开一个文件，或者分享来的。 */
+    private fun take(intent: Intent) {
         val model = (application as MarkioApp).model
-        when {
-            code == KeyEvent.KEYCODE_N && !event.isShiftPressed -> model.newDoc()
-            code == KeyEvent.KEYCODE_F && event.isShiftPressed -> { model.doc = null; model.section = Section.Search }
-            code == KeyEvent.KEYCODE_W -> if (!model.back()) return super.onKeyShortcut(code, event)
-            else -> return super.onKeyShortcut(code, event)
-        }
-        return true
+        intent.toOpen()?.let { model.open(it, contentResolver, isVisit = true) }
+        intent.toGift()?.let(model::receive)
+    }
+
+    /** 接了键盘的时候。先问是不是整个应用的快捷键，别的才交给正文。 */
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val model = (application as MarkioApp).model
+        // 松开 Ctrl，挨个换的标签才算定下来。
+        if (event.action == KeyEvent.ACTION_UP && (event.keyCode == KeyEvent.KEYCODE_CTRL_LEFT || event.keyCode == KeyEvent.KEYCODE_CTRL_RIGHT)) model.tabs.settle(model.doc)
+        return Act.press(model, this, event) || super.dispatchKeyEvent(event)
+    }
+
+    override fun onProvideKeyboardShortcuts(data: MutableList<KeyboardShortcutGroup>, menu: Menu?, device: Int) {
+        super.onProvideKeyboardShortcuts(data, menu, device)
+        data += Act.shortcuts((application as MarkioApp).model)
     }
 }

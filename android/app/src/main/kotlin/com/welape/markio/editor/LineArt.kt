@@ -57,6 +57,7 @@ class LineArt(private val page: PageStyle, private val sight: (String) -> Pictur
         if (!look.isFolded) dots(canvas, layout, place)
         look.bullet?.let { bullet(canvas, place, it) }
         look.picture?.let { picture(canvas, place, it) }
+        look.figure?.let { figure(canvas, place, it) }
         if (look.kind == PaintKind.Rule && look.isFolded) line(canvas, look.indent, round((place.top + place.bottom) / 2), page.dp(1f), Use.Edge)
         if (look.isWrapped && look.isFolded) cells(canvas, place)
         if (look.block == LineLook.Block.Credential && look.isFolded) mask(canvas, place)
@@ -88,7 +89,7 @@ class LineArt(private val page: PageStyle, private val sight: (String) -> Pictur
         val hair = page.dp(1f)
         val top = place.top - if (isTop) SPILL else 0f
         val bottom = place.bottom + if (isEnd) SPILL else 0f
-        if (place.look.block == null && place.look.picture == null && !(place.look.isFolded && place.look.kind == PaintKind.Rule)) {
+        if (place.look.block == null && place.look.picture == null && place.look.kind !is PaintKind.Drawing && !(place.look.isFolded && place.look.kind == PaintKind.Rule)) {
             // 从最后一行往上，一格一条。标题一行占两格的，中间那条会从字上穿过去，不画。
             val tall = max(1, (place.look.height / page.lineHeight).roundToInt())
             var at = if (isEnd) -(SPILL / page.lineHeight).toInt() else 0
@@ -276,7 +277,7 @@ class LineArt(private val page: PageStyle, private val sight: (String) -> Pictur
 
     private fun picture(canvas: Canvas, place: Place, picture: LineLook.Picture) {
         if (picture.height <= 0) return
-        val box = RectF(place.look.indent, place.top, place.look.indent + picture.width, place.top + picture.height)
+        val box = box(place.look, picture, place.top)
         val round = min(radius, box.height() / 2)
         path.rewind()
         path.addRoundRect(box, round, round, Path.Direction.CW)
@@ -298,6 +299,26 @@ class LineArt(private val page: PageStyle, private val sight: (String) -> Pictur
         write(page.ui(), round(size * 0.82f), Use.Ink2)
         val label = TextUtils.ellipsize(picture.label, words, box.width(), TextUtils.TruncateAt.END)
         canvas.drawText(label, 0, label.length, box.centerX() - words.measureText(label, 0, label.length) / 2, box.bottom + size * 1.25f, words)
+    }
+
+    /** 单独一段的公式和图表，放在正中。 */
+    private fun figure(canvas: Canvas, place: Place, figure: Figure) {
+        val box = box(place.look, figure, place.top, place.bottom)
+        val (left, top) = box.left to box.top
+        when (val sight = figure.sight) {
+            is Figure.Sight.Formula -> {
+                val baseline = top + sight.drawing.ascent * figure.scale
+                sight.drawing.draw(canvas, left, baseline, figure.scale, page.color(Use.Ink))
+                val tag = sight.drawing.tag ?: return
+                write(page.text(), size, Use.Ink2)
+                canvas.drawText("($tag)", page.width - (if (figure.isPreview) page.dp(Figures.INSET) else 0f) - words.measureText("($tag)"), baseline, words)
+            }
+            is Figure.Sight.Diagram -> sight.drawing.image(page.look.isDark)?.let { canvas.drawBitmap(it, null, box, PHOTO) }
+            Figure.Sight.Waiting -> {
+                fill.color = page.color(Use.Sunk)
+                canvas.drawRoundRect(box, radius, radius, fill)
+            }
+        }
     }
 
     /** 放不下的表格，每一格自己折行。 */
@@ -354,6 +375,22 @@ class LineArt(private val page: PageStyle, private val sight: (String) -> Pictur
         val top = round(baseline - PageStyle.middle(size) - side / 2)
         return RectF(left, top, left + side, top + side)
     }
+
+    private fun box(look: LineLook, picture: LineLook.Picture, top: Float) = RectF(look.indent, top, look.indent + picture.width, top + picture.height)
+
+    private fun box(look: LineLook, figure: Figure, top: Float, bottom: Float): RectF {
+        val inset = if (figure.isPreview) page.dp(Figures.INSET) else 0f
+        val (start, end) = look.edge + inset to page.width - inset
+        val pad = if (figure.isPreview) (if (look.isLast) page.pad(look) else 0f) else if (look.isFirst) page.pad(look) else 0f
+        val room = if (figure.isPreview) look.below else look.above
+        val y = (if (figure.isPreview) bottom - pad - room else top + pad) + max(0f, (room - figure.height) / 2)
+        val x = round((start + max(0f, end - start - figure.width) / 2))
+        return RectF(x, y, x + figure.width, y + figure.height)
+    }
+
+    /** 这一段上画着的图、公式、图表在哪里，段从 `top` 到 `bottom`。没有就是空的。 */
+    fun box(look: LineLook, top: Float, bottom: Float): RectF? =
+        look.picture?.takeIf { it.height > 0 }?.let { box(look, it, top) } ?: look.figure?.let { box(look, it, top, bottom) }
 
     private companion object {
         /** 画到纸边外面多远。 */

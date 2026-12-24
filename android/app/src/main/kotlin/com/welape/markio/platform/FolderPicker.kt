@@ -1,6 +1,8 @@
 package com.welape.markio.platform
 
+import android.content.ContentResolver
 import android.content.Intent
+import android.net.Uri
 import android.provider.DocumentsContract
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -19,4 +21,13 @@ fun rememberFolderPicker(picked: (tree: String, name: String) -> Unit): () -> Un
         }
     }
     return { launcher.launch(null) }
+}
+
+/** 不用了的文件夹，权限还给系统。能留着的有数，占满了就挑不了新的。 */
+fun ContentResolver.giveUp(tree: String) {
+    try {
+        releasePersistableUriPermission(Uri.parse(tree), Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+    } catch (_: SecurityException) {
+        // 本来就没有了。
+    }
 }

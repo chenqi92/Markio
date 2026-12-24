@@ -1,5 +1,6 @@
 package com.welape.markio.platform
 
+import android.content.pm.ProviderInfo
 import android.database.Cursor
 import android.database.MatrixCursor
 import android.os.Bundle
@@ -10,6 +11,7 @@ import android.provider.DocumentsContract.Document
 import android.provider.DocumentsProvider
 import java.io.File
 import java.io.FileNotFoundException
+import org.robolectric.Robolectric
 
 /** 假的系统文件服务，脾气照手机自己的那个学：重名就加编号，编号就是路径。 */
 class FakeDocuments : DocumentsProvider() {
@@ -19,6 +21,27 @@ class FakeDocuments : DocumentsProvider() {
         /** 前几次只给一半，说还在取。 */
         var loading = 0
         var isRefused = false
+
+        /** 单独给的那个文件，权限收回了。 */
+        var isShut = false
+
+        /** 放好在 [root]，装成手机自己的存储。 */
+        fun install(root: File) {
+            this.root = root
+            canMove = true
+            loading = 0
+            isRefused = false
+            isShut = false
+            Robolectric.buildContentProvider(FakeDocuments::class.java).create(ProviderInfo().apply {
+                authority = PHONE
+                exported = true
+                grantUriPermissions = true
+                readPermission = android.Manifest.permission.MANAGE_DOCUMENTS
+                writePermission = android.Manifest.permission.MANAGE_DOCUMENTS
+            })
+        }
+
+        const val PHONE = "com.android.externalstorage.documents"
     }
 
     override fun onCreate() = true
@@ -28,10 +51,16 @@ class FakeDocuments : DocumentsProvider() {
 
     private fun MatrixCursor.add(file: File) {
         val mime = if (file.isDirectory) Document.MIME_TYPE_DIR else "text/plain"
-        addRow(arrayOf(id(file), file.name, mime, file.length(), file.lastModified(), if (canMove) Document.FLAG_SUPPORTS_MOVE else 0))
+        val flags = (if (canMove) Document.FLAG_SUPPORTS_MOVE else 0) or if (file.canWrite()) Document.FLAG_SUPPORTS_WRITE else 0
+        val all = mapOf(
+            Document.COLUMN_DOCUMENT_ID to id(file), Document.COLUMN_DISPLAY_NAME to file.name, Document.COLUMN_MIME_TYPE to mime, Document.COLUMN_SIZE to file.length(),
+            Document.COLUMN_LAST_MODIFIED to file.lastModified(), Document.COLUMN_FLAGS to flags,
+        )
+        addRow(columnNames.map(all::get))
     }
 
     override fun queryDocument(id: String, projection: Array<String>): Cursor {
+        if (isShut) throw SecurityException("收回了")
         val file = file(id)
         if (!file.exists()) throw FileNotFoundException(id)
         return MatrixCursor(projection).apply { add(file) }

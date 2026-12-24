@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -36,15 +35,13 @@ import com.welape.markio.design.style
 import com.welape.markio.library.DocCard
 import com.welape.markio.model.AppModel
 import com.welape.markio.model.AppModel.Section
+import com.welape.markio.model.Where
 import com.welape.markio.model.short
 import com.welape.markio.places.glyph
 import com.welape.markio.places.showsPlaces
 import com.welape.markio.shell.Action
-import com.welape.markio.shell.Choice
 import com.welape.markio.shell.NameDialog
 import com.welape.markio.shell.Screen
-import com.welape.markio.shell.Split
-import com.welape.markio.model.Book
 
 /** 一行：题目、开头、什么时候、在哪里。 */
 @Composable
@@ -81,46 +78,29 @@ private fun Pressable(model: AppModel, card: DocCard, modifier: Modifier = Modif
     var isRenaming by remember { mutableStateOf(false) }
     Box(modifier.combinedClickable(onLongClickLabel = "更多", onLongClick = { isOpen = true }) { model.show(card.id) }) {
         content()
-        Box(Modifier.align(Alignment.BottomEnd)) { DocMenu(model, card, isOpen, { isRenaming = true }) { isOpen = false } }
+        Box(Modifier.align(Alignment.BottomEnd)) { FileMenu(model, listOf(Where(card.place, card.path)), isOpen, rename = { isRenaming = true }) { isOpen = false } }
     }
-    if (isRenaming) NameDialog("改名", card.file.removeSuffix(".md"), { isRenaming = false }) { model.rename(card, it) }
-}
-
-/** 长按能做的事。 */
-@Composable
-fun DocMenu(model: AppModel, card: DocCard, isOpen: Boolean, rename: () -> Unit, close: () -> Unit) {
-    var isMoving by remember(isOpen) { mutableStateOf(false) }
-    DropdownMenu(isOpen, close) {
-        if (isMoving) {
-            for (book in model.books.filter { it.place == card.place && it.id != Book.id(card) }) Choice(book.name, Glyph.Folder) {
-                close()
-                model.move(card, if (book.folder.isEmpty()) card.file else book.folder + "/" + card.file)
-            }
-        } else {
-            Choice("改名", Glyph.Edit) { close(); rename() }
-            if (model.books.any { it.place == card.place && it.id != Book.id(card) }) Choice("移到", Glyph.Move) { isMoving = true }
-            Split()
-            Choice("删除", Glyph.Bin, Use.Bad) { close(); model.trash(card) }
-        }
-    }
+    if (isRenaming) NameDialog("改名", card.stem, { isRenaming = false }) { model.files.rename(Where(card.place, card.path), it) }
 }
 
 @Composable
 fun DocList(model: AppModel, section: Section) {
     var tagged by remember(section) { mutableStateOf<List<DocCard>?>(null) }
-    if (section is Section.OfTag) LaunchedEffect(section, model.docs) { tagged = model.attempt { model.library.docs(section.name) }.orEmpty() }
-    val cards = if (section is Section.OfTag) tagged else model.docs(section)
+    if (section is Section.OfTag) LaunchedEffect(section, model.docs) { tagged = model.attempt { model.library.docs(section.name) } ?: tagged.orEmpty() }
+    val cards = if (section is Section.OfTag) tagged else model.docs(section).takeIf { model.isLoaded }
     val title = when (section) {
         is Section.OfBook -> model.book(section.id)?.name.orEmpty()
         is Section.OfPlace -> model.placeOf(section.id)?.name.orEmpty()
         is Section.OfTag -> "#" + section.name
         else -> "文档"
     }
-    val back = if (section == Section.All) null else ({ model.section = Section.Shelf })
-    Screen(title, back = back, actions = listOf(Action(Glyph.Add, "新建", model::newDoc))) { room ->
-        if (model.isLoaded && cards?.isEmpty() == true) Empty(Glyph.Doc, "还没有文档")
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = room) {
-            itemsIndexed(cards.orEmpty(), { _, card -> card.id.toString() }) { at, card ->
+    val back: () -> Unit = { model.back() }
+    val actions = if (model.placeOf(section)?.isReadOnly == true) emptyList() else listOf(Action(Glyph.Add, "新建", model::newDoc))
+    Screen(title, back = back, actions = actions) { room ->
+        if (cards?.isEmpty() == true) Empty(Glyph.Doc, "还没有文档")
+        // 取来了再摆，不然一开始是空的，记着的位置就没了。
+        if (cards != null) LazyColumn(Modifier.fillMaxSize(), contentPadding = room) {
+            itemsIndexed(cards, { _, card -> card.id.toString() }) { at, card ->
                 if (at > 0) Hairline(Modifier.padding(horizontal = 20.dp))
                 DocCell(model, card)
             }

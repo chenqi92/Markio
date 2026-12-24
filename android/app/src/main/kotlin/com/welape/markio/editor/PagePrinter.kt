@@ -17,6 +17,7 @@ import android.text.StaticLayout
 import android.text.TextPaint
 import com.welape.markio.design.Look
 import com.welape.markio.design.Use
+import com.welape.markio.drawing.DiagramState
 import com.welape.markio.text.Draft
 import com.welape.markio.text.PaintKind
 import com.welape.markio.text.Span
@@ -145,7 +146,10 @@ class PagePrinter(private val editor: Editor) : PrintDocumentAdapter() {
             try {
                 val pictures = Pictures(editor.model.library, editor.card, scope) { page.density }
                 val draft = Draft(editor.draft.text)
-                fun paint() = Styler(page) { pictures.picture(it, page.width) }.lay(draft.paint(0, null).lines, draft.text, Span.at(0))
+                val lines = draft.paint(0, null).lines
+                // 图表也先画好，画不出来的印原文。
+                val diagrams = lines.mapNotNull { line -> (line.kind as? PaintKind.Drawing)?.takeIf { it.isDiagram }?.source }.distinct().associateWith { editor.model.diagrams.drawing(it, page.skin, page.size / page.density) }
+                fun paint() = Styler(page, { source, _ -> diagrams[source]?.let(DiagramState::Ready) ?: DiagramState.Broken }) { pictures.picture(it, page.width) }.lay(lines, draft.text, Span.at(0))
                 paint()
                 // 图要取来了才知道多高。
                 pictures.settle()

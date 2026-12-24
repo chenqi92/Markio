@@ -3,6 +3,7 @@ package com.welape.markio.platform
 import android.content.Context
 import androidx.core.content.edit
 import com.welape.markio.design.Skin
+import com.welape.markio.library.FileTree
 import com.welape.markio.model.Memory
 import com.welape.markio.model.Shade
 
@@ -18,6 +19,42 @@ class SavedMemory(context: Context) : Memory {
     override var shade: Shade
         get() = Shade.entries.firstOrNull { it.name == own.getString("shade", null) } ?: Shade.Auto
         set(value) = own.edit { putString("shade", value.name) }
+
+    override var order: FileTree.Order
+        get() = FileTree.Order.entries.firstOrNull { it.code == own.getString("order", null) } ?: FileTree.Order.NAME
+        set(value) = own.edit { putString("order", value.code) }
+
+    override var showsExtras: Boolean
+        get() = own.getBoolean("showsExtras", false)
+        set(value) = own.edit { putBoolean("showsExtras", value) }
+
+    override var followsDoc: Boolean
+        get() = own.getBoolean("followsDoc", true)
+        set(value) = own.edit { putBoolean("followsDoc", value) }
+
+    override var view: String
+        get() = own.getString("view", null).orEmpty()
+        set(value) = own.edit { putString("view", value) }
+
+    override var zoom: Float
+        get() = own.getFloat("zoom", 1f)
+        set(value) = own.edit { putFloat("zoom", value) }
+
+    override var isWrapped: Boolean
+        get() = own.getBoolean("isWrapped", true)
+        set(value) = own.edit { putBoolean("isWrapped", value) }
+
+    override var showsBlanks: Boolean
+        get() = own.getBoolean("showsBlanks", false)
+        set(value) = own.edit { putBoolean("showsBlanks", value) }
+
+    override var savesItself: Boolean
+        get() = own.getBoolean("savesItself", true)
+        set(value) = own.edit { putBoolean("savesItself", value) }
+
+    override var isFocusing: Boolean
+        get() = own.getBoolean("isFocusing", false)
+        set(value) = own.edit { putBoolean("isFocusing", value) }
 
     override var bookColors: Map<String, Int>
         get() = colors.all.mapNotNull { (id, color) -> (color as? Int)?.let { id to it } }.toMap()

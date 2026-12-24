@@ -1,14 +1,45 @@
 package com.welape.markio.editor
 
 import com.welape.markio.Bench
+import com.welape.markio.MemoryLibrary
 import com.welape.markio.OnScreen
+import com.welape.markio.PlainMemory
+import com.welape.markio.design.Look
+import com.welape.markio.model.AppModel
+import com.welape.markio.text.Span
+import java.lang.reflect.Proxy
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.runBlocking
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 
 @RunWith(RobolectricTestRunner::class)
 class LongTest : OnScreen() {
+    /** 长文摆一遍要好一会儿。刚打开还不知道多宽，等量好了只摆一遍，那之前字也已经在了。 */
+    @Test fun openingLaysOutOnce() {
+        val library = MemoryLibrary()
+        val file = library.put("长.md", "# 长\n\n**一段**\n")
+        val look = Look(Bench.skins.first(), false)
+        val editor = Editor(AppModel(library, PlainMemory(), CoroutineScope(SupervisorJob() + Dispatchers.Main)), runBlocking { library.open(file.card.id) }, PageStyle(look, 360f, true, 1f))
+        val shown = ArrayList<PageText>()
+        editor.surface = Proxy.newProxyInstance(javaClass.classLoader, arrayOf(Surface::class.java)) { _, what, with ->
+            when (what.name) { "renew" -> shown.add(with[0] as PageText).let { }; "getWords" -> shown.last(); "getSelection" -> Span.at(0); "isComposing" -> false; else -> null }
+        } as Surface
+        assertEquals(file.text, "${shown.last()}")
+        val wide = PageStyle(look, 800f, false, 1f)
+        editor.use(wide)
+        fun laid() = shown.count { it.getSpans(0, it.length, Row::class.java).isNotEmpty() }
+        assertEquals(1, laid())
+        assertEquals(3, shown.last().getSpans(0, file.text.length, Row::class.java).size)
+        editor.use(wide)
+        assertEquals(1, laid(), "没变就不用再摆")
+    }
+
     /** 十万字的一篇，在中间打字。算上系统排版，每个字要多久。 */
     @Test fun typingInTheMiddleOfALongPage() {
         val one = "## 小节\n\n先停写，再找最近的一份**全量**，然后按时间补增量。" + "山水上，江水中，井水下。".repeat(20) + "\n\n- 全量在 `backup/full`\n- [ ] 核对\n\n> 只是开始。\n\n"

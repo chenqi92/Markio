@@ -1,27 +1,42 @@
 package com.welape.markio.editor
 
 import android.annotation.SuppressLint
+import android.app.Activity
+import android.content.ClipData
 import android.content.ClipDescription
 import android.content.Context
+import android.content.ContextWrapper
 import android.graphics.Canvas
 import android.graphics.ColorFilter
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.Rect
+import android.graphics.RectF
 import android.graphics.drawable.Drawable
 import android.graphics.text.LineBreakConfig
+import android.graphics.text.LineBreaker
 import android.net.Uri
 import android.os.Build
 import android.text.Editable
 import android.text.InputType
+import android.text.Layout
 import android.text.Spannable
 import android.text.TextWatcher
 import android.view.ActionMode
+import android.view.DragEvent
+import android.view.Gravity
+import android.view.HapticFeedbackConstants
+import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.Menu
 import android.view.MenuItem
 import android.view.MotionEvent
+import android.view.SoundEffectConstants
 import android.view.ViewConfiguration
+import android.view.ViewStructure
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
 import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
@@ -29,7 +44,15 @@ import android.view.inputmethod.InputConnectionWrapper
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import androidx.core.view.ViewCompat
+import androidx.core.view.inputmethod.EditorInfoCompat
+import androidx.core.view.inputmethod.InputConnectionCompat
+import com.welape.markio.code.eachMark
+import com.welape.markio.code.mark
 import com.welape.markio.design.Use
+import com.welape.markio.model.AppModel
+import com.welape.markio.platform.files
+import com.welape.markio.platform.mayHoldFiles
+import com.welape.markio.shell.Act
 import com.welape.markio.text.Span
 import com.welape.markio.text.TextEdit
 import com.welape.markio.text.TextKey
@@ -41,7 +64,7 @@ import kotlin.math.round
 /** 一张纸。文字、光标、输入法、选区、放大镜都是系统的，这里只把它们接到编辑器上。外面要套一层 [PageScroller]。 */
 @SuppressLint("ViewConstructor", "AppCompatCustomView")
 class PageView(context: Context, val editor: Editor) : EditText(context), Surface {
-    /** 收到一张图：粘贴的、输入法发的、拖进来的。 */
+    /** 收到一张图：粘贴的、输入法发的。拖进来的什么文件都有。 */
     var takeImage: (Uri) -> Unit = {}
 
     /** 从哪里看到哪里，从这张纸的顶上算起。只画看得见的。 */
@@ -57,25 +80,29 @@ class PageView(context: Context, val editor: Editor) : EditText(context), Surfac
     /** 上一次改完，字还在输入法手里。 */
     private var wasComposing = false
 
+    /** 只能看：选字、复制、点链接照常，别的都不动。 */
+    private var isLocked = false
+
     init {
         setEditableFactory(PageText.Maker)
         background = null
-        gravity = android.view.Gravity.TOP or android.view.Gravity.START
+        gravity = Gravity.TOP or Gravity.START
         includeFontPadding = false
-        inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+        inputType = WORDS
         imeOptions = EditorInfo.IME_FLAG_NO_FULLSCREEN or EditorInfo.IME_FLAG_NO_EXTRACT_UI
         importantForAutofill = IMPORTANT_FOR_AUTOFILL_NO
-        breakStrategy = android.graphics.text.LineBreaker.BREAK_STRATEGY_SIMPLE
-        hyphenationFrequency = android.text.Layout.HYPHENATION_FREQUENCY_NONE
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) importantForContentCapture = IMPORTANT_FOR_CONTENT_CAPTURE_NO
+        breakStrategy = LineBreaker.BREAK_STRATEGY_SIMPLE
+        hyphenationFrequency = Layout.HYPHENATION_FREQUENCY_NONE
         // 句号、逗号、后引号不许跑到行首。
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) lineBreakStyle = LineBreakConfig.LINE_BREAK_STYLE_STRICT
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) textCursorDrawable = Caret()
         customSelectionActionModeCallback = LinkMenu()
         customInsertionActionModeCallback = LinkMenu()
-        ViewCompat.setOnReceiveContentListener(this, arrayOf("image/*")) { _, content ->
+        ViewCompat.setOnReceiveContentListener(this, IMAGES) { _, content ->
             val (images, rest) = content.partition { it.uri != null }.let { it.first to it.second }
-            images?.clip?.let { clip -> for (at in 0 until clip.itemCount) clip.getItemAt(at).uri?.let(takeImage) }
-            rest
+            images?.clip?.let(::take)
+            rest.takeIf { !isLocked }
         }
         addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(text: CharSequence, start: Int, count: Int, after: Int) = Unit
@@ -94,6 +121,20 @@ class PageView(context: Context, val editor: Editor) : EditText(context), Surfac
         isReady = true
         editor.surface = this
     }
+
+    fun lock(isLocked: Boolean) {
+        if (isLocked == this.isLocked) return
+        this.isLocked = isLocked
+        // 没有管按键的，系统的菜单里就没有剪切和粘贴，键盘打什么都不收。
+        if (isLocked) keyListener = null else inputType = WORDS
+        isCursorVisible = !isLocked
+        showSoftInputOnFocus = !isLocked
+        if (isLocked) context.getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(windowToken, 0)
+        editor.write(isFocused)
+    }
+
+    /** 系统照它决定能不能选字，锁着的时候也要能选。 */
+    override fun onCheckIsTextEditor() = true
 
     /** 换过字体、宽度以后，系统在这里从头排一遍。 */
     override fun onMeasure(width: Int, height: Int) = (editableText as? PageText)?.layOut { super.onMeasure(width, height) } ?: super.onMeasure(width, height)
@@ -153,24 +194,132 @@ class PageView(context: Context, val editor: Editor) : EditText(context), Surfac
         if (covered == top to bottom) return
         covered = top to bottom
         pad()
+        // 键盘上来、收回去，露着的地方变了。
+        editor.hold()
     }
 
     private fun pad() {
         val page = editor.page
         val side = page.margin.toInt()
-        val rest = max(page.dp(96f), resources.displayMetrics.heightPixels * 0.4f).toInt()
+        // 专注的时候，最后一行也要能停在那么高的地方。
+        val rest = max(page.dp(96f), resources.displayMetrics.heightPixels * if (editor.model.sight.isFocusing) 0.6f else 0.4f).toInt()
         setPadding(side, covered.first + page.top.toInt(), side, covered.second + rest)
     }
 
     override fun redraw() = invalidate()
 
-    override fun show(range: Span) {
+    override fun show(range: Span, isTop: Boolean) {
+        // 还没排好的，排好了再翻。先前记着要停的地方不算了。
+        if (!isPlaced) return Unit.also { waiting = null; coming = { show(range, isTop) } }
         post {
             val layout = layout ?: return@post
             val (first, last) = layout.getLineForOffset(range.start) to layout.getLineForOffset(range.end)
-            (parent as? PageScroller)?.show(layout.getLineTop(first) + totalPaddingTop, layout.getLineBottom(last) + totalPaddingTop)
+            // 第一行就一直翻到顶，连上面的空白也露出来。
+            (parent as? PageScroller)?.show(if (first == 0) 0 else layout.getLineTop(first) + totalPaddingTop, layout.getLineBottom(last) + totalPaddingTop, isTop)
         }
     }
+
+    override fun finish() {
+        if (!isComposing) return
+        BaseInputConnection.removeComposingSpans(editableText)
+        wasComposing = false
+        context.getSystemService(InputMethodManager::class.java)?.restartInput(this)
+    }
+
+    override fun grab(isTyping: Boolean) {
+        requestFocus()
+        if (isTyping && !isLocked) context.getSystemService(InputMethodManager::class.java)?.showSoftInput(this, 0)
+    }
+
+    override fun respace() = pad()
+
+    override fun hold() {
+        post {
+            val layout = layout
+            // 刚换过边距，排好了再摆。
+            if (layout == null || !isPlaced) return@post Unit.also { coming = ::hold }
+            val line = layout.getLineForOffset(selectionEnd.coerceAtLeast(0))
+            (parent as? PageScroller)?.hold((layout.getLineTop(line) + layout.getLineBottom(line)) / 2 + totalPaddingTop)
+        }
+    }
+
+    /** 还没有大小的时候要停到哪里，排好了照着放。 */
+    private var waiting: Perch? = null
+    private var coming: (() -> Unit)? = null
+    private val isPlaced get() = layout != null && ((parent as? PageScroller)?.height ?: 0) > 0
+
+    override var perch: Perch
+        get() = waiting ?: layout?.let { layout ->
+            val y = window().first + covered.first - totalPaddingTop
+            val start = editableText.line(layout.getLineStart(layout.getLineForVertical(y))).start
+            val (top, bottom) = edges(start)
+            Perch(start, ((y - top).toFloat() / max(1, bottom - top)).coerceIn(0f, 1f))
+        } ?: Perch()
+        set(new) {
+            if (!isPlaced) return Unit.also { waiting = new }
+            waiting = null
+            val (top, bottom) = edges(min(new.place, editableText.length))
+            (parent as? PageScroller)?.jump(if (new.place == 0 && new.part == 0f) 0 else (top + (bottom - top) * new.part).toInt() + totalPaddingTop - covered.first)
+        }
+
+    /** 从这个字开始的一段，顶在哪里、底在哪里。 */
+    private fun edges(start: Int): Pair<Int, Int> {
+        val range = editableText.line(start)
+        return layout.getLineTop(layout.getLineForOffset(range.start)) to layout.getLineBottom(layout.getLineForOffset(max(range.start, range.end - 1)))
+    }
+
+    /** 有了大小，等着要翻的翻过去。 */
+    fun settled() {
+        if (!isPlaced) return
+        waiting?.let { perch = it }
+        coming?.let { coming = null; it() }
+    }
+
+    private var shown: Span? = null
+    private var hits = emptyList<Span>()
+    private var hit = -1
+    private val markInk = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val markPath = Path()
+
+    override fun mark(hits: List<Span>, now: Int) {
+        this.hits = hits
+        hit = now
+        invalidate()
+    }
+
+    /** 找到的地方，一行一块。 */
+    private fun marks(canvas: Canvas, layout: Layout, from: Float, to: Float) {
+        if (hits.isEmpty()) return
+        val seen = Span(layout.getLineStart(layout.getLineForVertical(from.toInt())), layout.getLineEnd(layout.getLineForVertical(to.toInt())))
+        eachMark(hits, hit, seen) { range, isNow ->
+            if (range.end <= layout.text.length) for (line in layout.getLineForOffset(range.start)..layout.getLineForOffset(range.end)) {
+                val start = max(range.start, layout.getLineStart(line))
+                val end = min(range.end, layout.getLineEnd(line))
+                if (start >= end) continue
+                markPath.rewind()
+                layout.getSelectionPath(start, end, markPath)
+                val box = RectF().also { markPath.computeBounds(it, true) }
+                val size = editableText.row(start)?.look?.size ?: editor.page.size
+                val middle = layout.getLineBaseline(line) - PageStyle.middle(size)
+                if (box.width() > 0) mark(canvas, RectF(box.left, middle - size * 0.72f, box.right, middle + size * 0.72f), isNow, markInk, editor.page.color(Use.Accent), editor.page.density)
+            }
+        }
+    }
+
+    override val caretBox: RectF?
+        get() {
+            val layout = layout ?: return null
+            val at = selectionEnd.coerceAtLeast(0)
+            val line = layout.getLineForOffset(at)
+            val (left, top) = IntArray(2).also(::getLocationInWindow)
+            val x = left + totalPaddingLeft + layout.getPrimaryHorizontal(at)
+            return RectF(x, (top + totalPaddingTop + layout.getLineTop(line)).toFloat(), x, (top + totalPaddingTop + layout.getLineBottom(line)).toFloat())
+        }
+
+    /** 光标那一行的底在这张纸上多高的地方，还没排好是负的。 */
+    val caretBottom get() = layout?.let { it.getLineBottom(it.getLineForOffset(selectionEnd.coerceAtLeast(0))) + totalPaddingTop } ?: -1
+
+    override val seat get() = layout?.let { it.getLineStart(it.getLineForVertical(window().first + covered.first - totalPaddingTop)) } ?: 0
 
     // endregion
 
@@ -195,9 +344,24 @@ class PageView(context: Context, val editor: Editor) : EditText(context), Surfac
         super.onDraw(canvas)
         canvas.save()
         canvas.translate(totalPaddingLeft.toFloat(), totalPaddingTop.toFloat())
+        marks(canvas, layout, from, to)
         art.over(canvas, layout, from, to)
+        dim(canvas, layout)
         canvas.restore()
         canvas.restore()
+    }
+
+    private val veil = Paint()
+
+    /** 专注的时候，正在写的那一段以外的，蒙上一层纸的颜色。 */
+    private fun dim(canvas: Canvas, layout: Layout) {
+        val passage = editor.passage?.takeIf { it.end <= layout.text.length } ?: return
+        veil.color = editor.page.color(Use.Page) and 0xFFFFFF or (0xB3 shl 24)
+        val left = -totalPaddingLeft.toFloat()
+        val top = layout.getLineTop(layout.getLineForOffset(passage.start)).toFloat()
+        val bottom = layout.getLineBottom(layout.getLineForOffset(max(passage.start, passage.end - 1))).toFloat()
+        canvas.drawRect(left, -totalPaddingTop.toFloat(), left + width, top, veil)
+        canvas.drawRect(left, bottom, left + width, height.toFloat(), veil)
     }
 
     /** 滑出画过的那一段了，再画。 */
@@ -236,11 +400,15 @@ class PageView(context: Context, val editor: Editor) : EditText(context), Surfac
         super.onSelectionChanged(start, end)
         // 系统在构造的时候就会叫一次，那时还什么都没有。
         @Suppress("SENSELESS_COMPARISON")
-        if (isReady && editor != null) editor.selectionChanged()
+        if (!isReady || editor == null) return
+        editor.selectionChanged()
+        // 换了一段，淡的地方跟着换。
+        if (editor.passage != shown) { shown = editor.passage; invalidate() }
     }
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
+        editor.ready(Side.Page)
         if (!editor.isFresh) return
         editor.isFresh = false
         post {
@@ -255,14 +423,20 @@ class PageView(context: Context, val editor: Editor) : EditText(context), Surfac
         if (isReady) editor.write(isFocused)
     }
 
-    override fun onCreateInputConnection(info: EditorInfo): InputConnection? = super.onCreateInputConnection(info)?.let(::Keys)
+    override fun onCreateInputConnection(info: EditorInfo): InputConnection? {
+        val keys = super.onCreateInputConnection(info)?.takeIf { !isLocked } ?: return null
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) return Keys(keys)
+        // 安卓 12 起系统自己会说收不收图，老的要替它说，键盘里的图才发得进来。
+        EditorInfoCompat.setContentMimeTypes(info, IMAGES)
+        return Keys(InputConnectionCompat.createWrapper(this, keys, info))
+    }
 
     /** 软键盘的回车和退格不走按键，走这里。 */
     private inner class Keys(inner: InputConnection) : InputConnectionWrapper(inner, true) {
         override fun commitText(text: CharSequence, position: Int): Boolean {
             if (text.toString() == "\n") {
                 finishComposingText()
-                if (editor.press(TextKey.Enter)) return true
+                if (editor.choosing.choose(Choosing.Step.Accept) || editor.press(TextKey.Enter)) return true
             }
             return super.commitText(text, position)
         }
@@ -285,35 +459,81 @@ class PageView(context: Context, val editor: Editor) : EditText(context), Surfac
             KeyEvent.KEYCODE_TAB -> if (event.isShiftPressed) TextKey.BackTab else TextKey.Tab
             else -> null
         }
-        if (key != null && !event.isCtrlPressed && !event.isAltPressed) {
+        if (!event.isCtrlPressed && !event.isAltPressed && !event.isShiftPressed && !isComposing && editor.choosing.offers.isNotEmpty()) when (code) {
+            KeyEvent.KEYCODE_DPAD_UP -> return editor.choosing.choose(Choosing.Step.Up)
+            KeyEvent.KEYCODE_DPAD_DOWN -> return editor.choosing.choose(Choosing.Step.Down)
+            KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.KEYCODE_TAB -> return editor.choosing.choose(Choosing.Step.Accept)
+            KeyEvent.KEYCODE_ESCAPE -> return editor.choosing.choose(Choosing.Step.Cancel)
+        }
+        if (key != null && !isLocked && !event.isCtrlPressed && !event.isAltPressed) {
             if (editor.press(key)) return true
             // Tab 不拿来换焦点。
             if (key == TextKey.Tab) editableText.replace(selection.start, selection.end, "\t")
             if (key == TextKey.Tab || key == TextKey.BackTab) return true
         }
-        return super.onKeyDown(code, event)
+        return super.onKeyDown(code, event).also { if (event.isFromSource(InputDevice.SOURCE_KEYBOARD) && code in ARROWS) editor.hold() }
     }
 
     override fun onKeyShortcut(code: Int, event: KeyEvent): Boolean {
-        val isShift = event.isShiftPressed
-        if (code == KeyEvent.KEYCODE_Z) return true.also { if (isShift) editor.redoStep() else editor.undo() }
-        if (code == KeyEvent.KEYCODE_Y) return true.also { editor.redoStep() }
-        val item = FormatItem.all.firstOrNull { it.key == code && it.isShift == isShift && it.isAlt == event.isAltPressed }
-        if (item != null) return true.also { editor.press(item.does) }
+        if (Act.typed(editor, event)) return true
         return super.onKeyShortcut(code, event)
     }
 
     override fun onTextContextMenuItem(id: Int): Boolean = when (id) {
         android.R.id.undo -> true.also { editor.undo() }
         android.R.id.redo -> true.also { editor.redoStep() }
-        // 只要字，别处带来的字体颜色不要。图照样收。
-        android.R.id.paste -> super.onTextContextMenuItem(if (hasImage()) id else android.R.id.pasteAsPlainText)
+        // 只要字，别处带来的字体颜色不要。图自己收：安卓 12 以前，系统不会把图交过来。
+        android.R.id.paste -> image()?.let(::take) != null || super.onTextContextMenuItem(android.R.id.pasteAsPlainText)
         else -> super.onTextContextMenuItem(id)
     }
 
-    private fun hasImage(): Boolean {
+    /** 剪贴板里的图，没有就是空的。 */
+    private fun image(): ClipData? {
         val board = context.getSystemService(android.content.ClipboardManager::class.java)
-        return board?.primaryClipDescription?.let { it.hasMimeType("image/*") && !it.hasMimeType(ClipDescription.MIMETYPE_TEXT_PLAIN) } == true
+        val isImage = board?.primaryClipDescription?.let { it.hasMimeType(IMAGES[0]) && !it.hasMimeType(ClipDescription.MIMETYPE_TEXT_PLAIN) } == true
+        return if (isImage) board.primaryClip else null
+    }
+
+    /** 从别的应用拖文件进来：放在松手的地方。拖的是字，照系统的来。 */
+    override fun onDragEvent(event: DragEvent): Boolean {
+        val isTaking = !isLocked && !editor.card.isLoose && event.clipDescription?.mayHoldFiles() == true
+        if (event.action != DragEvent.ACTION_DROP || !isTaking || event.files.isEmpty()) return super.onDragEvent(event) || isTaking && event.action != DragEvent.ACTION_DROP
+        // 权限跟着这一屏走，读完也不用急着还。
+        generateSequence(context) { (it as? ContextWrapper)?.baseContext }.filterIsInstance<Activity>().firstOrNull()?.requestDragAndDropPermissions(event)
+        requestFocus()
+        setSelection(getOffsetForPosition(event.x, event.y))
+        event.files.forEach(takeImage)
+        return true
+    }
+
+    private fun take(images: ClipData) {
+        if (!isLocked) for (at in 0 until images.itemCount) images.getItemAt(at).uri?.let(takeImage)
+    }
+
+    // endregion
+
+    // region 念给读屏的、交给系统的
+
+    private val spoken: CharSequence get() = editableText.let { Cloak.cover(it, Cloak.folded(it)) }
+
+    override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
+        super.onInitializeAccessibilityNodeInfo(info)
+        info.text = spoken
+    }
+
+    override fun onPopulateAccessibilityEvent(event: AccessibilityEvent) {
+        super.onPopulateAccessibilityEvent(event)
+        val secrets = Cloak.folded(editableText).ifEmpty { return }
+        val whole = Cloak.cover(editableText, secrets)
+        event.text.replaceAll { if (it.length == whole.length) whole else it }
+        // 改之前的那一份也带着账号，位置又对不上了，干脆不给。
+        event.beforeText = null
+    }
+
+    /** 系统助手来看屏幕上有什么的时候。 */
+    override fun onProvideStructure(structure: ViewStructure) {
+        super.onProvideStructure(structure)
+        structure.text = spoken
     }
 
     // endregion
@@ -322,12 +542,21 @@ class PageView(context: Context, val editor: Editor) : EditText(context), Surfac
 
     private var down = 0f to 0f
 
+    /** 按住一张图不放，是要改它的原文。 */
+    private val press = Runnable {
+        val now = target as? PageTarget.Show ?: return@Runnable
+        target = PageTarget.Done
+        performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        editor.enter(now.place)
+    }
+
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 target = target(event.x, event.y)
                 down = event.x to event.y
+                if (target is PageTarget.Show) postDelayed(press, ViewConfiguration.getLongPressTimeout().toLong())
                 // 点方框不是要把光标放过去，更不是要选字。
                 if (target != null) return true
             }
@@ -335,6 +564,7 @@ class PageView(context: Context, val editor: Editor) : EditText(context), Surfac
                 val now = target ?: return super.onTouchEvent(event)
                 val slop = ViewConfiguration.get(context).scaledTouchSlop
                 val isStill = abs(event.x - down.first) < slop && abs(event.y - down.second) < slop
+                if (event.actionMasked != MotionEvent.ACTION_MOVE || !isStill) removeCallbacks(press)
                 if (event.actionMasked == MotionEvent.ACTION_CANCEL || !isStill) target = null
                 if (event.actionMasked == MotionEvent.ACTION_UP) {
                     target = null
@@ -347,11 +577,13 @@ class PageView(context: Context, val editor: Editor) : EditText(context), Surfac
     }
 
     private fun hit(target: PageTarget) {
-        playSoundEffect(android.view.SoundEffectConstants.CLICK)
+        playSoundEffect(SoundEffectConstants.CLICK)
         when (target) {
             is PageTarget.Box -> editor.check(target.place)
             is PageTarget.To -> editor.follow(target.goal)
             is PageTarget.Ink -> editor.write(target.path)
+            is PageTarget.Show -> editor.enlarge(target.exhibit, target.place)
+            PageTarget.Done -> Unit
         }
     }
 
@@ -363,15 +595,17 @@ class PageView(context: Context, val editor: Editor) : EditText(context), Surfac
         val start = editableText.line(layout.getLineStart(line)).start
         val look = editableText.row(start)?.look ?: return null
         val first = layout.getLineForOffset(start)
-        if (look.bullet is LineLook.Bullet.Task) {
+        if (look.bullet is LineLook.Bullet.Task && !isLocked) {
             val box = art?.box(look, layout.getLineBaseline(first).toFloat()) ?: return null
             box.inset(-editor.page.dp(10f), -(editor.page.dp(48f) - box.height()) / 2)
             if (box.contains(left, top)) return PageTarget.Box(start)
         }
-        look.picture?.let { if (it.isInk && top < layout.getLineTop(first) + it.height && left < look.indent + it.width) return PageTarget.Ink(it.target) }
+        look.picture?.let { if (it.isInk && !isLocked && top < layout.getLineTop(first) + it.height && left < look.indent + it.width) return PageTarget.Ink(it.target) }
+        // 露着原文的是在写它，点了还是放光标。
+        if (look.isFolded && art?.box(look, layout.getLineTop(first).toFloat(), layout.getLineBottom(first).toFloat())?.contains(left, top) == true) editor.exhibit(look)?.let { return PageTarget.Show(it, start) }
         if (look.isFolded || left < layout.getLineLeft(line) || left > layout.getLineRight(line)) return null
         // 正在写的时候点链接，是要改它。
-        if (isFocused) return null
+        if (isFocused && !isLocked) return null
         return goal(layout.getOffsetForHorizontal(line, left))?.let(PageTarget::To)
     }
 
@@ -381,13 +615,21 @@ class PageView(context: Context, val editor: Editor) : EditText(context), Surfac
     private inner class LinkMenu : ActionMode.Callback {
         override fun onCreateActionMode(mode: ActionMode, menu: Menu) = true
         override fun onPrepareActionMode(mode: ActionMode, menu: Menu): Boolean {
-            val has = goal(selectionStart) != null
-            if (has == (menu.findItem(OPEN) != null)) return false
-            if (has) menu.add(Menu.NONE, OPEN, 0, "打开链接") else menu.removeItem(OPEN)
-            return true
+            var isNew = false
+            fun put(id: Int, name: String, isOn: Boolean) {
+                if (isOn == (menu.findItem(id) != null)) return
+                if (isOn) menu.add(Menu.NONE, id, 0, name) else menu.removeItem(id)
+                isNew = true
+            }
+            put(OPEN, "打开链接", goal(selectionStart) != null)
+            put(TITLE, "改标题，链接跟着改…", !isLocked && editor.heading >= 0)
+            put(LARGE, "放大看", editor.exhibit(selectionStart) != null)
+            return isNew
         }
 
         override fun onActionItemClicked(mode: ActionMode, item: MenuItem): Boolean {
+            if (item.itemId == TITLE) return true.also { mode.finish(); editor.model.ask = AppModel.Ask.Retitle }
+            if (item.itemId == LARGE) return true.also { mode.finish(); editor.exhibit(selectionStart)?.let { editor.enlarge(it, selectionStart) } }
             if (item.itemId != OPEN) return false
             goal(selectionStart)?.let(editor.follow)
             mode.finish()
@@ -400,7 +642,12 @@ class PageView(context: Context, val editor: Editor) : EditText(context), Surfac
     // endregion
 
     private companion object {
+        const val WORDS = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+        val IMAGES = arrayOf("image/*")
+        val ARROWS = setOf(KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_MOVE_HOME, KeyEvent.KEYCODE_MOVE_END)
         const val OPEN = 0x6d6b01
+        const val TITLE = 0x6d6b03
+        const val LARGE = 0x6d6b04
     }
 }
 
@@ -410,4 +657,10 @@ private sealed interface PageTarget {
     data class Box(val place: Int) : PageTarget
     data class To(val goal: Goal) : PageTarget
     data class Ink(val path: String) : PageTarget
+
+    /** 画出来的图、图表、缩小了的公式，原文从第几个字开始。 */
+    data class Show(val exhibit: Exhibit, val place: Int) : PageTarget
+
+    /** 按住的时候已经算数了，抬手不用再管。 */
+    data object Done : PageTarget
 }

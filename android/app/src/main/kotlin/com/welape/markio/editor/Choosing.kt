@@ -1,0 +1,200 @@
+package com.welape.markio.editor
+
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.welape.markio.design.Glyph
+import com.welape.markio.library.DocCard
+import com.welape.markio.library.DocID
+import com.welape.markio.text.Heading
+import com.welape.markio.text.Links
+import com.welape.markio.text.Span
+import com.welape.markio.text.TextEdit
+import com.welape.markio.text.analyze
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/** 列出来给人挑的一样。`note` 是在哪个文件夹，同名的几篇才分得清。 */
+class Offer(val name: String, val glyph: Glyph, val note: String, internal val act: () -> Unit)
+
+/** 边写边挑：`[[` 连到哪一篇、哪一节，行首的 `/` 变成什么。只看，不碰输入法手里的字。 */
+@Stable
+class Choosing internal constructor(private val editor: Editor, private val scope: CoroutineScope) {
+    /** 正打着的记号从哪里开始，后面跟着写了什么。 */
+    private data class Asking(val isCommand: Boolean, val at: Int, val words: String)
+
+    enum class Step { Up, Down, Accept, Cancel }
+
+    var offers by mutableStateOf(emptyList<Offer>()); private set
+
+    /** 停在第几样。 */
+    var chosen by mutableIntStateOf(0); private set
+
+    /** 挑了图片、手写这种要界面来做的。 */
+    var reach: (FormatItem.Extra) -> Unit = {}
+
+    private var asking: Asking? = null
+
+    /** 正打着的记号后面跟着写了什么。没在问就是空的。 */
+    internal val words get() = asking?.words
+
+    /** 正问着的那个记号在哪里；按过退出键的记号在哪里。 */
+    private var askAt = -1
+    private var quietAt = -1
+
+    /** 刚打的字才问；光标路过写好的链接、在代码里写 `[[`，都不问。`typed` 是刚打的字到哪里为止。 */
+    internal fun note(words: CharSequence, select: Span, typed: Int, isPlain: Boolean) {
+        val found = if (select.isEmpty && isPlain) linking(words, select.start) ?: commanding(words, words.line(select.start).start, select.start) else null
+        askAt = if (found != null && (select.start == typed || found.at == askAt)) found.at else -1
+        if (askAt != quietAt) quietAt = -1
+        val now = if (askAt < 0 || quietAt >= 0) null else found
+        // 不问了，下回再问的时候名单、小节也许都变了。
+        if (now == null) { goal = null; read = null }
+        if (now == asking) return
+        asking = now
+        put(now?.let(::list).orEmpty())
+    }
+
+    private fun put(new: List<Offer>) {
+        chosen = 0
+        offers = new
+    }
+
+    /** 光标前面还没收尾的 `[[`。 */
+    private fun linking(words: CharSequence, end: Int): Asking? {
+        val open = if (end < 2) -1 else words.lastIndexOf("[[", end - 2)
+        if (open < 0 || end - open > MOST_LETTERS || (open + 2 until end).any { words[it] == '\n' || words[it] == ']' || words[it] == '|' }) return null
+        return Asking(false, open, words.substring(open + 2, end))
+    }
+
+    /** 一行的开头打的 `/`，中文输入法里也可能是 `、`。 */
+    private fun commanding(words: CharSequence, start: Int, end: Int): Asking? {
+        var at = start
+        while (at < end && words[at] in " \t>-*+0123456789.[]") at++
+        if (at >= end || words[at] != '/' && words[at] != '、' || end - at > 12) return null
+        val rest = words.substring(at + 1, end)
+        return if (rest.any { it.isWhitespace() || it == '/' }) null else Asking(true, at, rest)
+    }
+
+    // region 列哪些
+
+    private fun list(asking: Asking): List<Offer> {
+        if (asking.isCommand) {
+            // 单独打开的文件旁边放不了东西。说得正好的排在前面。
+            val fits = FormatItem.commands.filter { it.isLike(asking.words) && (it.extra == null || !editor.card.isLoose) }.sortedBy { !it.isExactly(asking.words) }
+            return fits.map { item -> Offer(item.name, item.glyph, "") { put(item, Span(asking.at, caret)) } }
+        }
+        val hash = asking.words.indexOf('#')
+        return if (hash < 0) docs(asking) else headings(asking, asking.words.take(hash), asking.words.drop(hash + 1))
+    }
+
+    private val near get() = editor.model.docs.filter { it.place == editor.card.place }
+
+    private fun docs(asking: Asking): List<Offer> {
+        val words = asking.words
+        return near.asSequence().filter { it.id != editor.doc && it.original == null && (it.name.contains(words, ignoreCase = true) || it.stem.contains(words, ignoreCase = true)) }.take(MOST)
+            .map { card -> Offer(card.name, Glyph.Doc, card.folder) { link(asking, target(card)) } }.toList()
+    }
+
+    /** 名字够说清楚是哪一篇的就写名字，同名的写上在哪里。 */
+    private fun target(card: DocCard): String {
+        val files = Links.Catalog(near.map { it.path })
+        val path = card.path.removeSuffix(".md")
+        return listOf(card.stem, path, "/$path").firstOrNull { Links.resolve(it, editor.card.path, files).singleOrNull() == card.path } ?: path
+    }
+
+    /** `#` 前面写的是哪一篇。一个字一个字往下打的时候，不用回回把名单理一遍。 */
+    private var goal: Pair<String, DocID?>? = null
+
+    private fun goal(name: String): DocID? {
+        goal?.takeIf { it.first == name }?.let { return it.second }
+        val path = Links.resolve(name, editor.card.path, Links.Catalog(near.map { it.path })).firstOrNull()
+        return near.firstOrNull { it.path == path }?.id.also { goal = name to it }
+    }
+
+    /** 别的文档有哪几节，读过的先记着，换一篇再重读。 */
+    private var read: Pair<DocID, List<Heading>>? = null
+    private var reading: Job? = null
+
+    /** `#` 前面是空的就是这一篇自己。 */
+    private fun headings(asking: Asking, name: String, words: String): List<Offer> {
+        val all = if (name.isBlank()) editor.headings else {
+            val id = goal(name) ?: return emptyList()
+            read?.takeIf { it.first == id }?.second ?: return emptyList<Offer>().also { read(id) }
+        }
+        return all.filter { it.text.contains(words, ignoreCase = true) }.distinctBy { it.anchor }.take(MOST).map { heading ->
+            // 标题里有链接自己要用的字，就写它的锚点。重名的几节也只有锚点分得清。
+            val isPlain = heading.text.none { it in "[]|#^" } && all.first { it.text == heading.text } === heading
+            Offer(heading.text, Glyph.Heading, "") { link(asking, "$name#${if (isPlain) heading.text.trim() else heading.anchor}") }
+        }
+    }
+
+    private fun read(id: DocID) {
+        reading?.cancel()
+        reading = scope.launch {
+            val text = editor.model.attempt { editor.model.library.open(id, isQuiet = true).text } ?: return@launch
+            read = id to withContext(Dispatchers.Default) { analyze(text).headings }
+            // 读的时候又打了几个字，照现在写的列。
+            asking?.takeIf { !it.isCommand }?.let { put(list(it)) }
+        }
+    }
+
+    // endregion
+
+    // region 挑
+
+    private val caret get() = editor.selection.start
+
+    /** 列着东西的时候，上下键、回车、退出键归它用。返回假是没列着。 */
+    fun choose(step: Step): Boolean {
+        if (offers.isEmpty()) return false
+        when (step) {
+            Step.Up -> chosen = (chosen + offers.size - 1) % offers.size
+            Step.Down -> chosen = (chosen + 1) % offers.size
+            Step.Accept -> choose(offers[chosen])
+            Step.Cancel -> { quietAt = askAt; asking = null; put(emptyList()) }
+        }
+        return true
+    }
+
+    fun choose(one: Offer) {
+        if (editor.isLocked || asking == null) return
+        // 手指点的时候，西文键盘常常还捏着这个词，先让它定下来。
+        editor.finish()
+        one.act()
+        askAt = -1
+        asking = null
+        put(emptyList())
+    }
+
+    /** 工具条上点的。行首正打着 `/…`，就当是从里面挑了这一样。 */
+    fun take(item: FormatItem) {
+        val now = asking
+        if (now?.isCommand == true && offers.isNotEmpty()) choose(Offer(item.name, item.glyph, "") { put(item, Span(now.at, caret)) }) else item.extra?.let(reach) ?: editor.press(item.does)
+    }
+
+    /** 打的 `/…` 去掉，换成挑中的，撤销一次就回到刚打完的样子。 */
+    private fun put(item: FormatItem, typed: Span) {
+        editor.instead(item.does.takeIf { item.extra == null }, typed)
+        item.extra?.let(reach)
+    }
+
+    /** 把正打着的 `[[…` 换成写好的链接。 */
+    private fun link(asking: Asking, target: String) {
+        val end = caret
+        val rest = if (editor.draft.units.string(end, minOf(end + 2, editor.draft.units.count)) == "]]") 2 else 0
+        editor.put(TextEdit(Span(asking.at + 2, end + rest), "$target]]"))
+    }
+
+    // endregion
+
+    private companion object {
+        const val MOST = 12
+        const val MOST_LETTERS = 90
+    }
+}

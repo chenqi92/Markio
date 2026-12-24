@@ -3,14 +3,19 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- 安卓 17 起连家里的 NAS 要用户点头。 -->
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
 
-    <!-- 家里的 NAS 常常只有 http，所以允许明文；填这种地址时界面会说清楚密码没有加密。 -->
+    <!-- 家里的 NAS 常常只有 http，所以允许明文；填这种地址时界面会说清楚密码没有加密。
+         二十几兆的日志读进来，字节和文字各要一份，平常给的内存不够。 -->
     <application
         android:name=".MarkioApp"
         android:allowBackup="false"
         android:enableOnBackInvokedCallback="true"
+        android:hasFragileUserData="true"
         android:icon="@mipmap/icon"
         android:label="Markio"
+        android:largeHeap="true"
         android:supportsRtl="true"
         android:theme="@style/Markio"
         android:usesCleartextTraffic="true">
@@ -18,11 +23,70 @@
             android:name=".MainActivity"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|keyboard|keyboardHidden|navigation|uiMode"
             android:exported="true"
+            android:launchMode="singleTask"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- 文件管理器、别的应用里点开文字文件。只说自己开得了，用哪个应用由人挑。 -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <action android:name="android.intent.action.EDIT" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:mimeType="text/*" />
+                <data android:mimeType="application/json" />
+                <data android:mimeType="application/ld+json" />
+                <data android:mimeType="application/xml" />
+                <data android:mimeType="application/yaml" />
+                <data android:mimeType="application/x-yaml" />
+                <data android:mimeType="application/toml" />
+                <data android:mimeType="application/javascript" />
+                <data android:mimeType="application/x-javascript" />
+                <data android:mimeType="application/x-sh" />
+                <data android:mimeType="application/x-shellscript" />
+                <data android:mimeType="application/sql" />
+                <data android:mimeType="application/x-sql" />
+                <data android:mimeType="application/x-subrip" />
+                <data android:mimeType="application/x-tex" />
+                <data android:mimeType="application/x-ndjson" />
+                <data android:mimeType="application/x-httpd-php" />
+            </intent-filter>
+            <!-- 有的说不出是什么类型，只能看名字。名字里有几个点的，老系统要一样写一条。 -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <action android:name="android.intent.action.EDIT" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" android:host="*" android:mimeType="*/*" />
+                <data android:pathPattern=".*\\.md" />
+                <data android:pathPattern=".*\\..*\\.md" />
+                <data android:pathPattern=".*\\..*\\..*\\.md" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\.md" />
+                <data android:pathPattern=".*\\.markdown" />
+                <data android:pathPattern=".*\\..*\\.markdown" />
+                <data android:pathPattern=".*\\..*\\..*\\.markdown" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\.markdown" />
+            </intent-filter>
+            <!-- 别的应用分享来的文字和图。放在哪里由人挑，也不抢着当默认的。 -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+                <data android:mimeType="text/markdown" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
         </activity>
+        <!-- 分享、用别的应用打开时，借一份给它看。 -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.share"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/share" />
+        </provider>
     </application>
 </manifest>

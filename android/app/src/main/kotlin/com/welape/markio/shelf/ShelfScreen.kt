@@ -18,8 +18,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -47,10 +47,14 @@ import com.welape.markio.design.Words
 import com.welape.markio.design.digits
 import com.welape.markio.design.style
 import com.welape.markio.docs.DocRow
+import com.welape.markio.editor.Editor
 import com.welape.markio.library.DocCard
 import com.welape.markio.model.AppModel
 import com.welape.markio.model.AppModel.Section
 import com.welape.markio.model.Book
+import com.welape.markio.model.PlaceTask
+import com.welape.markio.model.broken
+import com.welape.markio.model.complaint
 import com.welape.markio.places.ClashSheet
 import com.welape.markio.places.HeldRow
 import com.welape.markio.places.PlaceRow
@@ -75,9 +79,17 @@ fun ShelfScreen(model: AppModel) {
             val count = ((maxWidth - margin * 2) / 150.dp).toInt().coerceIn(3, 6)
             LazyColumn(contentPadding = room) {
                 if (isWide) grid(model, margin, count, (this@BoxWithConstraints.maxWidth - margin * 2 + 32.dp) / count, showsAll) { showsAll = !showsAll } else item("封面") { Strip(model, margin) }
+                // 正开着、只是还没按存的，标签上有个点就够了。
+                val rescues = model.rescues.filter { one -> model.keeping.find(one.id).let { it == null || (it as? Editor)?.trouble != null } }
                 val held = model.places.filter { !model.status[it.id]?.held.isNullOrEmpty() }
-                if (model.clashes.isNotEmpty() || held.isNotEmpty()) {
+                if (rescues.isNotEmpty() || model.broken.isNotEmpty() || model.clashes.isNotEmpty() || held.isNotEmpty()) {
                     item("需要你") { SectionTitle("需要你", Modifier.padding(horizontal = margin).padding(top = 30.dp)) }
+                    items(rescues, { "没存${it.id}" }) { one ->
+                        NeedRow(Glyph.Trouble, "“${one.name}”还没存进去", Modifier.padding(horizontal = margin)) { model.resume(one) }
+                    }
+                    items(model.broken, { "坏了${it.id}" }) { place ->
+                        NeedRow(place.glyph, model.complaint(place), Modifier.padding(horizontal = margin)) { model.placing = PlaceTask.Mend(place) }
+                    }
                     items(model.clashes, { "另一份${it.id}" }) { copy ->
                         NeedRow(Glyph.Clash, "《${model.clashName(copy)}》两边都改过", Modifier.padding(horizontal = margin)) { clash = copy }
                     }

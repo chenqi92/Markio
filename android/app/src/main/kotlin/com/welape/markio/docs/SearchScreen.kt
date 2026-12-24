@@ -24,17 +24,14 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
@@ -59,23 +56,22 @@ import kotlinx.coroutines.delay
 
 @Composable
 fun SearchScreen(model: AppModel) {
-    var words by rememberSaveable { mutableStateOf("") }
-    var found by remember { mutableStateOf<List<Found>?>(null) }
+    val words = model.words
     LaunchedEffect(words, model.docs) {
         val query = words.trim()
-        if (query.isEmpty()) found = null else {
+        if (query.isEmpty()) model.found = null else {
             delay(120)
-            found = model.attempt { model.library.search(query) }.orEmpty()
+            model.found = model.attempt { model.library.search(query) }.orEmpty()
         }
     }
     Screen("搜索") { room ->
-        val hits = found
+        val hits = model.found
         if (hits?.isEmpty() == true) Empty(Glyph.Search, "没有找到“${words.trim()}”")
         LazyColumn(Modifier.fillMaxSize(), contentPadding = room) {
-            item("输入") { Field(words) { words = it } }
+            item("输入") { SearchField(words, "搜索全部来源") { model.words = it } }
             if (hits != null) itemsIndexed(hits, { at, _ -> at }) { at, hit ->
                 if (at > 0) Hairline(Modifier.padding(horizontal = 20.dp))
-                FoundRow(hit) { model.show(hit.card.id, hit.range) }
+                FoundRow(hit) { model.show(hit) }
             } else {
                 if (model.tags.isNotEmpty()) item("标签") { Tags(model) }
                 itemsIndexed(model.docs.filter { it.opened != null }.sortedByDescending { it.opened }.take(12), { _, card -> card.id.toString() }) { at, card ->
@@ -106,18 +102,20 @@ private fun Tags(model: AppModel) {
     }
 }
 
+/** 找东西的那一格。`isEager` 是一出来就要键盘。 */
 @Composable
-private fun Field(words: String, change: (String) -> Unit) = Row(
+internal fun SearchField(words: String, label: String, isEager: Boolean = true, change: (String) -> Unit) = Row(
     Modifier.padding(horizontal = 20.dp).padding(top = 6.dp, bottom = 12.dp).fillMaxWidth().height(48.dp).background(look[Use.Sunk], CircleShape).padding(horizontal = 15.dp),
     Arrangement.spacedBy(10.dp), Alignment.CenterVertically,
 ) {
     val focus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { focus.requestFocus() }
+    // 点开一条再退回来的，要看的是结果，别跳出键盘盖住。
+    LaunchedEffect(Unit) { if (isEager && words.isEmpty()) focus.requestFocus() }
     Icon(Glyph.Search, use = Use.Ink3, size = 22.dp)
     Box(Modifier.weight(1f)) {
-        if (words.isEmpty()) Words("搜索全部来源", style(Voice.Ui, 16f, use = Use.Ink3))
+        if (words.isEmpty()) Words(label, style(Voice.Ui, 16f, use = Use.Ink3), Modifier.clearAndSetSemantics {})
         BasicTextField(
-            words, change, Modifier.fillMaxWidth().focusRequester(focus), textStyle = style(Voice.Ui, 16f), singleLine = true,
+            words, change, Modifier.fillMaxWidth().focusRequester(focus).semantics { contentDescription = label }, textStyle = style(Voice.Ui, 16f), singleLine = true,
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), cursorBrush = SolidColor(look[Use.Accent]),
         )
     }

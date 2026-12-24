@@ -9,92 +9,106 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.welape.markio.design.Use
 import com.welape.markio.design.look
-import com.welape.markio.docs.BinScreen
-import com.welape.markio.docs.DocList
-import com.welape.markio.docs.SearchScreen
-import com.welape.markio.docs.TodoScreen
 import com.welape.markio.library.DocID
 import com.welape.markio.model.AppModel
 import com.welape.markio.model.AppModel.Section
-import com.welape.markio.shelf.ShelfScreen
+import com.welape.markio.side.SideBar
+import com.welape.markio.side.SideState
 
-/** 宽的地方左上角是开关侧栏的按钮。窄的地方没有侧栏，是空的。 */
-val LocalSide = staticCompositionLocalOf<(() -> Unit)?> { null }
+/** 上面有标签页的那一屏，顶上不用再让开状态栏，也没有底栏。 */
+val LocalDesk = staticCompositionLocalOf { false }
 
-/** 平板、展开的折叠屏、拖大的窗口。放得下就侧栏、列表、正文并排；放不下，侧栏盖上来，正文和列表一次看一样。 */
+/** 平板、展开的折叠屏、拖大的窗口：侧栏，一排标签，正文，最底下一条。放不下时侧栏盖上来。 */
 @Composable
-fun Desk(model: AppModel, width: Dp, editor: @Composable (DocID, (() -> Unit)?) -> Unit) {
+fun Desk(model: AppModel, width: Dp, pages: @Composable (Section) -> Unit, editor: @Composable (DocID, (() -> Unit)?) -> Unit) {
+    val side = model.side
     val isRoomy = width >= 840.dp
-    var isOpen by remember(isRoomy) { mutableStateOf(isRoomy) }
-    val room = if (isRoomy && isOpen) width - SIDE else width
-    val isSplit = room >= 640.dp && model.section != Section.Shelf
-    DisposableEffect(isSplit) {
-        model.isSplit = isSplit
-        onDispose { model.isSplit = false }
+    val safe = WindowInsets.safeDrawing.asPaddingValues()
+    // 在摆侧栏之前就定下来，不让它先闪一下再收。
+    remember(isRoomy) { side.fit(!isRoomy) }
+    DisposableEffect(Unit) {
+        model.isDesk = true
+        // 折叠屏展开之前正看着的那一篇，也要有个标签。
+        if (model.isLoaded) model.doc?.let { id -> model.find(id)?.let { if (model.tabs[id] == null) model.tabs.open(it, null) } }
+        onDispose { model.isDesk = false }
     }
-    fun go(section: Section) {
-        model.section = section
-        if (!isSplit || section == Section.Shelf) model.doc = null
-        if (!isRoomy) isOpen = false
-    }
-    CompositionLocalProvider(LocalSide provides { isOpen = !isOpen }) {
-        Box(Modifier.fillMaxSize()) {
-            Row(Modifier.fillMaxSize()) {
-                AnimatedVisibility(isRoomy && isOpen, enter = expandHorizontally(), exit = shrinkHorizontally()) {
-                    Row {
-                        Sidebar(model, Modifier.width(SIDE - 1.dp), ::go)
-                        Box(Modifier.width(1.dp).fillMaxHeight().background(look[Use.SideLine]))
+    // 重开时要照原样的那几样，变了就记下来。
+    LaunchedEffect(Unit) { snapshotFlow { listOf(model.tabs.list, model.doc, side.view, side.isShown, side.width, side.tree.open, side.tree.place) }.collect { model.touched() } }
+    val isOut = side.isOut
+    val room = side.width.dp.coerceIn(SideState.LEAST.dp, minOf(SideState.MOST.dp, width * 0.5f))
+    Box(Modifier.fillMaxSize().background(look[Use.Bar])) {
+        Row(Modifier.fillMaxSize()) {
+            AnimatedVisibility(isRoomy && isOut, enter = expandHorizontally(), exit = shrinkHorizontally()) { SideBar(model, Modifier.width(room)) }
+            Column(Modifier.weight(1f).fillMaxHeight()) {
+                TabStrip(model, Modifier.padding(top = safe.calculateTopPadding()))
+                // 键盘上来时，状态栏让到键盘底下去，地方留给字。
+                Box(Modifier.weight(1f)) {
+                    CompositionLocalProvider(LocalDesk provides true) {
+                        val doc = model.doc
+                        if (doc != null) key(doc) { editor(doc, null) } else Box(Modifier.fillMaxSize().background(look[Use.Page])) { pages(home(model.section)) }
                     }
                 }
-                val doc = model.doc
-                if (isSplit || doc == null) Box(if (isSplit) Modifier.width(if (room >= 900.dp) 310.dp else room * 0.4f) else Modifier.weight(1f)) { Middle(model) }
-                if (isSplit) Box(Modifier.width(1.dp).fillMaxHeight().background(look[Use.Line]))
-                if (doc != null) Box(Modifier.weight(1f)) { key(doc) { editor(doc, if (isSplit) null else ({ model.doc = null })) } }
-                else if (isSplit) {
-                    Spacer(Modifier.weight(1f).fillMaxHeight().background(look[Use.Page]))
-                    LaunchedEffect(model.section, model.docs) { model.showFirst() }
-                }
+                val isTyping = WindowInsets.ime.asPaddingValues().calculateBottomPadding() > 0.dp
+                if (!isTyping) StatusBar(model, Modifier.padding(bottom = safe.calculateBottomPadding()))
             }
-            AnimatedVisibility(!isRoomy && isOpen, enter = fadeIn(), exit = fadeOut()) {
-                Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.32f)).clickable(remember { MutableInteractionSource() }, null, onClickLabel = "收起侧栏") { isOpen = false })
-            }
-            AnimatedVisibility(!isRoomy && isOpen, enter = slideInHorizontally { -it }, exit = slideOutHorizontally { -it }) {
-                Sidebar(model, Modifier.width(SIDE + 30.dp).clickable(remember { MutableInteractionSource() }, null) {}, ::go)
-            }
+        }
+        if (isRoomy && isOut) Edge(model, Modifier.padding(start = room - 10.dp))
+        AnimatedVisibility(!isRoomy && isOut, enter = fadeIn(), exit = fadeOut()) {
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.32f)).clickable(remember { MutableInteractionSource() }, null, onClickLabel = "收起侧栏") { side.put(false) })
+        }
+        AnimatedVisibility(!isRoomy && isOut, enter = slideInHorizontally { -it }, exit = slideOutHorizontally { -it }) {
+            SideBar(model, Modifier.width(maxOf(room, 300.dp)).clickable(remember { MutableInteractionSource() }, null) {})
         }
     }
 }
 
+/** 侧栏右边那条线，拖着改宽窄。 */
 @Composable
-private fun Middle(model: AppModel) = when (val section = model.section) {
-    Section.Shelf -> ShelfScreen(model)
-    Section.Todos -> TodoScreen(model)
-    Section.Search -> SearchScreen(model)
-    Section.Bin -> BinScreen(model)
-    else -> key(section) { DocList(model, section) }
+private fun Edge(model: AppModel, modifier: Modifier) {
+    val side = model.side
+    val density = LocalDensity.current
+    Box(
+        modifier.width(20.dp).fillMaxHeight().pointerHoverIcon(PointerIcon(android.view.PointerIcon.TYPE_HORIZONTAL_DOUBLE_ARROW))
+            .draggable(rememberDraggableState { side.width = (side.width + it / density.density).coerceIn(SideState.LEAST, SideState.MOST) }, Orientation.Horizontal),
+        Alignment.Center,
+    ) { Box(Modifier.width(1.dp).fillMaxHeight().background(look[Use.SideLine])) }
 }
 
-private val SIDE = 246.dp
+/** 没在看哪一篇的时候：书架，和从书架走进去的那几页。手机上那几页在侧栏里。 */
+private fun home(section: Section) = when (section) {
+    Section.Files, Section.Todos, Section.Search, is Section.InFolder -> Section.Shelf
+    else -> section
+}

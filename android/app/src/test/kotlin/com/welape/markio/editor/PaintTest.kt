@@ -2,8 +2,10 @@ package com.welape.markio.editor
 
 import android.graphics.Typeface
 import android.text.Spanned
+import android.text.TextPaint
 import com.welape.markio.Bench
 import com.welape.markio.OnScreen
+import com.welape.markio.design.Use
 import com.welape.markio.text.Draft
 import com.welape.markio.text.Span
 import com.welape.markio.text.TextKey
@@ -21,7 +23,7 @@ import org.robolectric.RobolectricTestRunner
 class PaintTest : OnScreen() {
     private val pieces = listOf(
         "\n", "\n\n", "# ", "- ", "1. ", "- [ ] ", "> ", "> [!tip]\n", "```\n", "**", "`", "==", "[[甲]]", "| a | b |\n", "| - | - |\n", "| 很长很长很长很长很长的一格 | 很长很长很长很长很长的一格 | 很长很长很长的 |\n",
-        "---\n", "中文 ab", "字", " ", "x", "![](图.png)\n",
+        "---\n", "中文 ab", "字", " ", "x", "![](图.png)\n", "\$x^2$", "$", "$$\n", "\\frac{a}{b}", "```mermaid\n",
     )
 
     private val long = "一个很长很长放不下的格子还要更长"
@@ -54,6 +56,20 @@ class PaintTest : OnScreen() {
         page.editableText.replace(from, to, words)
         page.setSelection(from + words.length)
         idle()
+    }
+
+    /** 代码照语言分色，用的是主题里那几种颜色。 */
+    @Test fun codeTakesItsInks() {
+        val bench = Bench("```js\nconst 茶 = 'x' // 注\n```\n")
+        val paint = TextPaint()
+        fun color(words: String): Int {
+            val at = bench.text.indexOf(words)
+            paint.color = 0
+            bench.page.editableText.getSpans(at, at + 1, Ink::class.java).forEach { it.updateDrawState(paint) }
+            return paint.color
+        }
+        assertEquals(listOf(Use.K1, Use.K2, Use.K5).map(bench.look::argb), listOf("const", "'x'", "// 注").map(::color))
+        assertEquals(0, color("茶"))
     }
 
     @Test fun narrowerTableComesBack() {

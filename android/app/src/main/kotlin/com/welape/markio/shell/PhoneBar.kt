@@ -45,7 +45,7 @@ import com.welape.markio.design.look
 import com.welape.markio.design.style
 
 enum class Tab(val title: String, val glyph: Glyph) {
-    Shelf("书架", Glyph.Shelf), Docs("文档", Glyph.Doc), Todos("待办", Glyph.Todo), Search("搜索", Glyph.Search)
+    Shelf("书架", Glyph.Shelf), Files("文件", Glyph.Folder), Todos("待办", Glyph.Todo), Search("搜索", Glyph.Search)
 }
 
 /** 手机下面浮着的一条。搜索单独一颗，拇指够得着。 */
@@ -93,7 +93,7 @@ fun GlassButtons(backdrop: Backdrop, modifier: Modifier = Modifier, vararg butto
                 Modifier.size(48.dp, 46.dp).clickable(remember { MutableInteractionSource() }, null, button.isOn, role = Role.Button, onClick = button.act)
                     .semantics { contentDescription = button.name }.alpha(if (button.isOn) 1f else 0.35f),
                 Alignment.Center,
-            ) { Icon(button.glyph, use = Use.BarInk) }
+            ) { Icon(button.glyph, use = button.use) }
         }
     }
 }

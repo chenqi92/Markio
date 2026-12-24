@@ -41,7 +41,7 @@ fun ClashSheet(model: AppModel, copy: DocCard, close: () -> Unit) {
     var at by remember { mutableStateOf(0) }
     LaunchedEffect(copy.id) {
         val original = copy.original ?: return@LaunchedEffect
-        texts = model.attempt { listOf(model.library.open(original).text, model.library.open(copy.id).text) }
+        texts = model.attempt { listOf(original, copy.id).map { model.library.open(it, isQuiet = true).text } }
     }
     ModalBottomSheet(close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.padding(horizontal = 24.dp).padding(bottom = 28.dp), Arrangement.spacedBy(16.dp)) {

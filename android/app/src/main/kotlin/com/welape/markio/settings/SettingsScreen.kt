@@ -10,17 +10,20 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -47,6 +50,7 @@ import com.welape.markio.design.Voice
 import com.welape.markio.design.Words
 import com.welape.markio.design.look
 import com.welape.markio.design.style
+import com.welape.markio.editor.ViewMode
 import com.welape.markio.model.AppModel
 import com.welape.markio.model.Book
 import com.welape.markio.model.Shade
@@ -81,6 +85,18 @@ fun SettingsList(model: AppModel, wardrobe: Wardrobe) = LazyColumn(Modifier.padd
             }
         }
     }
+    item("正文") {
+        val sight = model.sight
+        SectionTitle("正文", Modifier.padding(bottom = 10.dp))
+        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
+            ViewMode.entries.forEachIndexed { at, mode -> SegmentedButton(mode == sight.view, { sight.view = mode }, SegmentedButtonDefaults.itemShape(at, ViewMode.entries.size)) { Text(mode.title) } }
+        }
+        Switched("源码自动换行", sight.isWrapped) { sight.isWrapped = it }
+        Switched("显示空格和制表符", sight.showsBlanks) { sight.showsBlanks = it }
+        // 打开的时候，手上没存的马上存好。
+        Switched("自动保存", sight.savesItself) { sight.savesItself = it; if (it) model.act { model.keeping.saveAll() } }
+        Spacer(Modifier.height(20.dp))
+    }
     item("来源") { SectionTitle("来源", Modifier.padding(bottom = 4.dp)) }
     items(model.places, { it.id.toString() }) { place ->
         var isOpen by remember { mutableStateOf(false) }
@@ -99,6 +115,14 @@ fun SettingsList(model: AppModel, wardrobe: Wardrobe) = LazyColumn(Modifier.padd
         }
         Spacer(Modifier.height(28.dp))
     }
+}
+
+@Composable
+private fun Switched(name: String, isOn: Boolean, change: (Boolean) -> Unit) = Row(
+    Modifier.fillMaxWidth().toggleable(isOn, role = Role.Switch, onValueChange = change).heightIn(min = 52.dp), Arrangement.SpaceBetween, Alignment.CenterVertically,
+) {
+    Words(name, style(Voice.Ui, 15f))
+    Switch(isOn, null)
 }
 
 /** 一套主题的小样：它自己的纸、字和封面。 */

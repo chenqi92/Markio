@@ -2,7 +2,6 @@ package com.welape.markio.editor
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.height
@@ -32,12 +31,15 @@ import com.welape.markio.design.Words
 import com.welape.markio.design.glass
 import com.welape.markio.design.style
 import com.welape.markio.shell.Choice
+import com.welape.markio.shell.Split
+import com.welape.markio.text.CaretAction
 
 /** 写字时浮在键盘上面的一条，常用的不用切键盘。 */
 @Composable
-internal fun FormatBar(editor: Editor, backdrop: Backdrop, pick: () -> Unit, ink: () -> Unit) {
+internal fun FormatBar(editor: Editor, backdrop: Backdrop, pick: () -> Unit, ink: () -> Unit, line: () -> Unit) {
+    if (editor.isTyping) return CodeBar(editor, backdrop, line)
     var isPicking by remember { mutableStateOf(false) }
-    @Composable fun Item(item: FormatItem) = Key(item.glyph, item.name) { editor.press(item.does) }
+    @Composable fun Item(item: FormatItem) = Key(item.glyph, item.name) { editor.choosing.take(item) }
     Row(
         Modifier.widthIn(max = 720.dp).height(52.dp).glass(backdrop, 26.dp).horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -45,16 +47,49 @@ internal fun FormatBar(editor: Editor, backdrop: Backdrop, pick: () -> Unit, ink
         Box {
             Key(Glyph.Heading, "标题") { isPicking = true }
             DropdownMenu(isPicking, { isPicking = false }) {
-                for (item in FormatItem.headings) Choice(item.name) { isPicking = false; editor.press(item.does) }
+                for (item in FormatItem.headings) Choice(item.name) { isPicking = false; editor.choosing.take(item) }
             }
         }
         for (item in listOf(FormatItem.strong, FormatItem.emphasis, FormatItem.highlight) + FormatItem.blocks) Item(item)
-        Key(Glyph.Image, "图片", act = pick)
-        Key(Glyph.Pen, "手写", act = ink)
+        // 单独打开的文件旁边放不了东西。
+        if (!editor.card.isLoose) {
+            Key(Glyph.Image, "图片", act = pick)
+            Key(Glyph.Pen, "手写", act = ink)
+        }
         for (item in listOf(FormatItem.link, FormatItem.code, FormatItem.strike)) Item(item)
-        Key(Glyph.Table, "表格") { editor.press(FormatItem.table) }
+        for (item in FormatItem.inserts) Item(item)
         Key(Glyph.Undo, "撤销", editor.canUndo) { editor.undo() }
         Key(Glyph.Redo, "重做", editor.canRedo) { editor.redoStep() }
+    }
+}
+
+/** 写源码时的一条：缩进、行、查找、跳行、编码。Markdown 的几样格式接在后面。 */
+@Composable
+private fun CodeBar(editor: Editor, backdrop: Backdrop, line: () -> Unit) {
+    var open by remember { mutableStateOf("") }
+    val close = { open = "" }
+    Row(
+        Modifier.widthIn(max = 720.dp).height(52.dp).glass(backdrop, 26.dp).horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        @Composable fun Word(text: String, name: String, act: () -> Unit) = Box(Modifier.height(48.dp).clickable(role = Role.Button, onClick = act).semantics { contentDescription = name }.padding(horizontal = 11.dp), Alignment.Center) {
+            Words(text, style(Voice.Ui, 15f, 550, Use.BarInk))
+        }
+        Key(Glyph.Undo, "撤销", editor.canUndo) { editor.undo() }
+        Key(Glyph.Redo, "重做", editor.canRedo) { editor.redoStep() }
+        Key(Glyph.Indent, "缩进") { editor.code?.act(CaretAction.Tab) }
+        Key(Glyph.Outdent, "少缩进") { editor.code?.act(CaretAction.BackTab) }
+        Box {
+            Word("行", "行") { open = "行" }
+            DropdownMenu(open == "行", close) { LineChoices(editor, close) }
+        }
+        Key(Glyph.Search, "查找") { editor.finding.open(isReplacing = false) }
+        Word("${editor.caret.line}:${editor.caret.column}", "跳到第几行", line)
+        Box {
+            Word(editor.coding.encoding.title, "编码和换行") { open = "编码" }
+            DropdownMenu(open == "编码", close) { EncodingChoices(editor, close); Split(); NewlineChoices(editor, close) }
+        }
+        if (editor.modes.size > 1) for (item in listOf(FormatItem.strong, FormatItem.highlight) + FormatItem.blocks + FormatItem.link) Key(item.glyph, item.name) { editor.press(item.does) }
     }
 }
 
@@ -63,20 +98,3 @@ private fun Key(glyph: Glyph, name: String, isOn: Boolean = true, act: () -> Uni
     Modifier.size(46.dp, 48.dp).clickable(enabled = isOn, role = Role.Button, onClick = act).semantics { contentDescription = name }.alpha(if (isOn) 1f else 0.35f),
     Alignment.Center,
 ) { Icon(glyph, use = Use.BarInk, size = 23.dp) }
-
-/** 打了 `[[`，接着写的字像哪一篇，点一下就连过去。 */
-@Composable
-internal fun LinkSuggest(editor: Editor, words: String, backdrop: Backdrop) {
-    val cards = remember(words, editor.model.docs) {
-        editor.model.docs.asSequence().filter { it.id != editor.doc && it.original == null && it.name.contains(words, ignoreCase = true) }.take(12).toList()
-    }
-    if (cards.isEmpty()) return
-    Row(
-        Modifier.widthIn(max = 720.dp).height(44.dp).glass(backdrop, 22.dp).horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp),
-        Arrangement.spacedBy(2.dp), Alignment.CenterVertically,
-    ) {
-        for (card in cards) Box(Modifier.height(44.dp).clickable(role = Role.Button) { editor.link(card) }.padding(horizontal = 14.dp), Alignment.Center) {
-            Words(card.name, style(Voice.Ui, 15f, 500, Use.BarInk), Modifier.widthIn(max = 220.dp))
-        }
-    }
-}

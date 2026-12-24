@@ -82,6 +82,9 @@ class Skin private constructor(data: JSONObject) {
     /** 第几个文集用哪种封皮颜色。 */
     fun cover(index: Int, isDark: Boolean): Color = (if (isDark) coversDark else covers).let { it[index % it.size] }
 
+    /** 封皮的全部颜色，图表里的几块也照它来。 */
+    fun covers(isDark: Boolean): List<Int> = (if (isDark) coversDark else covers).map { it.toArgb() }
+
     companion object {
         /** 第一次打开用的那一套。 */
         const val FIRST = "native"

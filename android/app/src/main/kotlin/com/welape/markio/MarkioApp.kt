@@ -3,12 +3,15 @@ package com.welape.markio
 import android.app.Application
 import android.os.Build
 import com.welape.markio.design.CoverArt
+import com.welape.markio.drawing.WebArtist
 import com.welape.markio.design.Skin
+import com.welape.markio.library.FileLibrary
 import com.welape.markio.model.AppModel
 import com.welape.markio.platform.KeystoreSecrets
+import com.welape.markio.platform.LocalAccess
 import com.welape.markio.platform.SavedMemory
 import com.welape.markio.platform.TreeOpener
-import com.welape.markio.library.FileLibrary
+import com.welape.markio.platform.watchNetwork
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -25,8 +28,9 @@ class MarkioApp : Application() {
             // 用数据线拿得到，不锁在应用里面。
             files = getExternalFilesDir(null) ?: filesDir.resolve("files"),
             device = Build.MODEL, secrets = KeystoreSecrets(this), trees = TreeOpener(this),
+            mayReachLocal = { LocalAccess.isAllowed(this) },
         )
-        AppModel(library, memory, CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate))
+        AppModel(library, memory, CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate), WebArtist(this)).also { watchNetwork(it.keeping::online) }
     }
 
     private fun read(path: String) = assets.open(path).bufferedReader().use { it.readText() }

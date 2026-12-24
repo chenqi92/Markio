@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.runtime.Composable
@@ -57,9 +58,14 @@ fun Over(content: @Composable () -> Unit) {
     }
 }
 
-class Action(val glyph: Glyph, val name: String, val isOn: Boolean, val act: () -> Unit) {
+class Action(val glyph: Glyph, val name: String, val isOn: Boolean, val use: Use, val act: () -> Unit) {
+    constructor(glyph: Glyph, name: String, isOn: Boolean, act: () -> Unit) : this(glyph, name, isOn, Use.BarInk, act)
     constructor(glyph: Glyph, name: String, act: () -> Unit) : this(glyph, name, true, act)
 }
+
+/** 平板上键盘上来时，状态栏收掉了，要让开的是键盘；平常下面什么都没盖着。 */
+@Composable
+internal fun deskBottom() = if (WindowInsets.ime.asPaddingValues().calculateBottomPadding() > 0.dp) WindowInsets.safeDrawing.asPaddingValues().calculateBottomPadding() else 0.dp
 
 /** 一屏：题目和按钮同一行，浮在内容上面，内容从底下滑过去。`content` 拿到的是四周要让开多少。 */
 @Composable
@@ -72,22 +78,23 @@ fun Screen(
     content: @Composable (PaddingValues) -> Unit,
 ) {
     val stage = LocalStage.current
-    val side = LocalSide.current
+    val isDesk = LocalDesk.current
     val backdrop = rememberBackdrop()
     DisposableEffect(backdrop) {
         stage.backdrop = backdrop
         onDispose { if (stage.backdrop === backdrop) stage.backdrop = null }
     }
     val safe = WindowInsets.safeDrawing.asPaddingValues()
-    val top = safe.calculateTopPadding()
-    val room = PaddingValues(top = top + BAR, bottom = safe.calculateBottomPadding() + if (side == null) 90.dp else 24.dp)
+    // 平板上面是标签页，下面是状态栏，都已经让开了。
+    val top = if (isDesk) 0.dp else safe.calculateTopPadding()
+    val room = PaddingValues(top = top + BAR, bottom = if (isDesk) deskBottom() + 24.dp else safe.calculateBottomPadding() + 90.dp)
     val paper = look[under]
     Box(Modifier.fillMaxSize().background(paper)) {
         Box(Modifier.fillMaxSize().behindGlass(backdrop).background(paper)) { content(room) }
         // 字滑到题目底下时淡下去，不和题目叠在一起。
         Box(Modifier.fillMaxWidth().height(top + BAR + 6.dp).background(Brush.verticalGradient(0f to paper, 0.72f to paper.copy(alpha = 0.94f), 1f to paper.copy(alpha = 0f))))
         Row(Modifier.fillMaxWidth().padding(top = top).height(BAR).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-            val lead = side?.let { Action(Glyph.Menu, "侧栏", it) } ?: back?.let { Action(Glyph.Back, "返回", it) }
+            val lead = back?.let { Action(Glyph.Back, "返回", it) }
             if (lead != null) GlassButtons(backdrop, Modifier.padding(end = 12.dp), lead)
             Words(
                 title, style(Voice.Heading, if (lead == null) 25f else 20f, look.skin.type.headingWeight.coerceAtLeast(500), Use.Heading),

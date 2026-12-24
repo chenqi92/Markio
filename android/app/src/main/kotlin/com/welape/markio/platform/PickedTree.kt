@@ -4,14 +4,12 @@ import android.content.ContentResolver
 import android.net.Uri
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
-import android.system.ErrnoException
-import android.system.Os
 import android.webkit.MimeTypeMap
 import com.welape.markio.library.Tree
 import com.welape.markio.library.Trouble
 import com.welape.markio.library.Trouble.Code
+import com.welape.markio.library.readSome
 import java.io.FileNotFoundException
-import java.io.FileOutputStream
 import java.io.IOException
 import java.time.Instant
 import java.util.UUID
@@ -44,6 +42,11 @@ class PickedTree(private val resolver: ContentResolver, private val tree: Uri) :
         resolver.openInputStream(uri(row.id))?.use { it.readBytes() } ?: throw IOException("打不开")
     }
 
+    override fun glance(path: String, most: Int): ByteArray = guard(path) {
+        val row = find(path) ?: throw missing(path)
+        resolver.openInputStream(uri(row.id))?.use { it.readSome(most) } ?: throw IOException("打不开")
+    }
+
     private fun find(path: String): Row? {
         if (path.isEmpty()) return Row(DocumentsContract.getTreeDocumentId(tree), 0, Tree.Entry("", true, 0, Instant.EPOCH, ""))
         val name = path.substringAfterLast('/')
@@ -55,6 +58,13 @@ class PickedTree(private val resolver: ContentResolver, private val tree: Uri) :
             // 上面那一层就没有，里面自然也没有。
             if (error.code == Code.NotFound) null else throw error
         }
+    }
+
+    /** 挑的那个文件夹自己没了：删了、改了名、存储卡拔了。别家网盘答不上来多半是网断了，不能这么说。 */
+    private fun isGone() = isLocal && try {
+        resolver.query(uri(DocumentsContract.getTreeDocumentId(tree)), COLUMNS, null, null)?.use { !it.moveToFirst() } ?: true
+    } catch (_: RuntimeException) {
+        false
     }
 
     private fun known(id: String): Row? = try {
@@ -69,8 +79,8 @@ class PickedTree(private val resolver: ContentResolver, private val tree: Uri) :
         val rows = try {
             ask(id)
         } catch (error: IOException) {
+            if (folder.isEmpty()) throw if (isGone()) missing(folder) else error
             // 记着的编号旧了，从最外面重新找一遍。
-            if (folder.isEmpty()) throw error
             ids.remove(folder)
             ask(folderId(folder) ?: throw missing(folder))
         }
@@ -123,7 +133,7 @@ class PickedTree(private val resolver: ContentResolver, private val tree: Uri) :
     override fun create(path: String, data: ByteArray) = guard(path) {
         val id = make(path, mime(path))
         try {
-            pour(id, data)
+            resolver.pour(uri(id), data)
         } catch (error: Exception) {
             // 只写了一截的不留着，免得被当成一篇真的文档。
             runCatching { DocumentsContract.deleteDocument(resolver, uri(id)) }
@@ -132,7 +142,9 @@ class PickedTree(private val resolver: ContentResolver, private val tree: Uri) :
         }
     }
 
-    override fun replace(path: String, data: ByteArray) = guard(path) { pour((find(path) ?: throw missing(path)).id, data) }
+    override fun replace(path: String, data: ByteArray) = guard(path) { resolver.pour(uri((find(path) ?: throw missing(path)).id), data) }
+
+    override fun makeFolder(folder: String) = guard(folder) { make(folder, Document.MIME_TYPE_DIR); Unit }
 
     override fun remove(path: String) = guard(path) {
         val row = find(path) ?: throw missing(path)
@@ -148,7 +160,9 @@ class PickedTree(private val resolver: ContentResolver, private val tree: Uri) :
         val folder = ensure(newFolder)
         when {
             oldFolder == newFolder -> rename(row, oldName, newName, join(newFolder, newName))
-            oldName != newName || !carry(row, oldFolder, folder, to) -> copy(from, to)
+            oldName == newName && carry(row, oldFolder, folder, to) -> Unit
+            row.entry.isFolder -> relay(row, from, to)
+            else -> copy(from, to)
         }
         forget(from)
     }
@@ -184,6 +198,30 @@ class PickedTree(private val resolver: ContentResolver, private val tree: Uri) :
         return true
     }
 
+    /** 换了地方又换了名字的文件夹，或者系统不会整个挪的。 */
+    private fun relay(row: Row, from: String, to: String) {
+        val (oldFolder, newFolder) = from.substringBeforeLast('/', "") to to.substringBeforeLast('/', "")
+        val halfway = join(newFolder, row.entry.name)
+        if (halfway != to && find(halfway) == null && carry(row, oldFolder, ensure(newFolder), halfway)) {
+            val moved = find(halfway) ?: throw missing(halfway)
+            return rename(moved, row.entry.name, to.substringAfterLast('/'), to).also { forget(halfway) }
+        }
+        // 里面的一个个挪过去。断在半路，两边加起来还是全的。
+        make(to, Document.MIME_TYPE_DIR)
+        for (inner in rows(from)) move(join(from, inner.entry.name), join(to, inner.entry.name))
+        // 有的东西不列出来，看着空的不一定真空，那样的留着。
+        if (isBare(row.id)) remove(from)
+    }
+
+    private fun isBare(id: String) = resolver.query(DocumentsContract.buildChildDocumentsUriUsingTree(tree, id), COLUMNS, null, null)
+        ?.use { it.count == 0 && !it.extras.getBoolean(DocumentsContract.EXTRA_LOADING) } == true
+
+    /** 只收手机自己存储里的：那里有什么当场就说得准。别家网盘给的可能是旧的，别处刚放进去的会跟着没了。 */
+    override fun prune(folder: String): Boolean = isLocal && folder.isNotEmpty() && guard(folder) {
+        val row = find(folder)
+        if (row?.entry?.isFolder == true && isBare(row.id)) true.also { remove(folder) } else false
+    }
+
     /** 抄过去，读回来一字不差，才删原来的。 */
     private fun copy(from: String, to: String) {
         val data = read(from)
@@ -217,29 +255,6 @@ class PickedTree(private val resolver: ContentResolver, private val tree: Uri) :
         return row.id
     }
 
-    private fun pour(id: String, data: ByteArray) {
-        // 一定要先截断：只说“写”的话，新的比旧的短，后面会剩一截旧的。
-        val file = try {
-            resolver.openFileDescriptor(uri(id), "rwt")
-        } catch (_: FileNotFoundException) {
-            resolver.openFileDescriptor(uri(id), "wt")
-        } catch (_: IllegalArgumentException) {
-            resolver.openFileDescriptor(uri(id), "wt")
-        } catch (_: UnsupportedOperationException) {
-            resolver.openFileDescriptor(uri(id), "wt")
-        } ?: throw IOException("打不开")
-        file.use {
-            val out = FileOutputStream(it.fileDescriptor)
-            out.write(data)
-            try {
-                Os.fsync(it.fileDescriptor)
-            } catch (_: ErrnoException) {
-                // 网盘给的是一根管子，没有盘可落。
-            }
-            if (it.canDetectErrors()) it.checkError()
-        }
-    }
-
     /** 名字和类型对得上，系统才不会在后面再加一个扩展名。 */
     private fun mime(path: String) = MimeTypeMap.getSingleton().getMimeTypeFromExtension(path.substringAfterLast('.', "").lowercase()) ?: "application/octet-stream"
 
@@ -254,23 +269,7 @@ class PickedTree(private val resolver: ContentResolver, private val tree: Uri) :
         ids.keys.removeAll { it.startsWith("$path/") }
     }
 
-    /** 系统的错误换成能给人看的一句。说找不到的，再看一眼是真没有还是没问着。 */
-    private fun <T> guard(path: String, work: () -> T): T {
-        val what = if (path.isEmpty()) "这个文件夹" else "“${path.substringAfterLast('/')}”"
-        try {
-            return work()
-        } catch (error: Trouble) {
-            throw error
-        } catch (error: SecurityException) {
-            throw Trouble(Code.NoPermission, "没有权限动$what，要重新挑一次文件夹", error)
-        } catch (error: IOException) {
-            val isFull = error.message.orEmpty().contains("ENOSPC")
-            throw Trouble(Code.Other, if (isFull) "没有空间了，${what}没存进去" else "${what}没弄成", error)
-        } catch (error: RuntimeException) {
-            // 别家的程序出什么错都有可能，不能让它带倒自己。
-            throw Trouble(Code.Other, "${what}没弄成", error)
-        }
-    }
+    private fun <T> guard(path: String, work: () -> T): T = plainly(if (path.isEmpty()) "这个文件夹" else "“${path.substringAfterLast('/')}”", "，要重新挑一次文件夹", work)
 
     private companion object {
         val COLUMNS = arrayOf(

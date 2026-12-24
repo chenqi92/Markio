@@ -13,16 +13,19 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -30,17 +33,19 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.welape.markio.design.Backdrop
@@ -49,15 +54,28 @@ import com.welape.markio.design.Use
 import com.welape.markio.design.behindGlass
 import com.welape.markio.design.look
 import com.welape.markio.design.rememberBackdrop
+import com.welape.markio.find.FindBar
 import com.welape.markio.ink.InkPad
 import com.welape.markio.library.DocCard
 import com.welape.markio.library.DocID
+import com.welape.markio.library.OpenedDoc
+import com.welape.markio.library.Trouble
+import com.welape.markio.math.MathLayout
 import com.welape.markio.model.AppModel
+import com.welape.markio.model.AppModel.Spot
+import com.welape.markio.platform.askAgain
 import com.welape.markio.shell.Action
 import com.welape.markio.shell.GlassButtons
+import com.welape.markio.shell.LocalDesk
 import com.welape.markio.shell.NameDialog
 import com.welape.markio.shell.Over
+import com.welape.markio.shell.deskBottom
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 /** 打开一篇，读到了再显示。`back` 是空的就不画返回：旁边已经有列表了。 */
 @Composable
@@ -67,27 +85,67 @@ fun EditorScreen(model: AppModel, id: DocID, back: (() -> Unit)?) {
     var editor by remember(id) { mutableStateOf<Editor?>(null) }
     LaunchedEffect(id) {
         model.finished()
-        val opened = model.attempt { model.library.open(id) } ?: return@LaunchedEffect
-        editor = Editor(model, opened, PageStyle(now, 360 * density.density, true, density.density, density.fontScale))
+        // 刚回到上次那一篇的时候，先等资料库看看它还在不在。
+        snapshotFlow { model.isLoaded }.first { it }
+        // 上次关的时候连底稿都没留下的，还在手上。
+        val kept = model.keeping.find(id) as? Editor
+        val opened = if (kept != null) null else model.take(id) ?: return@LaunchedEffect
+        editor = kept ?: Editor(model, opened!!, PageStyle(now, 360 * density.density, true, density.density, density.fontScale))
     }
     Box(Modifier.fillMaxSize().background(now[Use.Page])) { editor?.let { EditorBody(it, back) } }
     val opened = editor
-    DisposableEffect(opened) { onDispose { opened?.let { model.finish(it::close) } } }
+    DisposableEffect(opened) {
+        onDispose {
+            opened ?: return@onDispose
+            opened.rest()
+            // 标签还开着的只是先放一边，撤销、光标都留着；没有标签的收掉。
+            model.finish(if (model.tabs[opened.doc] != null) opened::settle else opened::close)
+        }
+    }
+}
+
+/** 读一篇来写。读不来就退出去，不留一张空白的纸。 */
+private suspend fun AppModel.take(id: DocID): OpenedDoc? {
+    try {
+        return library.open(id).also {
+            if ('$' in it.text) withContext(Dispatchers.Default) { MathLayout.warm() }
+            note(it.card)
+            // 只凭编号打开的，到这里才知道叫什么。
+            if (isDesk && doc == id && tabs[id] == null) tabs.open(it.card, null)
+            files.loadRecents()
+        }
+    } catch (trouble: Trouble) {
+        val address = files.recents.firstOrNull { it.id == id && it.place == null }?.path
+        if (trouble.code == Trouble.Code.NoPermission && address != null) askAgain(trouble, address) else this.trouble = trouble.message
+    }
+    if (doc == id) doc = null
+    return null
 }
 
 /** 正写着的这一屏上面还能盖什么。 */
 private sealed interface Cover {
-    data object Side : Cover
     data object History : Cover
     data object Rename : Cover
+    data object Line : Cover
+
+    /** 改第几个标题。 */
+    data class Retitle(val heading: Int) : Cover
+
+    /** 标题在正文里改好了，链接跟着改。 */
+    data class Follow(val offer: Titles.Offer) : Cover
 
     /** `path` 是空的就是新的一张。 */
     data class Ink(val path: String?) : Cover
-    data class Choose(val cards: List<DocCard>) : Cover
+
+    /** 放大看，`place` 是它的原文从第几个字开始。 */
+    data class Large(val exhibit: Exhibit, val place: Int) : Cover
+
+    /** 同名的几篇，要翻到其中的哪里。 */
+    data class Choose(val cards: List<DocCard>, val spot: Spot?) : Cover
 }
 
 @Composable
-private fun EditorBody(editor: Editor, back: (() -> Unit)?) {
+private fun EditorBody(editor: Editor, back: (() -> Unit)?) = BoxWithConstraints(Modifier.fillMaxSize()) {
     val now = look
     val model = editor.model
     val context = LocalContext.current
@@ -95,64 +153,114 @@ private fun EditorBody(editor: Editor, back: (() -> Unit)?) {
     val backdrop = rememberBackdrop()
     var cover by remember { mutableStateOf<Cover?>(null) }
     var isMenu by remember { mutableStateOf(false) }
-    fun take(image: Uri) { scope.launch { model.attempt { editor.attach(image, context.contentResolver) } } }
+    var isState by remember { mutableStateOf(false) }
+    val isNarrow = maxWidth < 600.dp
+    // 一次拖来好几个的，照先后一个个放。
+    val turn = remember { Mutex() }
+    fun take(file: Uri) { scope.launch { turn.withLock { model.attempt { editor.attach(file, context.contentResolver) } } } }
     val picker = rememberLauncherForActivityResult(PickVisualMedia()) { it?.let(::take) }
     fun pick() = picker.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly))
 
     DisposableEffect(editor) {
         editor.follow = { goal -> scope.launch { cover = follow(goal, editor) { context.startActivity(it) } ?: cover } }
+        editor.choosing.reach = { if (it == FormatItem.Extra.Picture) pick() else cover = Cover.Ink(null) }
         editor.write = { target -> scope.launch { model.attempt { model.library.locate(target, editor.doc) }?.let { cover = Cover.Ink(it) } } }
+        editor.enlarge = { exhibit, place -> cover = Cover.Large(exhibit, place) }
         onDispose { }
     }
     // 切出去就存，不等那一会儿。
-    LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { model.finish(editor::save) }
-    LaunchedEffect(editor, model.place) {
-        editor.reveal(model.place ?: return@LaunchedEffect)
-        model.place = null
+    LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { model.finish(editor::settle) }
+    LaunchedEffect(editor, model.spot) {
+        // 正在退场的那一篇也还在这里，别让它把话接了去。
+        if (model.doc != editor.doc) return@LaunchedEffect
+        editor.reveal(model.spot ?: return@LaunchedEffect)
+        model.spot = null
     }
-
-    LaunchedEffect(editor, model.docs) { model.card(editor.doc)?.let(editor::note) }
+    LaunchedEffect(editor, model.docs, model.find(editor.doc)) { model.find(editor.doc)?.let(editor::note) }
+    LaunchedEffect(editor, model.historyOf) {
+        if (model.historyOf != editor.doc) return@LaunchedEffect
+        model.historyOf = null
+        cover = Cover.History
+    }
+    LaunchedEffect(editor, model.ask) {
+        cover = when (model.ask) { AppModel.Ask.Line -> Cover.Line; AppModel.Ask.History -> Cover.History; AppModel.Ask.Rename -> Cover.Rename; AppModel.Ask.Retitle -> editor.heading.takeIf { it >= 0 }?.let(Cover::Retitle); null -> return@LaunchedEffect }
+        model.ask = null
+    }
 
     val safe = WindowInsets.safeDrawing.asPaddingValues()
-    val (top, bottom) = safe.calculateTopPadding() to safe.calculateBottomPadding()
+    // 平板上面是标签页，顶上不用再让。
+    val top = if (back == null) 0.dp else safe.calculateTopPadding()
+    val bottom = if (LocalDesk.current) deskBottom() else safe.calculateBottomPadding()
     val density = LocalDensity.current
-    val covered = with(density) { (top + BAR).roundToPx() to (bottom + if (editor.isWriting) 68.dp else 0.dp).roundToPx() }
-    Box(Modifier.fillMaxSize().behindGlass(backdrop).background(now[Use.Page])) {
-        AndroidView({ PageScroller(it, editor).apply { page.takeImage = ::take } }, Modifier.fillMaxSize()) { it.use(now, covered.first, covered.second) }
-    }
-    // 字滑到状态栏底下时淡下去，不和时间叠在一起。
-    val paper = now[Use.Page]
-    Spacer(Modifier.fillMaxWidth().height(top + 14.dp).background(Brush.verticalGradient(0f to paper, 0.6f to paper.copy(alpha = 0.9f), 1f to paper.copy(alpha = 0f))))
-    Row(Modifier.fillMaxWidth().padding(top = top).height(BAR).padding(horizontal = 16.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-        if (back == null) Spacer(Modifier) else GlassButtons(backdrop, Modifier, Action(Glyph.Back, "返回", back))
-        Box {
-            GlassButtons(backdrop, Modifier, Action(Glyph.Outline, "大纲和链接") { cover = Cover.Side }, Action(Glyph.More, "更多") { isMenu = true })
-            EditorMenu(editor, isMenu, { isMenu = false }, ::pick, { cover = Cover.Ink(null) }, { cover = Cover.History }) { cover = Cover.Rename }
+    var finder by remember { mutableIntStateOf(0) }
+    var asking by remember { mutableIntStateOf(0) }
+    val finding = editor.finding
+    val covered = with(density) { (top + BAR).roundToPx() + (if (finding.isShown) finder else 0) to (bottom + if (editor.isActive) 68.dp else 0.dp).roundToPx() }
+    val hasSide = !isNarrow && editor.showsSide
+    Box(Modifier.fillMaxSize().padding(end = if (hasSide) SIDE else 0.dp)) {
+        Box(Modifier.fillMaxSize().behindGlass(backdrop).background(now[Use.Page])) {
+            Sides(editor, covered, if (editor.titles.offer == null) 0 else asking, model.sight.zoom, model.sight.isWrapped, model.sight.showsBlanks, ::take)
         }
+        // 字滑到状态栏底下时淡下去，不和时间叠在一起。
+        val paper = now[Use.Page]
+        Spacer(Modifier.fillMaxWidth().height(top + 14.dp).background(Brush.verticalGradient(0f to paper, 0.6f to paper.copy(alpha = 0.9f), 1f to paper.copy(alpha = 0f))))
+        if (finding.isShown) FindBar(finding, editor.isLocked, isNarrow, Modifier.padding(top = top + BAR).onSizeChanged { finder = it.height })
+        Row(Modifier.fillMaxWidth().padding(top = top).height(BAR).padding(horizontal = 16.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+            if (back == null) Spacer(Modifier) else GlassButtons(backdrop, Modifier, Action(Glyph.Back, "返回", back))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (!isNarrow && editor.modes.size > 1) GlassButtons(backdrop, Modifier, *editor.modes.map { mode -> Action(mode.glyph, mode.title, true, if (editor.mode == mode) Use.Accent else Use.BarInk) { editor.turn(mode) } }.toTypedArray())
+                Box {
+                    // 没存进去、锁着的时候才有。
+                    val state = when {
+                        editor.trouble != null -> Action(Glyph.Trouble, "没存进去", true, Use.Bad) { isState = true }
+                        editor.isLocked -> Action(Glyph.Locked, "只看不改") { isState = true }
+                        else -> null
+                    }
+                    val unsaved = if (editor.isUnsaved && state == null) Action(Glyph.Check, "存", true, Use.Accent) { model.finish(editor::save) } else null
+                    GlassButtons(backdrop, Modifier, *listOfNotNull(state, unsaved, Action(Glyph.Outline, "大纲和链接") { editor.showsSide = !editor.showsSide }, Action(Glyph.More, "更多") { isMenu = true }).toTypedArray())
+                    StateMenu(editor, isState && state != null) { isState = false }
+                    EditorMenu(editor, isMenu, isNarrow, { isMenu = false }, ::pick, { cover = Cover.Ink(null) }, { cover = Cover.History }, { cover = Cover.Rename }) { cover = Cover.Line }
+                }
+            }
+        }
+        WritingBars(editor, backdrop, isNarrow, Modifier.padding(bottom = bottom), ::pick, { cover = Cover.Ink(null) }, { asking = it }, { cover = Cover.Follow(it) }) { cover = Cover.Line }
     }
-    WritingBars(editor, backdrop, Modifier.padding(bottom = bottom), ::pick) { cover = Cover.Ink(null) }
+    if (!isNarrow) OfferList(editor, covered.first, covered.second)
+    if (hasSide) Row(Modifier.align(Alignment.TopEnd).width(SIDE).fillMaxHeight()) {
+        Spacer(Modifier.width(1.dp).fillMaxHeight().background(now[Use.Line]))
+        SidePane(editor, Modifier.fillMaxSize()) { cover = Cover.Retitle(it) }
+    }
 
     val close = { cover = null }
+    if (isNarrow && editor.showsSide) SideSheet(editor, { editor.showsSide = false; cover = Cover.Retitle(it) }) { editor.showsSide = false }
     when (val open = cover) {
         null -> Unit
-        Cover.Side -> SideSheet(editor, close)
         Cover.History -> HistorySheet(editor, close)
-        Cover.Rename -> NameDialog("改名", editor.card.file.removeSuffix(".md"), close) { model.rename(editor.card, it) }
+        Cover.Rename -> NameDialog("改名", editor.card.stem, close) { model.rename(editor.card, it) }
+        Cover.Line -> LineDialog(editor, close)
+        is Cover.Retitle -> RetitleSheet(editor, open.heading, null, close)
+        is Cover.Follow -> RetitleSheet(editor, open.offer.at, open.offer, close)
         is Cover.Ink -> Over { InkPad(editor, open.path, close) }
+        is Cover.Large -> Over { CloseupPage(editor, open.exhibit, open.place, close) }
         is Cover.Choose -> AlertDialog(
             close, { TextButton(close) { Text("取消") } }, title = { Text("有几篇都叫这个名字") },
-            text = { Column { for (card in open.cards) TextButton({ close(); model.show(card.id) }) { Text(card.path) } } },
+            text = { Column { for (card in open.cards) TextButton({ close(); model.show(card.id, open.spot) }) { Text(card.path) } } },
         )
     }
 }
 
-/** 键盘上面浮着的：格式条，正打着双链时再加一条名字。 */
+private val ViewMode.glyph get() = when (this) { ViewMode.Code -> Glyph.Code; ViewMode.Both -> Glyph.Both; ViewMode.Page -> Glyph.Text }
+
+/** 键盘上面浮着的：格式条，正打着双链时再加一条名字，改了标题时问一句，`asking` 听它有多高。 */
 @Composable
-private fun WritingBars(editor: Editor, backdrop: Backdrop, modifier: Modifier, pick: () -> Unit, ink: () -> Unit) = Box(Modifier.fillMaxSize(), Alignment.BottomCenter) {
-    AnimatedVisibility(editor.isWriting, modifier, enter = slideInVertically { it } + fadeIn(), exit = slideOutVertically { it } + fadeOut()) {
-        Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), Arrangement.spacedBy(6.dp)) {
-            editor.linking?.let { LinkSuggest(editor, it, backdrop) }
-            FormatBar(editor, backdrop, pick, ink)
+private fun WritingBars(editor: Editor, backdrop: Backdrop, isNarrow: Boolean, modifier: Modifier, pick: () -> Unit, ink: () -> Unit, asking: (Int) -> Unit, follow: (Titles.Offer) -> Unit, line: () -> Unit) = Box(Modifier.fillMaxSize(), Alignment.BottomCenter) {
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        editor.titles.offer?.let { offer -> Box(Modifier.onSizeChanged { asking(it.height) }.padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = if (editor.isActive) 0.dp else 8.dp)) { TitleOffer(offer, { follow(offer) }, editor.titles::forget) } }
+        AnimatedVisibility(editor.isActive, enter = slideInVertically { it } + fadeIn(), exit = slideOutVertically { it } + fadeOut()) {
+            Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), Arrangement.spacedBy(6.dp)) {
+                if (isNarrow) OfferStrip(editor.choosing, backdrop)
+                FormatBar(editor, backdrop, pick, ink, line)
+            }
         }
     }
 }
@@ -161,14 +269,16 @@ private fun WritingBars(editor: Editor, backdrop: Backdrop, modifier: Modifier, 
 private suspend fun follow(goal: Goal, editor: Editor, start: (Intent) -> Unit): Cover? {
     val model = editor.model
     if (goal.isExternal) return null.also { model.attempt { start(Intent(Intent.ACTION_VIEW, Uri.parse(goal.target))) } }
-    if (goal.target.isEmpty()) return null.also { editor.reveal(goal.anchor) }
+    val spot = goal.anchor?.let(Spot::Heading)
+    if (goal.target.isEmpty()) return null.also { spot?.let(editor::reveal) }
     val cards = model.attempt { model.library.follow(goal.target, editor.doc) } ?: return null
     when (cards.size) {
         0 -> model.trouble = "找不到“${goal.target}”"
-        1 -> model.show(cards[0].id)
-        else -> return Cover.Choose(cards)
+        1 -> model.show(cards[0].id, spot)
+        else -> return Cover.Choose(cards, spot)
     }
     return null
 }
 
 private val BAR = 62.dp
+private val SIDE = 270.dp

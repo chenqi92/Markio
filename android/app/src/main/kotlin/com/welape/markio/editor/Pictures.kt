@@ -2,12 +2,16 @@ package com.welape.markio.editor
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.BitmapRegionDecoder
 import android.graphics.Matrix
+import android.graphics.Rect
+import android.graphics.RectF
 import com.welape.markio.ink.InkDrawing
 import com.welape.markio.ink.InkFile
 import com.welape.markio.library.DocCard
 import com.welape.markio.library.Library
 import java.io.ByteArrayInputStream
+import java.io.IOException
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.max
 import kotlin.math.min
@@ -26,10 +30,11 @@ class Pictures(private val library: Library, private val card: DocCard, private 
         val width: Float
         val height: Float
 
-        class Photo(val image: Bitmap) : Sight {
+        /** `sample` 是解开时几个像素并成了一个。 */
+        class Photo(val image: Bitmap, val sample: Int = 1) : Sight {
             // 照片按两倍屏算，和别处看到的一样大。
-            override val width = image.width / 2f
-            override val height = image.height / 2f
+            override val width = image.width / PIXELS
+            override val height = image.height / PIXELS
         }
 
         class Ink(file: InkFile) : Sight {
@@ -90,9 +95,7 @@ class Pictures(private val library: Library, private val card: DocCard, private 
         return try {
             val path = library.locate(target, card.id) ?: return null
             val bytes = library.read(path, card.place)
-            withContext(Dispatchers.Default) {
-                if (path.endsWith(".svg", ignoreCase = true)) InkFile.parse(bytes)?.let(Sight::Ink) else decode(bytes)?.let(Sight::Photo)
-            }
+            read(path, bytes)
         } catch (stop: CancellationException) {
             throw stop
         } catch (_: Exception) {
@@ -103,8 +106,45 @@ class Pictures(private val library: Library, private val card: DocCard, private 
     companion object {
         private const val MOST = 2400
 
+        /** 照片一 dp 占原图几个像素。 */
+        const val PIXELS = 2f
+
+        /** 认不出来的是空的。 */
+        suspend fun read(path: String, bytes: ByteArray): Sight? = withContext(Dispatchers.Default) {
+            if (path.endsWith(".svg", ignoreCase = true)) InkFile.parse(bytes)?.let(Sight::Ink) else decode(bytes)
+        }
+
+        /** 大图只解开 [part] 这一块，和真正解开的是哪一块。都照摆正以后的原图算，`most` 是最多几个像素并成一个。这种格式不能只解一块的是空的。 */
+        suspend fun piece(bytes: ByteArray, part: RectF, most: Float): Pair<Bitmap, RectF>? = withContext(Dispatchers.Default) {
+            val whole = try {
+                @Suppress("DEPRECATION") BitmapRegionDecoder.newInstance(bytes, 0, bytes.size, false)
+            } catch (_: IOException) {
+                null
+            } ?: return@withContext null
+            try {
+                val turn = turn(bytes)
+                val box = RectF(0f, 0f, whole.width.toFloat(), whole.height.toFloat()).also(turn::mapRect)
+                // 从原来躺着的，到摆正以后的。
+                val upright = Matrix(turn).apply { postTranslate(-box.left, -box.top) }
+                val own = RectF(part).also { Matrix().apply { upright.invert(this) }.mapRect(it) }
+                val area = Rect().also(own::roundOut)
+                if (!area.intersect(0, 0, whole.width, whole.height)) return@withContext null
+                val options = BitmapFactory.Options().apply { inSampleSize = sample(most) }
+                val image = whole.decodeRegion(area, options) ?: return@withContext null
+                turned(image, turn) to RectF(area).also(upright::mapRect)
+            } finally {
+                whole.recycle()
+            }
+        }
+
+        private fun sample(most: Float): Int {
+            var sample = 1
+            while (sample * 2 <= most) sample *= 2
+            return sample
+        }
+
         /** 照片缩到屏幕用得上的大小再解码，几千万像素的原图不整张放进内存。 */
-        private fun decode(bytes: ByteArray): Bitmap? {
+        private fun decode(bytes: ByteArray): Sight.Photo? {
             val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
             var sample = 1
@@ -112,10 +152,10 @@ class Pictures(private val library: Library, private val card: DocCard, private 
             options.inJustDecodeBounds = false
             options.inSampleSize = sample
             val image = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options) ?: return null
-            val turn = turn(bytes)
-            if (turn.isIdentity) return image
-            return Bitmap.createBitmap(image, 0, 0, image.width, image.height, turn, true)
+            return Sight.Photo(turned(image, turn(bytes)), sample)
         }
+
+        private fun turned(image: Bitmap, turn: Matrix) = if (turn.isIdentity) image else Bitmap.createBitmap(image, 0, 0, image.width, image.height, turn, true)
 
         /** 手机竖着拍的照片，横竖记在文件里，不在像素里。 */
         private fun turn(bytes: ByteArray): Matrix {

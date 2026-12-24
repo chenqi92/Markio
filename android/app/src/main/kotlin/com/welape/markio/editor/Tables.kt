@@ -133,7 +133,7 @@ internal class Tables(private val page: PageStyle, private val again: (PaintLine
             if (cell.words.isEmpty()) return null
             val words = SpannableString(cell.words)
             val height = round(page.lineHeight * 0.88f)
-            words.dress(Row(LineLook(height = height, baseline = round(height / 2 + PageStyle.middle(page.size))), 0f), 0, words.length)
+            words.dress(Row(LineLook(height = height, baseline = round(height / 2 + PageStyle.middle(page.size)), hasSums = words.getSpans(0, words.length, Sum::class.java).isNotEmpty()), 0f), 0, words.length)
             val align = when (cell.align) {
                 PaintCell.Align.START -> Layout.Alignment.ALIGN_NORMAL
                 PaintCell.Align.CENTER -> Layout.Alignment.ALIGN_CENTER

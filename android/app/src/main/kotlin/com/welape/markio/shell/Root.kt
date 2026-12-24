@@ -1,6 +1,7 @@
 package com.welape.markio.shell
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
@@ -13,28 +14,56 @@ import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import com.welape.markio.design.Use
 import com.welape.markio.design.look
+import com.welape.markio.docs.Errands
+import com.welape.markio.docs.PictureScreen
 import com.welape.markio.editor.EditorScreen
 import com.welape.markio.library.DocID
+import com.welape.markio.library.FileNode
 import com.welape.markio.model.AppModel
 import com.welape.markio.model.AppModel.Section
+import com.welape.markio.places.Placing
+import com.welape.markio.platform.Picking
 
 /** 窄的地方是下面一条，宽的地方是侧栏。折叠屏开合只是换个宽窄：正写着的那一篇搬过去，光标、撤销都还在。 */
 @Composable
 fun Root(model: AppModel) {
+    KeepSeat(model)
+    LifecycleEventEffect(Lifecycle.Event.ON_START, onEvent = model.keeping::comeBack)
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP, onEvent = model.keeping::goAway)
     val stage = remember { Stage() }
-    val editor = remember { movableContentOf<DocID, (() -> Unit)?> { id, back -> EditorScreen(model, id, back) } }
+    val pages = rememberPages(model)
+    val editor = remember { movableContentOf<DocID, (() -> Unit)?> { id, back ->
+        val card = model.find(id)
+        if (card != null && FileNode.Kind.of(card.path) == FileNode.Kind.PICTURE) PictureScreen(model, card, back) else EditorScreen(model, id, back)
+    } }
     CompositionLocalProvider(LocalStage provides stage) {
         BoxWithConstraints(Modifier.fillMaxSize().background(look[Use.Page])) {
-            if (maxWidth < 600.dp) Phone(model, editor) else Desk(model, maxWidth, editor)
+            if (maxWidth < 600.dp) Phone(model, pages, editor) else Desk(model, maxWidth, pages, editor)
             stage.over?.invoke()
+            Said(model)
+            model.quick?.let { start -> QuickOpen(model, start, Act.Hands(model, LocalActivity.current)) }
         }
     }
-    BackHandler(model.doc != null || model.section != Section.Shelf) { model.back() }
+    val activity = LocalActivity.current
+    BackHandler(model.doc != null || model.section != Section.Shelf || model.quick != null || model.isDesk && model.side.isNarrow && model.side.isOut) {
+        val isVisit = model.doc != null && model.doc == model.visitor
+        model.back()
+        // 从文件管理器来的，看完还回到那里。
+        if (isVisit && model.doc == null) activity?.moveTaskToBack(true)
+    }
+    Picking(model)
+    Placing(model)
+    Errands(model)
     model.trouble?.let { trouble ->
+        val remedy = model.remedy
         AlertDialog(
-            { model.trouble = null }, { TextButton({ model.trouble = null }) { Text("好") } },
+            { model.trouble = null },
+            { TextButton({ model.trouble = null; remedy?.act?.invoke() }) { Text(remedy?.name ?: "好") } },
+            dismissButton = remedy?.let { { TextButton({ model.trouble = null }) { Text("取消") } } },
             title = { Text("没做成") }, text = { Text(trouble) },
         )
     }

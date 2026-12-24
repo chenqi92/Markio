@@ -31,7 +31,9 @@ android {
 }
 
 val design by tasks.registering(Copy::class) {
-    from("../../design") { include("themes/*.json", "covers.json") }
+    from("../../design") { include("themes/*.json", "covers.json", "diagrams/*") }
+    // 导出的网页和发布出去的用同一份样式。
+    from("../../server/internal/web/static") { include("doc.css"); into("web") }
     into(layout.buildDirectory.dir("design"))
 }
 tasks.named("preBuild") { dependsOn(design) }

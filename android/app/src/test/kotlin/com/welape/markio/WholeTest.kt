@@ -1,13 +1,13 @@
 package com.welape.markio
 
 import com.welape.markio.library.FileLibrary
-import com.welape.markio.library.SecretStore
 import com.welape.markio.library.Trees
 import com.welape.markio.model.AppModel
 import java.io.File
 import kotlin.io.path.createTempDirectory
 import kotlin.test.AfterTest
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.runBlocking
 import org.junit.Test
@@ -31,12 +31,6 @@ class WholeTest : OnScreen() {
     private fun stage() = Stagehand(shelf = library)
     private fun docs() = base.resolve("files").walk().filter { it.extension == "md" && !it.path.contains("/.") }.toList()
 
-    /** 后台线程做完才算，界面的钟要跟着走。 */
-    private fun Stagehand.wait(what: String, done: () -> Boolean) {
-        repeat(100) { if (done()) return; pass(80) }
-        error("等不到：$what")
-    }
-
     @Test fun firstLaunchWritesAndComesBack() {
         val stage = stage()
         stage.wait("欢迎的那一篇") { stage.model.isLoaded && stage.model.docs.isNotEmpty() }
@@ -56,6 +50,32 @@ class WholeTest : OnScreen() {
         again.wait("再打开") { again.model.docs.any { it.name == "茶" } }
         assertEquals(listOf("买茶"), runBlocking { library.todos(10) }.map { it.text }.filter { it == "买茶" })
         assertTrue(runBlocking { library.search("温杯", 5) }.isNotEmpty())
+    }
+
+    @Test fun wordsSurviveADiskThatRefusesThem() {
+        val stage = stage()
+        stage.wait("载入") { stage.model.isLoaded && stage.model.docs.isNotEmpty() }
+        val card = runBlocking { library.create(library.places().first().id, "", "茶", "先温杯。") }
+        stage.wait("列出来") { stage.model.card(card.id) != null }
+        stage.model.show(card.id)
+        stage.wait("打开") { runCatching { stage.page }.isSuccess }
+        val file = docs().first { it.name == "茶.md" }
+        file.parentFile.setWritable(false); file.setWritable(false)
+        stage.page.requestFocus(); stage.page.editableText.append("再投茶。")
+        stage.wait("说没存进去") { stage.isShowing("没存进去") }
+        assertEquals("先温杯。", file.readText())
+
+        // 应用整个重来，字还在，书架上说得出是哪一篇。
+        runBlocking { library.stop() }
+        library = open()
+        val again = stage()
+        again.wait("书架上说一声") { again.isShowing("“茶”还没存进去") }
+        again.tap("“茶”还没存进去")
+        again.wait("接着写") { runCatching { again.page.text.toString() }.getOrNull() == "先温杯。再投茶。" }
+        file.parentFile.setWritable(true); file.setWritable(true)
+        again.tap("没存进去"); again.tap("再试一次")
+        again.wait("存进去") { file.readText() == "先温杯。再投茶。" && again.model.rescues.isEmpty() }
+        assertNull(again.page.editor.trouble)
     }
 
     @Test fun deletedDocComesBackFromTheBin() {
@@ -84,23 +104,24 @@ class WholeTest : OnScreen() {
         assertEquals(AppModel.Section.Shelf, stage.model.section)
     }
 
-    @Test @Config(qualifiers = "w1280dp-h800dp-land-hdpi") fun wideDeskNeverStandsEmpty() {
+    /** 平板上书架里点一篇就是开一个标签；扔掉正看着的，回到上一个看过的。 */
+    @Test @Config(qualifiers = "w1280dp-h800dp-land-hdpi") fun deskOpensTabsAndFallsBackToTheLastOne() {
         val stage = stage()
         stage.wait("载入") { stage.model.isLoaded && stage.model.docs.isNotEmpty() }
         runBlocking { for (name in listOf("茶", "酒")) library.create(stage.model.places.first().id, "喝的", name, "# $name") }
         stage.wait("两篇") { stage.model.docs.size == 3 }
-        stage.tap("文档")
-        stage.wait("摆出第一篇") { stage.model.doc == stage.model.docs.first().id }
+        val (first, second) = stage.model.docs.filter { it.folder == "喝的" }
+        for (card in listOf(first, second)) { stage.model.show(card.id); stage.wait("打开") { runCatching { stage.page.text.contains(card.name) }.getOrDefault(false) } }
+        assertEquals(listOf(first.id, second.id), stage.model.tabs.list.map { it.id })
+        stage.model.trash(second)
+        stage.wait("回到上一个") { stage.model.doc == first.id && stage.model.docs.size == 2 }
+        assertEquals(listOf(first.id), stage.model.tabs.list.map { it.id })
 
-        // 扔掉正看着的，换成下一篇。
-        val (first, second) = stage.model.docs
-        stage.model.trash(first)
-        stage.wait("换成下一篇") { stage.model.doc == second.id && stage.model.docs.size == 2 }
-
-        // 往回一步就是书架，不会又把第一篇摆出来。
+        // 往回一步是书架，标签还在。
         stage.model.back()
         stage.pass(400)
         assertEquals(AppModel.Section.Shelf to null, stage.model.section to stage.model.doc)
+        assertEquals(1, stage.model.tabs.list.size)
         assertEquals(false, stage.model.back())
     }
 
@@ -132,10 +153,4 @@ class WholeTest : OnScreen() {
         file.writeText("# 清单\n\n一\n\n二\n\n别处加的\n")
         stage.wait("别处改的到了屏幕上") { stage.page.text.contains("别处加的") }
     }
-}
-
-private class PlainSecrets : SecretStore {
-    private val kept = HashMap<String, String>()
-    override fun secret(name: String) = kept[name]
-    override fun set(secret: String?, name: String) { if (secret == null) kept.remove(name) else kept[name] = secret }
 }

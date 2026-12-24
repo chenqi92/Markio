@@ -1,5 +1,6 @@
 package com.welape.markio.editor
 
+import android.graphics.Typeface
 import android.text.Layout
 import android.text.Spannable
 import android.text.SpannableStringBuilder
@@ -9,6 +10,8 @@ import android.text.Spanned.SPAN_INCLUSIVE_EXCLUSIVE
 import android.text.Spanned.SPAN_INCLUSIVE_INCLUSIVE
 import android.text.style.AlignmentSpan
 import com.welape.markio.design.Use
+import com.welape.markio.drawing.DiagramState
+import com.welape.markio.text.CodeInk
 import com.welape.markio.text.PaintBullet
 import com.welape.markio.text.PaintKind
 import com.welape.markio.text.PaintLine
@@ -21,8 +24,15 @@ import kotlin.math.min
 import kotlin.math.round
 
 /** 把“这一行是什么”变成字体、颜色和行距，涂到文字上。原文一个字都不动。 */
-class Styler(private val page: PageStyle, /** 图有多大。还没取到的先占一点地方。 */ private val picture: (String) -> LineLook.Picture) {
+class Styler(
+    private val page: PageStyle,
+    /** 图表画好了没有，给的是原文，和光标在不在里面。 */
+    diagram: (String, Boolean) -> DiagramState = { _, _ -> DiagramState.Broken },
+    /** 图有多大。还没取到的先占一点地方。 */
+    private val picture: (String) -> LineLook.Picture,
+) {
     private val tables = Tables(page, ::lay)
+    private val figures = Figures(page, diagram)
 
     /** `caret` 在放不下的表格里时，那一行露出原文来改。 */
     fun lay(lines: List<PaintLine>, text: Spannable, caret: Span) {
@@ -72,13 +82,14 @@ class Styler(private val page: PageStyle, /** 图有多大。还没取到的先�
 
     // region 一行
 
-    private fun lay(line: PaintLine, text: Spannable) {
+    private fun lay(raw: PaintLine, text: Spannable) {
+        val (line, figure) = figures.of(raw)
         val (start, end) = line.range
         if (start == end) return
         val tail = if (text[end - 1] == '\n') end - 1 else end
         text.clear(start, end)
-        val isFolded = tail > start && line.hidden.size == 1 && line.hidden[0] == Span(start, tail)
-        var look = LineLook(kind = line.kind, quote = line.quote, isFolded = isFolded)
+        val isFolded = (line.kind as? PaintKind.Drawing)?.isOpen?.not() ?: (tail > start && line.hidden.size == 1 && line.hidden[0] == Span(start, tail) && line.runs.none { it.kind is PaintRun.Kind.Formula })
+        var look = LineLook(kind = line.kind, quote = line.quote, isFolded = isFolded, figure = figure)
         val ground = ground(line, look)
         look = ground.look
 
@@ -100,16 +111,34 @@ class Styler(private val page: PageStyle, /** 图有多大。还没取到的先�
         )
         text.dress(Ground(ground.face, ground.size, color, ground.tracking, ground.isTabular), start, end)
         if (ground.isCentered) text.put(Center(), start, end)
-        for (run in line.runs) lay(run, inner(run.range, line.hidden), ground, text)
-        for (mark in line.shown) text.put(Ink(page.color(Use.Syn)), mark.start, mark.end)
-        for (mark in line.hidden) text.put(Folded(pad(mark, line)), mark.start, mark.end)
+        for (run in line.runs) if (run.kind !is PaintRun.Kind.Formula || line.hidden.none { run.range.start in it }) lay(run, inner(run.range, line.hidden), ground, text)
+        // 露着的公式、图表是要改的字，不是记号。
+        if ((line.kind as? PaintKind.Drawing)?.isFence != false) for (mark in line.shown) if (line.runs.none { it.kind is PaintRun.Kind.Formula && it.range == mark }) text.put(Ink(page.color(Use.Syn)), mark.start, mark.end)
+        val sums = sums(line, ground.size, page.width - look.indent, text)
+        look = look.copy(hasSums = sums.isNotEmpty())
+        for (mark in line.hidden) {
+            // 挨着的记号并成了一段，公式自己占着的那几个字要让出来。
+            var from = mark.start
+            for (sum in sums) if (sum.start in mark.start until mark.end) {
+                text.put(Folded(pad(mark, line)), from, sum.start)
+                from = sum.end
+            }
+            text.put(Folded(pad(mark, line)), from, mark.end)
+        }
         line.bullet?.let { text.put(Folded(), it.range.start, it.range.end) }
         // 表格里隔着竖线的两格不算挨着。
         if (ground.isProse) for (part in line.cells.map { it.range }.ifEmpty { listOf(Span(start, tail)) }) space(part, line, text)
         if (line.cells.isNotEmpty()) look = look.copy(plain = line.shifted(-start), cells = line.cells.map {
             LineLook.Cell(it.range.start - start, it.range.end - start, it.align, text.subSequence(it.range.start, it.range.end))
         })
-        text.dress(Row(look, page.pad(look)), start, end)
+        text.dress(row(look, page), start, end)
+    }
+
+    /** 收着的公式各自放好，返回它们各占哪几个字。 */
+    private fun sums(line: PaintLine, size: Float, room: Float, text: Spannable): List<Span> = line.runs.mapNotNull { run ->
+        if (run.kind !is PaintRun.Kind.Formula || line.hidden.none { run.range.start in it }) return@mapNotNull null
+        text.put(figures.sum(run, size, room) ?: return@mapNotNull null, run.range.start, run.range.end)
+        run.range
     }
 
     /** 行内代码的底色比字宽一点，两头收起来的标记正好让出这点地方。 */
@@ -136,7 +165,7 @@ class Styler(private val page: PageStyle, /** 图有多大。还没取到的先�
 
     /** 整行的样子。 */
     private data class Base(
-        val face: android.graphics.Typeface,
+        val face: Typeface,
         val size: Float,
         val ink: Use,
         val height: Float,
@@ -161,6 +190,13 @@ class Styler(private val page: PageStyle, /** 图有多大。还没取到的先�
             is PaintKind.Heading -> heading(kind.level, line.range.start == 0, body, slots.title)
             PaintKind.Code, PaintKind.Math -> code.copy(look = look.copy(block = LineLook.Block.Code, indent = inset))
             PaintKind.Fence -> code.copy(look = look.copy(block = LineLook.Block.Code, indent = inset), ink = Use.Syn, height = if (look.isFolded) page.dp(10f) else code.height)
+            is PaintKind.Drawing -> if (kind.isOpen) {
+                code.copy(look = look.copy(block = LineLook.Block.Code, indent = inset, below = figures.room(look.figure)), ink = if (kind.isFence) Use.Syn else Use.Ink)
+            } else {
+                // 收着的几行每行还占一点，从图上面空着的里头扣。
+                val less = if (kind.isFirst) kind.source.count { it == '\n' } + (if (kind.isFence) 3f else 1f) else 0f
+                code.copy(look = look.copy(above = figures.room(look.figure, less)), ink = Use.Syn, height = 1f)
+            }
             PaintKind.Credential -> code.copy(look = look.copy(block = LineLook.Block.Credential, indent = inset))
             PaintKind.Front -> code.copy(look = look.copy(block = LineLook.Block.Front, indent = inset), ink = Use.Ink3)
             PaintKind.Html -> code.copy(ink = Use.Ink3)
@@ -219,12 +255,14 @@ class Styler(private val page: PageStyle, /** 图有多大。还没取到的先�
             PaintRun.Kind.Emphasis -> emphasise(start, end, ground, text)
             PaintRun.Kind.Strike -> text.put(Ink(page.color(Use.Ink3), isStruck = true), start, end)
             PaintRun.Kind.Highlight -> text.put(Wash(Use.Mark, ground.size), start, end)
-            PaintRun.Kind.Code, PaintRun.Kind.Math -> {
+            // 露着原文的公式和行内代码一个样，收着的已经画成公式了。
+            PaintRun.Kind.Code, PaintRun.Kind.Math, is PaintRun.Kind.Formula -> {
                 val size = round(ground.size * 0.88f)
                 text.put(Face(page.mono(), size), start, end)
                 text.put(Wash(Use.Sunk, size), start, end)
             }
             PaintRun.Kind.Html -> text.put(Ink(page.color(Use.Ink3)), start, end)
+            is PaintRun.Kind.Ink -> text.put(Ink(page.color(kind.ink.use)), start, end)
             PaintRun.Kind.Tag, PaintRun.Kind.Footnote, is PaintRun.Kind.Image -> text.put(Ink(page.color(Use.Link)), start, end)
             is PaintRun.Kind.Link -> {
                 val color = page.color(Use.Link)
@@ -352,8 +390,10 @@ internal fun CharSequence.row(place: Int): Row? {
 internal fun Spannable.set(look: LineLook, start: Int, page: PageStyle) {
     val line = line(start)
     row(start)?.let(::removeSpan)
-    dress(Row(look, page.pad(look)), line.start, line.end)
+    dress(row(look, page), line.start, line.end)
 }
+
+private fun row(look: LineLook, page: PageStyle) = Row(look, page.pad(look), if (page.isRuled) page.lineHeight else 0f)
 
 /** `place` 所在的一行，含换行符。 */
 internal fun CharSequence.line(place: Int): Span {
@@ -372,3 +412,13 @@ internal fun Spannable.whole(block: LineLook.Block, place: Int): Span {
     while (end < length && look(end)?.block == block) end = max(end + 1, line(end).end)
     return Span(start, min(end, length))
 }
+
+/** 代码里分的几样，各用主题的哪个颜色。 */
+internal val CodeInk.use: Use
+    get() = when (this) {
+        CodeInk.KEYWORD -> Use.K1
+        CodeInk.STRING -> Use.K2
+        CodeInk.NAME -> Use.K3
+        CodeInk.NUMBER -> Use.K4
+        CodeInk.COMMENT -> Use.K5
+    }

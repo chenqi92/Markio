@@ -1,12 +1,12 @@
 package com.welape.markio.design
 
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ColorFilter
@@ -49,8 +49,8 @@ fun digits(size: Float, use: Use = Use.Ink3): TextStyle =
     style(if (look.skin.slots.digits == "mono") Voice.Mono else Voice.Ui, size, use = use).copy(fontFeatureSettings = "tnum")
 
 @Composable
-fun Words(text: String, style: TextStyle, modifier: Modifier = Modifier, lines: Int = 1) =
-    BasicText(text, modifier, style, maxLines = lines, overflow = TextOverflow.Ellipsis)
+fun Words(text: String, style: TextStyle, modifier: Modifier = Modifier, lines: Int = 1, /** 放不下时省中间的，文件名的尾巴常常才分得出是哪一个。 */ keepsTail: Boolean = false) =
+    BasicText(text, modifier, style, maxLines = lines, overflow = if (keepsTail) TextOverflow.MiddleEllipsis else TextOverflow.Ellipsis)
 
 /** 小节的标题：最近、需要你。 */
 @Composable

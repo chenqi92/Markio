@@ -1,8 +1,11 @@
 package com.welape.markio.docs
 
+import android.os.SystemClock
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -10,10 +13,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -23,55 +28,101 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import com.welape.markio.design.Glyph
 import com.welape.markio.design.Hairline
+import com.welape.markio.design.Icon
 import com.welape.markio.design.Use
 import com.welape.markio.design.Voice
 import com.welape.markio.design.Words
 import com.welape.markio.design.look
 import com.welape.markio.design.style
+import com.welape.markio.library.SaveResult
 import com.welape.markio.library.Todo
 import com.welape.markio.model.AppModel
+import com.welape.markio.model.AppModel.Spot
 import com.welape.markio.shell.Screen
 import com.welape.markio.text.Span
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 /** 所有文档里没做完的事，按哪一篇归在一起。 */
 @Composable
-fun TodoScreen(model: AppModel) {
+fun TodoScreen(model: AppModel) = Screen("待办") { room -> TodoList(model, room) }
+
+/** 手机上一整页，平板上在侧栏里，点了先看一眼。 */
+@Composable
+internal fun TodoList(model: AppModel, room: PaddingValues, isSide: Boolean = false) {
     var todos by remember { mutableStateOf<List<Todo>?>(null) }
-    LaunchedEffect(model.docs) { todos = model.attempt { model.library.todos() }.orEmpty() }
-    Screen("待办") { room ->
+    var turn by remember { mutableIntStateOf(0) }
+    /** 刚打上勾的，和是什么时候打的。 */
+    var ticked by remember { mutableStateOf(emptyMap<String, Long>()) }
+    LaunchedEffect(model.docs, turn) {
+        val now = model.attempt { model.library.todos() } ?: todos.orEmpty()
+        // 勾要看得见，别一闪那一行就没了。照主线程的钟等，和记下来的是同一个。
+        ticked.values.maxOrNull()?.let { withContext(Dispatchers.Main) { delay(it + SEEN - SystemClock.uptimeMillis()) } }
+        todos = now
+        ticked = ticked.filterKeys { key -> now.any { it.key == key } }
+    }
+    fun tick(todo: Todo) {
+        ticked = ticked + (todo.key to SystemClock.uptimeMillis())
+        model.run {
+            var isDone = false
+            try {
+                isDone = finish(model, todo)
+            } finally {
+                if (!isDone) ticked = ticked - todo.key
+            }
+            turn++
+        }
+    }
+    Box(Modifier.fillMaxSize()) {
         if (todos?.isEmpty() == true) Empty(Glyph.Check, "没有没做完的事")
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = room) {
-            for ((card, own) in todos.orEmpty().groupBy { it.card }) {
+        // 取来了再摆，不然一开始是空的，记着的位置就没了。
+        todos?.let { all -> LazyColumn(Modifier.fillMaxSize(), contentPadding = room) {
+            for ((card, own) in all.groupBy { it.card }) {
                 item("${card.id}") {
                     Words(card.name, style(Voice.Ui, 13f, 550, Use.Ink2), Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 4.dp).semantics { heading() })
                 }
-                itemsIndexed(own, { _, todo -> "${card.id}#${todo.mark}" }) { at, todo ->
+                itemsIndexed(own, { _, todo -> todo.key }) { at, todo ->
                     if (at > 0) Hairline(Modifier.padding(start = 56.dp, end = 20.dp))
-                    TodoRow(todo, { model.run { finish(model, todo) } }) { model.show(card.id, Span.at(todo.mark)) }
+                    TodoRow(todo, todo.key in ticked, model.isWritable(card.place), { tick(todo) }) { model.show(card.id, Spot.Words(Span.at(todo.mark)), isPassing = isSide) }
                 }
             }
-        }
+        } }
     }
 }
+
+/** 勾打上以后至少留这么久，毫秒。 */
+private const val SEEN = 700L
+private val Todo.key get() = "${card.id}#$mark"
 
 @Composable
-private fun TodoRow(todo: Todo, done: () -> Unit, open: () -> Unit) {
+private fun TodoRow(todo: Todo, isDone: Boolean, isFree: Boolean, done: () -> Unit, open: () -> Unit) {
     val now = look
     Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 20.dp), verticalAlignment = Alignment.Top) {
-        Box(Modifier.size(48.dp).clickable(role = Role.Checkbox, onClick = done).semantics { contentDescription = "做完了：${todo.text}" }, Alignment.Center) {
-            Box(Modifier.size(20.dp).border(1.6.dp, now[Use.Edge], RoundedCornerShape(now.skin.shape.radius.coerceAtMost(5.dp))))
+        Box(Modifier.size(48.dp).toggleable(isDone, isFree && !isDone, Role.Checkbox) { done() }.semantics { contentDescription = "做完了：${todo.text}" }, Alignment.Center) {
+            val shape = RoundedCornerShape(now.skin.shape.radius.coerceAtMost(5.dp))
+            if (isDone) Box(Modifier.size(20.dp).background(now[Use.Accent], shape), Alignment.Center) { Icon(Glyph.Check, use = Use.OnAccent, size = 18.dp) }
+            else Box(Modifier.size(20.dp).border(1.6.dp, now[if (isFree) Use.Edge else Use.Line], shape))
         }
-        Words(todo.text, style(Voice.Text, now.skin.type.rowSize), Modifier.weight(1f).clickable(onClick = open).padding(vertical = 13.dp), lines = 4)
+        val words = style(Voice.Text, now.skin.type.rowSize, use = if (isDone) Use.Ink3 else Use.Ink)
+        Words(todo.text, if (isDone) words.copy(textDecoration = TextDecoration.LineThrough) else words, Modifier.weight(1f).clickable(onClick = open).padding(vertical = 13.dp), lines = 4)
     }
 }
 
-/** 只改方括号里那一个字。文档在这期间变过，就不动它，重新取一遍。 */
-private suspend fun finish(model: AppModel, todo: Todo) {
-    val opened = model.library.open(todo.card.id)
-    if (todo.mark > 0 && opened.text.startsWith("[ ]", todo.mark - 1)) {
-        model.library.save(todo.card.id, opened.text.replaceRange(todo.mark, todo.mark + 1, "x"), opened.version)
+/** 只改方括号里那一个字，旁边开着的那一篇跟着变。那里已经不是没打勾的方框就不动它，返回假。 */
+private suspend fun finish(model: AppModel, todo: Todo): Boolean {
+    val doc = todo.card.id
+    var (_, text, version) = model.library.open(doc, isQuiet = true)
+    while (todo.mark > 0 && text.startsWith("[ ]", todo.mark - 1)) {
+        when (val result = model.library.save(doc, text.replaceRange(todo.mark, todo.mark + 1, "x"), version)) {
+            is SaveResult.Written -> return true.also { model.tell(doc) }
+            // 同一篇里刚勾过另一条。
+            is SaveResult.ChangedOnDisk -> { text = result.text; version = result.version }
+        }
     }
+    return false
 }

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 只借得出放在这一处的，别的文件都碰不到。 -->
+<paths>
+    <cache-path name="share" path="share/" />
+</paths>

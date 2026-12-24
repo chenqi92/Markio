@@ -2,6 +2,8 @@ package com.welape.markio.editor
 
 import com.welape.markio.design.Glyph
 import com.welape.markio.design.Use
+import com.welape.markio.drawing.DiagramDrawing
+import com.welape.markio.drawing.MathDrawing
 import com.welape.markio.text.PaintCell
 import com.welape.markio.text.PaintKind
 import com.welape.markio.text.PaintLine
@@ -29,6 +31,10 @@ data class LineLook(
     val above: Float = 0f,
     val below: Float = 0f,
     val picture: Picture? = null,
+    val figure: Figure? = null,
+
+    /** 行里夹着公式，有的比一行高。 */
+    val hasSums: Boolean = false,
     val cells: List<Cell> = emptyList(),
     /** 格子放不下，字由我们自己折行画。 */
     val isWrapped: Boolean = false,
@@ -68,6 +74,17 @@ data class LineLook(
     )
 
     data class Picture(val target: String, val label: String = "", val width: Float = 0f, val height: Float = 0f, val isInk: Boolean = false)
+}
+
+/** 单独一段的公式、图表画成的样子。`isPreview` 是正露着原文，这是底下的样子。 */
+data class Figure(val sight: Sight, val width: Float, val height: Float, val scale: Float = 1f, val isPreview: Boolean = false) {
+    sealed interface Sight {
+        data class Formula(val drawing: MathDrawing) : Sight
+        data class Diagram(val drawing: DiagramDrawing) : Sight
+
+        /** 正画着，先占个地方。 */
+        data object Waiting : Sight
+    }
 }
 
 /** 一个链接指向哪里。 */

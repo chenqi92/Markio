@@ -40,7 +40,6 @@ import com.welape.markio.design.look
 import com.welape.markio.design.style
 import com.welape.markio.library.Binned
 import com.welape.markio.model.AppModel
-import com.welape.markio.model.AppModel.Section
 import com.welape.markio.model.short
 import com.welape.markio.places.glyph
 import com.welape.markio.places.showsPlaces
@@ -55,7 +54,7 @@ fun BinScreen(model: AppModel) {
     var isAsking by remember { mutableStateOf(false) }
     LaunchedEffect(model.docs, turn) { all = model.attempt { model.library.binned() }.orEmpty() }
     val clear = Action(Glyph.Bin, "清空", !all.isNullOrEmpty()) { isAsking = true }
-    Screen("回收站", back = { model.section = Section.Shelf }, actions = listOf(clear)) { room ->
+    Screen("回收站", back = { model.back() }, actions = listOf(clear)) { room ->
         if (all?.isEmpty() == true) Empty(Glyph.Bin, "回收站是空的")
         LazyColumn(Modifier.fillMaxSize(), contentPadding = room) {
             itemsIndexed(all.orEmpty(), { _, one -> "${one.place} ${one.date} ${one.path}" }) { at, one ->

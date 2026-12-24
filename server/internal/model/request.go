@@ -250,6 +250,10 @@ func (t Target) said(it Message) object {
 	}
 	if len(tools) > 0 {
 		out["tool_calls"] = tools
+		// 只有工具没有话的写 null：有的家不认空的一串，有的家不许省。
+		if words == "" {
+			out["content"] = nil
+		}
 	}
 	if t.isFrom(it) {
 		for name, value := range it.Keep {

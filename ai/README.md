@@ -7,11 +7,15 @@
 | `providers.json` | 能接哪几家：地址、说哪一种话、去哪里拿密钥。没有内置的模型名字，都从对方拉 |
 | `tasks.json` | 改写、翻译、校对这些现成的事，和给模型的话 |
 | `tools.json` | 让它自己翻笔记时能用的几样。`writes` 的只是提议，点了才写 |
+| `secrets.json` | 什么算密钥。几端照同一张表认，发出去之前去掉 |
 | `cases/stream.json` | 一段一段送来的回答怎么拼，断了、拒绝了、写满了算什么 |
 | `cases/request.json` | 发出去的请求长什么样 |
 | `cases/errors.json` | 出错时说什么话，要不要再试 |
 | `cases/clean.json` | 账号块和像密钥的字，发出去之前去掉。`text` 是一串的要先接起来 |
 | `cases/tidy.json` | 收到的回答收拾成能放进笔记的样子 |
+| `cases/held.json` | 只发整篇里的一段怎么认，换掉不止一处时怎么编号、怎么放回原处 |
+| `cases/place.json` | 等回答的时候正文改过了，原来那一段现在在哪里 |
+| `cases/after.json` | “放在后面”放在哪一行后面，不插进表格和代码中间 |
 | `cases/models.json` | 对方给的模型名单怎么认 |
 | `cases/find.json` | 从一句问题里挑出要找的词 |
 

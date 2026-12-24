@@ -57,12 +57,12 @@ func judge(status int, after string, body []byte, tries int) *Problem {
 		it.Say = "没有这个模型，或者地址不对"
 	case status == http.StatusRequestEntityTooLarge:
 		it.Say = sayTooLong
-	case status == http.StatusTooManyRequests && has("insufficient_quota", "insufficient balance", "余额"):
+	case (status == http.StatusTooManyRequests || status == http.StatusBadRequest) && has("insufficient_quota", "insufficient balance", "credit balance", "余额"):
 		it.Say = sayNoMoney
 		return it
 	case status == http.StatusTooManyRequests:
 		it.Say = "问得太快了，等一会儿再试"
-	case status == 502 || status == 503 || status == 504 || status == 529:
+	case status == http.StatusRequestTimeout || status == 502 || status == 503 || status == 504 || status == 529:
 		it.Say = "对面太忙了，等一会儿再试"
 	case status >= 500:
 		it.Say = "对面出错了，等一会儿再试"

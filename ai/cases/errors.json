@@ -106,6 +106,47 @@
       "say": "连不上，看看网络和地址",
       "retry": true,
       "wait": 1
+    },
+    {
+      "name": "对面转发不过来",
+      "status": 502,
+      "body": "<html>",
+      "say": "对面太忙了，等一会儿再试",
+      "retry": true,
+      "wait": 1
+    },
+    {
+      "name": "对面等太久了",
+      "status": 504,
+      "body": "",
+      "say": "对面太忙了，等一会儿再试",
+      "retry": true,
+      "wait": 1
+    },
+    {
+      "name": "超时",
+      "status": 408,
+      "body": "",
+      "say": "对面太忙了，等一会儿再试"
+    },
+    {
+      "name": "地址搬走了：不跟过去，密钥不能带到别处",
+      "status": 302,
+      "body": "",
+      "say": "没有这个模型，或者地址不对"
+    },
+    {
+      "name": "余额不够：有的家用 400 说",
+      "status": 400,
+      "body": "{\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"Your credit balance is too low to access the API\"}}",
+      "say": "账户里的余额不够了"
+    },
+    {
+      "name": "error 只是一句话",
+      "status": 400,
+      "body": "{\"error\":\"unknown field foo\"}",
+      "say": "它不认这个请求",
+      "more": "unknown field foo"
     }
   ]
 }

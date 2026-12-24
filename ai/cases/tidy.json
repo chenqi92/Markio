@@ -1,5 +1,5 @@
 {
-  "about": "换掉原文之前，把模型多说的去掉。before 是原来那一段。",
+  "about": "换掉原文之前，把模型多说的去掉。before 是原来那一段，两头的空白原样补回来，换行照它的。isAfter 是放在后面、不换掉原文的：before 只用来认引导句、围栏和引号是不是原文自己的，两头的空白不补。",
   "cases": [
     {
       "name": "原样",
@@ -60,6 +60,56 @@
       "before": "“水温”",
       "text": "“水温八十五度”",
       "out": "“水温八十五度”"
+    },
+    {
+      "name": "词后面的空格原样补回来",
+      "before": "quick ",
+      "text": "swift",
+      "out": "swift "
+    },
+    {
+      "name": "开头的空行原样补回来，不然正文并进上面的标题",
+      "before": "\n\n正文",
+      "text": "新的正文\n",
+      "out": "\n\n新的正文"
+    },
+    {
+      "name": "硬换行的两个空格留着",
+      "before": "旧字  \n",
+      "text": "新字",
+      "out": "新字  \n"
+    },
+    {
+      "name": "缩进留着",
+      "before": "　　春天来了。",
+      "text": "春天到了。",
+      "out": "　　春天到了。"
+    },
+    {
+      "name": "改过字的引导句是原文的，不是开场白",
+      "before": "下面是这周要作的事：\n- 买茶",
+      "text": "下面是这周要做的事：\n- 买茶",
+      "out": "下面是这周要做的事：\n- 买茶"
+    },
+    {
+      "name": "原文第一行以冒号结尾的，译文的第一行也留着",
+      "before": "这周要做的事：\n- 买茶",
+      "text": "Here is what we need this week:\n- Buy tea",
+      "out": "Here is what we need this week:\n- Buy tea",
+      "isAfter": true
+    },
+    {
+      "name": "放在后面的不补两头的空白，开场白照样去",
+      "before": "水温\n\n",
+      "text": "好的，以下是翻译：\n\nWater temperature\n",
+      "out": "Water temperature",
+      "isAfter": true
+    },
+    {
+      "name": "原文是 CRLF 的，换回去也是",
+      "before": "茶\r\n水\r\n",
+      "text": "热茶\n热水\n",
+      "out": "热茶\r\n热水\r\n"
     }
   ]
 }

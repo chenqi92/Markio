@@ -518,6 +518,78 @@
           }
         ]
       }
+    },
+    {
+      "name": "只有工具没有话：content 写 null，不能省",
+      "provider": "openai",
+      "model": "m",
+      "messages": [
+        {
+          "role": "user",
+          "text": "有哪些标签"
+        },
+        {
+          "role": "assistant",
+          "from": [
+            "openai",
+            "m"
+          ],
+          "calls": [
+            {
+              "id": "a",
+              "name": "list_tags",
+              "input": {}
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "results": [
+            {
+              "id": "a",
+              "text": "茶 3"
+            }
+          ]
+        }
+      ],
+      "url": "https://api.openai.com/v1/chat/completions",
+      "headers": {
+        "authorization": "Bearer K",
+        "content-type": "application/json"
+      },
+      "body": {
+        "model": "m",
+        "max_completion_tokens": 16000,
+        "stream": true,
+        "stream_options": {
+          "include_usage": true
+        },
+        "messages": [
+          {
+            "role": "user",
+            "content": "有哪些标签"
+          },
+          {
+            "role": "assistant",
+            "content": null,
+            "tool_calls": [
+              {
+                "id": "a",
+                "type": "function",
+                "function": {
+                  "name": "list_tags",
+                  "arguments": "{}"
+                }
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "tool_call_id": "a",
+            "content": "茶 3"
+          }
+        ]
+      }
     }
   ]
 }

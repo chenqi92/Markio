@@ -1,5 +1,5 @@
 {
-  "about": "发出去之前的清洗。out 是真正发出去的，count 是换掉了几处。text 是一串的，先连起来：里面有样子像真密钥的，拆开写免得被当成泄露。",
+  "about": "发出去之前的清洗，什么算密钥见 ai/secrets.json。out 是真正发出去的，count 是换掉了几处。text 是一串的，先连起来：里面有样子像真密钥的，拆开写免得被当成泄露。",
   "cases": [
     {
       "name": "平常的字一个不动",
@@ -67,6 +67,112 @@
       "text": "https://user:pa55word@nas.example.com/dav",
       "out": "https://user:［像是密钥，没有发送］@nas.example.com/dav",
       "count": 1
+    },
+    {
+      "name": "阿里云的一对",
+      "text": [
+        "AccessKey ID: LTAI",
+        "5tAbCdEfGhIjKlMn\nAccessKey Secret: Q7fK2m9Xa4Lw8Rt3Pz6BvNc1d"
+      ],
+      "out": "AccessKey ID: ［像是密钥，没有发送］\nAccessKey Secret: ［像是密钥，没有发送］",
+      "count": 2
+    },
+    {
+      "name": "写在 JSON 里的",
+      "text": [
+        "{\"accessKeySecret\": \"x9Kd",
+        "82mz\", \"region\": \"cn\"}"
+      ],
+      "out": "{\"accessKeySecret\": ［像是密钥，没有发送］, \"region\": \"cn\"}",
+      "count": 1
+    },
+    {
+      "name": "名字前面带着别的字",
+      "text": "PGPASSWORD=tea2026\ndbPassword: tea2026\napp_secret=ab12cd34",
+      "out": "PGPASSWORD=［像是密钥，没有发送］\ndbPassword: ［像是密钥，没有发送］\napp_secret=［像是密钥，没有发送］",
+      "count": 3
+    },
+    {
+      "name": "secret、token、pass 后面带数字的才算",
+      "text": "secret: tea2026x\ntoken: tea2026x\npass: tea2026\ntoken: string\nmax_tokens: 4096",
+      "out": "secret: ［像是密钥，没有发送］\ntoken: ［像是密钥，没有发送］\npass: ［像是密钥，没有发送］\ntoken: string\nmax_tokens: 4096",
+      "count": 3
+    },
+    {
+      "name": "请求头",
+      "text": "Authorization: Bearer 0123456789abcdef0123",
+      "out": "Authorization: Bearer ［像是密钥，没有发送］",
+      "count": 1
+    },
+    {
+      "name": "没写冒号的",
+      "text": "密码 abc12345\nWiFi 密码是 tea-2026-home\n账号密码 admin / abc12345",
+      "out": "密码 ［像是密钥，没有发送］\nWiFi 密码是 ［像是密钥，没有发送］\n账号密码 ［像是密钥，没有发送］",
+      "count": 3
+    },
+    {
+      "name": "在说密码这件事",
+      "text": "密码是 Markdown 写的\n密码：见保险箱里那张纸\n令牌数：不限\n密码: 8 位以上\n把密码改成了更长的\ntoken 是什么\n1 token 约 4 个字母",
+      "out": "密码是 Markdown 写的\n密码：见保险箱里那张纸\n令牌数：不限\n密码: 8 位以上\n把密码改成了更长的\ntoken 是什么\n1 token 约 4 个字母",
+      "count": 0
+    },
+    {
+      "name": "标题和值中间有括号、星号",
+      "text": "密码（管理员）：abc12345，别外传\n**密码**：`abc12345`",
+      "out": "密码（管理员）：［像是密钥，没有发送］，别外传\n**密码**：［像是密钥，没有发送］",
+      "count": 2
+    },
+    {
+      "name": "带空格的一句口令",
+      "text": "助记词：apple river stone cloud",
+      "out": "助记词：［像是密钥，没有发送］",
+      "count": 1
+    },
+    {
+      "name": "同一行后面还有别的",
+      "text": "账号：tea@example.com 密码：abc12345 端口：22",
+      "out": "账号：tea@example.com 密码：［像是密钥，没有发送］ 端口：22",
+      "count": 1
+    },
+    {
+      "name": "表格里左右挨着的",
+      "text": "| 密码 | abc12345 |\n| password | tea2026 |",
+      "out": "| 密码 | ［像是密钥，没有发送］ |\n| password | ［像是密钥，没有发送］ |",
+      "count": 2
+    },
+    {
+      "name": "表格里密码那一列",
+      "text": "| 名称 | 账号 | 登录密码 |\n| --- | :-: | --- |\n| 路由器 | admin | Kx7mQ2 |\n| NAS | tea | 见保险箱 |\n\n密码写在别处",
+      "out": "| 名称 | 账号 | 登录密码 |\n| --- | :-: | --- |\n| 路由器 | admin | ［像是密钥，没有发送］ |\n| NAS | tea | 见保险箱 |\n\n密码写在别处",
+      "count": 1
+    },
+    {
+      "name": "引用里的表格，格子里有转义的竖线",
+      "text": "> | 服务 | 密码 |\n> |---|---|\n> | a\\|b | tea2026 |",
+      "out": "> | 服务 | 密码 |\n> |---|---|\n> | a\\|b | ［像是密钥，没有发送］ |",
+      "count": 1
+    },
+    {
+      "name": "网址里带的签名",
+      "text": "https://s3.example.com/a.png?X-Amz-Signature=0123456789abcdef&x=1 和 https://example.com/a?id=12&page=3",
+      "out": "https://s3.example.com/a.png?X-Amz-Signature=［像是密钥，没有发送］&x=1 和 https://example.com/a?id=12&page=3",
+      "count": 1
+    },
+    {
+      "name": "PGP 的私钥，头后面空一行",
+      "text": [
+        "前\n-----BEGIN PGP PRI",
+        "VATE KEY BLOCK-----\n\nlQdGBF\n=abcd\n-----END PGP PRI",
+        "VATE KEY BLOCK-----\n后"
+      ],
+      "out": "前\n［像是密钥，没有发送］\n后",
+      "count": 1
+    },
+    {
+      "name": "洗过的再洗一遍不变",
+      "text": "密码：［像是密钥，没有发送］\n\n［这里有一段账号信息，没有发送］\n",
+      "out": "密码：［像是密钥，没有发送］\n\n［这里有一段账号信息，没有发送］\n",
+      "count": 0
     }
   ]
 }

@@ -17,8 +17,11 @@ const shared = "../../../ai"
 var (
 	here      = []string{"clean.json", "errors.json", "models.json", "request.json", "stream.json"}
 	elsewhere = map[string]string{
-		"find.json": "在 internal/find 里跑",
-		"tidy.json": "是把模型写的换进原文之前的收拾，服务端不替人改原文",
+		"find.json":  "在 internal/find 里跑",
+		"tidy.json":  "是把模型写的换进原文之前的收拾，服务端不替人改原文",
+		"held.json":  "同上",
+		"place.json": "同上",
+		"after.json": "同上",
 	}
 )
 
@@ -49,6 +52,12 @@ func Test抄来的那份没有走样(t *testing.T) {
 	}
 	if !bytes.Equal(want, listed) {
 		t.Error("ai/providers.json 改过了，重新抄一份到 internal/model/providers.json")
+	}
+	if want, err = os.ReadFile(shared + "/secrets.json"); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(want, hidden) {
+		t.Error("ai/secrets.json 改过了，重新抄一份到 internal/model/secrets.json")
 	}
 	for _, it := range Providers() {
 		if it.Wire != Anthropic && it.Wire != OpenAI {

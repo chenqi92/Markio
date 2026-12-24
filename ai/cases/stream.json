@@ -321,6 +321,46 @@
         4
       ],
       "end": "done"
+    },
+    {
+      "name": "空的 data 不算什么",
+      "wire": "openai",
+      "stream": "data: {\"id\":\"c1\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"好\"},\"finish_reason\":null}]}\n\ndata:\n\ndata: \n\ndata: {\"id\":\"c1\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n",
+      "text": "好",
+      "end": "done"
+    },
+    {
+      "name": "error 只是一句话",
+      "wire": "openai",
+      "stream": "data: {\"id\":\"c1\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"刚\"},\"finish_reason\":null}]}\n\ndata: {\"error\":\"model overloaded\"}\n\n",
+      "text": "刚",
+      "end": "failed",
+      "error": {
+        "code": "",
+        "message": "model overloaded"
+      }
+    },
+    {
+      "name": "工具说了一半就出错，一个都不做",
+      "wire": "anthropic",
+      "stream": "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":12,\"cache_read_input_tokens\":4,\"output_tokens\":1}}}\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"t1\",\"name\":\"list_tags\",\"input\":{}}}\n\nevent: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"tool_use\",\"id\":\"t2\",\"name\":\"read_note\",\"input\":{}}}\n\nevent: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"Overloaded\"}}\n\n",
+      "tools": [],
+      "usage": [
+        16,
+        1
+      ],
+      "end": "failed",
+      "error": {
+        "code": "overloaded_error",
+        "message": "Overloaded"
+      }
+    },
+    {
+      "name": "工具说完了，可是没说停就断了，也不做",
+      "wire": "openai",
+      "stream": "data: {\"id\":\"c1\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"t1\",\"type\":\"function\",\"function\":{\"name\":\"list_tags\",\"arguments\":\"{}\"}}]},\"finish_reason\":null}]}\n\n",
+      "tools": [],
+      "end": "cut"
     }
   ]
 }

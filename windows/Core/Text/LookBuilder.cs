@@ -1,3 +1,4 @@
+using Markio.Formulas;
 using static Markio.Text.Ascii;
 
 namespace Markio.Text;
@@ -11,6 +12,9 @@ internal sealed partial class LookBuilder(Chunk chunk, Units text)
     /// <summary>到这个下标为止都在链接的文字里，那里的井号不算标签。</summary>
     private int linkStop;
     private int near;
+
+    /// <summary>到这个下标为止都已经画成公式了。</summary>
+    private int drawnStop;
 
     public Look Build()
     {
@@ -63,9 +67,17 @@ internal sealed partial class LookBuilder(Chunk chunk, Units text)
                 break;
             case NodeKind.Item or NodeKind.Task: AddItem(node); break;
             case NodeKind.Table: AddTable(at, start, end); break;
-            case NodeKind.Code or NodeKind.Diagram: AddFenced(start, end, PaintKind.Code.It); break;
+            case NodeKind.Code:
+                AddFenced(start, end, PaintKind.Code.It);
+                AddInks(start, end);
+                break;
+            case NodeKind.Diagram when LanguageAt(start) == "mermaid": Draw(start, end, Said(node), isDiagram: true, isFenced: true); break;
+            case NodeKind.Diagram: AddFenced(start, end, PaintKind.Code.It); break;
             case NodeKind.Indented: Fill(start, end, PaintKind.Code.It); break;
-            case NodeKind.Math: AddFenced(start, end, PaintKind.Math.It); break;
+            case NodeKind.Math:
+                if (Said(node) is var source && Formula.Of(source) is not null) Draw(start, end, source, isDiagram: false, isFenced: true);
+                else AddFenced(start, end, PaintKind.Math.It);
+                break;
             case NodeKind.Html: Fill(start, end, PaintKind.Html.It); break;
             case NodeKind.Credential or NodeKind.Rule:
                 Fill(start, end, node.Kind == NodeKind.Rule ? PaintKind.Rule.It : PaintKind.Credential.It);
@@ -82,7 +94,9 @@ internal sealed partial class LookBuilder(Chunk chunk, Units text)
             // 转义用的反斜杠。
             case NodeKind.Escape: Hide(start, start + 1, start, start + 2); break;
             case NodeKind.CodeSpan: AddQuoted(start, end, '`', RunKind.Code.It); break;
-            case NodeKind.MathSpan or NodeKind.DisplaySpan: AddQuoted(start, end, '$', RunKind.Math.It); break;
+            // 整段已经画成一张图了。
+            case NodeKind.MathSpan or NodeKind.DisplaySpan when at < drawnStop: break;
+            case NodeKind.MathSpan or NodeKind.DisplaySpan: AddFormula(node, start, end); break;
             case NodeKind.HtmlSpan: Mark(start, end, RunKind.Html.It); break;
             case NodeKind.Strong: AddInline(at, start, end, RunKind.Strong.It); break;
             case NodeKind.Emphasis: AddInline(at, start, end, RunKind.Emphasis.It); break;
@@ -111,6 +125,19 @@ internal sealed partial class LookBuilder(Chunk chunk, Units text)
         while (chunk.Nodes[last].Stop < stop) last = chunk.Nodes[last].Stop;
         Hide(start, chunk.Nodes[at + 1].Start, start, end);
         Hide(chunk.Nodes[last].End, end, start, end);
+    }
+
+    /// <summary>写在一行里、排得出来的公式整个收起来。</summary>
+    private void AddFormula(in Node node, int start, int end)
+    {
+        var source = Said(node);
+        if (Rows(start, end).Length > 1 || Formula.Of(source) is null)
+        {
+            AddQuoted(start, end, '$', RunKind.Math.It);
+            return;
+        }
+        Mark(start, end, new RunKind.Formula(source));
+        Hide(start, end, start, end);
     }
 
     /// <summary>行内代码和公式：两头一样多的记号。</summary>

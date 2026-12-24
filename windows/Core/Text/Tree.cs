@@ -137,6 +137,9 @@ internal sealed class Chunk
     private HashSet<string>? asked;
     private Look? look;
 
+    /// <summary>算过样子没有。</summary>
+    public bool IsPainted => look is not null;
+
     /// <summary>记下查过哪个名字，脚注的前面带 <c>^</c>。</summary>
     public void Ask(string name) => (asked ??= new HashSet<string>(Fold.Comparer.It)).Add(name);
 

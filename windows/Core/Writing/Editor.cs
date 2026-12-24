@@ -23,8 +23,20 @@ public interface ISurface
     /// <summary>最上面露着的是原文哪一处。换样子时靠它，新的一页翻到同一行。</summary>
     int Top => 0;
 
+    /// <summary>还停在 <see cref="Turn"/> 说好的地方，人没有翻过。这时 <see cref="Top"/> 可能翻不到那么远，不能当真。</summary>
+    bool IsPut => false;
+
     /// <summary>把这一处摆到最上面。</summary>
     void Turn(int top) { }
+
+    /// <summary><paramref name="focus"/> 以外的画淡，空的就都照平常画。</summary>
+    void Dim(Span? focus) { }
+
+    /// <summary>这一处所在的行摆到 <see cref="Editor.Steady"/> 那么高。</summary>
+    void Center(int place) { }
+
+    /// <summary>标出找到的几处，<paramref name="now"/> 是停在第几处。</summary>
+    void Mark(IReadOnlyList<Span> ranges, int? now) { }
 }
 
 /// <summary>一篇正开着的文档。文字以 <see cref="Draft"/> 为准，屏幕上改了什么就告诉它，它说怎么涂就怎么涂。只在界面线程上用。</summary>
@@ -55,14 +67,20 @@ public sealed partial class Editor
     public IReadOnlyList<Heading> Headings { get; private set; } = [];
     public int Count { get; private set; }
 
-    /// <summary>光标前面打了 <c>[[</c>，后面跟着写了什么。</summary>
-    public string? Linking { get; private set; }
+    /// <summary>在这一篇里找和换。</summary>
+    public Finding Finding { get; }
+
+    /// <summary>文件是什么编码、怎么换行。</summary>
+    public Coding Coding { get => root is null ? field : root.Coding; private set; }
+
+    /// <summary>刚打开时有多少字节。</summary>
+    private readonly int size;
 
     /// <summary>正在写，光标在这里。</summary>
     public bool IsWriting => isFocused && !IsLocked;
 
     /// <summary>来源是只看不改的，写不了。写法、撤销、勾待办、插图这时候都不管用，选字、查找、点链接照常。</summary>
-    public bool IsLocked => !Model.CanWrite(Card.Place);
+    public bool IsLocked => !Model.CanWrite(Card);
 
     /// <summary>输入法里还有没定下来的字，这时候不许换掉屏幕上的字，也不存。</summary>
     public bool IsComposing
@@ -73,6 +91,8 @@ public sealed partial class Editor
             if (isComposing == value) return;
             isComposing = value;
             if (!value && !isClosed && !IsSaved) ScheduleSave();
+            if (!value && isFitDue) FitDiagrams();
+            if (!value && !isClosed) Titles.Stirred();
         }
     }
 
@@ -85,9 +105,16 @@ public sealed partial class Editor
         Doc = opened.Card.Id;
         // 上次没存进去的，接着那时候写。
         var rescue = opened.Rescue;
-        Draft = new Draft(rescue?.Text ?? opened.Text);
+        var text = rescue?.Text ?? opened.Text;
+        (size, Language, Coding) = (System.Text.Encoding.UTF8.GetByteCount(text), LanguageOf(opened.Card), opened.Coding);
+        Draft = new Draft(text, isPlain: !opened.Card.IsDoc || size > MostPage, Language);
+        brush = Draft.NewBrush();
         Count = opened.Card.Words;
         saved = new Saved(rescue?.Base ?? opened.Text, rescue?.Version ?? opened.Version);
+        Finding = new Finding(this);
+        titles = new Titling(this, saved.Text);
+        var last = model.Tabs.Views.GetValueOrDefault(Doc);
+        Restore(last?.View ?? (model.IsDesk || Draft.IsPlain ? model.OpensIn : ViewMode.Page), last);
         IsKept = hasRescue = rescue is not null;
         wasLocked = IsLocked;
         Pictures = new Pictures(model.Library, opened.Card, () => Page.Width);
@@ -106,7 +133,7 @@ public sealed partial class Editor
         var before = left;
         (left, IsLoose) = (null, false);
         Redo(before?.Select);
-        if (before is { Top: var top }) surface.Turn(top);
+        if (before is { Top: var topmost }) surface.Turn(top = topmost);
         if (waiting is not { } place) return;
         waiting = null;
         Reveal(place.Range, place.IsSection);
@@ -128,8 +155,9 @@ public sealed partial class Editor
 
     private void Leave()
     {
-        if (surface is not null) left = (surface.Selection, surface.Top);
-        surface = null;
+        if (surface is not null || code is not null) KeepPlace();
+        if (surface is not null && !IsCoding) left = (surface.Selection, top);
+        (surface, code) = (null, null);
         // 旧纸不会再说拼音打完了。
         isComposing = false;
     }
@@ -145,9 +173,19 @@ public sealed partial class Editor
     }
 
     /// <summary>改了名字、挪了地方。</summary>
-    public void Note(DocCard card) => Card = card;
+    public void Note(DocCard card)
+    {
+        if (card == Card) return;
+        (Card, Language) = (card, LanguageOf(card));
+        Changed?.Invoke();
+    }
 
-    private Styler Styler => new(Page, ruler, Pictures.Of);
+    private Maths? maths;
+
+    /// <summary>排过的公式，换了字体才重来。</summary>
+    public Maths Maths => maths?.Fits(Page) == true ? maths : maths = new Maths(ruler, Page.Font(Voice.Text), Page.Font(Voice.Mono));
+
+    private Styler Styler => new(Page, ruler, Pictures.Of, Maths, (source, isOpen) => Model.Diagrams?.State(source, Page.Skin, Page.Size, isOpen, FitDiagrams) ?? DiagramState.Broken.It);
 
     // 从头摆好
 
@@ -157,12 +195,15 @@ public sealed partial class Editor
         if (surface is null) return;
         var (text, select) = (Draft.Text, chosen ?? surface.Selection);
         select = new Span(Math.Min(select.Start, text.Length), Math.Min(select.End, text.Length));
-        var paint = Draft.Paint(0, IsWriting ? select : null);
+        var paint = Draft.Paint(0, IsWriting ? select : null, brush: brush);
         ticket = paint.Ticket;
         Sheet.Renew(text);
         openAt = IsWriting ? select : Nowhere;
         Styler.Lay(paint.Lines, Sheet, text, openAt);
         surface.Renew(text, Sheet, Page, select);
+        // 新的一张纸还不知道哪一段该清楚。
+        Focus = null;
+        Shade();
     }
 
     /// <summary>窗口宽窄、主题变了，整篇重排。</summary>
@@ -172,9 +213,6 @@ public sealed partial class Editor
         Page = page;
         Redo();
     }
-
-    /// <summary>刚打的字到哪里为止，和正在写的那个 <c>[[</c> 在哪里。</summary>
-    private int typedAt = -1, linkAt = -1;
 
     /// <summary>不在写的时候，哪一行都不用露出原文。</summary>
     private static readonly Span Nowhere = Span.At(-1);
@@ -209,13 +247,35 @@ public sealed partial class Editor
         Sheet.Edit(range, with.Length, now);
         typedAt = range.Start + with.Length;
         openAt = Moved(openAt, new TextEdit(range, with));
+        Told([new TextEdit(range, with)], []);
         Repaint();
+        Hold();
+        Share([new TextEdit(range, with)]);
         ScheduleSave();
     }
 
     public void SelectionChanged(ISurface? from = null)
     {
-        if (!IsOld(from)) Repaint();
+        if (IsOld(from)) return;
+        Repaint();
+        Titles.Stirred();
+        Model.Touched();
+    }
+
+    /// <summary>改过几处：源码那一面、找到的、折着的、带书签的都跟上。</summary>
+    /// <param name="now">改完以后源码那一面的光标，空的就跟着原来的字走。</param>
+    private void Told(Values<TextEdit> edits, Values<Span> now)
+    {
+        if (now.Count > 0) Carets = new Carets(now);
+        else if (edits.Count > 0)
+        {
+            var trail = new Trail(edits.Reverse().ToList());
+            top = trail.Place(top);
+            Carets = new Carets(Carets.All.Select(it => new Carets.Caret(trail.Place(it.Anchor), trail.Place(it.Head))), Carets.Main);
+        }
+        Follow(edits);
+        code?.Rewrite(edits.ToList(), Carets);
+        Finding.Edited(edits);
     }
 
     /// <summary>光标进来了、出去了。</summary>
@@ -233,7 +293,7 @@ public sealed partial class Editor
     /// <summary>回车、退格、加粗这一类。返回假就照系统平常的来。<paramref name="place"/> 说的是别处而不是光标那里。</summary>
     public bool Press(TextKey key, int? place = null)
     {
-        if (IsLocked || Draft.Press(key, place is { } at ? Span.At(at) : Chosen) is not { } change) return false;
+        if (IsLocked || Draft.Press(key, place is { } at ? Span.At(at) : Picked) is not { } change) return false;
         Apply(place is null ? change : change with { Select = null });
         ScheduleSave();
         return true;
@@ -246,7 +306,7 @@ public sealed partial class Editor
     public void Insert(string words)
     {
         if (surface is null || IsLocked) return;
-        var (range, clean) = (surface.Selection, words.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n'));
+        var (range, clean) = (surface.Selection, words.EvenLines());
         Draft.Edit(range, clean);
         Apply(new TextChange([new TextEdit(range, clean)], Span.At(range.Start + clean.Length)));
         ScheduleSave();
@@ -259,8 +319,12 @@ public sealed partial class Editor
     private void Step(TextChange? change)
     {
         if (change is null) return;
-        Apply(change);
-        if (change.Select is { } select) surface?.Show(select);
+        Apply(change, isFresh: false);
+        if (change.Select is { } select)
+        {
+            surface?.Show(select);
+            code?.Show(select);
+        }
         ScheduleSave();
     }
 
@@ -269,18 +333,6 @@ public sealed partial class Editor
     {
         if (IsLocked || Draft.Replace(text) is not { } change) return;
         Apply(change);
-        ScheduleSave();
-    }
-
-    /// <summary>把正打着的 <c>[[…</c> 换成连到这一篇的链接。</summary>
-    public void Link(DocCard card)
-    {
-        if (surface is null || IsLocked || Linking is not { } words) return;
-        var end = surface.Selection.Start;
-        var rest = string.CompareOrdinal(Draft.Text, end, "]]", 0, 2) == 0 ? 2 : 0;
-        var edit = new TextEdit(new Span(end - words.Length, end + rest), Path.GetFileNameWithoutExtension(card.File) + "]]");
-        Draft.Edit(edit.Range, edit.Text);
-        Apply(new TextChange([edit], Span.At(edit.Range.Start + edit.Text.Length)));
         ScheduleSave();
     }
 
@@ -306,36 +358,78 @@ public sealed partial class Editor
     /// <param name="isSection">去的是一节的开头，摆到最上面，底下整节都看得见；别的看得见就行。</param>
     public void Reveal(Span range, bool isSection = false)
     {
+        var most = Draft.Length;
+        var here = new Span(Math.Min(range.Start, most), Math.Min(range.End, most));
+        if (IsCoding && code is not null)
+        {
+            Carets = new Carets([here]);
+            code.Hold(Carets);
+            if (isSection) code.Turn(here.Start);
+            else code.Show(here);
+            Settle();
+        }
         if (surface is null)
         {
-            waiting = (range, isSection);
+            if (!IsCoding || code is null) waiting = (range, isSection);
             return;
         }
-        var most = Draft.Text.Length;
-        var here = new Span(Math.Min(range.Start, most), Math.Min(range.End, most));
         surface.Rewrite([], Span.At(here.Start));
         if (isSection) surface.Turn(here.Start);
         else surface.Show(here);
     }
 
-    private void Apply(TextChange change)
+    /// <param name="isFresh">刚写上去的。撤销、重做回来的不算，不再问要连哪一篇。</param>
+    /// <param name="isOwn">这个窗口里改的。别的窗口改的只跟上，光标照原来的字走。</param>
+    private void Apply(TextChange change, bool isFresh = true, bool isOwn = true)
     {
-        // 没说选中哪里，光标就跟着原来的字走。
-        var select = change.Select ?? change.Edits.Aggregate(Chosen, Follow);
+        // 别的几边先跟上：这一边排的时候出了错，也不会一边一个样。
+        if (isOwn) Share(change.Edits);
+        // 没说选中哪里，光标就跟着原来的字走。在源码那一面写的，排好的这一面也只是跟着。
+        var select = !IsCoding && change.Select is { } chosen ? chosen : change.Edits.Aggregate(PageChosen, Follow);
         if (left is { } before) left = (select, change.Edits.Aggregate(Span.At(before.Top), Follow).Start);
-        var text = Draft.Text;
-        if (change.Edits.Count == 1) Sheet.Edit(change.Edits[0].Range, change.Edits[0].Text.Length, text);
-        else if (change.Edits.Count > 1) ticket = 0;
-        surface?.Rewrite(change.Edits, select);
-        openAt = change.Edits.Aggregate(openAt, Moved);
+        Told(change.Edits, IsCoding ? change.Carets : []);
+        if (surface is null)
+        {
+            // 再铺上来的时候从头涂。
+            ticket = 0;
+            Changed?.Invoke();
+            return;
+        }
+        var (text, edits) = (Draft.Text, Merged(change.Edits));
+        if (edits.Count == 1) Sheet.Edit(edits[0].Range, edits[0].Text.Length, text);
+        else if (edits.Count > 1) ticket = 0;
+        surface.Rewrite(edits, select);
+        openAt = edits.Aggregate(openAt, Moved);
         // 几处一起改的不多见，样子从头理一遍，不一处处对。
         if (ticket == 0) Sheet.Renew(text);
-        if (change.Select is { IsEmpty: true } caret) typedAt = caret.Start;
+        if (!isFresh) typedAt = askAt = -1;
+        else if (change.Select is { IsEmpty: true } caret) typedAt = caret.Start;
         Repaint();
+        if (isOwn) Hold();
     }
 
-    /// <summary>选着哪里。纸撤走了，就是撤走那时候选着的。</summary>
-    private Span Chosen => surface?.Selection ?? left?.Select ?? default;
+    /// <summary>几百处一起改的，并成一大段换一次，比一处处挪快得多。</summary>
+    private Values<TextEdit> Merged(Values<TextEdit> edits)
+    {
+        if (edits.Count <= 200) return edits;
+        var (first, last, grown) = (edits[^1].Range.Start, edits[0].Range.End, edits.Sum(it => it.Text.Length - it.Range.Length));
+        return [new TextEdit(new Span(first, last), Draft.Words(new Span(first, last + grown)))];
+    }
+
+    private Span PageChosen => surface?.Selection ?? left?.Select ?? default;
+
+    /// <summary>选着哪里，看是哪一面在写。纸撤走了，就是撤走那时候选着的。</summary>
+    private Span Picked => IsCoding ? Carets.All[Carets.Main].Range : PageChosen;
+
+    /// <summary>选着哪里。</summary>
+    public Span Selected => Picked;
+
+    /// <summary>标出找到的几处。</summary>
+    internal void Mark(IReadOnlyList<Span> ranges, int? now)
+    {
+        surface?.Mark(ranges, now);
+        code?.Mark(ranges, now);
+    }
 
     /// <summary>前面的字多了少了，选区跟着挪；选中的字被换掉了，就停在换过的后面。</summary>
     private static Span Follow(Span span, TextEdit edit)
@@ -362,7 +456,7 @@ public sealed partial class Editor
         if (surface is null || IsComposing) return;
         var (text, select) = (Draft.Text, surface.Selection);
         // 只看不写的时候，记号全收着。
-        var paint = Draft.Paint(ticket, IsWriting ? select : null);
+        var paint = Draft.Paint(ticket, IsWriting ? select : null, brush: brush);
         ticket = paint.Ticket;
         var (styler, caret) = (Styler, IsWriting ? select : Nowhere);
         var changed = styler.Lay(paint.Lines, Sheet, text, caret);
@@ -370,7 +464,8 @@ public sealed partial class Editor
         if (!last.SetEquals(now)) foreach (var row in last.Union(now)) styler.Reopen(Sheet.Rows[row].Start, Sheet, text, caret, changed);
         openAt = caret;
         if (changed.Count > 0) surface.Dress(changed);
-        NoteLinking(text, select);
+        Shade();
+        NoteAsking(text, select);
     }
 
     private void FitPicture(string target)
@@ -380,24 +475,19 @@ public sealed partial class Editor
         if (changed.Count > 0) surface.Dress(changed);
     }
 
-    /// <summary>刚打的字才问要连哪一篇；光标路过写好的链接、在代码里写 <c>[[</c>，都不问。</summary>
-    private void NoteLinking(string text, Span select)
-    {
-        var open = select.IsEmpty && IsWriting && Sheet.Rows[Sheet.At(select.Start)].Look.Block is not (Block.Code or Block.Credential or Block.Front) ? Opened(text, select.Start) : -1;
-        if (select.Start != typedAt && open != linkAt) open = -1;
-        linkAt = open;
-        var now = open < 0 ? null : text[(open + 2)..select.Start];
-        if (now == Linking) return;
-        Linking = now;
-        Changed?.Invoke();
-    }
+    private bool isFitDue;
 
-    /// <summary>光标前面还没收尾的 <c>[[</c> 在哪里。</summary>
-    private static int Opened(string text, int end)
+    /// <summary>有图表画好了、画不出来，那几行重新摆。</summary>
+    private void FitDiagrams()
     {
-        if (end < 2) return -1;
-        var open = text.LastIndexOf("[[", end - 1, Math.Min(end, 42), StringComparison.Ordinal);
-        return open >= 0 && open + 2 <= end && text.AsSpan(open + 2, end - open - 2).IndexOfAny("\n]|") < 0 ? open : -1;
+        // 正拼着字的时候不能换，等拼完。
+        isFitDue = IsComposing;
+        if (surface is null || isClosed || IsComposing) return;
+        var (text, select) = (Draft.Text, surface.Selection);
+        var paint = Draft.Paint(0, IsWriting ? select : null, brush: brush);
+        ticket = paint.Ticket;
+        var changed = Styler.Lay([.. paint.Lines.Where(it => it.Kind is PaintKind.Drawing { IsDiagram: true })], Sheet, text, IsWriting ? select : Nowhere);
+        if (changed.Count > 0) surface.Dress(changed);
     }
 
     // 图和手写
@@ -425,12 +515,24 @@ public sealed partial class Editor
         var mine = outlining = new CancellationTokenSource();
         try
         {
-            await Task.Delay(300, mine.Token);
-            var text = Draft.Text;
-            var (found, words) = await Task.Run(() => (Analysis.Analyze(text).Headings, text.Count(it => !char.IsWhiteSpace(it) && !char.IsLowSurrogate(it))), mine.Token);
+            // 大文件停久一点再数，不和打字抢。
+            await Task.Delay(size > 1 << 20 ? 1500 : 300, mine.Token);
+            var (text, state, isPlain, lines, language) = (Draft.Text, Draft.State, Draft.IsPlain, code is null ? null : Draft.Lines.Copy(), Language);
+            var first = titles?.First is { } opened && !isPlain && opened != text ? opened : null;
+            var (found, before, words, folds) = await Task.Run(() => (
+                isPlain ? [] : Analysis.Analyze(text).Headings, first is null ? (IReadOnlyList<Heading>?)null : Analysis.Analyze(first).Headings, text.Count(it => !char.IsWhiteSpace(it) && !char.IsLowSurrogate(it)),
+                lines is null ? null : Folding.All(text, lines, language, mine.Token)), mine.Token);
             if (mine.IsCancellationRequested) return;
             (Headings, Count) = (found, words);
+            if (folds is not null)
+            {
+                Folds = folds;
+                // 折着的那一行不能再折了的，就不算了。
+                shut.IntersectWith(folds.Select(fold => Draft.Lines.Start(fold.Line)));
+                code?.Refold();
+            }
             Changed?.Invoke();
+            titles?.Counted(found, state, before);
         }
         catch (OperationCanceledException)
         {

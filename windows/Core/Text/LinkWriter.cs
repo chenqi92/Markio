@@ -70,7 +70,7 @@ internal static class LinkWriter
         return true;
     }
 
-    private static LinkPlace PlaceOf(Link link, string text)
+    public static LinkPlace PlaceOf(Link link, string text)
     {
         if (link.Kind is LinkKind.Wiki or LinkKind.Embed) return LinkPlace.Wiki;
         if (link.Kind == LinkKind.Auto) return LinkPlace.Auto;
@@ -82,7 +82,7 @@ internal static class LinkWriter
         place == LinkPlace.Wiki ? Target.Named(target, null).IsExternal : Target.HasScheme(target);
 
     /// <summary>目标后面跟着的 <c>#标题</c> 到哪里为止，没有就是 <paramref name="from"/>。</summary>
-    private static int AnchorEnd(string text, int from, LinkPlace place)
+    public static int AnchorEnd(string text, int from, LinkPlace place)
     {
         if (from >= text.Length || text[from] is not ('#' or '?' or '\\' or '&')) return from;
         while (from < text.Length && !Ends(from)) from++;

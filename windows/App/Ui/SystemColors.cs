@@ -44,6 +44,14 @@ internal static class SystemColors
         Put(ink2, "TextControlButtonForeground", "TextControlButtonForegroundPointerOver", "TextControlButtonForegroundPressed");
         Put(clear, "TextControlButtonBackground", "TextControlButtonBackgroundPointerOver", "TextControlButtonBackgroundPressed", "TextControlButtonBorderBrush");
 
+        Put(look[Use.Accent], "CheckBoxCheckBackgroundFillChecked", "CheckBoxCheckBackgroundStrokeChecked", "ProgressBarForeground", "ProgressBarIndeterminateForeground");
+        Put(look[Use.Accent].Mixed(look[Use.OnAccent], 0.1), "CheckBoxCheckBackgroundFillCheckedPointerOver", "CheckBoxCheckBackgroundStrokeCheckedPointerOver");
+        Put(look[Use.Accent].Mixed(look[Use.OnAccent], 0.2), "CheckBoxCheckBackgroundFillCheckedPressed", "CheckBoxCheckBackgroundStrokeCheckedPressed");
+        Put(look[Use.OnAccent], "CheckBoxCheckGlyphForegroundChecked", "CheckBoxCheckGlyphForegroundCheckedPointerOver", "CheckBoxCheckGlyphForegroundCheckedPressed");
+        Put(look[Use.Edge], "CheckBoxCheckBackgroundStrokeUnchecked", "CheckBoxCheckBackgroundStrokeUncheckedPointerOver");
+        Put(look[Use.Page], "CheckBoxCheckBackgroundFillUnchecked");
+        Put(look[Use.Sunk], "ProgressBarBackground");
+
         Put(ink3.Faded(0.7), "ScrollBarThumbFill", "ScrollBarPanningThumbBackground");
         Put(ink3, "ScrollBarThumbFillPointerOver", "ScrollBarThumbFillPressed");
         all["ContentControlThemeFontFamily"] = Worn.Family(Voice.Ui);

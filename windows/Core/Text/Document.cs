@@ -14,11 +14,17 @@ internal sealed class Document
     private Span[] hidden = [];
     private Names names = new();
 
-    public Document(string text)
+    /// <param name="isPlain">不是 Markdown，或者太大了，只当一串字：没有语法树，下面几样都是空的。</param>
+    public Document(string text, bool isPlain = false)
     {
-        (buffer, count) = (text.ToCharArray(), text.Length);
-        ParseAll();
+        IsPlain = isPlain;
+        // 大文件多留一点地方，头一次打字不用把整篇搬走。
+        (buffer, count) = (new char[text.Length + (isPlain ? 1 << 16 : 0)], text.Length);
+        text.CopyTo(buffer);
+        if (!isPlain) ParseAll();
     }
+
+    public bool IsPlain { get; }
 
     /// <summary>现在的原文。改过以后就不能再用。</summary>
     public Units Text => new(buffer, 0, count);
@@ -47,48 +53,26 @@ internal sealed class Document
             sketches.Add(parser.Parse(at));
             at += sketches[^1].Chunk.Length;
         }
-        Settle([], sketches, []);
+        Settle([new Piece(default, sketches)]);
     }
 
     private static Sketch SketchOf(Front front) => new(0) { Chunk = { Front = front, Length = front.Body } };
 
+    /// <summary>照旧的几块，或者重算出来的几块。</summary>
+    private readonly record struct Piece(Span Kept, List<Sketch>? Fresh);
+
     /// <summary>几处从前往后排，位置都按改之前的算。</summary>
-    public void Edit(List<Step.Patch> patches)
+    public void Edit(IReadOnlyList<Step.Patch> patches)
     {
-        // 改的地方多了，不如从头来。
-        var isMany = patches.Count > 8;
-        for (var at = patches.Count - 1; at >= 0; at--)
-        {
-            if (isMany) Splice(patches[at].Range, patches[at].New);
-            else Edit(patches[at].Range, patches[at].New);
-        }
-        if (isMany) ParseAll();
-    }
-
-    private void Splice(Span range, string with)
-    {
-        var length = count - range.Length + with.Length;
-        var old = buffer;
-        if (length > buffer.Length)
-        {
-            buffer = new char[length + length / 8 + 64];
-            old.AsSpan(0, range.Start).CopyTo(buffer);
-        }
-        old.AsSpan(range.End, count - range.End).CopyTo(buffer.AsSpan(range.Start + with.Length));
-        with.CopyTo(buffer.AsSpan(range.Start));
-        count = length;
-    }
-
-    private void Edit(Span range, string with)
-    {
-        var head = HeadOf(range.Start);
-        Splice(range, with);
-        var delta = with.Length - range.Length;
-        var changed = new Span(range.Start, range.Start + with.Length);
+        if (patches.Count == 0) return;
+        // 每一处从哪一块开始重算，要看改之前那一行到哪里为止。
+        var firsts = IsPlain ? [] : FirstChunks(patches);
+        Splice.Put(ref buffer, ref count, [.. patches.Select(it => new Splice.Patch<char>(it.Range, it.New.AsMemory()))], IsPlain ? 1 << 16 : 64);
+        if (IsPlain) return;
+        var (pieces, done, shift, old, text) = (new List<Piece>(), 0, 0, Front, Text);
         // 属性整块有没有、到哪里为止变了，正文的起点就变了，不如从头来。
         // 开头是 `---` 的，后面哪里补上了结尾，前面一整段就成了属性。
-        var (old, text) = (Front, Text);
-        if (old is null ? range.Start < 5 || text.Has("---", 0) || text[0] == '\uFEFF' : range.Start <= old.Body)
+        if (old is null ? patches[0].At < 5 || text.Has("---", 0) || text[0] == '\uFEFF' : patches[0].At <= old.Body)
         {
             var front = Front.Read(text);
             if (front is null != old is null)
@@ -98,64 +82,113 @@ internal sealed class Document
             }
             if (front is not null && old is not null)
             {
-                if (range.End < old.Body && front.Body == old.Body + delta) Settle([], [SketchOf(front)], plain.AsSpan(1));
-                else ParseAll();
-                return;
+                for (; done < patches.Count && patches[done].At <= old.Body; done++)
+                {
+                    if (patches[done].Range.End >= old.Body)
+                    {
+                        ParseAll();
+                        return;
+                    }
+                    shift += patches[done].Grown;
+                }
+                if (front.Body != old.Body + shift)
+                {
+                    ParseAll();
+                    return;
+                }
+                pieces.Add(new Piece(default, [SketchOf(front)]));
             }
         }
-        var first = Math.Max(FirstChunk(head, changed), old is null ? 0 : 1);
-        var (parser, sketches) = (new BlockParser(text), new List<Sketch>());
-        var (next, isFound) = (first, false);
-        for (var at = first < Starts.Length ? Starts[first] : 0; at < count && !isFound;)
+        // 前面有没写完的 `$$`，后面哪一处补上了结尾，就从那里重算。
+        if (Array.FindIndex(plain, chunk => chunk.HasOpenMath) is >= 0 and var open) Reopen(open, patches, firsts);
+
+        // 前几块照旧，碰到的重算，算到开头和原来对上了，又照旧，直到下一处。
+        var (next, floor) = (pieces.Count, old is null ? 0 : 1);
+        while (done < patches.Count)
         {
-            sketches.Add(parser.Parse(at));
-            at += sketches[^1].Chunk.Length;
-            if (at < changed.End) continue;
-            // 后面的开头和原来对上了，剩下的照旧。
-            while (next < Starts.Length && Starts[next] + delta < at) next++;
-            isFound = next < Starts.Length && Starts[next] >= range.End && Starts[next] + delta == at;
+            var first = Math.Max(firsts[done], Math.Max(next, floor));
+            if (first > next) pieces.Add(new Piece(new Span(next, first), null));
+            next = first;
+            var (parser, sketches, isMet) = (new BlockParser(text), new List<Sketch>(), false);
+            for (var at = first < Starts.Length ? Starts[first] + shift : count; at < count && !isMet;)
+            {
+                sketches.Add(parser.Parse(at));
+                at += sketches[^1].Chunk.Length;
+                for (; done < patches.Count && patches[done].At + shift + patches[done].New.Length <= at; done++) shift += patches[done].Grown;
+                if (done < patches.Count && patches[done].At + shift < at) continue;
+                while (next < Starts.Length && Starts[next] + shift < at) next++;
+                isMet = next < Starts.Length && Starts[next] + shift == at && (done == 0 || Starts[next] >= patches[done - 1].Range.End);
+            }
+            pieces.Add(new Piece(default, sketches));
+            if (!isMet) (done, next) = (patches.Count, Starts.Length);
         }
-        Settle(plain.AsSpan(0, first), sketches, isFound ? plain.AsSpan(next) : []);
+        if (next < plain.Length) pieces.Add(new Piece(new Span(next, plain.Length), null));
+        Settle(pieces);
     }
 
-    /// <summary>位置 <paramref name="place"/> 在第几块里，要不要连前一块一起重算。改之前看。</summary>
-    private int HeadOf(int place)
+    /// <summary>每一处从哪一块开始重算，要不要连前一块一起。改之前看。</summary>
+    private int[] FirstChunks(IReadOnlyList<Step.Patch> patches)
     {
-        if (Starts.Length == 0) return 0;
-        var first = Starts.LastAt(place);
-        // 一块的第一行变了，可能就并到前一块里去了；公式少了结尾，也会变回普通文字并过去。
-        var line = Text.AfterNewline(Text.LineEnd(Starts[first]));
-        var isLoose = place < line || line == count || plain[first].Nodes is { IsEmpty: false } nodes && nodes[0].Kind == NodeKind.Math;
-        return isLoose ? Math.Max(0, first - 1) : first;
-    }
-
-    /// <summary>从哪一块开始重算。前面有没写完的 <c>$$</c>，这里补上了结尾，就要从那里开始。</summary>
-    private int FirstChunk(int first, Span changed)
-    {
-        var open = Array.FindIndex(plain, 0, first, chunk => chunk.HasOpenMath);
-        if (open < 0) return first;
-        var line = new LineCursor(Text) { Next = changed.Start };
-        while (line.Next > 0 && !IsNewline(buffer[line.Next - 1])) line.Next--;
-        while (line.Next < count && line.Next <= changed.End)
+        var (firsts, chunk, line) = (new int[patches.Count], -1, 0);
+        for (var at = 0; at < firsts.Length; at++)
         {
-            line.Read();
-            if (line.IsMathFence) return open;
+            var first = Starts.Length == 0 ? 0 : Starts.LastAt(patches[at].At);
+            if (first != chunk && Starts.Length > 0) (chunk, line) = (first, Text.AfterNewline(Text.LineEnd(Starts[first])));
+            // 一块的第一行变了，可能就并到前一块里去了；公式少了结尾，也会变回普通文字并过去。
+            var isLoose = patches[at].At < line || line == count || plain[first].Nodes is { IsEmpty: false } nodes && nodes[0].Kind == NodeKind.Math;
+            firsts[at] = isLoose ? Math.Max(0, first - 1) : first;
         }
-        return first;
+        return firsts;
     }
 
-    /// <summary>前后的照旧，中间换成新的。引用的名字变了的，用到它的也要重算。</summary>
-    private void Settle(ReadOnlySpan<Chunk> before, List<Sketch> fresh, ReadOnlySpan<Chunk> after)
+    /// <summary>改过的几行里有 <c>$$</c> 的，从 <paramref name="open"/> 那一块重算。</summary>
+    private void Reopen(int open, IReadOnlyList<Step.Patch> patches, int[] firsts)
     {
-        if (after is [.., { Length: 0 }]) after = after[..^1];
+        var shift = 0;
+        for (var index = 0; index < firsts.Length; index++)
+        {
+            var start = patches[index].At + shift;
+            var end = start + patches[index].New.Length;
+            shift += patches[index].Grown;
+            if (firsts[index] <= open) continue;
+            var line = new LineCursor(Text) { Next = start };
+            while (line.Next > 0 && !IsNewline(buffer[line.Next - 1])) line.Next--;
+            while (line.Next < count && line.Next <= end)
+            {
+                line.Read();
+                if (line.IsMathFence) firsts[index] = open;
+            }
+        }
+        // 前面几处也要跟着从那里算起。
+        for (var index = firsts.Length - 2; index >= 0; index--) firsts[index] = Math.Min(firsts[index], firsts[index + 1]);
+    }
+
+    /// <summary>照旧的和新的接在一起。引用的名字变了的，用到它的也要重算。</summary>
+    private void Settle(List<Piece> pieces)
+    {
+        var (length, last) = (0, plain is [.., { Length: 0 } empty] ? empty : null);
+        foreach (var piece in pieces) length += piece.Fresh?.Count ?? piece.Kept.Length;
+        if (pieces is [.., { Fresh: null, Kept: var kept }] && last is not null && kept.End == plain.Length)
+        {
+            pieces[^1] = new Piece(kept with { End = kept.End - 1 }, null);
+            length--;
+        }
         // 以换行结尾的，后面还有一行可以写字。原来就有的接着用，屏幕上才知道后面没变。
         var isOpen = count == 0 || IsNewline(buffer[count - 1]);
-        var length = before.Length + fresh.Count + after.Length;
         var all = new Chunk[length + (isOpen ? 1 : 0)];
-        before.CopyTo(all);
-        for (var index = 0; index < fresh.Count; index++) all[before.Length + index] = fresh[index].Chunk;
-        after.CopyTo(all.AsSpan(before.Length + fresh.Count));
-        if (isOpen) all[length] = plain is [.., { Length: 0 } last] ? last : new Chunk();
+        var (fresh, isFresh, into) = (new List<Sketch>(), new bool[all.Length], 0);
+        foreach (var piece in pieces)
+        {
+            if (piece.Fresh is not { } sketches)
+            {
+                plain.AsSpan(piece.Kept.Start, piece.Kept.Length).CopyTo(all.AsSpan(into));
+                into += piece.Kept.Length;
+                continue;
+            }
+            fresh.AddRange(sketches);
+            foreach (var sketch in sketches) (all[into], isFresh[into++]) = (sketch.Chunk, true);
+        }
+        if (isOpen) all[length] = last ?? new Chunk();
 
         var (starts, at) = (new int[all.Length], 0);
         for (var index = 0; index < all.Length; at += all[index++].Length) starts[index] = at;
@@ -174,8 +207,7 @@ internal sealed class Document
         {
             for (var index = 0; index < all.Length; index++)
             {
-                var isFresh = index >= before.Length && index < before.Length + fresh.Count;
-                if (!isFresh && all[index].HasAsked(changed)) all[index] = Rebuild(starts[index], []);
+                if (!isFresh[index] && all[index].HasAsked(changed)) all[index] = Rebuild(starts[index], []);
             }
         }
         var (views, bases) = (Chunks, plain);

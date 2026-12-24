@@ -1,48 +1,80 @@
 namespace Markio.Text;
 
 /// <summary>一次改动。几处从前往后排，位置都按改之前的算。</summary>
-internal sealed class Step(params List<Step.Patch> patches)
+internal sealed class Step(List<Step.Patch> patches)
 {
     public readonly record struct Patch(int At, string Old, string New)
     {
         public Span Range => new(At, At + Old.Length);
+
+        /// <summary>多了几个字。</summary>
+        public int Grown => New.Length - Old.Length;
     }
 
-    public List<Patch> Patches => patches;
+    public List<Patch> Patches { get; private set; } = patches;
+
+    /// <summary>改之前、改之后光标都在哪里。空的是没说，就放在最后一处改动的后面。</summary>
+    public Values<Span> Before { get; init; }
+    public Values<Span> After { get; private set; }
+
+    public Step(List<Patch> patches, Values<Span> before, Values<Span> after) : this(patches) => (Before, After) = (before, after);
+
+    /// <summary>改之前、改之后各是哪一份文字，见 <see cref="Draft.State"/>。</summary>
+    public (long From, long To) States { get; set; }
 
     /// <summary>改回去要怎么改。</summary>
     public Step Inverse
     {
         get
         {
-            var (back, shift) = (new List<Patch>(patches.Count), 0);
-            foreach (var patch in patches)
+            var (back, shift) = (new List<Patch>(Patches.Count), 0);
+            foreach (var patch in Patches)
             {
                 back.Add(new Patch(patch.At + shift, patch.New, patch.Old));
-                shift += patch.New.Length - patch.Old.Length;
+                shift += patch.Grown;
             }
-            return new Step(back);
+            return new Step(back, After, Before) { States = (States.To, States.From) };
         }
     }
 
     /// <summary>给界面照着改的：从后往前排。</summary>
-    public Values<TextEdit> Edits => [.. patches.AsEnumerable().Reverse().Select(it => new TextEdit(it.Range, it.New))];
-
-    /// <summary>改完以后，光标放在最后一处的后面。</summary>
-    public Span Caret => Span.At(patches.Count > 0 ? patches[^1].At + patches[^1].New.Length + patches[..^1].Sum(it => it.New.Length - it.Old.Length) : 0);
-
-    /// <summary>接着打的字并进来。碰不到一起就是 <c>false</c>。</summary>
-    public bool Join(in Patch next)
+    public Values<TextEdit> Edits
     {
-        if (patches.Count != 1) return false;
-        var last = patches[0];
-        var end = last.At + last.New.Length;
-        if (next.At > end || next.Range.End < last.At) return false;
-        var (before, after) = (Math.Max(0, last.At - next.At), Math.Max(0, next.Range.End - end));
-        patches[0] = new Patch(
-            Math.Min(last.At, next.At),
-            next.Old[..before] + last.Old + next.Old[^after..],
-            last.New[..Math.Max(0, next.At - last.At)] + next.New + last.New[^Math.Max(0, end - next.Range.End)..]);
+        get
+        {
+            var edits = new TextEdit[Patches.Count];
+            for (var at = 0; at < edits.Length; at++) edits[^(at + 1)] = new TextEdit(Patches[at].Range, Patches[at].New);
+            return new Values<TextEdit>(edits);
+        }
+    }
+
+    /// <summary>改完以后光标都在哪里。</summary>
+    public Values<Span> Carets => After.Count > 0 ? After : [Span.At(Patches.Count > 0 ? Patches[^1].At + Patches[^1].New.Length + Patches[..^1].Sum(it => it.Grown) : 0)];
+
+    /// <summary>占多少地方。</summary>
+    public int Weight => Patches.Sum(it => it.Old.Length + it.New.Length);
+
+    /// <summary>接着打的字并进来，几个光标就一处接一处。有一处碰不到一起就是 <c>false</c>。</summary>
+    public bool Join(Step next)
+    {
+        if (Patches.Count != next.Patches.Count) return false;
+        var (joined, shift, edge) = (new List<Patch>(Patches.Count), 0, 0);
+        for (var index = 0; index < Patches.Count; index++)
+        {
+            var (last, patch) = (Patches[index], next.Patches[index]);
+            var start = last.At + shift;
+            var end = start + last.New.Length;
+            // 往前删到上一处里面去了，也分不清是谁的。
+            if (patch.At < edge || patch.At > end || patch.Range.End < start) return false;
+            if (index + 1 < Patches.Count && patch.Range.End > Patches[index + 1].At + shift + last.Grown) return false;
+            var (before, after) = (Math.Max(0, start - patch.At), Math.Max(0, patch.Range.End - end));
+            joined.Add(new Patch(
+                last.At - before,
+                patch.Old[..before] + last.Old + patch.Old[^after..],
+                last.New[..Math.Max(0, patch.At - start)] + patch.New + last.New[^Math.Max(0, end - patch.Range.End)..]));
+            (shift, edge) = (shift + last.Grown, Math.Max(end, patch.Range.End));
+        }
+        (Patches, After, States) = (joined, next.After, (States.From, next.States.To));
         return true;
     }
 
@@ -84,10 +116,15 @@ internal sealed class Step(params List<Step.Patch> patches)
 
     private static void AddClosely(string old, string now, int place, List<Patch> patches)
     {
-        var (a, b) = (Graphemes.Split(old), Graphemes.Split(now));
-        var isWhole = a.Count == 0 || b.Count == 0 || Math.Max(a.Count, b.Count) > Most;
+        // 只拆到知道太长为止，几十兆的不用整个拆成字。
+        var (a, b) = (Graphemes.Split(old, Most + 1), Graphemes.Split(now, Most + 1));
+        if (a.Count == 0 || b.Count == 0 || Math.Max(a.Count, b.Count) > Most)
+        {
+            patches.Add(new Patch(place, old, now));
+            return;
+        }
         var merged = new List<Difference.Change>();
-        foreach (var change in isWhole ? [new(new Span(0, a.Count), new Span(0, b.Count))] : Difference.Between(a, b, StringComparer.Ordinal))
+        foreach (var change in Difference.Between(a, b, StringComparer.Ordinal))
         {
             if (merged.Count > 0 && merged[^1] is var last && change.Old.Start - last.Old.End < Apart
                 && !a[last.Old.End..change.Old.Start].Exists(IsNewline))

@@ -77,16 +77,20 @@ public static class Links
     }
 
     /// <summary>一张图片的引用：<c>![说明](相对路径)</c>。</summary>
-    public static string Picture(string goal, string from, string label = "")
+    public static string Picture(string goal, string from, string label = "") => $"![{Caption(label)}]({Destination(goal, from)})";
+
+    /// <summary>放进 <c>[…]</c> 里的写法：记号转义过，换行当空格。</summary>
+    internal static string Caption(string label)
     {
-        var output = new StringBuilder("![");
-        foreach (var letter in Graphemes.Split(label.Trim()))
+        var (words, output) = (label.Trim(), new StringBuilder(label.Length));
+        // 一个一个地看，不按连着的字：记号紧挨着别的字合起来的，单看还是记号。
+        for (var at = 0; at < words.Length; at++)
         {
-            // 记号后面紧跟组合重音时，合起来是另一个字，记号却还是记号。
-            if ("\\[]`*_$<".Contains(letter[0])) output.Append('\\');
-            output.Append(letter[0] is '\n' or '\r' or '\v' or '\f' or '\x85' or '\u2028' or '\u2029' ? " " : letter);
+            if (words[at] == '\r' && at + 1 < words.Length && words[at + 1] == '\n') continue;
+            if ("\\[]`*_$<".Contains(words[at])) output.Append('\\');
+            output.Append(words[at] is '\n' or '\r' or '\v' or '\f' or '\x85' or '\u2028' or '\u2029' ? ' ' : words[at]);
         }
-        return output.Append("](").Append(Destination(goal, from)).Append(')').ToString();
+        return output.ToString();
     }
 
     /// <summary>比较名字用的键：不分大小写，也不分重音的合写与拆写。</summary>

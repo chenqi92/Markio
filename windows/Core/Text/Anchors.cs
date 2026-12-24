@@ -79,6 +79,20 @@ internal sealed class HeadingIndex
         return at;
     }
 
+    /// <summary>一层层写的，每一层写的什么、是哪个标题。本来就是一整个的只有一层，找不到就是空的。</summary>
+    public List<(string Part, int At)> Chain(string wanted)
+    {
+        if (After(0, wanted) is { } whole) return [(wanted, whole)];
+        var chain = new List<(string Part, int At)>();
+        foreach (var part in Words.Split(wanted, '#'))
+        {
+            if (Words.IsWhite(part)) continue;
+            if (After(chain.Count > 0 ? chain[^1].At + 1 : 0, part) is not { } next) return [];
+            chain.Add((part, next));
+        }
+        return chain;
+    }
+
     /// <summary>从第 <paramref name="from"/> 个标题往后找。</summary>
     private int? After(int from, string wanted)
     {

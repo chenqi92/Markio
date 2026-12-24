@@ -35,6 +35,25 @@ public class SizeTests : LibraryBench
         return 0;
     });
 
+    /// <summary>待办没有上限：正好、少一个、多一个都一个不漏，也不重。</summary>
+    [Theory, InlineData(199), InlineData(200), InlineData(201)]
+    public async Task 待办一个不漏(int count)
+    {
+        var desk = await Desk([.. Enumerable.Range(0, count).Select(at => ($"{at % 7}/{at}.md", $"- [ ] 第 {at} 件\n- [x] 做完的\n"))]);
+        var todos = await desk.Library.Todos();
+        Assert.Equal(Enumerable.Range(0, count).Select(at => $"第 {at} 件").Order(), todos.Select(todo => todo.Text).Order());
+        await Complete(desk.Library, todos[^1]);
+        Assert.Equal(todos.SkipLast(1).Select(todo => todo.Card.Id), (await desk.Library.Todos()).Select(todo => todo.Card.Id).OrderBy(id => todos.ToList().FindIndex(todo => todo.Card.Id == id)));
+    }
+
+    /// <summary>打开最后那一篇，只改方括号里那一个字。</summary>
+    private static async Task Complete(FileLibrary library, Todo todo)
+    {
+        var opened = await library.Open(todo.Card.Id);
+        Assert.Equal("[ ]", opened.Text.Substring(todo.Mark - 1, 3));
+        Assert.IsType<SaveResult.Written>(await library.Save(todo.Card.Id, $"{opened.Text[..todo.Mark]}x{opened.Text[(todo.Mark + 1)..]}", opened.Version));
+    }
+
     [Fact]
     public async Task 很多篇也查得快()
     {
@@ -60,7 +79,11 @@ public class SizeTests : LibraryBench
             if (Many is null) Assert.True(best < TimeSpan.FromMilliseconds(500), $"{query} 用了 {best}");
         }
         Assert.Equal(count, (await Timed("标签", library.Tags))[0].Count);
-        Assert.Equal((count + 2) / 3, (await Timed("待办", () => library.Todos())).Count);
+        var todos = await Timed("待办", () => library.Todos());
+        Assert.Equal(((count + 2) / 3, (count + 2) / 3), (todos.Count, todos.Select(todo => todo.Card.Id).Distinct().Count()));
+        await Timed("勾掉最后一个", () => Complete(library, todos[^1]));
+        var left = await library.Todos();
+        Assert.Equal((todos.Count - 1, false), (left.Count, left.Any(todo => todo.Card.Id == todos[^1].Card.Id)));
         var one = (await library.Docs()).Single(card => card.Path == "1/第1篇.md").Id;
         Assert.Equal(2, (await Timed("反向链接", () => library.Backlinks(one))).Count);
         var opened = await Timed("打开", () => library.Open(one));

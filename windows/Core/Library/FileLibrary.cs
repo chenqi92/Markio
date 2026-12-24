@@ -1,3 +1,5 @@
+using Markio.Text;
+
 namespace Markio;
 
 /// <summary>资料库，文件都在本机的文件夹里。</summary>
@@ -12,6 +14,10 @@ public sealed class FileLibrary : ILibrary
     private readonly Joining joining;
     private readonly Docs docs;
     private readonly Lookup lookup;
+    private readonly Moving moving;
+    private readonly Replacing replacing;
+    private readonly Retitle retitle;
+    private readonly HandOff handOff;
 
     public FileLibrary(string home, string files, string device, ISecretStore secrets) : this(home, files, device, secrets, new Web(), new Pace())
     {
@@ -24,6 +30,10 @@ public sealed class FileLibrary : ILibrary
         joining = new Joining(sites, keeper);
         docs = new Docs(sites, keeper);
         lookup = new Lookup(sites, keeper);
+        moving = new Moving(sites, keeper, lookup, docs);
+        replacing = new Replacing(sites, keeper, lookup, docs);
+        retitle = new Retitle(sites, keeper, lookup, replacing);
+        handOff = new HandOff(sites, keeper);
     }
 
     public event Action<LibraryEvent>? Happened
@@ -97,9 +107,27 @@ public sealed class FileLibrary : ILibrary
 
     public Task<DocCard> Create(PlaceId place, string folder, string name, string text) => Do(() => docs.Create(place, folder, name, text));
 
-    public Task<OpenedDoc> Open(DocId id) => Do(() => docs.Open(id));
+    public Task<DocCard> Card(DocId id) => Do(() => docs.Find(id));
 
-    public Task<SaveResult> Save(DocId id, string text, string version) => Do(() => docs.Save(id, text, version));
+    public Task<OpenedDoc> Open(DocId id, bool isQuiet = false) => Do(() => docs.Open(id, isQuiet));
+
+    public Task<OpenedDoc> Open(string path, PlaceId place, TextEncoding? encoding = null) => Do(() => docs.Open(path, place, encoding));
+
+    public Task<OpenedDoc> Reopen(DocId id, TextEncoding encoding) => Do(() => docs.Reopen(id, encoding));
+
+    public Task<DocId> IdOf(string path, PlaceId place) => Do(() => docs.IdOf(path, place));
+
+    public Task<SaveResult> Save(DocId id, string text, string version, Coding? coding = null) => Do(() => docs.Save(id, text, version, coding));
+
+    public Task<DocCard> OpenFile(string file, TextEncoding? encoding = null) => Do(() => docs.OpenFile(file, encoding));
+
+    public Task<DocId?> Find(string file) => Do(() => docs.Find(file));
+
+    public Task<DocCard> Bring(string file, PlaceId place, string folder) => Do(() => docs.Bring(file, place, folder));
+
+    public Task<DocCard> SaveAs(string text, Coding coding, string file, bool isReplacing = false) => Do(() => docs.SaveAs(text, coding, file, isReplacing));
+
+    public Task LookAgain() => Do(docs.LookAgain);
 
     public Task<IReadOnlyList<Rescue>> Rescues() => Do(() => sites.Rescues.All);
 
@@ -111,11 +139,11 @@ public sealed class FileLibrary : ILibrary
 
     public Task<DocCard> SetAside(DocId id, string text) => Do(() => docs.SetAside(id, text));
 
-    public Task<int> Move(DocId id, string path) => Do(() => new Moving(sites, keeper, lookup, id).Run(path));
+    public Task<int> Move(DocId id, string path) => Do(() => moving.Move(id, path));
 
     public Task Trash(DocId id) => Do(() => docs.Trash(id));
 
-    public Task Tidy(DocId id) => Do(() => docs.Tidy(id, path => new Moving(sites, keeper, lookup, id).Run(path)));
+    public Task Tidy(DocId id) => Do(() => docs.Tidy(id, path => moving.Move(id, path)));
 
     public Task<IReadOnlyList<Binned>> Binned() => Do(docs.Binned);
 
@@ -136,6 +164,81 @@ public sealed class FileLibrary : ILibrary
     public Task Write(byte[] data, string path, PlaceId place) => Do(() => docs.Write(data, path, place));
 
     public Task<byte[]> Read(string path, PlaceId place) => Do(() => docs.Read(path, place));
+
+    // 文件树
+
+    public Task<FileTree> Tree(PlaceId place) => Do(async () =>
+    {
+        sites.Site(place);
+        var shelf = sites.Records.Shelf;
+        // 几万个文件要摆一会儿，不占着资料库。
+        var tree = await Task.Run(() => shelf.Tree(place));
+        // 没人在看磁盘的话，去看一遍。
+        if (tree.IsPartial) _ = Crowd.Ended(keeper.Surveyed(place));
+        return tree;
+    });
+
+    public Task<string> FileOf(DocId id) => Do(() =>
+        sites.LooseOf(id)?.File ?? (sites.Records.Shelf.KnownOf(id) is { IsGone: false } known ? sites.FolderOf(known.Place).Full(known.Path) : throw Sites.Gone()));
+
+    public Task<string> MakeFolder(string path, PlaceId place) => Do(() => moving.MakeFolder(path, place));
+
+    public Task<string> MoveFolder(string path, string goal, PlaceId place) => Do(() => moving.MoveFolder(path, goal, place));
+
+    public Task TrashFolder(string path, PlaceId place) => Do(() => docs.TrashFolder(path, place));
+
+    public Task<Moved> Move(string path, string goal, PlaceId place) => Do(() => moving.Move(path, goal, place));
+
+    public Task Trash(string path, PlaceId place) => Do(() => docs.Trash(path, place));
+
+    public Task<string> Duplicate(string path, PlaceId place) => Do(() => moving.Duplicate(path, place));
+
+    // 全库查找和替换
+
+    public IAsyncEnumerable<FileHits> Grep(Query query, Scope? scope = null, Glob? only = null, CancellationToken cancel = default) =>
+        replacing.Grep(query, scope ?? Scope.All.It, only ?? Glob.All, cancel);
+
+    public Task<ReplaceReport> Replace(IReadOnlyList<FileHits> files, Query query, string words, CancellationToken cancel = default) =>
+        Do(() => replacing.Replace(files, query, words, cancel));
+
+    public Task<ReplaceReport> Undo(ReplaceReport report, CancellationToken cancel = default) => Do(() => replacing.Undo(report, cancel));
+
+    public Task<ReplaceReport> RenameTag(string old, string now, CancellationToken cancel = default) => Do(() => replacing.RenameTag(old, now, cancel));
+
+    // 标题换说法、带走几篇
+
+    public Task<Retitling> Retitling(DocId id, int heading, string name) => Do(() => retitle.Look(id, heading, name));
+
+    public Task<Retitling> Retitling(DocId id, IReadOnlyList<Heading> was) => Do(() => retitle.Look(id, was));
+
+    public Task<ReplaceReport> Retitle(Retitling plan, IReadOnlySet<string>? leaving = null, CancellationToken cancel = default) =>
+        Do(() => retitle.Apply(plan, leaving ?? new HashSet<string>(), cancel));
+
+    public Task<Outgoing> Outgoing(IReadOnlyList<DocId> docs, bool withLinked = false, CancellationToken cancel = default) => Do(() => handOff.Look(docs, withLinked, cancel));
+
+    public Task<string> HandOff(Outgoing plan, string folder, string name, IReadOnlySet<string>? leaving = null, IProgress<(int Done, int All)>? progress = null,
+        CancellationToken cancel = default) => Do(() => handOff.Copy(plan, leaving ?? new HashSet<string>(), folder, name, progress, cancel));
+
+    // 收藏、最近打开、上次开着什么
+
+    public Task<IReadOnlyList<Star>> Stars() => Do(IReadOnlyList<Star> () => lookup.Stars());
+
+    public Task SetStar(bool isOn, string path, PlaceId place) => Do(async () =>
+    {
+        var isFolder = await sites.FolderOf(place).Run(folder => folder.IsFolder(Paths.Check(path)));
+        var star = new Star(place, path, isFolder, isFolder ? null : await docs.IdOf(path, place));
+        var rest = sites.Marks.Stars.Where(one => one.Place != place || one.Path != path && (one.Doc is null || one.Doc != star.Doc));
+        sites.Marks.SetStars(isOn ? [.. rest, star] : [.. rest]);
+        sites.Hub.DocsChanged(place);
+    });
+
+    public Task<IReadOnlyList<Recent>> Recents() => Do(IReadOnlyList<Recent> () => lookup.Recents());
+
+    public Task ForgetRecent(DocId? id = null) => Do(() => sites.Marks.SetEntries(id is null ? [] : sites.Marks.Entries.FindAll(one => one.Id != id)));
+
+    public Task<Session?> LastSession() => Do(() => lookup.LastSession());
+
+    public Task Remember(Session now) => Do(() => sites.Sessions.Remember(now));
 
     // 查
 
@@ -174,7 +277,11 @@ public sealed class FileLibrary : ILibrary
     /// <summary>等不及了只是不再等：传着的那一趟照样走完。</summary>
     public Task Flush(TimeSpan? most = null) => Crowd.Ended(Do(keeper.Flush).WaitAsync(most ?? Timeout.InfiniteTimeSpan));
 
-    public Task Stop() => Do(keeper.Stop);
+    public Task Stop() => Do(() =>
+    {
+        sites.Sessions.Write();
+        return keeper.Stop();
+    });
 
     /// <summary>停下来，关上所有的文件。之后再叫都会说已经关上了。</summary>
     public async ValueTask DisposeAsync()

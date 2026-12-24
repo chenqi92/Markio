@@ -10,10 +10,16 @@ namespace Markio.Ui;
 /// <summary>菜单和小对话框。</summary>
 internal static class Menus
 {
+    /// <summary>空的不要；前后没有东西隔的线也不要。</summary>
     public static MenuFlyout Of(params MenuFlyoutItemBase?[] items)
     {
         var menu = new MenuFlyout();
-        foreach (var item in items) if (item is not null) menu.Items.Add(item);
+        foreach (var item in items)
+        {
+            if (item is null || item is MenuFlyoutSeparator && menu.Items.LastOrDefault() is null or MenuFlyoutSeparator) continue;
+            menu.Items.Add(item);
+        }
+        if (menu.Items.LastOrDefault() is MenuFlyoutSeparator) menu.Items.RemoveAt(menu.Items.Count - 1);
         return menu;
     }
 
@@ -36,16 +42,17 @@ internal static class Menus
     }
 
     /// <summary>前面打着勾的。</summary>
-    public static ToggleMenuFlyoutItem Toggle(string name, bool isOn, Action act)
+    public static MenuFlyoutItem Toggle(string name, bool isOn, Action act)
     {
         var item = new ToggleMenuFlyoutItem { Text = name, IsChecked = isOn };
         item.Click += (_, _) => act();
         return item;
     }
 
-    public static MenuFlyoutSubItem Sub(string name, Glyph glyph, IEnumerable<MenuFlyoutItemBase> items)
+    public static MenuFlyoutSubItem Sub(string name, Glyph? glyph, IEnumerable<MenuFlyoutItemBase> items)
     {
-        var sub = new MenuFlyoutSubItem { Text = name, Icon = Icon(glyph, Use.Ink2) };
+        var sub = new MenuFlyoutSubItem { Text = name };
+        if (glyph is not null) sub.Icon = Icon(glyph, Use.Ink2);
         foreach (var item in items) sub.Items.Add(item);
         return sub;
     }
@@ -84,7 +91,20 @@ internal static class Menus
     private static readonly Layers layers = new();
 
     /// <summary>对话框都从这里开。系统同时只许开一个，再开就抛错：后开的先请前一个收起来，自己关了再把它摆回去。</summary>
-    public static Task<ContentDialogResult> Show(ContentDialog dialog) => layers.Show(dialog, () => dialog.ShowAsync().AsTask(), dialog.Hide);
+    public static async Task<ContentDialogResult> Show(ContentDialog dialog)
+    {
+        try
+        {
+            return await layers.Show(dialog, () => dialog.ShowAsync().AsTask(), dialog.Hide);
+        }
+        finally
+        {
+            Closed?.Invoke();
+        }
+    }
+
+    /// <summary>对话框关上了，键盘该回原来的地方。</summary>
+    public static event Action? Closed;
 
     /// <summary>不等人点，自己关上。被别的盖着的，也不再摆回来。</summary>
     public static void Close(ContentDialog dialog) => layers.Close(dialog);

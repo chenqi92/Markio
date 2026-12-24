@@ -45,6 +45,13 @@ public sealed class Pictures(ILibrary library, DocCard card, Func<double> room)
         Arrived?.Invoke(target);
     }
 
+    /// <summary>等它取来。打印、导出的时候用，那时候可能还没在屏幕上排过。</summary>
+    public async Task<Sight?> Get(string target)
+    {
+        if (!slots.TryGetValue(target, out var slot) || !slot.IsReady) slots[target] = slot = (true, await Look(target));
+        return slot.Sight;
+    }
+
     private async Task<Sight?> Look(string target)
     {
         // 站外的图不去取：打开一篇文档不该让别人的网站知道。

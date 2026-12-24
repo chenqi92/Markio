@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Net;
 using System.Text;
 using Markio.Design;
+using Markio.Formulas;
 using Markio.Handwriting;
 using Markio.Text;
 using Look = Markio.Design.Look;
@@ -30,13 +31,31 @@ public sealed class WebPage
     private readonly StringBuilder html = new();
     private readonly PageStyle page;
     private readonly Func<string, Pictures.Sight?> sight;
+    private readonly IReadOnlyList<PaintLine> lines;
     private readonly string text;
     private readonly Sheet sheet = new();
 
     /// <param name="skin">印在白纸上，总是用白天的颜色。</param>
     /// <param name="face">一串候选字体里，这台机器上用哪个。</param>
-    public static string Of(string title, string text, Skin skin, Func<IReadOnlyList<string>, string> face, Func<string, Pictures.Sight?> sight) =>
-        new WebPage(text, new PageStyle(new Look(skin, false), Paper + 96, false, 14.5 / skin.Type.Size, face), sight).Make(title);
+    /// <param name="diagram">画好的图表，没有就放原文。</param>
+    public static string Of(string title, string text, Skin skin, Func<IReadOnlyList<string>, string> face, Func<string, Pictures.Sight?> sight, Func<string, DiagramDrawing?>? diagram = null) =>
+        new WebPage(text, new PageStyle(new Look(skin, false), Paper + 96, false, Letter / skin.Type.Size, face), sight).Make(title, diagram ?? (_ => null));
+
+    /// <summary>印在纸上的字多大。</summary>
+    private const double Letter = 14.5;
+
+    /// <summary>正开着的一篇：图、图表都等齐了再写，只看着源码、还没往下翻的也一样。</summary>
+    public static async Task<string> Of(Editor editor, Skin skin, Func<IReadOnlyList<string>, string> face)
+    {
+        var text = editor.Draft.Text;
+        var diagrams = new Dictionary<string, DiagramDrawing?>();
+        foreach (var line in new Draft(text).Paint(0, null).Lines.ToList())
+        {
+            if (line.Kind is PaintKind.Picture picture) await editor.Pictures.Get(picture.Target);
+            if (line.Kind is PaintKind.Drawing { IsDiagram: true, IsFirst: true } drawing && !diagrams.ContainsKey(drawing.Source) && editor.Model.Diagrams is { } own) diagrams[drawing.Source] = await own.Picture(drawing.Source, skin, Letter);
+        }
+        return Of(editor.Card.Name, text, skin, face, editor.Pictures.Find, diagrams.GetValueOrDefault);
+    }
 
     private WebPage(string text, PageStyle page, Func<string, Pictures.Sight?> sight)
     {
@@ -44,7 +63,7 @@ public sealed class WebPage
         var draft = new Draft(text);
         this.text = draft.Text;
         sheet.Renew(this.text);
-        new Styler(page, new NoRuler(), Fit).Lay(draft.Paint(0, null).Lines, sheet, this.text, Span.At(-1));
+        lines = draft.Paint(0, null).Lines.ToList();
     }
 
     private double Size => page.Size;
@@ -86,12 +105,15 @@ public sealed class WebPage
         return string.Join(';', parts);
     }
 
-    private string Make(string title)
+    private string Make(string title, Func<string, DiagramDrawing?> diagram)
     {
+        var ruler = new NoRuler();
+        new Styler(page, ruler, Fit, new Maths(ruler, page.Font(Voice.Text), page.Font(Voice.Mono)), (source, _) => diagram(source) is { } drawn ? new DiagramState.Ready(drawn) : DiagramState.Broken.It).Lay([.. lines], sheet, text, Span.At(-1));
+        var hasMath = sheet.Rows.Any(it => it.Look is { Maths.Count: > 0 } or { Figure.Sight: Sight.Formula });
         html.Append($$"""
             <!doctype html>
             <html lang="zh-CN"><head><meta charset="utf-8"><title>{{Safe(title)}}</title>
-            <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'">
+            <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; font-src data:; style-src 'unsafe-inline'">
             <style>
             @page { margin: 18mm }
             :root { color-scheme: light }
@@ -109,6 +131,8 @@ public sealed class WebPage
             td, th { vertical-align: top; white-space: pre-wrap; overflow-wrap: anywhere; text-align: left }
             a { color: inherit; text-decoration: none }
             img, svg { display: block }
+            .drawn svg { max-width: 100%; height: auto; margin: 0 auto }
+            {{(hasMath ? WebMath.Sheet() : "")}}
             </style></head><body><main>
 
             """);
@@ -165,6 +189,12 @@ public sealed class WebPage
             // 标题下面空的一行跟着标题走，不能让标题一个人留在页底。
             var isAfter = at > 0 && sheet.Rows[at - 1].Look.Kind is PaintKind.Heading;
             html.Append($"<div class=\"row{(isAfter ? " after" : "")}\" style=\"height:{Px(look.Height + look.SpaceAbove + look.SpaceBelow)}{Ruled(look)}\"></div>\n");
+            return;
+        }
+        if (look.Kind is PaintKind.Drawing)
+        {
+            // 图都画在头一行上，后面几行收着的不占地方。
+            if (look.Figure is { } figure) Show(look, figure);
             return;
         }
         if (look.Picture is { } picture)
@@ -271,10 +301,13 @@ public sealed class WebPage
         foreach (var wash in look.Washes) Cut(wash.Range);
         foreach (var dots in look.Dots) Cut(dots.Range);
         foreach (var lead in look.Leads) Cut(lead.Range);
+        foreach (var sum in look.Maths) Cut(new Span(sum.Place, sum.Place + 1));
         foreach (var (start, end) in cuts.Zip(cuts.Skip(1)))
         {
             var (own, at) = (ground, from + start);
             foreach (var run in runs) if (run.Range.Start <= start && start < run.Range.End) own = run.Look;
+            var math = look.Maths.FirstOrDefault(it => it.Place == at);
+            if (math is not null) own = ground;
             if (own.IsHidden) continue;
             var style = new List<string> { Style(own, ground) };
             if (look.Dots.Any(it => it.Range.Start <= at && at < it.Range.End) && !own.IsLeaning) style.Add("text-emphasis:filled dot;-webkit-text-emphasis:filled dot;text-emphasis-position:under right;-webkit-text-emphasis-position:under right");
@@ -292,7 +325,7 @@ public sealed class WebPage
             if (goal is not null && Slot.Link == "underline") style.Add($"text-decoration:underline {Paint(page[Use.Link].Faded(0.45))} 1px;text-underline-offset:.18em");
             var css = string.Join(';', style.Where(it => it.Length > 0));
             var isWeb = goal is { IsExternal: true } && Uri.TryCreate(goal.Target, UriKind.Absolute, out var link) && link.Scheme is "http" or "https" or "mailto";
-            var body = Safe(words[start..end]);
+            var body = math is not null && Formula.Of(math.Source) is { } formula ? WebMath.Of(formula, math.Source, isDisplay: false) : Safe(words[start..end]);
             if (css.Length == 0 && !isWeb) html.Append(body);
             else html.Append(isWeb ? $"<a href=\"{Safe(goal!.Target)}\" style=\"{css}\">{body}</a>" : $"<span style=\"{css}\">{body}</span>");
         }
@@ -346,6 +379,20 @@ public sealed class WebPage
             html.Append("</tr>").Append(isHead ? "</thead>" : "");
         }
         html.Append("</table>");
+    }
+
+    private void Show(LineLook look, Figure figure)
+    {
+        var gap = Px(page.Size * 0.6);
+        switch (figure.Sight)
+        {
+            case Sight.Formula it when Formula.Of(it.Source) is { } formula:
+                html.Append($"<div class=\"keep\" style=\"padding:{gap} 0 {gap} {Px(look.Indent)};font-size:{Px(page.Size * 1.08)}\">{WebMath.Of(formula, it.Source, isDisplay: true)}</div>\n");
+                break;
+            case Sight.Diagram it:
+                html.Append($"<figure class=\"drawn\" style=\"padding:{gap} 0 {gap} {Px(look.Indent)}\">{it.Drawing.Svg}</figure>\n");
+                break;
+        }
     }
 
     private void Show(LineLook look, Picture picture)

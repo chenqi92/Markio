@@ -141,9 +141,15 @@ public class NetworkTests : LibraryBench
         using var full = new Socket(SocketType.Stream, ProtocolType.Tcp);
         full.Bind(new IPEndPoint(IPAddress.Loopback, 0));
         full.Listen(0);
-        var queue = Enumerable.Range(0, 4).Select(_ => Own(new Socket(SocketType.Stream, ProtocolType.Tcp) { Blocking = false })).ToList();
-        foreach (var one in queue) Assert.Throws<SocketException>(() => one.Connect(full.LocalEndPoint!));
-        await Task.Delay(100);
+        // 机器忙的时候排队也慢，连着两个都进不去才算真的满了。
+        for (var (stuck, turn) = (0, 0); stuck < 2; turn++)
+        {
+            Assert.True(turn < 20, "门口一直排不满");
+            var one = Own(new Socket(SocketType.Stream, ProtocolType.Tcp) { Blocking = false });
+            Assert.Throws<SocketException>(() => one.Connect(full.LocalEndPoint!));
+            await Task.Delay(100);
+            stuck = one.Poll(0, SelectMode.SelectWrite) ? 0 : stuck + 1;
+        }
         var remote = new WebDav(new Uri($"http://127.0.0.1:{((IPEndPoint)full.LocalEndPoint!).Port}/dav/"), "小陈", "密码", web);
         var trouble = await Refuses(() => remote.List(default));
         Assert.Equal((TroubleCode.Offline, "连不上这台服务器"), (trouble.Code, trouble.Message));

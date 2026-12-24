@@ -31,6 +31,9 @@ internal static class Fold
         return output.ToString();
     }
 
+    /// <summary>一个码位的小写。变了以后不止一个的（<c>İ</c>）原样返回，前后的位置才对得上。</summary>
+    public static int Small(int code) => Lowers.Of(code);
+
     /// <summary>重音写成一个字还是拆成两个，看起来一样，查表之前都换成合写的那一种。</summary>
     public static string Compose(string text)
     {

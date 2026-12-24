@@ -166,6 +166,173 @@ public class EditorTests : DesktopBench
     });
 
     [Fact]
+    public void 行首打斜杠列出能放的_挑中了换上去_撤销一次就回来() => Writing("上\n\n", open =>
+    {
+        var editor = open.Editor;
+        open.Paper.Choose(3);
+        open.Paper.Type("/");
+        Assert.Equal(["大标题", "标题", "小标题", "列表", "编号", "待办", "引用", "图片", "手写", "表格", "代码块", "公式", "图表", "提示块", "分隔线"], editor.Choices.Select(it => it.Name));
+        // 拼音、首字母、英文、汉字都找得到，说得正好的排在前面。
+        open.Paper.Type("bt");
+        Assert.Equal("标题", editor.Choices[0].Name);
+        foreach (var (words, name) in ((string, string)[])[("bg", "表格"), ("biaog", "表格"), ("math", "公式"), ("代码", "代码块"), ("H3", "小标题"), ("tsk", "提示块")])
+        {
+            open.Paper.Choose(4, open.Paper.Text.Length);
+            open.Paper.Put("");
+            open.Paper.Put(words);
+            Assert.True(editor.Choices.Count > 0 && editor.Choices[0].Name == name, $"{words}：{string.Join(' ', editor.Choices.Select(it => it.Name))}");
+        }
+        open.Paper.Choose(4, open.Paper.Text.Length);
+        open.Paper.Put("bg");
+        Assert.True(editor.Choose(ChoiceStep.Accept));
+        Assert.Equal("上\n\n|  |  |\n| --- | --- |\n|  |  |\n\n", open.Paper.Text);
+        Assert.Equal(Span.At(5), open.Paper.Selection);
+        Assert.Empty(editor.Choices);
+        editor.Undo();
+        Assert.Equal("上\n\n/bg", open.Paper.Text);
+        Assert.Empty(editor.Choices);
+        editor.RedoStep();
+        Assert.StartsWith("上\n\n|  |", open.Paper.Text, StringComparison.Ordinal);
+    });
+
+    [Fact]
+    public void 斜杠只在行首问_列表里也算_上下挑退出收() => Writing("- 甲", open =>
+    {
+        var editor = open.Editor;
+        open.Paper.Choose(3);
+        open.Paper.Type("/");
+        Assert.Empty(editor.Choices);
+        open.Paper.Erase();
+        open.Paper.Type("\n、");
+        Assert.Equal(15, editor.Choices.Count);
+        Assert.True(editor.Choose(ChoiceStep.Up));
+        Assert.Equal(14, editor.Chosen);
+        editor.Choose(ChoiceStep.Down);
+        editor.Choose(ChoiceStep.Down);
+        Assert.Equal(1, editor.Chosen);
+        // 按了退出就不再出来，接着打也不出来；回车照平常的来。
+        editor.Choose(ChoiceStep.Cancel);
+        Assert.Empty(editor.Choices);
+        open.Paper.Type("b");
+        Assert.Empty(editor.Choices);
+        Assert.False(editor.Choose(ChoiceStep.Accept));
+        // 没有像的，不列；空格以后也不列。
+        open.Paper.Type("\n/没有这个");
+        Assert.Empty(editor.Choices);
+    });
+
+    [Fact]
+    public void 斜杠挑待办_图片() => Writing("/db", open =>
+    {
+        var (editor, asked) = (open.Editor, new List<Does>());
+        editor.Reach = act => asked.Add(act.Does);
+        open.Paper.Choose(3);
+        open.Paper.Erase();
+        open.Paper.Type("b");
+        Assert.Equal("待办", editor.Choices[0].Name);
+        editor.Choose(editor.Choices[0]);
+        Assert.Equal("- [ ] ", open.Paper.Text);
+        open.Paper.Type("买茶\n\n");
+        Assert.Equal("- [ ] 买茶\n\n", open.Paper.Text);
+        open.Paper.Type("/tp");
+        editor.Choose(ChoiceStep.Accept);
+        Assert.Equal("- [ ] 买茶\n\n", open.Paper.Text);
+        Assert.Equal([Does.Picture], asked);
+        // 工具栏上点的，也把打了一半的 /… 换掉。
+        open.Paper.Type("/");
+        Assert.True(editor.Take(Acts.Inserts[1]));
+        Assert.Equal("- [ ] 买茶\n\n```\n\n```\n\n", open.Paper.Text);
+        Assert.False(editor.Take(Acts.Inserts[1]));
+    });
+
+    [Fact]
+    public void 专注时只有正写的一段清楚_光标那一行不动_出来还在原来的地方() => Writing("甲\n乙\n\n丙\n\n```\n码\n\n码\n```\n\n尾", open =>
+    {
+        var (editor, paper) = (open.Editor, open.Paper);
+        string? Clear() => paper.Focus is { } focus ? paper.Text[focus.Start..focus.End] : null;
+        paper.Choose(1);
+        paper.Top = 3;
+        editor.IsDim = true;
+        Assert.Equal(("甲\n乙\n", 1), (Clear(), paper.Centered));
+        // 没有动过，出来还翻在进去时的地方。
+        paper.Top = 9;
+        editor.IsDim = false;
+        Assert.Equal((null, 3), (Clear(), paper.Top));
+        editor.IsDim = true;
+        paper.Centered = null;
+        paper.Choose(5);
+        Assert.Equal("丙\n", Clear());
+        // 用鼠标点的不跳，打了字才摆正。
+        Assert.Null(paper.Centered);
+        paper.Type("一");
+        Assert.Equal(6, paper.Centered);
+        paper.Type("\n");
+        Assert.Equal(paper.Selection.Start, paper.Centered);
+        // 代码块中间的空行不隔开。
+        paper.Choose(paper.Text.IndexOf('码'));
+        Assert.Equal("```\n码\n\n码\n```\n", Clear());
+        // 键盘走开了就都照平常画，回来接着。
+        editor.Write(false);
+        Assert.Null(Clear());
+        editor.Write(true);
+        Assert.NotNull(Clear());
+        // 写过字的，出来停在写的地方。
+        paper.Top = 12;
+        editor.IsDim = false;
+        Assert.Equal((null, 12), (Clear(), paper.Top));
+    });
+
+    /// <summary>源码那一面短，一屏放得下，翻不动；回来还得在原处。</summary>
+    [Fact]
+    public void 来回换十次_字_选区_翻到的地方都不变() => Loop.Run(async () =>
+    {
+        const string text = "# 题\r\n\r\n用**山水**上，$x^2$ 和 😀\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n![图](a.png)\n\n```js\nlet a\n```\n\n末 ";
+        var desk = await Desk([("记.md", text)]);
+        var model = new AppModel(desk.Library, new Memory()) { IsDesk = true, OpensIn = ViewMode.Page };
+        await model.Refresh();
+        var editor = (await model.Edit(await desk.Id("记.md"), Skins.Page(), new EvenRuler()))!;
+        var paper = new Paper(editor);
+        editor.Attach(paper);
+        editor.Write(true);
+        var (whole, top) = (editor.Draft.Text, editor.Draft.Text.IndexOf("```", StringComparison.Ordinal));
+        var select = new Span(whole.IndexOf("山水", StringComparison.Ordinal), whole.IndexOf("上，", StringComparison.Ordinal));
+        paper.Choose(select.Start, select.End);
+        paper.Top = top;
+        for (var time = 0; time < 10; time++)
+        {
+            var next = time % 2 == 0 ? ViewMode.Source : ViewMode.Page;
+            editor.Detach();
+            editor.Turn(next);
+            if (next == ViewMode.Source)
+            {
+                var code = new CodePaper(editor) { Most = 0 };
+                editor.Attach(code);
+                Assert.Equal((whole, select), (code.Text, code.Carets.All[0].Range));
+            }
+            else
+            {
+                paper = new Paper(editor);
+                editor.Attach(paper);
+                Assert.Equal((whole, select, top), (paper.Text, paper.Selection, paper.Top));
+            }
+        }
+        // 中间自己翻过的，照翻到的地方来。
+        editor.Detach();
+        editor.Turn(ViewMode.Source);
+        var last = new CodePaper(editor);
+        editor.Attach(last);
+        last.Top = 0;
+        editor.Detach();
+        editor.Turn(ViewMode.Page);
+        paper = new Paper(editor);
+        editor.Attach(paper);
+        Assert.Equal(0, paper.Top);
+        Assert.True(editor.IsSaved);
+        await editor.Close();
+        Assert.Equal(text, desk.Folder.Text("记.md"));
+    });
+
+    [Fact]
     public void 连着几个一样的字中间插一个() => Writing("啊啊啊", open =>
     {
         open.Paper.Choose(1);
@@ -198,7 +365,54 @@ public class EditorTests : DesktopBench
     });
 
     /// <summary>只有头的 PNG，量大小够了。</summary>
-    private static byte[] Png(byte width, byte height) => [0x89, .. "PNG\r\n"u8, 0x1A, 0x0A, 0, 0, 0, 13, .. "IHDR"u8, 0, 0, 0, width, 0, 0, 0, height, 8, 6, 0, 0, 0, 0, 0, 0, 0];
+    internal static byte[] Png(byte width, byte height) => [0x89, .. "PNG\r\n"u8, 0x1A, 0x0A, 0, 0, 0, 13, .. "IHDR"u8, 0, 0, 0, width, 0, 0, 0, height, 8, 6, 0, 0, 0, 0, 0, 0, 0];
+
+    [Fact]
+    public void 粘贴的图各存各的_照相对路径写_关了再开还在() => Loop.Run(async () =>
+    {
+        var desk = await Desk([("读书/记 事.md", "上\n"), ("读书/附件/图片 1.png", "占着名字")]);
+        var model = new AppModel(desk.Library, new Memory());
+        await model.Refresh();
+        var id = await desk.Id("读书/记 事.md");
+        var editor = (await model.Edit(id, Skins.Page(), new EvenRuler()))!;
+        var paper = new Paper(editor);
+        editor.Attach(paper);
+        editor.Write(true);
+        paper.Choose(1);
+        // 同一秒里贴了两张，名字一样；再加一张只差大小写的。
+        var paths = new List<string>();
+        foreach (var (name, size) in ((string, byte)[])[("图片 1.png", 40), ("图片 1.png", 60), ("图片 1.PNG", 80)]) paths.Add(await editor.Attach(Png(size, 20), name, "附件"));
+        Assert.Equal(3, paths.Select(it => it.ToLowerInvariant()).Distinct().Count());
+        Assert.Equal("占着名字", desk.Folder.Text("读书/附件/图片 1.png"));
+        Assert.All(paths, it => Assert.StartsWith("读书/附件/", it, StringComparison.Ordinal));
+        Assert.DoesNotContain("读书", editor.Draft.Text, StringComparison.Ordinal);
+        await editor.Close();
+        await model.Finished();
+        var again = new Editor(model, await desk.Library.Open(id), Skins.Page(), new EvenRuler());
+        var next = new Paper(again);
+        again.Attach(next);
+        var shown = next.Sheet.Rows.Select(it => it.Look.Picture?.Target).OfType<string>().ToList();
+        Assert.Equal(3, shown.Count);
+        foreach (var target in shown) Assert.NotNull(await again.Pictures.Get(target));
+        Assert.Equal([20.0, 30, 40], shown.Select(it => again.Pictures.Find(it)!.Width));
+        await again.Close();
+    });
+
+    [Fact]
+    public void 公式和图表里回车只换行_制表键缩进() => Writing("$$\na\n$$\n\n```mermaid\ngraph TD\n```\n", open =>
+    {
+        open.Paper.Choose(4);
+        open.Paper.Type("\nb");
+        Assert.StartsWith("$$\na\nb\n$$", open.Paper.Text, StringComparison.Ordinal);
+        open.Paper.Choose(open.Paper.Text.IndexOf("TD", StringComparison.Ordinal) + 2);
+        open.Paper.Type("\n");
+        Assert.True(open.Editor.Press(TextKey.Tab));
+        open.Paper.Type("A\n");
+        open.Paper.Type("B");
+        Assert.Contains("graph TD\n    A\n    B\n```", open.Paper.Text, StringComparison.Ordinal);
+        open.Editor.Press(TextKey.BackTab);
+        Assert.Contains("    A\nB\n```", open.Paper.Text, StringComparison.Ordinal);
+    });
 
     [Fact]
     public void 图片取来以后照原来的大小排() => Writing("![说明](附件/图.png)\n\n后面\n", async open =>
@@ -228,7 +442,7 @@ public class EditorTests : DesktopBench
     {
         const string wide = "一个很长很长放不下的格子还要更长一个很长很长放不下的格子还要更长";
         const string start = "# 标题\n\n一段**粗**字和`代码`。\n\n- [ ] 一\n- 二\n  1. 三\n\n> 引用\n> [!tip] 提示\n\n| 甲 | 乙 |\n| --- | --- |\n| 1 | 2 |\n| " + wide + " | 2 |\n\n```js\nlet a\n```\n";
-        string[] bits = ["\n", "\n\n", "**", "`", "- ", "> ", "# ", "|", "字", "ab", " ", "```\n", "[[", "]]", "| 三 |\n", wide, $"| {wide} | 四 |\n"];
+        string[] bits = ["\n", "\n\n", "**", "`", "- ", "> ", "# ", "|", "字", "ab", " ", "```\n", "[[", "]]", "| 三 |\n", "$", "$x^2$", "$$\n", "\\frac{a}{b}", "```js\n", "let a = \"b\"; ", wide, $"| {wide} | 四 |\n"];
         Writing(start, open =>
         {
             var dice = new Random(seed);
@@ -251,7 +465,7 @@ public class EditorTests : DesktopBench
                 var (now, page) = (open.Paper.Text, Skins.Page());
                 var fresh = new Sheet();
                 fresh.Renew(now);
-                new Styler(page, new EvenRuler(), it => new Picture(it)).Lay(new Draft(now).Paint(0, open.Paper.Selection).Lines, fresh, now, open.Paper.Selection);
+                new Styler(page, new EvenRuler(), it => new Picture(it), open.Editor.Maths, (_, _) => DiagramState.Broken.It).Lay(new Draft(now).Paint(0, open.Paper.Selection).Lines, fresh, now, open.Paper.Selection);
                 Assert.Equal(fresh.Rows.Select(it => (it.Start, it.Length)), open.Paper.Sheet.Rows.Select(it => (it.Start, it.Length)));
                 var odd = Enumerable.Range(0, fresh.Rows.Count).Where(it => fresh.Rows[it].Look != open.Paper.Sheet.Rows[it].Look)
                     .Select(it => $"第 {it} 行 {Odd(fresh.Rows[it].Look, open.Paper.Sheet.Rows[it].Look)}").ToList();

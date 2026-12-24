@@ -79,7 +79,16 @@ public sealed record DocCard(
     public string Folder => Paths.Folder(Path);
 
     public string File => Paths.Name(Path);
+
+    /// <summary>是 Markdown。别的文字文件只有源码可看。</summary>
+    public bool IsDoc => Paths.IsDoc(Path);
+
+    /// <summary>直接打开的一个文件，不在哪个来源里。</summary>
+    public bool IsLoose => Place == Id;
 }
+
+/// <summary>挪好了。<paramref name="Path"/> 是真正用的位置，<paramref name="Links"/> 是改了几篇里的链接。</summary>
+public sealed record Moved(string Path, int Links);
 
 /// <summary>搜到、引用到的一处。</summary>
 /// <param name="Snippet">命中的那一段，<paramref name="Marks"/> 是要标出来的地方。</param>
@@ -100,6 +109,9 @@ public sealed record OpenedDoc(DocCard Card, string Text, string Version)
     /// 上次没存进去的字。接着它写：正写着的是它的 <see cref="Rescue.Text"/>，从它的 <see cref="Rescue.Base"/> 算起，磁盘上的当成别处来的。
     /// </summary>
     public Rescue? Rescue { get; init; }
+
+    /// <summary>磁盘上是什么编码、怎么换行。</summary>
+    public Coding Coding { get; init; } = new();
 }
 
 /// <summary>扔进回收站的一个文件，<paramref name="Path"/> 是它原来的位置，<paramref name="Title"/> 是文档里写的标题。</summary>

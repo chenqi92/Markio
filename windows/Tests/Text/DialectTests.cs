@@ -13,16 +13,13 @@ public class DialectTests
 
     public static TheoryData<string> Files => [.. Markdown];
 
-    /// <summary>库模式的，这一端还没做。做了一份就从这里去掉一份。</summary>
-    private static readonly string[] Owed = ["carets", "find", "history", "lines", "quick", "retag", "tree"];
-
     [Fact]
     public void 文件一个没漏()
     {
         var found = Directory.GetFiles(Path.Combine(Case.Folder, "markdown"), "*.json").Select(Path.GetFileNameWithoutExtension).Order(StringComparer.Ordinal);
         Assert.Equal(Markdown, found);
-        var others = Directory.GetFiles(Case.Folder, "*.json").Select(Path.GetFileNameWithoutExtension).Except(Owed).Order(StringComparer.Ordinal);
-        Assert.Equal(["anchors", "compare", "edit", "encoding", "rename", "resolve", "skipped"], others);
+        var others = Directory.GetFiles(Case.Folder, "*.json").Select(Path.GetFileNameWithoutExtension).Order(StringComparer.Ordinal);
+        Assert.Equal(["anchors", "carets", "compare", "edit", "encoding", "find", "handoff", "heading", "history", "lines", "quick", "rename", "resolve", "retag", "skipped", "tree"], others);
     }
 
     /// <summary><c>html</c> 和 <c>public_html</c> 是渲染器的事，这里不看。</summary>
@@ -85,6 +82,64 @@ public class DialectTests
                 Assert.Equal(2, pair.Length);
                 var changed = Links.Retarget(pair[0], path, item.Text("from"), item.Text("to"), files);
                 Assert.True(changed == (pair[0] == pair[1] ? null : pair[1]), $"{item.Name}：{path} 改成了 {changed.Show()}");
+            }
+        }
+    }
+
+    [Fact]
+    public void 标题换了说法链接怎么跟()
+    {
+        foreach (var item in Case.Load("heading.json", "path", "files", "aliases", "heading", "to", "documents", "left", "error"))
+        {
+            var (files, path, to, at) = (Catalog(item), item.Text("path"), item.Text("to"), item["heading"]!.GetValue<int>());
+            var own = Case.Strings(item.Table("documents")[path])[0];
+            if (item.TryText("error") is { } error)
+            {
+                Assert.Equal(error, Assert.Throws<EditException>(() => Edits.SetHeading(at, to, own)).Failure.ToString().ToLowerInvariant());
+                continue;
+            }
+            var edited = Edits.Apply(Edits.SetHeading(at, to, own), own);
+            var job = Reheading.Of(path, Analysis.Analyze(own).Headings, Analysis.Analyze(edited).Headings, files);
+            Assert.True(job is not null, item.Name);
+            foreach (var (place, texts) in item.Table("documents"))
+            {
+                var pair = Case.Strings(texts);
+                Assert.Equal(2, pair.Length);
+                var text = place == path ? edited : pair[0];
+                var change = job.In(text, place);
+                var now = Edits.Apply(change.Edits, text);
+                Assert.True(now == pair[1], $"{item.Name}：{place} 改成了 {now.Show()}");
+                var left = item.Has("left") && item.Table("left").ContainsKey(place) ? Case.Strings(item.Table("left")[place]) : [];
+                Assert.True(left.SequenceEqual(change.Left.Select(text.Cut)), $"{item.Name}：{place} 剩下 {string.Join("、", change.Left.Select(text.Cut))}");
+            }
+        }
+    }
+
+    [Fact]
+    public void 带走几篇怎么抄()
+    {
+        foreach (var item in Case.Load("handoff.json", "files", "aliases", "docs", "linked", "without", "out", "left", "secrets"))
+        {
+            var texts = item.Table("files").ToDictionary(it => it.Key, it => it.Value?.GetValue<string>());
+            var files = new Catalog(texts.Keys);
+            if (item.Has("aliases")) foreach (var (path, names) in item.Table("aliases")) foreach (var alias in Case.Strings(names)) files.AddAlias(alias, path);
+            var job = new Handoff(Case.Strings(item["docs"]), item["linked"]?.GetValue<bool>() ?? false, files, texts.GetValueOrDefault);
+            var without = item.Has("without") ? Case.Strings(item["without"]).ToHashSet() : [];
+            var found = job.Copies.Where(copy => !without.Contains(copy.From)).ToDictionary(copy => copy.To, copy => copy.IsDoc ? job.TextOf(copy.From, without) : copy.From);
+            Assert.Equal(item.Table("out").Select(it => it.Key).Order(StringComparer.Ordinal), found.Keys.Order(StringComparer.Ordinal));
+            foreach (var (path, want) in item.Table("out")) Assert.True(found[path] == want!.GetValue<string>(), $"{item.Name}：{path} 写成了 {found[path].Show()}");
+            var left = item.Has("left") ? ((JsonArray)item["left"]!).Select(Case.Strings).ToList() : [];
+            Assert.Equal(left, job.Missed.Select(one => (string[])[one.Path, one.Link, one.Why.ToString().ToLowerInvariant()]));
+            Assert.Equal(item["secrets"]?.GetValue<int>() ?? 0, job.Secrets);
+            // 只看抄出去的这些，每个链接都找得到。
+            foreach (var copy in job.Copies.Where(copy => copy.IsDoc))
+            {
+                var text = found[copy.To];
+                foreach (var link in Analysis.Analyze(text).Links)
+                {
+                    if (link.IsExternal || link.Target.Length == 0 || Links.Join(Links.Folder(copy.To), Target.Decode(link.Target)) is not { } goal || found.ContainsKey(goal)) continue;
+                    Assert.True(without.Count > 0 || left.Exists(one => one[1] == text.Cut(link.Range)), $"{item.Name}：{copy.To} 里的 {text.Cut(link.Range)}");
+                }
             }
         }
     }

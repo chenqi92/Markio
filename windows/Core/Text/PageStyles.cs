@@ -218,7 +218,8 @@ internal sealed partial class Page
     }
 
     /// <summary>把 <paramref name="block"/> 单独放成一段：图片、手写、表格都这么放。光标停在它后面的新一段。</summary>
-    private Typed Insert(string block, Span select)
+    /// <param name="inside">光标停在里面第几个字，不说就是后面。</param>
+    private Typed Insert(string block, Span select, int? inside)
     {
         var at = LineAt(select.End);
         var line = this[at];
@@ -233,7 +234,7 @@ internal sealed partial class Page
         var below = LineAt(range.End) + 1;
         var words = above + block + Newline + Newline;
         var isApart = below >= Count || this[below].IsBlank;
-        return new Typed([new TextEdit(range, isApart ? words : words + Newline)], Span.At(range.Start + words.Length));
+        return new Typed([new TextEdit(range, isApart ? words : words + Newline)], Span.At(range.Start + (inside is { } own ? above.Length + own : words.Length)));
     }
 
     /// <summary>光标所在的一段、一张表、一个代码块、整个列表，到哪里结束。</summary>

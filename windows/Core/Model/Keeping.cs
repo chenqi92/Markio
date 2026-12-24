@@ -26,9 +26,57 @@ public sealed partial class AppModel
             return same;
         }
         // 换样子以后没有人来接的，不能一直开着。
-        foreach (var left in editors.FindAll(it => it.IsLoose)) Finish(left.Close);
+        foreach (var left in editors.FindAll(it => it.IsLoose && !it.IsShared && Tabs[it.Doc] is null)) Finish(left.Close);
+        var made = await (main ?? this).Root(id, page, ruler, this);
+        if (made is not null) _ = NoteRecents();
+        if (main is null || made is null) return made;
+        // 读的这会儿又来要了一次，已经有人开好了。
+        return editors.Find(it => it.IsLoose && it.Doc == id) ?? new Editor(made, this, page, ruler);
+    }
+
+    /// <summary>这一篇真正的那一个编辑器，全应用只有一个。还没开的读出来，等人来接。</summary>
+    /// <param name="asker">哪个窗口要的，读不出来在那里说。</param>
+    private async Task<Editor?> Root(DocId id, PageStyle page, IRuler ruler, AppModel asker)
+    {
+        if (editors.Find(it => !it.IsClosed && it.Doc == id) is { } own) return own;
         await Settled();
-        return await Attempt(() => Library.Open(id)) is { } opened ? new Editor(this, opened, page, ruler) : null;
+        if (await asker.Attempt(() => Library.Open(id)) is not { } opened) return null;
+        // 读的时候，另一个窗口已经开好了。
+        if (editors.Find(it => !it.IsClosed && it.Doc == id) is { } same) return same;
+        var made = new Editor(this, opened, page, ruler);
+        if (asker != this) made.Loosen();
+        return made;
+    }
+
+    /// <summary>主窗口的那一个。空的是自己就是。字、存盘都归它管。</summary>
+    private readonly AppModel? main;
+
+    /// <summary>另开一个窗口用的：资料库、设置、画图表的是同一份，标签、停在哪里各是各的。</summary>
+    public AppModel Branch() => new(this);
+
+    private AppModel(AppModel main) : this(main.Library, main.memory) => (this.main, IsDesk, Diagrams) = (main.main ?? main, true, main.Diagrams);
+
+    /// <summary>别的窗口关了它，这边的标签上又没有，就收好。</summary>
+    internal void LetGo(Editor editor)
+    {
+        if (editor is { IsLoose: true, IsShared: false } && Tabs[editor.Doc] is null) Finish(editor.Close);
+    }
+
+    /// <summary>另开的窗口摆好了：资料库早就开着，把要看的取来就行。侧栏先收着，要的时候再打开。</summary>
+    public async Task Join()
+    {
+        IsLoaded = true;
+        if (Side.IsShown) Side.Toggle();
+        await Refresh();
+        await ShowTrees();
+    }
+
+    /// <summary>这个窗口关了：标签都关上，不再听资料库的动静。资料库还开着。</summary>
+    public async Task Part()
+    {
+        await CloseTabs([.. Tabs.List.Select(tab => tab.Id)], isSure: true);
+        await Finished();
+        Library.Happened -= Hear;
     }
 
     /// <summary>刚关掉的存好了再往下，不然再打开看到的是少几个字的旧样子。对面卡住了不一直等，先留底稿，打开时接着写。</summary>
@@ -83,7 +131,7 @@ public sealed partial class AppModel
     {
         try
         {
-            await Library.Open(id);
+            await Library.Open(id, isQuiet: true);
             return true;
         }
         catch (Trouble)
@@ -126,7 +174,8 @@ public sealed partial class AppModel
     {
         leaving = place;
         if (section is Section.OfPlace own && own.Id == place || section is Section.OfBook book && BookOf(book.Id)?.Place == place) Section = Section.Shelf.It;
-        if (doc is { } id && Card(id)?.Place == place) Doc = null;
+        await CloseTabs([.. Tabs.List.Where(tab => tab.Place == place).Select(tab => tab.Id)], isForgetting: true);
+        if (doc is { } id && Known(id)?.Place == place) Doc = null;
         await Settled();
         await Attempt(() => Library.Remove(place));
         await Refresh();
@@ -197,6 +246,7 @@ public sealed partial class AppModel
     public async Task Quit(TimeSpan? most = null)
     {
         var (start, limit) = (Environment.TickCount64, most ?? Patience);
+        await Within(limit, Note());
         await Leave(limit);
         var rest = limit - TimeSpan.FromMilliseconds(Environment.TickCount64 - start);
         await Within(rest > Closing ? rest : Closing, Library.DisposeAsync().AsTask());

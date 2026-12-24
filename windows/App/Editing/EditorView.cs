@@ -1,15 +1,16 @@
 using Markio.Design;
 using Markio.Handwriting;
+using Markio.Ui.Code;
+using Markio.Ui.Find;
 using Markio.Writing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
-using Windows.ApplicationModel.DataTransfer;
 using Windows.System;
 
 namespace Markio.Ui.Editing;
 
-/// <summary>打开的一篇：顶上一条，底下是纸。读到了再显示。</summary>
+/// <summary>打开的一篇：源码、对照、排版三种看法，上面查找那一条，右边大纲那一栏。换到别的标签时整个藏起来，回来还是原样。</summary>
 internal sealed partial class EditorView : IPane
 {
     /// <summary>换样子时旧的一页交给新的一页的。文字、撤销、滚到哪里在 <see cref="Editor"/> 那里，不在这里。</summary>
@@ -19,50 +20,96 @@ internal sealed partial class EditorView : IPane
 
     private readonly MainWindow window;
     private readonly AppModel model;
+    private readonly Hands hands;
     private readonly Baton baton;
-    private readonly Grid body = new() { Background = Worn.Brush(Use.Page) };
-    private readonly Grid paper = new();
-    private readonly Flat more, format, side, ink, trouble, locked;
+    private readonly Grid body = new() { Background = Worn.Brush(Use.Page) }, stage = new(), paper = new();
+    private readonly Border coding = new(), side = new();
+    private readonly Seam seam;
+    private readonly Flat trouble, locked, outline, more;
+    private readonly ViewSwitch views;
+    private readonly FormatRow format;
     private Editor? editor;
     private PageView? page;
-    private LinkSuggest? suggest;
-    private bool isLeft, isBegun;
+    private CodeView? code;
+    private ChoiceList? suggest;
+    private FindBar? find;
+    private OutlineView? beside;
+    private OfferLine? offer;
+    private bool isLeft, isBegun, isCodeLeading;
+
+    /// <summary>现在铺着的是哪一种。窄的时候说是对照，铺的只有源码。</summary>
+    private ViewMode? laid;
 
     public DocId Id { get; }
     public Bar Bar { get; }
     public UIElement Body => body;
 
-    public EditorView(MainWindow window, AppModel model, DocId id, Baton baton = default)
+    /// <summary>光标挪了、读出来了，底下那一条要跟着变。</summary>
+    public event Action? Moved;
+
+    public EditorView(MainWindow window, AppModel model, Hands hands, DocId id, Baton baton = default)
     {
-        (this.window, this.model, Id, this.baton) = (window, model, id, baton);
-        format = Flat.Icon(Glyph.Heading, "排版", () => { });
-        side = Flat.Icon(Glyph.Outline, "大纲和链接", () => { });
+        (this.window, this.model, this.hands, Id, this.baton) = (window, model, hands, id, baton);
+        outline = Flat.Icon(Glyph.Outline, Acts.One(Does.Outline).Tip, Outline);
         more = Flat.Icon(Glyph.More, "更多", () => { });
-        ink = Flat.Icon(Glyph.InkPen, "手写", () => OpenInk((string?)null));
         trouble = Flat.Icon(Glyph.Trouble, "没存进去", () => { }, use: Use.Need);
         locked = Flat.Icon(Glyph.Locked, "只看不改", () => { });
-        format.Click += (_, _) => FormatFlyout.Of(editor, () => page?.Write(), PickImage).ShowAt(format, new FlyoutShowOptions { ShowMode = FlyoutShowMode.Transient, Placement = FlyoutPlacementMode.BottomEdgeAlignedRight });
-        side.Click += (_, _) => SideFlyout.Of(editor!).ShowAt(side, new FlyoutShowOptions { Placement = FlyoutPlacementMode.BottomEdgeAlignedRight });
-        more.Click += (_, _) => More().ShowAt(more, new FlyoutShowOptions { Placement = FlyoutPlacementMode.BottomEdgeAlignedRight });
-        foreach (var (button, menu) in (IEnumerable<(Flat, Func<MenuFlyout>)>)[(trouble, Stuck), (locked, Unlock)])
+        views = new ViewSwitch(hands);
+        format = new FormatRow(hands, Write);
+        foreach (var (button, menu) in (IEnumerable<(Flat, Func<MenuFlyout>)>)[(more, More), (trouble, Stuck), (locked, Unlock)])
         {
-            button.Click += (_, _) => menu().ShowAt(button, new FlyoutShowOptions { Placement = FlyoutPlacementMode.BottomEdgeAlignedRight });
+            button.Click += (_, _) =>
+            {
+                if (editor is not null) menu().ShowAt(button, new FlyoutShowOptions { Placement = FlyoutPlacementMode.BottomEdgeAlignedRight });
+            };
         }
-        Bar = new Bar("", trouble, locked, format, ink, side, more);
-        Look();
+        Bar = new Bar("", trouble, locked, views, outline, more) { Row = format };
+        seam = new Seam(stage, x =>
+        {
+            hands.Memory.Split = x / Math.Max(1, stage.ActualWidth);
+            Settle();
+        }, () =>
+        {
+            hands.Memory.Split = 0.5;
+            Settle();
+        }) { HorizontalAlignment = HorizontalAlignment.Left };
         body.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         body.RowDefinitions.Add(new RowDefinition());
-        Grid.SetRow(paper, 1);
-        body.Children.Add(paper);
-        body.Children.Add(Bar);
+        body.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        body.ColumnDefinitions.Add(new ColumnDefinition());
+        body.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        stage.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        stage.ColumnDefinitions.Add(new ColumnDefinition());
+        Grid.SetColumn(paper, 1);
+        foreach (var one in (UIElement[])[coding, paper, seam]) stage.Children.Add(one);
+        Grid.SetColumnSpan(seam, 2);
+        Grid.SetRow(stage, 1);
+        Grid.SetColumn(side, 1);
+        Grid.SetRowSpan(side, 3);
+        body.Children.Add(stage);
+        body.Children.Add(side);
+        Look();
+        coding.PointerEntered += (_, _) => isCodeLeading = true;
+        paper.PointerEntered += (_, _) => isCodeLeading = false;
+        body.SizeChanged += (_, _) => Settle();
+        stage.SizeChanged += (_, _) => Settle();
         paper.SizeChanged += (_, args) =>
         {
-            if (editor is null) _ = model.Attempt(Begin);
-            else if (args.NewSize.Width != args.PreviousSize.Width) editor.Use(Page());
+            if (args.NewSize.Width != args.PreviousSize.Width && laid is ViewMode.Page or ViewMode.Both) editor?.Use(Page());
         };
+        Drops();
     }
 
-    private PageStyle Page() => new(Worn.Look, Math.Max(200, Math.Floor(paper.ActualWidth)), paper.ActualWidth < 520, 1, Worn.Face);
+    // 铺开
+
+    private PageStyle Page()
+    {
+        // 纸还没摆上来的时候，先照它会有多宽来。
+        var room = Math.Max(200, Math.Floor(paper.ActualWidth > 1 ? paper.ActualWidth : stage.ActualWidth));
+        return new(Worn.Look, room, room < 520, hands.Memory.Zoom, Worn.Face);
+    }
+
+    private CodeStyle Style() => new(Worn.Look, hands.Memory.Zoom, hands.Memory.WrapsLines, hands.Memory.ShowsBlanks);
 
     private async Task Begin()
     {
@@ -71,280 +118,286 @@ internal sealed partial class EditorView : IPane
         if (await model.Edit(Id, Page(), new Ruler()) is not { } opened) return;
         if (isLeft)
         {
-            // 读的时候已经走开了。
-            model.Finish(opened.Close);
+            // 读的时候已经走开了。标签还在的，回来再接着用；不在的关掉。
+            if (model.Tabs[Id] is null) model.Finish(opened.Close);
+            else opened.Detach();
             return;
         }
         editor = opened;
-        page = new PageView(editor) { Follow = Follow, OpenInk = Continue, Take = Take, Peek = key => suggest?.Peek(key) == true };
-        suggest = new LinkSuggest(editor, page);
-        paper.Children.Add(page);
-        paper.Children.Add(suggest);
         editor.Changed += Look;
-        page.Drawn += () =>
-        {
-            Tint();
-            suggest.Follow();
-        };
-        Menus.Context(page, () => Here(page));
-        Drops();
+        editor.Reach = hands.Run;
+        editor.IsDim = isDim;
         model.Changed += Note;
+        find = new FindBar(editor) { Closed = Write };
+        Grid.SetColumn(find, 0);
+        body.Children.Add(find);
+        offer = new OfferLine(editor, hands);
+        Grid.SetRow(offer, 2);
+        body.Children.Add(offer);
+        Settle();
         Look();
-        if (baton.IsWriting) page.Write();
+        Moved?.Invoke();
+        if (baton.IsWriting) Write();
         if (baton.Ink is { } sheet) OpenInk(sheet);
         Reveal();
     }
 
-    private void Note()
+    /// <summary>照现在多宽、哪一种看法摆好。宽窄变了、设置变了都叫它。</summary>
+    public void Settle()
     {
-        if (model.Card(Id) is { } card) editor?.Note(card);
+        if (stage.ActualWidth < 1) return;
+        if (editor is not { } own)
+        {
+            _ = model.Attempt(Begin);
+            return;
+        }
+        SettleSide(own);
+        var room = Math.Max(1, body.ActualWidth - (side.Child is null ? 0 : OutlineView.Wide + 1));
+        var mode = Perch.Fit(own.Mode, room);
+        if (mode != laid) Lay(own, mode);
+        var left = Perch.Split(hands.Memory.Split, room);
+        (stage.ColumnDefinitions[0].Width, stage.ColumnDefinitions[1].Width) = mode switch
+        {
+            ViewMode.Source => (new GridLength(1, GridUnitType.Star), new GridLength(0)),
+            ViewMode.Page => (new GridLength(0), new GridLength(1, GridUnitType.Star)),
+            _ => (new GridLength(left), new GridLength(1, GridUnitType.Star)),
+        };
+        (seam.Visibility, seam.Margin) = (mode == ViewMode.Both ? Visibility.Visible : Visibility.Collapsed, new Thickness(left - Seam.Wide / 2, 0, 0, 0));
+        code?.Dress(Style());
+        if (mode != ViewMode.Source && paper.ActualWidth > 1) own.Use(Page());
     }
 
-    /// <summary>存没存进去、锁没锁上，标题那一排跟着变。写不了的时候，写用的按钮都收起来。</summary>
+    private void Lay(Editor own, ViewMode mode)
+    {
+        var wasWriting = IsWriting;
+        // 旧的两面还在的时候叫，它要看看选着哪里、滚到哪里。
+        if (laid is not null) own.Detach();
+        TakeDown();
+        laid = mode;
+        if (own.Mode == ViewMode.Both && mode == ViewMode.Source) own.Lead(isCoding: true);
+        if (mode != ViewMode.Page) coding.Child = code = NewCode(own);
+        if (mode != ViewMode.Source) NewPage(own);
+        isCodeLeading = own.IsCoding;
+        if (wasWriting) Write();
+    }
+
+    private CodeView NewCode(Editor own)
+    {
+        var made = new CodeView(own, Style()) { Take = Take, Menu = HereInCode, Zoomed = step => hands.Scale(Zoom.Next(hands.Memory.Zoom, step)) };
+        made.Focused += isIn =>
+        {
+            if (!isIn) return;
+            isCodeLeading = true;
+            own.Lead(isCoding: true);
+            Tell();
+        };
+        made.Moved += Tell;
+        made.Scrolled += () =>
+        {
+            if (isCodeLeading && page is not null && laid == ViewMode.Both) page.Align(made.Perch);
+        };
+        return made;
+    }
+
+    private void NewPage(Editor own)
+    {
+        var made = page = new PageView(own) { Follow = Follow, OpenInk = Continue, Take = Take, Peek = key => suggest?.Peek(key) == true, Zoomed = step => hands.Scale(Zoom.Next(hands.Memory.Zoom, step)) };
+        suggest = new ChoiceList(own, made);
+        paper.Children.Add(made);
+        paper.Children.Add(suggest);
+        made.Focused += isIn =>
+        {
+            if (!isIn) return;
+            isCodeLeading = false;
+            own.Lead(isCoding: false);
+            Tell();
+        };
+        made.Moved += Tell;
+        made.Drawn += () =>
+        {
+            suggest?.Follow();
+            if (!isCodeLeading && laid == ViewMode.Both) code?.Align(made.Perch);
+        };
+        Menus.Context(made, () => Here(made));
+    }
+
+    private void TakeDown()
+    {
+        page?.Leave();
+        code?.Leave();
+        paper.Children.Clear();
+        coding.Child = null;
+        (page, code, suggest, laid) = (null, null, null, null);
+    }
+
+    /// <summary>光标挪了：底下那一条、大纲里停在哪一节跟着变。</summary>
+    private void Tell()
+    {
+        beside?.Look();
+        Moved?.Invoke();
+    }
+
+    /// <summary>换一种看法。</summary>
+    public void Turn(ViewMode next)
+    {
+        if (editor is not { } own || own.Mode == next || !own.Modes.Contains(next)) return;
+        var wasWriting = IsWriting;
+        own.Detach();
+        own.Turn(next);
+        TakeDown();
+        Settle();
+        Look();
+        if (wasWriting || next != ViewMode.Page) Write();
+    }
+
+    // 大纲
+
+    /// <summary>放得下就占一栏，放不下点了才浮出来。</summary>
+    private bool IsRoomy => body.ActualWidth >= 660;
+
+    private void SettleSide(Editor own)
+    {
+        var isOut = hands.Memory.ShowsOutline && IsRoomy && own.Card.IsDoc;
+        if (isOut == side.Child is not null) return;
+        beside?.Leave();
+        beside = isOut ? new OutlineView(own, hands, () => { }) { Width = OutlineView.Wide } : null;
+        side.Child = beside is null ? null : Make.Line("Auto,*", 0, Make.Upright(Use.Line), beside);
+    }
+
+    private void Outline()
+    {
+        if (editor is not { } own) return;
+        if (IsRoomy || !own.Card.IsDoc)
+        {
+            hands.Run(Does.Outline);
+            return;
+        }
+        var flyout = new Flyout { FlyoutPresenterStyle = Panels.Of(new Thickness(4), 320) };
+        var view = new OutlineView(own, hands, flyout.Hide) { Width = 290, MaxHeight = 460 };
+        flyout.Content = view;
+        flyout.Closed += (_, _) => view.Leave();
+        flyout.ShowAt(outline, new FlyoutShowOptions { Placement = FlyoutPlacementMode.BottomEdgeAlignedRight });
+    }
+
+    // 跟着变
+
+    private void Note()
+    {
+        if (model.Known(Id) is { } card) editor?.Note(card);
+    }
+
+    private static Visibility When(bool isOn) => isOn ? Visibility.Visible : Visibility.Collapsed;
+
+    /// <summary>存没存进去、锁没锁上、哪种看法，最上面那一排跟着变。写不了的时候，写用的按钮都收起来。</summary>
     private void Look()
     {
-        static Visibility When(bool isOn) => isOn ? Visibility.Visible : Visibility.Collapsed;
-        var isLocked = editor?.IsLocked ?? model.Card(Id) is { } card && !model.CanWrite(card);
+        var isLocked = editor?.IsLocked ?? model.Known(Id) is { } card && !model.CanWrite(card);
         (trouble.Visibility, locked.Visibility) = (When(editor?.Trouble is not null), When(isLocked));
-        format.Visibility = ink.Visibility = When(!isLocked);
+        format.Visibility = When(editor is not null && !isLocked && editor.Modes.Contains(ViewMode.Page));
+        outline.Visibility = When(editor?.Card.IsDoc != false);
+        if (editor is { } own) views.Look(own.Mode, own.Modes);
         if (editor?.Trouble is { } why) ToolTipService.SetToolTip(trouble.Named($"没存进去：{why.Message}"), why.Message);
         suggest?.Look();
         page?.Lock();
         // 锁上之前笔画已经存过了，再写也存不进去。
         if (isLocked && Pad is { } pad) body.Children.Remove(pad);
-    }
-
-    /// <summary>大标题是一条色带的时候，栏和它连成一片。</summary>
-    private void Tint()
-    {
-        var isOn = page!.IsOnBand;
-        Bar.Background = Worn.Brush(isOn ? Use.Bar : Use.Page);
-        Bar.Ink(isOn ? Use.BarInk2 : Use.Ink2);
-        if (!isOn) trouble.Ink(Use.Need);
+        Tell();
     }
 
     /// <summary>从搜索、待办、指到某一节的链接点进来的，翻到那一处。</summary>
     public void Reveal()
     {
-        if (editor?.Arrive() == true) page?.Write();
+        if (editor?.Arrive() == true) Write();
     }
 
-    /// <summary>光标放回纸上。</summary>
-    public void Write() => page?.Write();
-
-    public bool IsWriting => page?.IsWriting == true;
-
-    public void Save()
+    /// <summary>光标放回正文。对照的时候，回刚才在写的那一面。</summary>
+    public void Write()
     {
-        if (editor is { } now) model.Finish(now.Save);
+        if (editor is null) return;
+        if (code is not null && (page is null || editor.IsCoding)) code.Write();
+        else page?.Write();
+    }
+
+    /// <summary>那一篇已经关了，这一页不能再用。</summary>
+    public bool IsClosed => editor?.IsClosed == true;
+
+    public bool IsWriting => page?.IsWriting == true || code?.IsWriting == true;
+
+    /// <summary>键盘停在哪一面，快捷键照它算。</summary>
+    public Reaches Reaches => code?.IsWriting == true ? Reaches.Code : page?.IsWriting == true ? Reaches.Text : Reaches.Anywhere;
+
+    /// <summary>铺着手写。</summary>
+    public bool IsInking => Pad is not null;
+
+    /// <summary>退出键有别的用处：在写手写，光标旁边正列着能连哪一篇，源码里有几个光标、选着字。</summary>
+    public bool IsHolding => IsInking || Reaches switch
+    {
+        Reaches.Text => editor!.Choices.Count > 0,
+        Reaches.Code => editor!.Carets.All.Count > 1 || !editor.Carets.Ranges[0].IsEmpty,
+        _ => false,
+    };
+
+    public void Find(bool isReplacing) => find?.Open(isReplacing);
+
+    private bool isDim;
+
+    /// <summary>专注：别的几段画淡。</summary>
+    public bool IsDim
+    {
+        get => isDim;
+        set
+        {
+            isDim = value;
+            if (editor is not null) editor.IsDim = value;
+        }
+    }
+
+    /// <summary>退出键：查找那一条开着就关上。</summary>
+    public bool Escape()
+    {
+        if (editor?.Finding.IsShown != true) return false;
+        editor.Finding.Close();
+        Write();
+        return true;
     }
 
     /// <summary>写着的手写先放进文章里。没放成返回假，这时候别走，笔画还都在。</summary>
     public async Task<bool> PutInk() => Pad is not { } pad || await pad.Sheet.Save();
 
+    /// <summary>标签关了，编辑器由 <see cref="AppModel.CloseTabs"/> 收，这里只管撤走。</summary>
     public void Leave()
     {
-        if (Depart() is { } now) model.Finish(now.Close);
+        TakeDown();
+        Depart();
     }
 
-    /// <summary>换样子：这一页撤走，正写着的那一篇还开着，新的一页接过去。</summary>
+    /// <summary>换样子、藏得太久了：这一页撤走，那一篇还开着，新的一页接过去。</summary>
     public Baton Detach()
     {
         var left = editor is null ? baton : new Baton(IsWriting, Pad?.Sheet);
-        // 纸还在的时候叫，它要看看选着哪里、滚到哪里。
-        editor?.Detach();
-        Depart();
+        if (editor is { IsClosed: false }) editor.Detach();
+        Leave();
         return left;
     }
 
-    /// <summary>不再听外面的动静。</summary>
-    private Editor? Depart()
+    private void Depart()
     {
+        if (isLeft) return;
         isLeft = true;
-        if (editor is null) return null;
+        if (editor is null) return;
         model.Changed -= Note;
         editor.Changed -= Look;
-        page?.Leave();
-        return editor;
+        find?.Leave();
+        beside?.Leave();
+        offer?.Leave();
     }
+
+    private async Task PrintNow(Editor now) => await Platform.Print(window, now.Card.Name, await WebPage.Of(now, Worn.Skin, Worn.Face));
 
     /// <summary>印在白纸上，夜里也用白天的颜色。</summary>
     public void Print()
     {
         if (editor is not { } now) return;
-        _ = model.Attempt(() => Platform.Print(window, now.Card.Name, WebPage.Of(now.Card.Name, now.Draft.Text, Worn.Skin, Worn.Face, now.Pictures.Find)));
-    }
-
-    // 链接
-
-    private void Follow(Goal goal) => _ = model.Attempt(async () =>
-    {
-        if (editor is null) return;
-        if (goal.IsExternal)
-        {
-            if (!Uri.TryCreate(goal.Target, UriKind.Absolute, out var link) || link.Scheme is not ("http" or "https" or "mailto")) throw new Trouble(TroubleCode.Other, $"打不开“{goal.Target}”");
-            await Launcher.LaunchUriAsync(link);
-            return;
-        }
-        if (goal.Target.Length == 0)
-        {
-            editor.Reveal(goal.Anchor);
-            return;
-        }
-        var cards = await model.Library.Follow(goal.Target, Id);
-        if (cards.Count == 0) throw new Trouble(TroubleCode.NotFound, $"找不到“{goal.Target}”");
-        if ((cards.Count == 1 ? cards[0] : await Choose(cards)) is { } card) model.Show(card.Id, goal.Anchor);
-    });
-
-    /// <summary>有几篇同名的，让人挑一篇。</summary>
-    private async Task<DocCard?> Choose(IReadOnlyList<DocCard> cards)
-    {
-        DocCard? chosen = null;
-        ContentDialog dialog = null!;
-        var rows = Make.Column(2);
-        dialog = Menus.Dialog(body.XamlRoot, "有几篇都叫这个名字", rows);
-        foreach (var card in cards)
-        {
-            rows.Children.Add(new Flat(Make.Words(card.Path, Voice.Ui, 14.5).With(it => it.Margin = new Thickness(10, 9, 10, 9)), card.Path, () =>
-            {
-                chosen = card;
-                Menus.Close(dialog);
-            }) { HorizontalAlignment = HorizontalAlignment.Stretch });
-        }
-        dialog.CloseButtonText = "取消";
-        await Menus.Show(dialog);
-        return chosen;
-    }
-
-    // 菜单
-
-    /// <summary>没存进去：为什么，再试一次，或者另存一份。</summary>
-    private MenuFlyout Stuck() => Menus.Of(
-        Menus.Note(editor!.Trouble?.Message ?? "已经存进去了"),
-        Menus.Split(),
-        editor.IsLocked ? Writable() : Menus.Item("再试一次", Glyph.Sync, () => model.Finish(editor.Retry)),
-        Copies());
-
-    private MenuFlyout Unlock() => Menus.Of(Writable(), Copies());
-
-    private MenuFlyoutItem Writable() => Menus.Item("改成可以写", Glyph.Unlocked, () => _ = model.Attempt(() => model.SetReadOnly(editor!.Card.Place, false)));
-
-    /// <summary>另存一份，放到哪个能写的来源里。</summary>
-    private MenuFlyoutSubItem? Copies() => model.Writable.ToList() is { Count: > 0 } all
-        ? Menus.Sub("另存一份", Glyph.Doc, all.Select(place => Menus.Item(place.Name, PlaceViews.Glyph(place), () => _ = model.Attempt(() => editor!.SaveCopy(place.Id)))))
-        : null;
-
-    private MenuFlyout More() => Menus.Of(
-        editor!.IsLocked ? null : Menus.Item("插入图片", Glyph.Image, PickImage),
-        editor.IsLocked ? null : Menus.Split(),
-        Menus.Item("复制全文", Glyph.Doc, () =>
-        {
-            var parcel = new DataPackage();
-            parcel.SetText(editor.Draft.Text.Replace("\n", "\r\n"));
-            Clipboard.SetContent(parcel);
-        }),
-        Menus.Item("打印或存成 PDF", Glyph.Print, Print, keys: "Ctrl+P"),
-        Menus.Item("以前的版本", Glyph.History, () => _ = model.Attempt(() => HistoryDialog.Show(body.XamlRoot, editor))),
-        editor.IsLocked ? null : Menus.Item("改名", Glyph.Edit, () => DocRows.Rename(model, editor.Card, body.XamlRoot)),
-        editor.IsLocked ? null : Menus.Split(),
-        editor.IsLocked ? null : Menus.Item("删除", Glyph.Bin, () => model.Trash(editor.Card), Use.Bad));
-
-    /// <summary>右键。点在链接上的，先给打开链接。</summary>
-    private MenuFlyout Here(PageView page)
-    {
-        var goal = page.GoalAt(page.LastPoint);
-        var hasWords = page.Chosen.Length > 0;
-        MenuFlyoutItemBase?[] open = goal is null ? [] : [Menus.Item("打开链接", Glyph.Link, () => Follow(goal)), Menus.Split()];
-        var copy = Menus.Item("复制", null, page.Copy, keys: "Ctrl+C").With(it => it.IsEnabled = hasWords);
-        var all = Menus.Item("全选", null, page.ChooseAll, keys: "Ctrl+A");
-        if (editor!.IsLocked) return Menus.Of([.. open, copy, all]);
-        return Menus.Of([.. open,
-            Menus.Item("剪切", null, page.Cut, keys: "Ctrl+X").With(it => it.IsEnabled = hasWords),
-            copy,
-            Menus.Item("粘贴", null, page.Paste, keys: "Ctrl+V"),
-            all,
-            Menus.Split(),
-            Menus.Sub("标题", Glyph.Heading, FormatItem.Headings.Select(Item)),
-            Menus.Sub("字", Glyph.Bold, FormatItem.Marks.Select(Item)),
-            Menus.Sub("段落", Glyph.Bullets, FormatItem.Blocks.Select(Item).Append(Menus.Item("表格", Glyph.Table, () => editor!.Press(FormatItem.Table))))]);
-    }
-
-    private MenuFlyoutItem Item(FormatItem item) => Menus.Item(item.Name, item.Glyph, () => editor!.Press(item.Does), keys: item.Keys);
-
-    // 图片
-
-    private void PickImage() => _ = model.Attempt(async () =>
-    {
-        foreach (var path in await Platform.PickImages(window)) await Images.Attach(editor!, path);
-        page?.Write();
-    });
-
-    /// <summary>粘贴的是图，或者图片文件。</summary>
-    private async Task<bool> Take(DataPackageView found)
-    {
-        if (found.Contains(StandardDataFormats.StorageItems))
-        {
-            var images = (await found.GetStorageItemsAsync()).Select(it => it.Path).Where(Images.IsImage).ToList();
-            foreach (var path in images) await Images.Attach(editor!, path);
-            if (images.Count > 0) return true;
-        }
-        // 从网页、文档里复制的一段，字和图都有，要的是字。
-        if (found.Contains(StandardDataFormats.Text) || !found.Contains(StandardDataFormats.Bitmap)) return false;
-        using var stream = await (await found.GetBitmapAsync()).OpenReadAsync();
-        using var whole = new MemoryStream();
-        await stream.AsStreamForRead().CopyToAsync(whole);
-        await Images.Attach(editor!, await Platform.Png(whole.ToArray()), ".png");
-        return true;
-    }
-
-    private void Drops()
-    {
-        paper.AllowDrop = true;
-        paper.DragOver += (_, args) => args.AcceptedOperation = !editor!.IsLocked && args.DataView.Contains(StandardDataFormats.StorageItems) ? DataPackageOperation.Copy : DataPackageOperation.None;
-        paper.Drop += (sender, args) =>
-        {
-            if (editor!.IsLocked) return;
-            var wait = args.GetDeferral();
-            _ = model.Attempt(async () =>
-            {
-                try
-                {
-                    await Take(args.DataView);
-                }
-                finally
-                {
-                    wait.Complete();
-                }
-            });
-        };
-    }
-
-    // 手写
-
-    private InkPad? Pad => body.Children.OfType<InkPad>().FirstOrDefault();
-
-    private void Continue(string target) => _ = model.Attempt(async () =>
-    {
-        if (await model.Library.Locate(target, Id) is { } path) OpenInk(path);
-    });
-
-    /// <param name="path">已经有的那一张，空的就是新的一张。</param>
-    private void OpenInk(string? path)
-    {
-        if (editor is not null) OpenInk(new InkSheet(editor, path));
-    }
-
-    /// <summary>铺满这一栏来写。写好了还是原来的样子。</summary>
-    private void OpenInk(InkSheet sheet)
-    {
-        if (editor is not { IsLocked: false } || Pad is not null) return;
-        InkPad pad = null!;
-        pad = new InkPad(model, sheet, () =>
-        {
-            body.Children.Remove(pad);
-            page?.Write();
-        });
-        Grid.SetRowSpan(pad, 2);
-        body.Children.Add(pad);
+        _ = model.Attempt(() => PrintNow(now));
     }
 }

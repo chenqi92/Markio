@@ -26,7 +26,20 @@ internal static class Worn
     public static Windows.UI.Color Color(this Tone tone) => Windows.UI.Color.FromArgb(tone.A, tone.R, tone.G, tone.B);
 
     /// <summary>这一串候选里，机器上装着的头一个。</summary>
-    public static string Face(IReadOnlyList<string> names) => Platform.Fonts.Find(names);
+    /// <remarks>等宽的那一串里，后面跟着给汉字备用的雅黑：前面几个都没装的时候不能拿它顶，西文宽窄不一，源码、表格全对不齐。</remarks>
+    public static string Face(IReadOnlyList<string> names) => Platform.Fonts.Find(names, names[^1] == "monospace" ? IsEven : null);
+
+    /// <summary>窄的字和宽的字是不是一样宽。</summary>
+    private static bool IsEven(string name)
+    {
+        double Wide(string words)
+        {
+            var block = new Microsoft.UI.Xaml.Controls.TextBlock { Text = words, FontFamily = new FontFamily(name), FontSize = 20 };
+            block.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
+            return block.DesiredSize.Width;
+        }
+        return Math.Abs(Wide(new string('i', 20)) - Wide(new string('W', 20))) < 2;
+    }
 
     public static FontFamily Family(Voice voice, Skin? skin = null)
     {

@@ -14,9 +14,14 @@ internal sealed partial class Page
     /// <summary>每一块的第一行是全篇第几行，最后多一个总数。</summary>
     private readonly int[] firsts;
 
-    public Page(Document document)
+    /// <summary>新写的换行用哪种。</summary>
+    private string Newline { get; }
+
+    /// <param name="newline">不说就照这一篇原来的写法。</param>
+    public Page(Document document, string? newline = null)
     {
         text = document.Text;
+        Newline = newline ?? text.Newline;
         screen = new Screen(document, 0, null);
         firsts = new int[screen.Count + 1];
         for (var chunk = 0; chunk < screen.Count; chunk++) firsts[chunk + 1] = firsts[chunk] + screen.Rows(chunk, text).Length;
@@ -57,7 +62,7 @@ internal sealed partial class Page
 
     private int Count => firsts[^1];
 
-    private LineView this[int at]
+    public LineView this[int at]
     {
         get
         {
@@ -66,14 +71,14 @@ internal sealed partial class Page
         }
     }
 
-    private int LineAt(int place)
+    public int LineAt(int place)
     {
         var chunk = screen.ChunkAt(place);
         return firsts[chunk] + screen.RowAt(place, chunk, text);
     }
 
     /// <summary>选区要在文字里面，不能切开一个字。</summary>
-    private bool Holds(Span select)
+    public bool Holds(Span select)
     {
         return select.Start >= 0 && select.Start <= select.End && select.End <= text.Count && IsWhole(select.Start) && IsWhole(select.End);
 
@@ -82,9 +87,6 @@ internal sealed partial class Page
 
     /// <summary>引用、列表记号和缩进过去以后，什么都没写。</summary>
     private bool IsEmpty(in LineView line) => text.SkipSpaces(line.Inner, line.Tail) >= line.Tail;
-
-    /// <summary>换行符照这一篇原来的写法。</summary>
-    private string Newline => text.Find('\n', 0, text.Count) is > 0 and var first && text[first - 1] == '\r' ? "\r\n" : "\n";
 
     /// <summary>从行首到 <paramref name="to"/>，引用的记号照抄，别的都换成空格：下一行用它开头，还在同一层里。</summary>
     private string Margin(in LineView line, int to)
@@ -135,7 +137,7 @@ internal sealed partial class Page
         return key switch
         {
             TextKey.HeadingKey heading => SetBlock(BlockStyle.Heading, select, heading.Level),
-            TextKey.InsertKey insert => Insert(insert.Block, select),
+            TextKey.InsertKey insert => Insert(insert.Block, select, insert.Caret),
             TextKey.Plain plain => plain.Key switch
             {
                 TextKey.PlainKey.Enter => Enter(select),

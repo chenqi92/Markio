@@ -65,18 +65,29 @@ $start = Get-Date
 try {
     Open; Shot 01-打开
     Tap 从这里开始; Shot 02-欢迎
-    Tap 新建; Start-Sleep 2
+    Tap 新建文档; Start-Sleep 2
     Keys '{#} Tea{ENTER}'; Keys 'Warm the **pot** first.{ENTER}'; Keys '- leaves{ENTER}'; Keys 'water{ENTER}{ENTER}'
     Keys '| a | b |+{ENTER}| --- | ---: |+{ENTER}| 1 | 22 |{ENTER}'; Shot 03-写了几行
-    Tap 排版; Shot 04-格式; Keys '{ESC}'
-    Tap 大纲和链接; Shot 05-大纲; Keys '{ESC}'
+    Tap 源码; Shot 04-源码; Tap 对照; Keys '^{HOME}more '; Shot 04-对照; Tap 排版; Start-Sleep 1
+    Tap 大纲和链接; Shot 05-大纲; Tap 大纲和链接; Start-Sleep 1
     Tap 手写; Shot 06-手写; Keys '{ESC}'
-    Keys '^p'; Shot 07-打印 8; Keys '{ESC}'; Start-Sleep 2
+    Tap 更多 打印; Tap 打印; Shot 07-打印 8; Keys '{ESC}'; Start-Sleep 2
+    Keys '^k'; Keys 'tea'; Shot 07-快速打开; Keys '{ESC}'
+    Keys '^+f'; Keys 'pot'; Shot 07-全库查找; Keys '^+e'; Shot 07-文件树
     Tap 设置; Shot 08-设置; Tap 稿纸; Shot 09-换主题; Keys '{ESC}'; Shot 10-稿纸
-    Tap 设置; Start-Sleep 2; Tap 随手记 改名; Tap 改名; Start-Sleep 2; Keys 'Desk'; Shot 11-设置里改名; Tap 好; Shot 12-改完名; Back
+    Tap 设置; Start-Sleep 2; Tap 随手记 改来源的名字; Tap 改来源的名字; Start-Sleep 2; Keys 'Desk'; Shot 11-设置里改名; Tap 好; Shot 12-改完名; Back
     Tap 添加来源 WebDAV; Tap WebDAV; Shot 13-设置里连WebDAV; Tap 取消; Shot 14-没连; Back; Keys '{ESC}'
     $again = Start-Process "$app/Markio.exe" -PassThru; if (-not $again.WaitForExit(15000)) { $again.Kill(); throw '又开出来一个' }
     Shot 15-还是那一个
+    # 和在资源管理器里双击一样：带空格、汉字的路径，交给开着的那一个，开成一个标签。
+    $file = Join-Path (New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/带 空格").FullName '笔 记（一）.txt'
+    [IO.File]::WriteAllText($file, "第一行`r`n第二行`r`n")
+    $again = Start-Process "$app/Markio.exe" -ArgumentList "`"$file`"" -PassThru; if (-not $again.WaitForExit(15000)) { $again.Kill(); throw '又开出来一个' }
+    Start-Sleep 2; if (-not @(Find '笔 记（一）.txt')) { throw '交过来的文件没打开' }
+    Shot 15-打开一个文件
+    # 两行都放上光标再打一个字，存进去还是 CRLF。
+    Keys '^{HOME}%+{DOWN}'; Keys 'x'; Start-Sleep 3; Shot 15-几个光标
+    if ([IO.File]::ReadAllText($file) -cne "x第一行`r`nx第二行`r`n") { throw '几个光标写的字没存对' }
     [void]$run.CloseMainWindow(); if (-not $run.WaitForExit(15000)) { throw '关不掉' }
     Open; Tap Tea; Shot 16-写的还在 3
     [void]$run.CloseMainWindow()

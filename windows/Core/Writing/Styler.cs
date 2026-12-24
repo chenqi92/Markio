@@ -14,9 +14,11 @@ public interface IRuler
 
 /// <summary>把“这一行是什么”变成字体、颜色和行距。原文一个字都不动。</summary>
 /// <param name="picture">图有多大。还没取到的先占一点地方。</param>
-public sealed class Styler(PageStyle page, IRuler ruler, Func<string, Picture> picture)
+/// <param name="diagram">图表画好了没有。给的是原文，和光标在不在里面。</param>
+public sealed class Styler(PageStyle page, IRuler ruler, Func<string, Picture> picture, Maths maths, Func<string, bool, DiagramState> diagram)
 {
     private readonly Tables tables = new(page, ruler);
+    private readonly Figures figures = new(page, maths, diagram);
 
     /// <summary>重涂这几行，返回哪些行换了样子。<paramref name="caret"/> 在放不下的表格里时，那一行露出原文来改。</summary>
     public SortedSet<int> Lay(IReadOnlyList<PaintLine> lines, Sheet sheet, string text, Span caret)
@@ -86,16 +88,29 @@ public sealed class Styler(PageStyle page, IRuler ruler, Func<string, Picture> p
     /// <summary><paramref name="words"/> 是这一行的原文，含换行符。</summary>
     private LineLook Lay(PaintLine line, string words)
     {
+        (line, var figure) = figures.Of(line);
         var from = line.Range.Start;
         var tail = words.EndsWith('\n') ? words.Length - 1 : words.Length;
         var hidden = line.Hidden.Select(it => it.Shifted(-from)).ToList();
         var isFolded = tail > 0 && hidden is [var only] && only == new Span(0, tail);
-        var ground = new Grounds(page, picture).Of(line, isFolded);
+        if (line.Kind is PaintKind.Drawing drawing) isFolded = !drawing.IsOpen;
+        var ground = new Grounds(page, picture, figures).Of(line, isFolded, figure);
         var edge = line.Quote * page.QuoteStep + line.Level * page.Step;
         var ink = line.Bullet?.Kind is BulletKind.Task { IsDone: true } ? page[Use.Ink3] : ground.Text.Ink;
         var baseline = Math.Round(ground.Look.Height / 2 + PageStyle.Middle(ground.Text.Size));
         // 字站在线上，大字也不压着线。
         if (page.IsRuled) baseline = Math.Min(baseline, ground.Look.Height - page.LineHeight / 6 - ground.Text.Size * 0.2);
+        var (sums, height) = (figures.In(line, page.Width - ground.Look.Indent - edge), ground.Look.Height);
+        if (sums.Count > 0)
+        {
+            // 有一行里放不下的高公式，这一段的行都高一点。
+            var (above, below) = (Math.Max(0, sums.Max(it => it.Rise) + 2 - baseline), Math.Max(0, sums.Max(it => it.Drop) + 2 - height + baseline));
+            if (above + below > 0)
+            {
+                var taller = page.IsRuled ? Math.Ceiling((above + below) / page.LineHeight) * page.LineHeight : Math.Ceiling(above + below);
+                (height, baseline) = (height + taller, baseline + Math.Round(taller - below));
+            }
+        }
         var text = ground.Text with { Ink = ink };
         var runs = new Runs(page, text, tail);
         foreach (var run in line.Runs) runs.Add(run.Kind, Inner(run.Range.Shifted(-from), hidden), words);
@@ -108,10 +123,11 @@ public sealed class Styler(PageStyle page, IRuler ruler, Func<string, Picture> p
             var skip = hidden.Concat(line.Bullet is { } own ? [own.Range.Shifted(-from)] : []).OrderBy(it => it.Start).ToList();
             foreach (var part in line.Cells.Count > 0 ? line.Cells.Select(it => it.Range.Shifted(-from)) : [new Span(0, tail)]) runs.Space(part, skip, words);
         }
+        foreach (var sum in sums) runs.Mixer.Add(new Span(sum.Place, sum.Place + 1), _ => Figures.Holder(text, sum, page[Use.Page]));
         var mixed = runs.Mixer.Mix(text);
         return ground.Look with
         {
-            Kind = line.Kind, Quote = line.Quote, IsFolded = isFolded, Edge = edge, Indent = ground.Look.Indent + edge, Baseline = baseline, Text = text,
+            Kind = line.Kind, Quote = line.Quote, IsFolded = isFolded, Edge = edge, Indent = ground.Look.Indent + edge, Height = height, Baseline = baseline, Text = text, Maths = [.. sums],
             Runs = mixed, Washes = [.. runs.Washes], Dots = [.. runs.Dots], Leads = [.. runs.Leads],
             Bullet = line.Bullet?.Kind switch
             {
@@ -121,7 +137,10 @@ public sealed class Styler(PageStyle page, IRuler ruler, Func<string, Picture> p
                 _ => null,
             },
             Cells = [.. line.Cells.Select(it => it.Range.Shifted(-from)).Zip(line.Cells, (range, cell) =>
-                new Cell(range, cell.Align, words[range.Start..range.End], Mixer.Cut(mixed, range, text)))],
+                new Cell(range, cell.Align, words[range.Start..range.End], Mixer.Cut(mixed, range, text))
+                {
+                    Maths = [.. sums.Where(it => range.Contains(it.Place)).Select(it => it with { Place = it.Place - range.Start })],
+                })],
         };
     }
 

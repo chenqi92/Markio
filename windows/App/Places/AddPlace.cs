@@ -10,16 +10,20 @@ internal sealed class AddPlace(MainWindow window, AppModel model)
 {
     public void Attach(Button button) => button.Click += (_, _) => Menu(button.XamlRoot).ShowAt(button, new FlyoutShowOptions { Placement = FlyoutPlacementMode.BottomEdgeAlignedLeft });
 
-    private MenuFlyout Menu(XamlRoot root) => Menus.Of(
+    private MenuFlyout Menu(XamlRoot root) => Menus.Of(Items(root));
+
+    /// <summary>从哪里来：本机的文件夹，或者连一个服务器。</summary>
+    public MenuFlyoutItemBase[] Items(XamlRoot root) =>
+    [
         Menus.Item("打开文件夹", Glyph.Folder, () => _ = model.Attempt(Folder)),
         Menus.Item("WebDAV", Glyph.Drive, () => _ = model.Attempt(() => RemoteDialog.Show(root, model, isS3: false))),
-        Menus.Item("S3", Glyph.Bucket, () => _ = model.Attempt(() => RemoteDialog.Show(root, model, isS3: true))));
+        Menus.Item("S3", Glyph.Bucket, () => _ = model.Attempt(() => RemoteDialog.Show(root, model, isS3: true))),
+    ];
 
-    private async Task Folder()
+    /// <summary>挑一个文件夹添成来源，侧栏跟着看它。</summary>
+    public async Task Folder()
     {
-        if (await Platform.PickFolder(window) is not { } path) return;
-        await model.Library.AddFolder(path);
-        await model.Refresh();
+        if (await Platform.PickFolder(window) is { } path) await model.Open(path);
     }
 
     /// <summary>直接到能修的地方：文件夹重新选一个，服务器改地址和密码。应用自己的文件夹没有别处可选，再看一遍。</summary>

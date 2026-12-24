@@ -11,7 +11,7 @@ internal sealed partial class MainWindow : Window
 {
     private readonly Wardrobe wardrobe;
     private readonly IMemory memory;
-    private readonly FileLibrary library = new(Platform.Home, Platform.Files, Environment.MachineName, Platform.Secrets);
+    private readonly FileLibrary library;
     private readonly AppModel model;
     private readonly AddPlace adder;
 
@@ -24,12 +24,27 @@ internal sealed partial class MainWindow : Window
     /// <summary>字都存好了，正在传最后几个文件。这时候再开一次的，等着自己开。</summary>
     public bool IsLeaving { get; private set; }
 
-    public MainWindow(Wardrobe wardrobe, IMemory memory)
+    /// <summary>头一个窗口。资料库、开着的字都在它手里，后来的几个跟着它。空的是自己就是。</summary>
+    private readonly MainWindow? first;
+
+    /// <summary>另外开着的几个。</summary>
+    private readonly List<MainWindow> others = [];
+
+    /// <summary>关掉了，可是还有别的窗口开着：先藏起来，等它们都关了再真的退。</summary>
+    private bool isHidden;
+
+    public MainWindow(Wardrobe wardrobe, IMemory memory) : this(wardrobe, memory, null)
     {
-        (this.wardrobe, this.memory) = (wardrobe, memory);
-        model = new AppModel(library, memory);
+    }
+
+    private MainWindow(Wardrobe wardrobe, IMemory memory, MainWindow? first)
+    {
+        (this.wardrobe, this.memory, this.first) = (wardrobe, memory, first);
+        library = first?.library ?? new(Platform.Home, Platform.Files, Environment.MachineName, Platform.Secrets);
+        model = first?.model.Branch() ?? new AppModel(library, memory) { IsDesk = true, Diagrams = new Markio.Writing.Diagrams(Platform.Artist) };
         adder = new AddPlace(this, model);
         Title = "Markio";
+        if (first is not null) model.Moved += Name;
         Content = root;
         root.Loaded += (_, _) => wardrobe.FollowSystem(root.ActualTheme == ElementTheme.Dark);
         root.ActualThemeChanged += (_, _) =>
@@ -37,7 +52,7 @@ internal sealed partial class MainWindow : Window
             if (wardrobe.Shade == Shade.Auto) wardrobe.FollowSystem(root.ActualTheme == ElementTheme.Dark);
         };
         wardrobe.Changed += Build;
-        model.Troubled += Say;
+        model.Troubled += trouble => Say(trouble);
         model.Baffled += MarkioApp.Faults.Note;
         Build();
         Platform.Extend(this, grip, root);
@@ -47,17 +62,85 @@ internal sealed partial class MainWindow : Window
             if (isLeft) return;
             // 先把最后几个字写进文件再走。
             args.Cancel = true;
-            _ = model.Attempt(Leave);
+            _ = model.Attempt(this.first is null ? Leave : Part);
         };
         Activated += (sender, args) =>
         {
             // 切出去就存、就传，不等那一会儿；回来马上看看别处改了什么。
-            if (args.WindowActivationState == WindowActivationState.Deactivated) _ = model.Attempt(() => model.Leave());
-            else library.Wake();
+            if (args.WindowActivationState == WindowActivationState.Deactivated)
+            {
+                _ = model.Attempt(() => model.Leave());
+                return;
+            }
+            library.Wake();
+            // 单独打开的文件没有来源盯着，自己看一眼。
+            if (model.IsLoaded) _ = model.Attempt(library.LookAgain);
         };
+        if (first is not null) return;
         NetworkChange.NetworkAddressChanged += Connected;
-        _ = model.Attempt(model.Begin);
+        _ = model.Attempt(Begin);
     }
+
+    // 几个窗口
+
+    /// <summary>另开一个窗口，摆上 <paramref name="open"/> 要看的那一篇。空的就停在书架上。</summary>
+    public async Task OpenApart(Func<AppModel, Task>? open = null)
+    {
+        var own = first ?? this;
+        var made = new MainWindow(wardrobe, memory, own);
+        own.others.Add(made);
+        made.Activate();
+        await made.model.Join();
+        if (open is not null) await open(made.model);
+    }
+
+    /// <summary>几个窗口并排开着，任务栏上要看得出是哪一篇。</summary>
+    private void Name() => Title = model.Doc is { } id && model.Known(id) is { } card ? card.Name : "Markio";
+
+    /// <summary>另开的这一个关了。字都存好了、问过了才走。</summary>
+    private async Task Part()
+    {
+        if (isAsking || IsLeaving) return;
+        isAsking = true;
+        try
+        {
+            if (!await CanLeave()) return;
+        }
+        finally
+        {
+            isAsking = false;
+        }
+        IsLeaving = true;
+        wardrobe.Changed -= Build;
+        model.Moved -= Name;
+        desk?.Leave();
+        Platform.Hide(this);
+        await model.Part();
+        isLeft = true;
+        Close();
+        first!.others.Remove(this);
+        // 头一个早关了，这是最后一个。
+        if (first is { isHidden: true, others.Count: 0 }) first.Quit();
+    }
+
+    /// <summary>先看见书架，再把上次开着的标签放回来，最后打开从系统里来的那几个。</summary>
+    private async Task Begin()
+    {
+        await model.Begin();
+        await model.ShowTrees();
+        await model.Restore();
+        MarkioApp.Inbox.Listen(() => DispatcherQueue.TryEnqueue(() => _ = model.Attempt(Receive)));
+    }
+
+    private async Task Receive()
+    {
+        // 从外面打开的，键盘跟过去，不留在树里。
+        desk?.Rest();
+        foreach (var file in MarkioApp.Inbox.Take()) await model.Open(file);
+    }
+
+    /// <summary>和点右上角的叉一样。</summary>
+    public void Quit() => _ = model.Attempt(first is null ? Leave : Part);
 
     /// <summary>网断了又连上，不等它隔很久才再试。这一声在后台线程上。</summary>
     private void Connected(object? sender, EventArgs args)
@@ -102,6 +185,8 @@ internal sealed partial class MainWindow : Window
     /// <summary>又开了一次：不另开一个，把这个窗口叫到前面来。</summary>
     public void Come()
     {
+        if (isHidden) AppWindow.Show();
+        isHidden = false;
         if (AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized } presenter) presenter.Restore();
         Activate();
         Platform.Front(this);
@@ -130,6 +215,13 @@ internal sealed partial class MainWindow : Window
         {
             isAsking = false;
         }
+        if (others.Count > 0)
+        {
+            // 别的窗口里还写着字，资料库不能关。
+            isHidden = true;
+            Platform.Hide(this);
+            return;
+        }
         IsLeaving = true;
         MarkioApp.Leaving();
         NetworkChange.NetworkAddressChanged -= Connected;
@@ -152,7 +244,8 @@ internal sealed partial class MainWindow : Window
     private async Task<bool> CanLeave()
     {
         if (!await PutInk()) return false;
-        while (await model.SaveAll(TimeSpan.FromSeconds(5)) is [var first, ..])
+        // 关了自动保存的不用问，没存的字留着底稿，下次开还在。别的窗口里也开着的更不用问。
+        while ((await model.SaveAll(TimeSpan.FromSeconds(5))).Where(it => !it.IsShared && (model.SavesItself || it.Trouble is not null || !it.IsKept)).ToList() is [var first, ..])
         {
             if (!await UnsavedDialog.Ask(root.XamlRoot, model, first)) return false;
         }
@@ -161,10 +254,17 @@ internal sealed partial class MainWindow : Window
 
     private Toast? toast;
 
-    private void Say(string trouble)
+    /// <summary>在底下说一句。</summary>
+    /// <param name="act">后面跟一个能点的，叫什么。</param>
+    public void Say(string words, string? act = null, Action? run = null)
     {
         if (toast is not null) root.Children.Remove(toast);
-        var now = toast = new Toast(trouble);
+        Toast now = null!;
+        now = toast = new Toast(words, act, () =>
+        {
+            root.Children.Remove(now);
+            run?.Invoke();
+        });
         root.Children.Add(now);
         _ = Fade(now);
     }
@@ -179,6 +279,15 @@ internal sealed partial class MainWindow : Window
 
     private void Place()
     {
+        if (first is { } own)
+        {
+            // 错开一点，看得出是两个。
+            var (at, size) = (own.AppWindow.Position, own.AppWindow.Size);
+            var place = new RectInt32(at.X + 40, at.Y + 40, Math.Min(size.Width, Math.Max(760, size.Width * 3 / 4)), Math.Min(size.Height, Math.Max(560, size.Height * 9 / 10)));
+            var room = Platform.Room(place);
+            AppWindow.MoveAndResize(place with { X = Math.Max(room.X, Math.Min(place.X, room.X + room.Width - place.Width)), Y = Math.Max(room.Y, Math.Min(place.Y, room.Y + room.Height - place.Height)) });
+            return;
+        }
         if (memory.Window is [var left, var top, var width, var height] && width > 300 && height > 200)
         {
             // 上次用的那块屏幕可能已经拔掉了。

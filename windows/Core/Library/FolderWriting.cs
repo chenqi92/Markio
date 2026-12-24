@@ -16,6 +16,17 @@ internal sealed partial class Folder
         return now;
     });
 
+    /// <summary>
+    /// 那里还是刚读到的 <paramref name="old"/> 才换。大文件一个字节一个字节地比，比再算一遍是哪一版快。
+    /// </summary>
+    public void Swap(byte[] data, string path, byte[] old) => Change(path, file =>
+    {
+        var now = Contents(file, path);
+        if (now is null || !now.AsSpan().SequenceEqual(old)) throw new Changed(now);
+        Put(data, file, now, path);
+        return true;
+    });
+
     /// <summary>不管原来有没有，直接换。</summary>
     public byte[]? Overwrite(byte[] data, string path) => Change(path, file =>
     {
@@ -88,6 +99,31 @@ internal sealed partial class Folder
         return true;
     });
 
+    /// <summary>建一个文件夹，上面几层没有的一起建。那里已经有东西就不动。</summary>
+    public void MakeFolder(string path) => Change(path, file =>
+    {
+        if (IsTaken(path)) throw new Changed(null);
+        Directory.CreateDirectory(file);
+        return true;
+    });
+
+    /// <summary>整个文件夹挪过去，那里已经有东西就不动。只改大小写的不算。</summary>
+    public void MoveFolder(string from, string to) => Change(to, _ =>
+    {
+        GuardLinks(from);
+        if (!IsFolder(from)) throw new Trouble(TroubleCode.NotFound, $"{Called(from)}不在了");
+        var goal = Path.Combine(Full(Paths.Folder(to)), Paths.Name(to));
+        if (IsTaken(to, from))
+        {
+            // 那里要是有个空文件夹，正好换掉。
+            if (!IsFolder(to) || Names(to).Count > 0) throw new Changed(null);
+            Directory.Delete(Full(to));
+        }
+        Disk.MakeFolder(goal);
+        Busy.Wait(Called(from), () => Directory.Move(Full(from), goal));
+        return true;
+    });
+
     /// <summary>真的删掉。只给内容别处已经有了的用，对不上就不删。</summary>
     public void Remove(string path, string version) => Change(path, file =>
     {
@@ -106,29 +142,43 @@ internal sealed partial class Folder
             {
             }
         }
+    }
 
-        bool Drop(string path)
+    /// <summary>连里面的空文件夹一起收掉。</summary>
+    public void Sweep(string folder)
+    {
+        lock (writing)
         {
-            try
+            foreach (var name in Names(folder))
             {
-                var it = new DirectoryInfo(Full(path));
-                var rest = it.EnumerateFileSystemInfos("*", Everything).ToList();
-                if (rest.Exists(info => Disk.IsFolder(info) || Disk.IsLink(info) || !Skipped.IsLitter(info.Name))) return false;
-                foreach (var info in rest)
-                {
-                    info.Attributes = FileAttributes.Normal;
-                    info.Delete();
-                }
-                // 换过图标的文件夹带着只读的记号，不去掉删不了。
-                if (it.Attributes.HasFlag(FileAttributes.ReadOnly)) it.Attributes &= ~FileAttributes.ReadOnly;
-                it.Delete();
-                return true;
+                if (IsFolder(Paths.Join(folder, name))) Sweep(Paths.Join(folder, name));
             }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException or Trouble)
+            Drop(folder);
+        }
+    }
+
+    /// <summary>空的才删得掉：看不清里面有什么的时候，系统也不会让删。</summary>
+    private bool Drop(string path)
+    {
+        try
+        {
+            var it = new DirectoryInfo(Full(path));
+            var rest = it.EnumerateFileSystemInfos("*", Everything).ToList();
+            if (rest.Exists(info => Disk.IsFolder(info) || Disk.IsLink(info) || !Skipped.IsLitter(info.Name))) return false;
+            foreach (var info in rest)
             {
-                // 收不掉就留着，多一个空文件夹不碍事。
-                return false;
+                info.Attributes = FileAttributes.Normal;
+                info.Delete();
             }
+            // 换过图标的文件夹带着只读的记号，不去掉删不了。
+            if (it.Attributes.HasFlag(FileAttributes.ReadOnly)) it.Attributes &= ~FileAttributes.ReadOnly;
+            it.Delete();
+            return true;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or Trouble)
+        {
+            // 收不掉就留着，多一个空文件夹不碍事。
+            return false;
         }
     }
 

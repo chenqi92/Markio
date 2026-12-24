@@ -1,0 +1,103 @@
+using Markio.Design;
+using Markio.Text;
+using Markio.Ui.Side;
+using Markio.Writing;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+
+namespace Markio.Ui.Editing;
+
+/// <summary>正文右边一栏：这一篇有哪些小节，谁提到了它。窗口窄的时候浮出来。</summary>
+internal sealed partial class OutlineView : Grid
+{
+    public const double Wide = 240;
+
+    private readonly Editor editor;
+    private readonly Hands hands;
+    private readonly Action done;
+    private readonly StackPanel headings = new(), links = new();
+    private object? shown;
+
+    /// <param name="done">点过一样了，浮着的收起来。</param>
+    public OutlineView(Editor editor, Hands hands, Action done)
+    {
+        (this.editor, this.hands, this.done) = (editor, hands, done);
+        Children.Add(Rows.Scroll(Make.Column(0, headings, links).With(it => it.Padding = new Thickness(8, 12, 8, 24))));
+        this.Named("大纲和链接");
+        editor.Changed += Look;
+        editor.Model.Changed += Fetch;
+        Look();
+        Fetch();
+    }
+
+    public void Leave()
+    {
+        editor.Changed -= Look;
+        editor.Model.Changed -= Fetch;
+    }
+
+    private static TextBlock Title(string name) => Make.Words(name, Voice.Ui, 12, 600, Use.Ink2).With(it => it.Margin = new Thickness(8, 0, 8, 6));
+
+    /// <summary>光标在哪一节，那一节垫着底色。</summary>
+    public void Look()
+    {
+        var (all, at) = (editor.Headings, editor.Selected.Start);
+        var own = all.ToList().FindLastIndex(one => one.Range.Start <= at);
+        var now = ((Values<(string, int)>)[.. all.Select(one => (one.Text, one.Level))], own);
+        if (now.Equals(shown)) return;
+        shown = now;
+        headings.Children.Clear();
+        links.Margin = new Thickness(0, all.Count > 0 ? 16 : 0, 0, 0);
+        if (all.Count == 0) return;
+        headings.Children.Add(Title("大纲"));
+        var least = all.Min(one => one.Level);
+        for (var index = 0; index < all.Count; index++)
+        {
+            var row = Row(all[index], index, index == own, least);
+            headings.Children.Add(row);
+            // 正写着的那一节滚到看得见，摆好了才知道在哪里。
+            if (index == own) row.Loaded += (_, _) => row.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false });
+        }
+    }
+
+    private Flat Row(Heading heading, int index, bool isOn, int least)
+    {
+        var words = Make.Words(heading.Text.Length == 0 ? "（空的）" : heading.Text, Voice.Ui, 13.5, isOn ? 600 : 400, isOn ? Use.WashInk : Use.Ink, 1.35, lines: 2);
+        words.Margin = new Thickness(8 + 14 * (heading.Level - least), 4, 8, 4);
+        var row = new Flat(words, heading.Text, () =>
+        {
+            // 大纲要过一会儿才跟上，照现在的位置去。
+            if (index < editor.Headings.Count) editor.Jump(Span.At(editor.Headings[index].Range.Start), isSection: true);
+            done();
+        }) { HorizontalAlignment = HorizontalAlignment.Stretch, CornerRadius = new CornerRadius(Math.Min(Worn.Skin.Radius, 7)), AllowFocusOnInteraction = false };
+        if (isOn) row.Background = Worn.Brush(Use.Wash);
+        Menus.Context(row, () => Menus.Of(
+            editor.IsLocked ? null : Menus.Item("改标题…", Glyph.Edit, () =>
+            {
+                done();
+                hands.Retitle(index);
+            }),
+            Menus.Item("复制到这一节的链接", Glyph.Link, () => Copier.Put($"[[{Path.GetFileNameWithoutExtension(editor.Card.File)}#{heading.Text}]]"))));
+        return row;
+    }
+
+    private void Fetch() => _ = editor.Model.Attempt(async () =>
+    {
+        if (editor.IsClosed || !editor.Card.IsDoc) return;
+        var found = await editor.Model.Library.Backlinks(editor.Doc);
+        links.Children.Clear();
+        if (found.Count == 0) return;
+        links.Children.Add(Title("谁链接到这里"));
+        foreach (var link in found)
+        {
+            var name = Make.Words(link.Card.Name, Voice.Ui, 13.5, 600);
+            var words = Make.Words(link.Snippet, Voice.Ui, 12.5, use: Use.Ink2, leading: 1.45, lines: 3);
+            words.TextHighlighters.Add(DocRows.Marked(link.Marks.Where(it => it.End <= link.Snippet.Length)));
+            links.Children.Add(new Flat(Make.Column(2, name, words).With(it => it.Margin = new Thickness(8, 5, 8, 6)), $"{link.Card.Name}：{link.Snippet}", () =>
+            {
+                editor.Model.Show(link.Card.Id, link.Range);
+                done();
+            }) { HorizontalAlignment = HorizontalAlignment.Stretch, AllowFocusOnInteraction = false });
+        }
+    });
+}

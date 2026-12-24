@@ -32,6 +32,8 @@
   <ItemGroup>
     <Content Include="../../design/themes/*.json" LinkBase="design/themes" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../design/covers.json" Link="design/covers.json" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../design/diagrams/*" LinkBase="design/diagrams" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../design/fonts/OFL.txt;../../design/fonts/NOTICE.md" LinkBase="design/fonts" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Markio.ico" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

@@ -54,6 +54,24 @@ internal static class Letter
     public static bool IsMark(int code) => code >= 0x300
         && Category(code) is UnicodeCategory.NonSpacingMark or UnicodeCategory.SpacingCombiningMark or UnicodeCategory.EnclosingMark;
 
+    /// <summary>西文的字：字母、数字、下划线，和写在它们上面的附标。连着的算一个词。</summary>
+    public static bool IsWordy(int code) => code < 128
+        ? code == '_' || char.IsAsciiLetterOrDigit((char)code)
+        : (IsAlphabetOrNumber(code) || IsMark(code)) && !IsHanOrKana(code);
+
+    /// <summary>占两列的字：Unicode 的东亚宽度是 W 和 F 的，和国旗的两半。</summary>
+    public static bool IsDouble(int code) => code >= 0x1100 && Doubles.Contains(code);
+
+    private static readonly CodeSet Doubles = new("""
+        1100-115f 231a-231b 2329-232a 23e9-23ec 23f0 23f3 25fd-25fe 2614-2615 2630-2637 2648-2653 267f 268a-268f 2693 26a1 26aa-26ab 26bd-26be 26c4-26c5 26ce
+        26d4 26ea 26f2-26f3 26f5 26fa 26fd 2705 270a-270b 2728 274c 274e 2753-2755 2757 2795-2797 27b0 27bf 2b1b-2b1c 2b50 2b55 2e80-303e 3041-3247 3250-a4c6
+        a960-a97c ac00-d7a3 f900-faff fe10-fe19 fe30-fe6b ff01-ff60 ffe0-ffe6 16fe0-18df2 1aff0-1b2fb 1d300-1d376 1f004 1f0cf 1f18e 1f191-1f19a 1f1e6-1f265
+        1f300-1f64f 1f680-1f6fc 1f7e0-1f7f0 1f90c-1f9ff 1fa70-1faf8 20000-3fffd
+        """);
+
+    /// <summary>看不见、不占地方的。</summary>
+    public static bool IsHidden(int code) => IsMark(code) || code >= 0x200B && Category(code) == UnicodeCategory.Format;
+
     /// <summary>标点和符号，判断强调从哪里开始用。</summary>
     public static bool IsSign(int code)
     {

@@ -25,6 +25,16 @@ internal static class Images
         return image;
     });
 
+    private static readonly ConditionalWeakTable<byte[], BitmapImage> drawn = [];
+
+    /// <summary>画好的图表，白天、夜里各一张。</summary>
+    public static BitmapImage Of(DiagramDrawing drawing, bool isDark) => drawn.GetValue(isDark ? drawing.PngDark : drawing.Png, data =>
+    {
+        var image = new BitmapImage();
+        Fill(image, data);
+        return image;
+    });
+
     private static async void Fill(BitmapImage image, byte[] data)
     {
         try
@@ -38,6 +48,22 @@ internal static class Images
         {
             // 大小量得出来，内容却解不开：留着空白，不影响别的字。
         }
+    }
+
+    /// <summary>整个文件读成能摆上来的，解不开就说出来。</summary>
+    public static async Task<Microsoft.UI.Xaml.Media.ImageSource> Load(byte[] data, string path)
+    {
+        using var stream = new InMemoryRandomAccessStream();
+        await stream.WriteAsync(data.AsBuffer());
+        stream.Seek(0);
+        if (Path.GetExtension(path).Equals(".svg", StringComparison.OrdinalIgnoreCase))
+        {
+            var drawing = new SvgImageSource();
+            return await drawing.SetSourceAsync(stream) == SvgImageSourceLoadStatus.Success ? drawing : throw new InvalidDataException();
+        }
+        var image = new BitmapImage();
+        await image.SetSourceAsync(stream);
+        return image;
     }
 
     public static bool IsImage(string path) => Kinds.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase);

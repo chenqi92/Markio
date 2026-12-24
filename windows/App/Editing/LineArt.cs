@@ -97,6 +97,15 @@ internal sealed class LineArt(Editor editor, Canvas below, Canvas above, Places 
         return new CornerRadius(isFirst ? round : 0, isFirst ? round : 0, isLast ? round : 0, isLast ? round : 0);
     }
 
+    /// <summary>从 <paramref name="first"/> 到 <paramref name="last"/> 以外的蒙上一层。</summary>
+    public void Veil(Sheet.Row first, Sheet.Row last)
+    {
+        var tone = page[Use.Page].Faded(0.7);
+        var bottom = Of(last, false, false).Bottom;
+        over.Fill(-Spill, Top(first) - Spill * 10, page.Room + Spill, Top(first), tone);
+        over.Fill(-Spill, bottom, page.Room + Spill, bottom + Spill * 10, tone);
+    }
+
     // 字的下面
 
     /// <summary>稿纸上的横线，和两边的竖线，一直画到纸边。</summary>
@@ -106,7 +115,7 @@ internal sealed class LineArt(Editor editor, Canvas below, Canvas above, Places 
         foreach (var place in seen)
         {
             var top = place.Top - (place.IsTop ? Spill : 0);
-            if (place.Look is { Block: not null } or { Picture: not null } or { IsFolded: true, Kind: PaintKind.Rule }) continue;
+            if (place.Look is { Block: not null } or { Picture: not null } or { Kind: PaintKind.Drawing } or { IsFolded: true, Kind: PaintKind.Rule }) continue;
             // 从最后一行往上，一格一条。标题一行占两格的，中间那条会从字上穿过去，不画。
             var tall = Math.Max(1, (int)Math.Round(place.Look.Height / page.LineHeight));
             for (var at = place.IsEnd ? -(int)(Spill / page.LineHeight) : 0; ; at++)
@@ -230,6 +239,8 @@ internal sealed class LineArt(Editor editor, Canvas below, Canvas above, Places 
         }
         if (look.Bullet is { } bullet) Mark(place, bullet);
         if (look.Picture is { Height: > 0 } picture) Show(place, picture);
+        if (look.Figure is { } figure) Show(place, figure);
+        foreach (var sum in look.Maths) Show(place, sum);
         if (look is { Kind: PaintKind.Rule, IsFolded: true }) over.Fill(Left + look.Indent, Math.Round((place.Top + place.Bottom) / 2), Right, Math.Round((place.Top + place.Bottom) / 2) + 1, page[Use.Edge]);
         if (look is { IsWrapped: true, IsFolded: true }) Cells(place);
         if (look is { Block: Block.Credential, IsFolded: true }) Mask(place);
@@ -337,11 +348,65 @@ internal sealed class LineArt(Editor editor, Canvas below, Canvas above, Places 
         over.Words(label, left, top + picture.Height + Size * 1.25);
     }
 
+    // 公式和图表
+
+    /// <summary>夹在字里的公式，落在同一条基线上。</summary>
+    private void Show(Place place, Sum sum)
+    {
+        var at = place.Row.Start + sum.Place;
+        over.Formula(sum.Picture, places.Box(at).Left + Sum.Side, places.Baseline(at), sum.Scale, place.Look.Text.Ink, editor.Maths).Named(sum.Source);
+    }
+
+    /// <summary>单独一段的公式和图表，放在正中。露着原文的，画在底下。</summary>
+    private void Show(Place place, Figure figure)
+    {
+        var (look, inset) = (place.Look, figure.IsPreview ? Figure.Inset : 0);
+        var (start, end) = (Left + look.Edge + inset, Right - inset);
+        var room = figure.IsPreview ? look.Below : look.Above;
+        var head = figure.IsPreview ? place.Bottom - (look.IsLast ? look.Pad : 0) - room : place.Top + (look.IsFirst ? look.Pad : 0);
+        var (left, top) = (Math.Round(start + Math.Max(0, end - start - figure.Width) / 2), head + Math.Max(Math.Round(Size * 0.5) / 2, (room - figure.Height) / 2));
+        switch (figure.Sight)
+        {
+            case Sight.Formula it:
+                var baseline = top + it.Picture.Ascent * figure.Scale;
+                over.Formula(it.Picture, left, baseline, figure.Scale, page[Use.Ink], editor.Maths).Named(it.Source);
+                if (it.Tag is { } tag) over.Words(Make.Words($"({tag})", Voice.Text, Size, use: Use.Ink2), 0, baseline, right: end);
+                break;
+            case Sight.Diagram it:
+                over.Put(new Border { Width = figure.Width, Height = figure.Height, IsHitTestVisible = false, Background = new ImageBrush { ImageSource = Images.Of(it.Drawing, page.Look.IsDark), Stretch = Stretch.Fill } }, left, top).Named("图表");
+                break;
+            case Sight.Waiting when !figure.IsPreview:
+                under.Slab(left, top, left + figure.Width, top + figure.Height, page[Use.Sunk], Corner(page.Skin.Radius, figure.Height));
+                break;
+        }
+    }
+
+    /// <summary>夹着公式的一格，字和公式照折好的几行摆。</summary>
+    private void Flow(Cell cell, double left, double top, Tone ink)
+    {
+        var flow = CellFlow.Of(cell, ruler, cell.Width, page.CellLine);
+        foreach (var piece in flow.Pieces)
+        {
+            var (x, baseline) = (left + piece.Left, top + piece.Row * flow.Line + flow.Baseline);
+            if (piece.Sum is { } sum) over.Formula(sum.Picture, x + Sum.Side, baseline, sum.Scale, ink, editor.Maths).Named(sum.Source);
+            else over.Words(Ruler.Words(cell.Words, cell.Runs, piece.Range), x, baseline);
+        }
+    }
+
+    private readonly Ruler ruler = new();
+
     /// <summary>放不下的表格，每一格自己折行。</summary>
     private void Cells(Place place)
     {
+        // 有一格夹着公式，这一行的几格都一样排，字才在一条线上。
+        var hasMath = CellFlow.Needs(place.Look.Cells);
         foreach (var cell in place.Look.Cells)
         {
+            if (hasMath)
+            {
+                Flow(cell, Left + place.Look.Indent + cell.Left, place.Top + Math.Round(Size * 0.35), place.Look.Text.Ink);
+                continue;
+            }
             var words = Ruler.Words(cell.Words, cell.Runs);
             (words.Width, words.TextWrapping, words.IsHitTestVisible) = (cell.Width, TextWrapping.Wrap, false);
             (words.LineHeight, words.LineStackingStrategy) = (page.CellLine, LineStackingStrategy.BlockLineHeight);

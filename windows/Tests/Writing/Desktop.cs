@@ -81,8 +81,15 @@ internal sealed class Paper(Editor editor) : ISurface
     public Sheet Sheet { get; private set; } = null!;
     public Span? Shown { get; private set; }
 
-    /// <summary>最上面露着的是哪一处。</summary>
-    public int Top { get; set; }
+    private int top;
+
+    /// <summary>最上面露着的是哪一处。直接改就是人翻的。</summary>
+    public int Top { get => top; set => (top, IsPut) = (value, false); }
+
+    public bool IsPut { get; private set; }
+
+    /// <summary>最多翻到这里。底下没有字了，再往下翻不动。</summary>
+    public int Most { get; init; } = int.MaxValue;
     public HashSet<int> Dressed { get; } = [];
 
     public void Renew(string text, Sheet sheet, PageStyle page, Span select) => (Text, Sheet, Selection) = (text, sheet, select);
@@ -97,7 +104,15 @@ internal sealed class Paper(Editor editor) : ISurface
 
     public void Show(Span range) => Shown = range;
 
-    public void Turn(int top) => Top = top;
+    public void Turn(int goal) => (top, IsPut) = (Math.Min(goal, Most), true);
+
+    /// <summary>清楚的是哪一段；最后一次摆到老地方的是哪一处。</summary>
+    public Span? Focus { get; private set; }
+    public int? Centered { get; set; }
+
+    public void Dim(Span? focus) => Focus = focus;
+
+    public void Center(int place) => Centered = place;
 
     /// <summary>一个字一个字地打。回车先问编辑器。</summary>
     public void Type(string words)
@@ -167,6 +182,7 @@ public abstract class DesktopBench : LibraryBench
         public Shade Shade { get; set; }
         public IReadOnlyDictionary<string, int> BookColors { get; set; } = new Dictionary<string, int>();
         public bool ShowsSide { get; set; } = true;
+        public bool SavesItself { get; set; } = true;
         public IReadOnlyList<int>? Window { get; set; }
     }
 

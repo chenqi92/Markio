@@ -17,7 +17,8 @@ namespace Markio.Ui;
 /// <summary>要靠 Windows 才能做的几件事。预览工程里另有一份同名的。</summary>
 internal static partial class Platform
 {
-    public sealed partial class Box : RichEditBox;
+    /// <summary>一行的输入框。</summary>
+    public sealed partial class Field : TextBox;
 
     public static Fonts Fonts { get; } = new(InstalledFonts(), kind => kind switch
     {
@@ -127,6 +128,62 @@ internal static partial class Platform
         var picker = new FileOpenPicker(window.AppWindow.Id) { SuggestedStartLocation = PickerLocationId.PicturesLibrary };
         foreach (var kind in Editing.Images.Kinds) picker.FileTypeFilter.Add(kind);
         return [.. (await picker.PickMultipleFilesAsync()).Select(it => it.Path)];
+    }
+
+    public static async Task<IReadOnlyList<string>> PickFiles(Window window)
+    {
+        var picker = new FileOpenPicker(window.AppWindow.Id) { SuggestedStartLocation = PickerLocationId.DocumentsLibrary };
+        picker.FileTypeFilter.Add("*");
+        return [.. (await picker.PickMultipleFilesAsync()).Select(it => it.Path)];
+    }
+
+    /// <summary>存到哪里、叫什么。已经有的，系统会先问要不要换掉。</summary>
+    /// <param name="kind">扩展名，带点。没有的随人写。</param>
+    public static async Task<string?> PickSave(Window window, string name, string kind)
+    {
+        var picker = new FileSavePicker(window.AppWindow.Id) { SuggestedStartLocation = PickerLocationId.DocumentsLibrary, SuggestedFileName = Path.GetFileNameWithoutExtension(name) };
+        if (kind.Length > 0) (picker.DefaultFileExtension, picker.FileTypeChoices[kind.TrimStart('.').ToUpperInvariant()]) = (kind, [kind]);
+        else picker.SuggestedFileName = name;
+        return (await picker.PickSaveFileAsync())?.Path;
+    }
+
+    // 资源管理器
+
+    /// <summary>打开它在的文件夹，把它选上。路径里有空格、逗号、汉字都一样，不经过命令行。</summary>
+    public static void Reveal(string path)
+    {
+        var list = ILCreateFromPath(path);
+        if (list == IntPtr.Zero) throw new Trouble(TroubleCode.NotFound, $"“{Path.GetFileName(path)}”不在了");
+        try
+        {
+            if (SHOpenFolderAndSelectItems(list, 0, IntPtr.Zero, 0) != 0) throw new Trouble(TroubleCode.Other, "资源管理器没有打开");
+        }
+        finally
+        {
+            ILFree(list);
+        }
+    }
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, EntryPoint = "ILCreateFromPathW")]
+    private static extern IntPtr ILCreateFromPath(string path);
+
+    [DllImport("shell32.dll")]
+    private static extern void ILFree(IntPtr list);
+
+    [DllImport("shell32.dll")]
+    private static extern int SHOpenFolderAndSelectItems(IntPtr folder, uint count, IntPtr items, uint flags);
+
+    /// <summary>用系统里管这种文件的那个软件打开。</summary>
+    public static void Launch(string path)
+    {
+        try
+        {
+            using var _ = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(path) { UseShellExecute = true });
+        }
+        catch (System.ComponentModel.Win32Exception error)
+        {
+            throw new Trouble(TroubleCode.Other, $"打不开“{Path.GetFileName(path)}”", error);
+        }
     }
 
     /// <summary>系统认得的图，换成 PNG。</summary>

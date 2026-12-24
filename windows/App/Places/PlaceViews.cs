@@ -27,27 +27,32 @@ internal static class PlaceViews
 
     public static MenuFlyout Menu(AppModel model, AddPlace adder, Place place, XamlRoot root)
     {
-        var menu = Menus.Of(
-            Menus.Item("现在同步", Design.Glyph.Sync, () => model.Run(() => model.Library.Refresh(place.Id))),
-            place.Origin switch
-            {
-                Origin.Own => null,
-                Origin.Folder => Menus.Item("重新选文件夹…", Design.Glyph.Move, () => _ = adder.Mend(place, root)),
-                _ => Menus.Item("改地址和密码…", Design.Glyph.Settings, () => _ = adder.Mend(place, root)),
-            },
-            Menus.Item("打开所在的文件夹", Design.Glyph.Folder, () => _ = Reveal(model, place)),
-            Menus.Item("改名", Design.Glyph.Edit, () => _ = model.Attempt(async () =>
-            {
-                if (await Menus.AskName(root, "改名", place.Name) is not { } name) return;
-                await model.Library.Rename(place.Id, name);
-                await model.Refresh();
-            })),
-            Menus.Toggle("只看不改", place.IsReadOnly, () => _ = adder.SetReadOnly(place)),
-            Menus.Split(),
-            Menus.Item("断开", Design.Glyph.Close, () => _ = adder.Leave(place, root), Use.Bad));
+        var menu = Menus.Of(Items(model, adder, place, root));
         Head(menu, model, place);
         return menu;
     }
+
+    /// <summary>一处来源能做的事。</summary>
+    public static MenuFlyoutItemBase?[] Items(AppModel model, AddPlace adder, Place place, XamlRoot root) =>
+    [
+        Menus.Item("现在同步", Design.Glyph.Sync, () => model.Run(() => model.Library.Refresh(place.Id))),
+        place.Origin switch
+        {
+            Origin.Own => null,
+            Origin.Folder => Menus.Item("重新选文件夹…", Design.Glyph.Move, () => _ = adder.Mend(place, root)),
+            _ => Menus.Item("改地址和密码…", Design.Glyph.Settings, () => _ = adder.Mend(place, root)),
+        },
+        Menus.Item("打开所在的文件夹", Design.Glyph.Folder, () => _ = Reveal(model, place)),
+        Menus.Item("改来源的名字", Design.Glyph.Edit, () => _ = model.Attempt(async () =>
+        {
+            if (await Menus.AskName(root, "改来源的名字", place.Name) is not { } name) return;
+            await model.Library.Rename(place.Id, name);
+            await model.Refresh();
+        })),
+        Menus.Toggle("只看不改", place.IsReadOnly, () => _ = adder.SetReadOnly(place)),
+        Menus.Split(),
+        Menus.Item("断开", Design.Glyph.Close, () => _ = adder.Leave(place, root), Use.Bad),
+    ];
 
     /// <summary>菜单顶上写着这会儿怎么样，开着的时候也跟着变。还有几个没传要把文件看一遍才知道，知道了再添上。</summary>
     private static void Head(MenuFlyout menu, AppModel model, Place place)

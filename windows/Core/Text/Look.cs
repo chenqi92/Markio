@@ -41,12 +41,13 @@ internal sealed class Look(Look.Row[] rows)
             && Bullet == other.Bullet && Runs.All.SequenceEqual(other.Runs.All) && Cells.All.SequenceEqual(other.Cells.All);
 
         /// <summary>挪到整篇里的位置。<paramref name="at"/> 是行首。</summary>
-        public readonly PaintLine Drawn(int at, bool isGap, Values<Span> hidden, Values<Span> shown)
+        /// <param name="isOpen">光标碰着。</param>
+        public readonly PaintLine Drawn(int at, bool isGap, bool isOpen, Values<Span> hidden, Values<Span> shown)
         {
             var (runs, cells) = (Runs.All.ToArray(), Cells.All.ToArray());
             foreach (ref var run in runs.AsSpan()) run = run with { Range = run.Range.Shifted(at) };
             foreach (ref var cell in cells.AsSpan()) cell = cell with { Range = cell.Range.Shifted(at) };
-            return new PaintLine(new Span(at, at + Length), isGap ? PaintKind.Gap.It : Kind)
+            return new PaintLine(new Span(at, at + Length), isGap ? PaintKind.Gap.It : Kind is PaintKind.Drawing drawing ? drawing with { IsOpen = isOpen } : Kind)
             {
                 Quote = Quote,
                 Level = Level,

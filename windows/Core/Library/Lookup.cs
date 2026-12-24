@@ -12,6 +12,7 @@ internal sealed class Lookup(Sites sites, Keeper keeper)
     /// <summary>正文里写的目标对应哪个文件。</summary>
     public async Task<string?> Locate(string target, DocId from)
     {
+        if (sites.LooseOf(from) is { } file) return await Task.Run(() => Links.Places(target, file.Name).FirstOrDefault(place => Paths.IsSound(place) && File.Exists(file.Near(place))));
         var row = Records.Shelf.Find(from) ?? throw Sites.Gone();
         if (target.Length == 0) return row.Path;
         // 多数是照着相对位置写的，直接去看一眼最快，也不用等名单。
@@ -35,6 +36,7 @@ internal sealed class Lookup(Sites sites, Keeper keeper)
     /// <summary>正文里写的链接指向哪几篇，近的在前。</summary>
     public async Task<IReadOnlyList<DocCard>> Follow(string target, DocId from)
     {
+        if (sites.LooseOf(from) is not null) return [];
         var row = Records.Shelf.Find(from) ?? throw Sites.Gone();
         var paths = await Resolve(target, row);
         return [.. paths.Select(path => Records.Shelf.Find(path, row.Place)).OfType<Shelf.Row>().Select(found => Records.Shelf.Card(found.Id)).OfType<DocCard>()];
@@ -109,8 +111,10 @@ internal sealed class Lookup(Sites sites, Keeper keeper)
 
     public async Task<IReadOnlyList<Found>> Backlinks(DocId id)
     {
-        var row = Records.Shelf.Find(id) ?? throw Sites.Gone();
-        var mentions = await Ask(index => index.Mentions(((string[])[row.Path, .. row.Aliases]).Select(SearchIndex.Tail), row.Place));
+        if (sites.LooseOf(id) is not null) return [];
+        var row = Records.Shelf.KnownOf(id) is { IsGone: false } own ? own : throw Sites.Gone();
+        var aliases = Records.Shelf.Find(id)?.Aliases ?? [];
+        var mentions = await Ask(index => index.Mentions(((string[])[row.Path, .. aliases]).Select(SearchIndex.Tail), row.Place));
         var (names, known, output) = (Records.Shelf.Links(row.Place), new Dictionary<(string, string), bool>(), new List<Found>());
         foreach (var mention in mentions)
         {
@@ -138,6 +142,52 @@ internal sealed class Lookup(Sites sites, Keeper keeper)
     {
         var all = await Ask(index => index.Todos());
         return [.. Records.Shelf.Cards().SelectMany(card => all[card.Id].Select(chore => new Todo(card, chore.Text, chore.Mark)))];
+    }
+
+    // 收藏、最近打开、上次开着什么
+
+    /// <summary>收藏的，先收藏的在前。不在了的不列，回来了还在。</summary>
+    public List<Star> Stars()
+    {
+        var output = new List<Star>();
+        foreach (var star in sites.Marks.Stars)
+        {
+            if (sites.Find(star.Place) is null) continue;
+            var known = star.Doc is { } id ? Records.Shelf.KnownOf(id) : null;
+            if (known?.IsGone == true) continue;
+            var now = known is null ? star : star with { Path = known.Path };
+            if (!Records.Shelf.IsMissing(now.Path, now.Place)) output.Add(now);
+        }
+        return output;
+    }
+
+    public List<Recent> Recents()
+    {
+        var output = new List<Recent>();
+        foreach (var one in sites.Marks.Entries)
+        {
+            if (one.Place is not { } place) output.Add(new Recent(one.Id, null, one.Path, FileNode.ShownName(Path.GetFileName(one.Path)), one.Date));
+            else if (sites.Find(place) is not null && Records.Shelf.KnownOf(one.Id) is { IsGone: false } known && !Records.Shelf.IsMissing(known.Path, place))
+            {
+                output.Add(new Recent(one.Id, place, known.Path, FileNode.ShownName(known.Path), one.Date));
+            }
+        }
+        return [.. output.Take(Marks.Most)];
+    }
+
+    /// <summary>改过名的换成现在的位置，不在了的去掉。</summary>
+    public Session? LastSession()
+    {
+        if (sites.Sessions.Last() is not { } last) return null;
+        var (tabs, closed) = (Fresh(last.Tabs), Fresh(last.Closed));
+        var current = last.Current is { } id && !tabs.Exists(tab => tab.Doc == id) ? tabs.LastOrDefault()?.Doc : last.Current;
+        return last with { Tabs = tabs, Closed = closed, Current = current };
+
+        List<Session.Tab> Fresh(IReadOnlyList<Session.Tab> all) => [.. all.Select(tab =>
+        {
+            if (tab.Place is not { } place) return sites.Marks.Entries.Exists(one => one.Id == tab.Doc && one.Place is null) ? tab : null;
+            return sites.Find(place) is not null && Records.Shelf.KnownOf(tab.Doc) is { IsGone: false } known ? tab with { Path = known.Path } : null;
+        }).OfType<Session.Tab>()];
     }
 
     /// <summary>太长的段落只留第一处命中的前后。</summary>

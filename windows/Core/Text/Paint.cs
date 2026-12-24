@@ -57,6 +57,15 @@ public abstract record PaintKind
 
     public sealed record Math : PaintKind { public static readonly Math It = new(); }
 
+    /// <summary>画成一张图的公式、图表。光标不在里面时，图画在头一行上，其余几行收着。</summary>
+    /// <param name="IsDiagram">图表，不是公式。</param>
+    /// <param name="IsFence">围栏那一行。</param>
+    public sealed record Drawing(bool IsDiagram, string Source, bool IsFirst, bool IsLast, bool IsFence) : PaintKind
+    {
+        /// <summary>光标在里面，露着原文。</summary>
+        public bool IsOpen { get; init; }
+    }
+
     public sealed record TableHead : PaintKind { public static readonly TableHead It = new(); }
 
     public sealed record TableRule : PaintKind { public static readonly TableRule It = new(); }
@@ -115,6 +124,16 @@ public abstract record RunKind
     public sealed record Code : RunKind { public static readonly Code It = new(); }
 
     public sealed record Math : RunKind { public static readonly Math It = new(); }
+
+    /// <summary>排得出来的公式。收着的时候画成公式，光标碰到了才露出原文。</summary>
+    public sealed record Formula(string Source) : RunKind;
+
+    /// <summary>代码里的几个字。</summary>
+    public sealed record Ink(CodeInk Of) : RunKind
+    {
+        /// <summary>只有五种，不用每个字都新做一个。</summary>
+        internal static readonly Ink[] All = [.. Enum.GetValues<CodeInk>().Select(it => new Ink(it))];
+    }
 
     public sealed record Html : RunKind { public static readonly Html It = new(); }
 

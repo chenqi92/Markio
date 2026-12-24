@@ -86,11 +86,12 @@ internal sealed class Tables(PageStyle page, IRuler ruler)
     private LineLook Wrap(Line line, List<Cell> cells, string words)
     {
         var inner = page.CellLine;
-        var height = Math.Max(inner, cells.Max(it => ruler.Height(it.Words, it.Runs, it.Width, inner))) + Math.Round(page.Size * 0.7);
+        var hasMath = CellFlow.Needs(cells);
+        var height = Math.Max(inner, cells.Max(it => hasMath ? CellFlow.Of(it, ruler, it.Width, inner).Height : ruler.Height(it.Words, it.Runs, it.Width, inner))) + Math.Round(page.Size * 0.7);
         var tail = words.EndsWith('\n') ? words.Length - 1 : words.Length;
         return line.Look with
         {
-            Cells = [.. cells], IsWrapped = true, IsFolded = true, Above = height, Height = 1, Baseline = 1, Indent = line.Look.Edge, Washes = default, Dots = default, Leads = default,
+            Cells = [.. cells], IsWrapped = true, IsFolded = true, Above = height, Height = 1, Baseline = 1, Indent = line.Look.Edge, Washes = default, Dots = default, Leads = default, Maths = default,
             Runs = [new Dressed(new Span(0, tail), line.Look.Text with { IsHidden = true })],
         };
     }
@@ -103,7 +104,7 @@ internal sealed class Tables(PageStyle page, IRuler ruler)
         return line.Look with
         {
             Cells = [.. cells], IsWrapped = true, IsFolded = false, Above = 6, Height = height, Baseline = Math.Round(height / 2 + PageStyle.Middle(page.CodeSize)),
-            Text = line.Look.Text, Washes = default, Dots = default, Leads = default, Indent = line.Look.Edge,
+            Text = line.Look.Text, Washes = default, Dots = default, Leads = default, Maths = default, Indent = line.Look.Edge,
             Runs = Raw(cells, words.Length, text),
         };
     }

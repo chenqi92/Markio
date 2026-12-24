@@ -2,33 +2,134 @@ using Markio.Text;
 
 namespace Markio;
 
-/// <summary>改名或挪地方，别处指过来的链接一起改。</summary>
-internal sealed class Moving(Sites sites, Keeper keeper, Lookup lookup, DocId id)
+/// <summary>改名、挪地方。引用它的链接一起改，编号和以前的版本都不变。</summary>
+internal sealed class Moving(Sites sites, Keeper keeper, Lookup lookup, Docs docs)
 {
     private Records Records => sites.Records;
 
-    /// <summary>返回改了几篇。</summary>
-    public async Task<int> Run(string path)
+    /// <summary>改名或挪地方，别处指过来的链接一起改。返回改了几篇。</summary>
+    public async Task<int> Move(DocId id, string path)
     {
-        var place = Records.Shelf.Find(id)?.Place ?? throw Sites.Gone();
-        var files = sites.Writable(place);
+        var place = Records.Shelf.KnownOf(id)?.Place ?? throw Sites.Gone();
+        sites.Writable(place);
         // 名单不全，会把有歧义的链接当成没有歧义。
         await keeper.Surveyed(place);
-        var row = Records.Shelf.Find(id) ?? throw Sites.Gone();
-        var goal = Goal(path, row.Path);
-        if (goal == row.Path) return 0;
+        if (Records.Shelf.KnownOf(id) is not { IsGone: false } known) throw Sites.Gone();
+        return await Shift(known.Path, Goal(path, known.Path), isFolder: false, place);
+    }
 
-        var names = Records.Shelf.Links(place);
-        // 新名字也要查：原来指着别的同名文档的，可能会被它抢过来。
-        var tails = Paths.Set([row.Path, goal, .. row.Aliases]).Select(SearchIndex.Tail).ToList();
-        var mentions = await lookup.Ask(index => index.Mentions(tails, place), isWaiting: true);
-        var others = mentions.Select(mention => mention.Doc).Where(doc => doc != id).Distinct().ToList();
-        // 应用里改的名，旧名字不见了不用再问。
-        sites.Allow(row.Path, place);
-        var (count, failed) = await files.Run(folder => Go(new Relink(row.Path, goal, names, place, folder, sites), others));
-        sites.Hub.Tell(new LibraryEvent.Incoming(id));
+    /// <summary>任何一个文件都行，不只文档。</summary>
+    public async Task<Moved> Move(string path, string goal, PlaceId place)
+    {
+        var real = Goal(goal, Paths.Check(path));
+        return new Moved(real, await Shift(path, real, isFolder: false, place));
+    }
+
+    /// <summary>
+    /// 整个文件夹改名或挪地方，不管在第几层。里面互相指的不用动，外面指进来的、里面指出去的跟着改。返回真正用的位置。
+    /// </summary>
+    public async Task<string> MoveFolder(string old, string now, PlaceId place)
+    {
+        var (goal, files) = (FolderPath(now), sites.Writable(place));
+        Paths.Check(old);
+        if (Paths.IsInside(goal, old) && goal != old || files.IsCaseBlind && !Paths.Same(goal, old) && goal.StartsWith(old + "/", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new Trouble(TroubleCode.InvalidName, $"不能把“{Paths.Name(old)}”放进它自己里面");
+        }
+        await Shift(old, goal, isFolder: true, place);
+        return goal;
+    }
+
+    /// <summary>哪一层都行，上面几层没有的一起建。返回真正用的位置。</summary>
+    public async Task<string> MakeFolder(string path, PlaceId place)
+    {
+        var (goal, records) = (FolderPath(path), Records);
+        await sites.Writable(place).Run(folder =>
+        {
+            try
+            {
+                folder.MakeFolder(goal);
+            }
+            catch (Folder.Changed)
+            {
+                throw new Trouble(TroubleCode.Exists, $"已经有一个叫“{Paths.Name(goal)}”的了");
+            }
+            records.Shelf.PutFolder(goal, place);
+        });
         sites.Hub.DocsChanged(place);
-        keeper.SyncSoon(place);
+        return goal;
+    }
+
+    /// <summary>再来一份，放在旁边，名字往后编号。返回放在了哪里。</summary>
+    public async Task<string> Duplicate(string path, PlaceId place)
+    {
+        var records = Records;
+        Paths.Check(path);
+        var copy = await sites.Writable(place).Run(folder =>
+        {
+            var data = folder.Read(path);
+            var copy = folder.Add(data, path);
+            records.Note(copy, data, place, null, folder);
+            return copy;
+        });
+        docs.Wrote(place);
+        return copy;
+    }
+
+    // 里面
+
+    private async Task<int> Shift(string old, string now, bool isFolder, PlaceId place)
+    {
+        var files = sites.Writable(place);
+        if (now == old) return 0;
+        await keeper.Surveyed(place);
+        var (records, shelf, names) = (Records, Records.Shelf, Records.Shelf.Links(place));
+        var inside = isFolder ? shelf.FilesUnder(old, place) : [old];
+        var known = inside.Select(path => shelf.IdAt(path, place)).OfType<DocId>().ToList();
+        var moved = shelf.Rows(place).Values.Where(row => Links.Moved(row.Path, old, now) != row.Path).ToList();
+        // 新名字也要查：原来指着别的同名文档的，可能会被它抢过来。
+        var tails = Paths.Set([.. inside, now, .. moved.SelectMany(row => row.Aliases)]).Select(SearchIndex.Tail).ToList();
+        var mentions = (await lookup.Ask(index => index.Mentions(tails, place), isWaiting: true)).Select(mention => mention.Doc).ToHashSet();
+        // 应用里改的名，旧名字不见了不用再问。
+        sites.Allow(inside, place);
+        await files.Run(folder =>
+        {
+            try
+            {
+                if (isFolder) folder.MoveFolder(old, now);
+                else folder.Move(old, now);
+            }
+            catch (Folder.Changed)
+            {
+                var isDoc = !isFolder && Paths.IsDoc(now);
+                throw new Trouble(TroubleCode.Exists, $"已经有一{(isDoc ? "篇" : "个")}叫“{(isDoc ? Paths.Stem(now) : Paths.Name(now))}”的了");
+            }
+            records.Moved(old, now, isFolder, place, folder);
+        });
+        sites.Marks.Follow(old, now, place);
+
+        // 自己写的相对路径也要跟着变。整个文件夹只换了名字的，里面到外面的走法没变。
+        var before = moved.ToDictionary(row => row.Id, row => row.Path);
+        if (!isFolder || Paths.Folder(old) != Paths.Folder(now)) mentions.UnionWith(before.Keys);
+        var work = new Relink(old, now, names, place, files, sites);
+        var (count, failed) = await files.Run(_ =>
+        {
+            var (count, failed) = (0, new List<string>());
+            foreach (var row in mentions.Select(shelf.Find).OfType<Shelf.Row>().OrderBy(row => row.Path, Paths.Sorting))
+            {
+                try
+                {
+                    if (work.Run(row.Id, before.GetValueOrDefault(row.Id, row.Path), row.Path) && !before.ContainsKey(row.Id)) count++;
+                }
+                catch (Trouble)
+                {
+                    failed.Add(Paths.Stem(row.Path));
+                }
+            }
+            return (count, failed);
+        });
+        foreach (var id in known) sites.Hub.Tell(new LibraryEvent.Incoming(id));
+        docs.Wrote(place);
         if (failed is [var first, ..])
         {
             var more = failed.Count > 1 ? $"等 {failed.Count} 篇" : "";
@@ -37,60 +138,26 @@ internal sealed class Moving(Sites sites, Keeper keeper, Lookup lookup, DocId id
         return count;
     }
 
-    private (int, List<string>) Go(Relink work, List<DocId> others)
-    {
-        var (folder, records) = (work.Folder, Records);
-        try
-        {
-            folder.Move(work.Old, work.Now);
-        }
-        catch (Folder.Changed)
-        {
-            throw new Trouble(TroubleCode.Exists, $"已经有一篇叫“{Paths.Stem(work.Now)}”的了");
-        }
-        if (folder.Find(work.Now) is { } item) records.Shelf.Rename(id, item);
-        // 自己写的相对路径也要跟着变。它的名字变了，索引总要重新记。
-        Quietly(() => work.Run(id, work.Old, work.Now));
-        Quietly(() => records.Note(work.Now, folder.Read(work.Now), work.Place, id, folder));
-        var (count, failed) = (0, new List<string>());
-        foreach (var other in others.Select(records.Shelf.Find).OfType<Shelf.Row>().OrderBy(row => row.Path, Paths.Sorting))
-        {
-            try
-            {
-                if (work.Run(other.Id, other.Path, other.Path)) count++;
-            }
-            catch (Trouble)
-            {
-                failed.Add(Paths.Stem(other.Path));
-            }
-        }
-        return (count, failed);
-    }
-
-    private static void Quietly(Action work)
-    {
-        try
-        {
-            work();
-        }
-        catch (Trouble)
-        {
-            // 名字已经改好了，这里没成的下一遍看磁盘会补上。
-        }
-    }
-
-    /// <summary>新名字按哪里都放得下的写，扩展名没写就用原来的。</summary>
+    /// <summary>新名字按哪里都放得下的写。文档的扩展名没写就用原来的，别的文件写什么是什么。</summary>
     private static string Goal(string path, string old)
     {
         var name = Paths.Name(path);
         if (name == Paths.Name(old)) return Paths.Check(path);
-        var whole = Paths.IsDoc(name) ? name : $"{name}.{Paths.Extension(old)}";
-        var stem = Paths.Clean(Paths.Stem(whole));
+        var whole = Paths.IsDoc(name) || !Paths.IsDoc(old) ? name : $"{name}.{Paths.Extension(old)}";
+        var (stem, extension) = (Paths.Clean(Paths.Stem(whole)), Paths.CleanWhole(Paths.Extension(whole)));
         if (stem.Length == 0) throw new Trouble(TroubleCode.InvalidName, "要有个名字");
-        return Paths.Check(Paths.Join(Paths.Folder(path), $"{stem}.{Paths.Extension(whole)}"));
+        return Paths.Check(Paths.Join(Paths.Folder(path), extension.Length == 0 ? Paths.CleanWhole(stem) : $"{stem}.{extension}"));
     }
 
-    /// <param name="Old">挪走的那一篇原来在哪里，<paramref name="Now"/> 是现在在哪里。</param>
+    /// <summary>上面几层照写，最后一层按哪里都放得下的写。</summary>
+    private static string FolderPath(string path)
+    {
+        var name = Paths.CleanWhole(Paths.Name(path));
+        if (name.Length == 0) throw new Trouble(TroubleCode.InvalidName, "要有个名字");
+        return Paths.Check(Paths.Join(Paths.Folder(path), name));
+    }
+
+    /// <param name="Old">挪走的那一个原来在哪里，<paramref name="Now"/> 是现在在哪里。</param>
     private sealed record Relink(string Old, string Now, Catalog Names, PlaceId Place, Folder Folder, Sites Sites)
     {
         /// <summary>改一篇里的链接，返回改了没有。写之前又被别人改过，就按新的再算一遍。</summary>
@@ -114,7 +181,7 @@ internal sealed class Moving(Sites sites, Keeper keeper, Lookup lookup, DocId id
                 Sites.Records.Keep(data, id);
                 try
                 {
-                    Folder.Write(next, now, Digest.Version(data));
+                    Folder.Swap(next, now, data);
                 }
                 catch (Folder.Changed)
                 {
@@ -122,7 +189,7 @@ internal sealed class Moving(Sites sites, Keeper keeper, Lookup lookup, DocId id
                 }
                 Sites.Records.Note(now, next, Place, id, Folder);
                 // 也许正在哪个窗口里开着。
-                if (at == now) Sites.Hub.Tell(new LibraryEvent.Incoming(id));
+                Sites.Hub.Tell(new LibraryEvent.Incoming(id));
                 return true;
             }
             throw new Trouble(TroubleCode.Other, $"“{Paths.Stem(now)}”一直有人在改");

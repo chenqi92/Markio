@@ -196,5 +196,5 @@ internal sealed partial class SearchIndex(string file) : IDisposable
     /// <summary>链接和文档都按最后一段名字对，再细看到底指的是谁。</summary>
     public static string Tail(string target) => Links.Key(Paths.IsDoc(target) ? Paths.Stem(target) : Paths.Name(target));
 
-    private static string TagKey(string name) => name.Normalize(System.Text.NormalizationForm.FormKC).ToLowerInvariant();
+    public static string TagKey(string name) => name.Normalize(System.Text.NormalizationForm.FormKC).ToLowerInvariant();
 }

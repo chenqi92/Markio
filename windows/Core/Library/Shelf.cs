@@ -25,6 +25,13 @@ internal sealed partial class Shelf : IDisposable
         public string State => $"{Hash} {Path}";
     }
 
+    /// <summary>有编号的一个：文档，或者打开过的文字文件。<paramref name="IsGone"/> 是不见了，还在等它回来。</summary>
+    public sealed record Known(DocId Id, PlaceId Place, string Path, string Hash, bool IsGone);
+
+    /// <summary>打开过的、不是文档的文字文件。编号由位置算出来，记下来是为了改名以后还是它。</summary>
+    /// <param name="Hash">上次看的时候是哪一版。只在内存里，重新打开应用以后要再读一次才知道。</param>
+    public sealed record Paper(DocId Id, PlaceId Place, string Path, string Stamp = "", string Hash = "");
+
     /// <summary>在盘上看到的一篇。没下载的没有内容。</summary>
     public sealed record Seen(Folder.Item Item, Reading? Reading);
 
@@ -40,8 +47,17 @@ internal sealed partial class Shelf : IDisposable
         public Dictionary<string, DocId> LostPaths { get; } = Markio.Paths.Table<DocId>();
         public Dictionary<string, DocId> LostHashes { get; } = [];
 
-        /// <summary>文档以外的文件。</summary>
-        public HashSet<string> Others { get; set; } = Markio.Paths.Set();
+        /// <summary>全部文件，文件树照着它摆。用到才摆。</summary>
+        public Files? Files { get; set; }
+
+        /// <summary>打开过的文字文件。</summary>
+        public Dictionary<string, DocId> Papers { get; } = Markio.Paths.Table<DocId>();
+
+        /// <summary>上次看磁盘是什么样，和里面的依赖和产物。没变就不用再算一遍。</summary>
+        public (Folder.Listing Listing, HashSet<string> Aside)? Last { get; set; }
+
+        /// <summary>正看着磁盘的这会儿，应用自己动过什么：放了哪个，或者拿走了哪里。</summary>
+        public List<(FileNode? Put, string Drop)>? Steps { get; set; }
 
         /// <summary>找链接用的名单，用到才排。</summary>
         public Catalog? Links { get; set; }
@@ -53,6 +69,7 @@ internal sealed partial class Shelf : IDisposable
     private readonly Lock gate = new();
     private readonly Dictionary<DocId, Row> rows = [];
     private readonly Dictionary<PlaceId, Spot> spots = [];
+    private readonly Dictionary<DocId, Paper> papers = [];
 
     /// <summary>冲突副本，和它原来那一篇的位置。</summary>
     private readonly Dictionary<DocId, string> copies = [];
@@ -122,7 +139,8 @@ internal sealed partial class Shelf : IDisposable
             var spot = At(place);
             if (spot.Links is { } ready) return ready;
             var docs = spot.Paths.Values.Select(id => rows[id]).ToList();
-            var links = new Catalog(docs.Select(row => row.Path).Concat(spot.Others));
+            var others = spot.Files?.All().Where(node => node.Kind is not (FileKind.Folder or FileKind.Doc) && !node.IsAside).Select(node => node.Path) ?? [];
+            var links = new Catalog(docs.Select(row => row.Path).Concat(others));
             foreach (var row in docs)
             {
                 foreach (var alias in row.Aliases) links.AddAlias(alias, row.Path);
@@ -169,6 +187,8 @@ internal sealed partial class Shelf : IDisposable
         lock (gate)
         {
             var old = (id is { } known ? rows.GetValueOrDefault(known) : null) ?? Here(place, item.Path);
+            if (id is { } own && papers.ContainsKey(own)) ForgetPaper(own);
+            old ??= id is { } fresh ? new Row(fresh, place, item.Path, item.Modified) : null;
             var row = Put(new Seen(item, reading), place, old);
             Store([row]);
             return row;
@@ -179,6 +199,13 @@ internal sealed partial class Shelf : IDisposable
     {
         lock (gate)
         {
+            if (papers.TryGetValue(id, out var paper))
+            {
+                Drop(paper.Path, paper.Place);
+                Put(item, paper.Place);
+                Keep(paper with { Path = item.Path, Stamp = item.Stamp });
+                return;
+            }
             if (rows.GetValueOrDefault(id) is not { } old) return;
             var row = old with { Path = item.Path, Stamp = item.Stamp, Gone = null };
             Insert(row);
@@ -215,24 +242,6 @@ internal sealed partial class Shelf : IDisposable
         }
     }
 
-    /// <summary>文档以外的文件。只在内存里，看一遍磁盘就有了。</summary>
-    public void SetOthers(HashSet<string> paths, PlaceId place)
-    {
-        lock (gate)
-        {
-            var spot = At(place);
-            if (!spot.Others.SetEquals(paths)) (spot.Others, spot.Links) = (paths, null);
-        }
-    }
-
-    public void AddOther(string path, PlaceId place)
-    {
-        lock (gate)
-        {
-            if (At(place).Others.Add(path)) At(place).Links = null;
-        }
-    }
-
     /// <summary>断开了一处。行还留着，再连上时认得。</summary>
     public void Close(PlaceId place)
     {
@@ -241,7 +250,7 @@ internal sealed partial class Shelf : IDisposable
             var spot = At(place);
             Lose([.. spot.Paths.Values]);
             spot.Paths.Clear();
-            (spot.Others, spot.Links) = (Paths.Set(), null);
+            (spot.Files, spot.Links, spot.Last, spot.Steps) = (null, null, null, null);
         }
     }
 }

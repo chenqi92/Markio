@@ -5,8 +5,18 @@ public readonly record struct TextEdit(Span Range, string Text);
 
 /// <summary>一次按键、一次撤销要改的地方。</summary>
 /// <param name="Edits">从后往前，互不重叠，挨个改过去位置不会错。</param>
-/// <param name="Select">改完以后选中哪里。空的就让光标跟着原来的字走。</param>
-public sealed record TextChange(Values<TextEdit> Edits, Span? Select = null);
+/// <param name="Carets">改完以后光标都在哪里，从前往后排。空的就让光标跟着原来的字走。</param>
+public sealed record TextChange(Values<TextEdit> Edits, Values<Span> Carets)
+{
+    public TextChange(Values<TextEdit> edits, Span? select = null) : this(edits, select is { } one ? [one] : new Values<Span>()) { }
+
+    /// <summary>只要一个光标的地方用。</summary>
+    public Span? Select
+    {
+        get => Carets.Count > 0 ? Carets[0] : null;
+        init => Carets = value is { } one ? [one] : [];
+    }
+}
 
 /// <summary>有特别意思的按键和按钮。</summary>
 public abstract record TextKey
@@ -40,6 +50,9 @@ public abstract record TextKey
     /// <summary>另起一段放进去：一张图、一张手写、一个表格。</summary>
     public static TextKey Insert(string block) => new InsertKey(block);
 
+    /// <summary>放进去以后光标停在里面，<paramref name="caret"/> 从 <paramref name="block"/> 的开头数起。</summary>
+    public static TextKey Open(string block, int caret) => new InsertKey(block, caret);
+
     internal enum PlainKey : byte
     {
         Enter, Backspace, Tab, BackTab, Strong, Emphasis, Strike, Highlight, Code, Link, Body, Dots, Numbers, Tasks, Quote, Check,
@@ -49,5 +62,5 @@ public abstract record TextKey
 
     internal sealed record HeadingKey(int Level) : TextKey;
 
-    internal sealed record InsertKey(string Block) : TextKey;
+    internal sealed record InsertKey(string Block, int? Caret = null) : TextKey;
 }

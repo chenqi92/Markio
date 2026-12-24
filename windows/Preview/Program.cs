@@ -7,8 +7,10 @@ public static class Program
     [STAThread]
     public static void Main(string[] words)
     {
-        using var only = OnlyOne.Enter(Platform.Home, words, _ => MarkioApp.Call(), TimeSpan.FromSeconds(10)).GetAwaiter().GetResult();
+        var files = Inbox.Files(words, Environment.CurrentDirectory);
+        using var only = OnlyOne.Enter(Platform.Home, files, MarkioApp.Call, TimeSpan.FromSeconds(10)).GetAwaiter().GetResult();
         if (only is null) return;
+        MarkioApp.Inbox.Put(files);
         Fill().GetAwaiter().GetResult();
         Wear();
         UnoPlatformHostBuilder.Create().App(() => new MarkioApp()).UseX11().UseMacOS().Build().Run();

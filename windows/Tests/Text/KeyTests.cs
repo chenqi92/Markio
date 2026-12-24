@@ -24,6 +24,7 @@ public class KeyTests
     [Theory]
     [InlineData("茶|水", "茶\n\n|水"), InlineData("茶|\n\n水", "茶\n\n|\n\n水"), InlineData("# 题|", "# 题\n\n|"), InlineData("- 绿茶|", "- 绿茶\n- |")]
     [InlineData("  * 绿|茶", "  * 绿\n  * |茶"), InlineData("- [x] 买茶|", "- [x] 买茶\n- [ ] |")]
+    [InlineData("1. [x] 买茶|\n2. [ ] 烧水\n3. 坐下", "1. [x] 买茶\n2. [ ] |\n3. [ ] 烧水\n4. 坐下")]
     [InlineData("1. 温杯|\n2. 投茶\n3. 冲水\n", "1. 温杯\n2. |\n3. 投茶\n4. 冲水\n")]
     [InlineData("1. 温杯|\n   - 用沸水\n2. 投茶", "1. 温杯\n2. |\n   - 用沸水\n3. 投茶")]
     [InlineData("> 山水上|", "> 山水上\n>\n> |"), InlineData("> - 山水|", "> - 山水\n> - |"), InlineData("- 茶\n  后半|句", "- 茶\n  后半\n\n  |句")]
@@ -122,6 +123,10 @@ public class KeyTests
     [InlineData("|\n茶", "![](a.svg)\n\n|\n\n茶"), InlineData("# 题|\n茶", "# 题\n茶\n\n![](a.svg)\n\n|")]
     public void 另起一段放进去(string from, string to) => Assert.Equal(to, On(from, TextKey.Insert("![](a.svg)")));
 
+    [Theory]
+    [InlineData("|", "$$\n|\n$$\n\n"), InlineData("茶|", "茶\n\n$$\n|\n$$\n\n"), InlineData("上\n|\n下", "上\n\n$$\n|\n$$\n\n\n\n下")]
+    public void 放进去以后光标停在里面(string from, string to) => Assert.Equal(to, On(from, TextKey.Open("$$\n\n$$", 3)));
+
     /// <summary>不出界、不切开字、改动不重叠，光标还在文字里，内容里的字一个不少。</summary>
     [Fact]
     public void 随便按键都不会改坏()
@@ -159,5 +164,16 @@ public class KeyTests
 
         // 只有全角空格的一行算空行，可以整行让给新的一块。
         static string Words(string text) => string.Concat(text.Where(unit => unit > 0xFF && unit != '\u3000'));
+    }
+
+    [Fact]
+    public void 给出去的那一份没有账号()
+    {
+        var (text, count) = AccountBlocks.Strip("甲\n\n```server\npassword: NOPE1\n```\n\n乙\n\n> ```server\n> password: NOPE2\n> ```\n\n丙\n");
+        Assert.Equal(2, count);
+        Assert.DoesNotContain("NOPE", text);
+        Assert.All((string[])["甲", "乙", "丙"], it => Assert.Contains(it, text));
+        Assert.Equal(("甲\r\n", 0), AccountBlocks.Strip("甲\r\n"));
+        Assert.DoesNotContain("NOPE", AccountBlocks.Strip("甲\n\n```server\npassword: NOPE3\n").Text);
     }
 }

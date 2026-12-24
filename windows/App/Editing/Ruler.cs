@@ -50,16 +50,18 @@ internal sealed class Ruler : IRuler
     public static FontFamily Face(string name) => faces.TryGetValue(name, out var known) ? known : faces[name] = new FontFamily(name);
 
     /// <summary>照样子排好的几个字，收着的不算。</summary>
-    public static TextBlock Words(string words, Values<Dressed> runs)
+    /// <param name="only">只要中间的一段。</param>
+    public static TextBlock Words(string words, Values<Dressed> runs, Span? only = null)
     {
+        var (low, high) = only is { } part ? (part.Start, part.End) : (0, words.Length);
         var block = new TextBlock { UseLayoutRounding = false, IsTextScaleFactorEnabled = false, Language = "zh-CN" };
         foreach (var (range, look) in runs)
         {
-            var end = Math.Min(range.End, words.Length);
-            if (look.IsHidden || range.Start >= end) continue;
+            var (from, end) = (Math.Max(range.Start, low), Math.Min(range.End, high));
+            if (look.IsHidden || from >= end) continue;
             block.Inlines.Add(new Run
             {
-                Text = words[range.Start..end], FontFamily = Face(look.Face), FontSize = look.Size, FontWeight = new FontWeight((ushort)look.Weight), Foreground = Worn.Brush(look.Ink),
+                Text = words[from..end], FontFamily = Face(look.Face), FontSize = look.Size, FontWeight = new FontWeight((ushort)look.Weight), Foreground = Worn.Brush(look.Ink),
                 CharacterSpacing = (int)Math.Round(look.Spacing / look.Size * 1000), FontStyle = look.IsLeaning ? FontStyle.Italic : FontStyle.Normal,
                 TextDecorations = look.IsStruck ? TextDecorations.Strikethrough : TextDecorations.None,
             });

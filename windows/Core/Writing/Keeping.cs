@@ -16,6 +16,9 @@ public sealed partial class Editor
 {
     private readonly record struct Saved(string Text, string Version);
 
+    /// <summary>文件里的是 <see cref="Draft"/> 的哪一份。撤销回到这一份，就又都存好了。空的是对不上哪一份。</summary>
+    private long? savedState;
+
     private readonly SemaphoreSlim writing = new(1, 1);
     private CancellationTokenSource? saving;
 
@@ -31,19 +34,41 @@ public sealed partial class Editor
     internal Beat Beat { get; set; } = Beat.Usual;
 
     /// <summary>为什么没存进去。空的就是没事。</summary>
-    public Trouble? Trouble { get; private set; }
+    public Trouble? Trouble { get => root is null ? field : root.Trouble; private set; }
 
     /// <summary>没存进去的字在应用自己这里留了一份，关掉也丢不了。</summary>
-    public bool IsKept { get; private set; }
+    public bool IsKept { get => root is null ? field : root.IsKept; private set; }
 
     /// <summary>留过底稿，或者正要留。后来的字没留下，先前那份也要记得清。</summary>
     private bool hasRescue;
 
     /// <summary>写的都在文件里了。</summary>
-    public bool IsSaved => Draft.Text == saved.Text;
+    public bool IsSaved
+    {
+        get
+        {
+            if (root is not null) return root.IsSaved;
+            if (Draft.State == savedState) return true;
+            if (!Draft.Holds(saved.Text)) return false;
+            savedState = Draft.State;
+            return true;
+        }
+    }
 
     private void ScheduleSave()
     {
+        // 开始改了，就不再是只看一眼。别处改的不算。
+        if (!IsSaved) Model.Tabs.Keep(Doc);
+        Titles.Wrote(this);
+        Model.Touched();
+        if (root is not null)
+        {
+            Outline();
+            root.ScheduleSave();
+            // 存是那边存，写的是这个窗口。
+            Titles.Wrote(this);
+            return;
+        }
         Changed?.Invoke();
         Outline();
         var now = Environment.TickCount64;
@@ -66,29 +91,55 @@ public sealed partial class Editor
             return;
         }
         // 拼音打完了会再叫一次。存到一半不许被下一次打字取消。
-        if (!IsComposing) await Save();
+        if (!IsAnyComposing) await Save();
+    }
+
+    /// <summary>
+    /// 停笔了、切走了、要关窗口了。关了自动保存的只留底稿，等人按了 Ctrl+S 才写进文件。返回写的是不是都在文件里了。
+    /// </summary>
+    public async Task<bool> Save()
+    {
+        if (root is not null) return await root.Save();
+        if (Model.SavesItself) return await SaveNow();
+        unsaved = null;
+        if (IsSaved)
+        {
+            await Calm();
+            return true;
+        }
+        try
+        {
+            await KeepAside();
+        }
+        catch (Exception error)
+        {
+            await Keep(error as Trouble ?? new Trouble(TroubleCode.Other, $"没留下底稿：{error.Message}", error));
+        }
+        return false;
     }
 
     /// <summary>
     /// 现在就存。返回写的是不是都在文件里了。没存进去的已经留了底稿，原因在 <see cref="Trouble"/>；再叫一次就是再试一次。
     /// 一次只存一份，存的时候又写了字就接着再存。
     /// </summary>
-    public async Task<bool> Save()
+    public async Task<bool> SaveNow()
     {
+        if (root is not null) return await root.SaveNow();
         await writing.WaitAsync();
         try
         {
             unsaved = null;
             while (!IsSaved)
             {
-                var text = Draft.Text;
-                switch (await Model.Library.Save(Doc, text, saved.Version))
+                var (text, state) = (Draft.Text, Draft.State);
+                switch (await Model.Library.Save(Doc, text, saved.Version, Coding))
                 {
                     case SaveResult.Written written:
-                        saved = new Saved(text, written.Version);
+                        (saved, savedState) = (new Saved(text, written.Version), state);
+                        Even(text, state);
                         break;
                     // 正打着拼音，这时候把字换了，输入法就乱了。打完再存。
-                    case SaveResult.ChangedOnDisk when IsComposing:
+                    case SaveResult.ChangedOnDisk when IsAnyComposing:
                         return false;
                     case SaveResult.ChangedOnDisk disk:
                         await TakeIn(disk.Text, disk.Version);
@@ -96,6 +147,7 @@ public sealed partial class Editor
                 }
             }
             await Calm();
+            Titles.Stirred();
             return true;
         }
         catch (Exception error)
@@ -109,11 +161,75 @@ public sealed partial class Editor
         }
     }
 
+    /// <summary>写进文件的换行都换成了一种，手上的也换成一样的，不然别处再改时对不到一起。</summary>
+    private void Even(string text, long state)
+    {
+        if (Coding.Newline == Newline.Mixed || Draft.State != state || IsAnyComposing) return;
+        var isEven = Coding.Newline == Newline.Lf ? !text.Contains('\r') : text.AsSpan().Count("\r\n") is var pairs && pairs == text.AsSpan().Count('\n') && pairs == text.AsSpan().Count('\r');
+        if (isEven) return;
+        var even = Coding.Unify(text);
+        if (Draft.Replace(even) is { } change) Apply(change);
+        (saved, savedState) = (saved with { Text = even }, Draft.State);
+    }
+
+    // 编码
+
+    /// <summary>改存成别的编码、别的换行，马上写进文件。存不下的字说清楚是哪一个，文件不动。返回改了没有。</summary>
+    public async Task<bool> Recode(Coding now)
+    {
+        if (root is not null) return await root.Recode(now);
+        // 就是因为有字存不下才来换编码的，不用先照老的再存一次。
+        if (now == Coding || IsLocked || Trouble?.Code != TroubleCode.Unencodable && !await SaveNow()) return false;
+        await writing.WaitAsync();
+        try
+        {
+            var (text, state) = (Draft.Text, Draft.State);
+            return await Model.Attempt(async () =>
+            {
+                if (await Model.Library.Save(Doc, text, saved.Version, now) is not SaveResult.Written written) throw new Trouble(TroubleCode.Other, $"“{Card.Name}”刚在别处改过，等它合好了再改一次");
+                (Coding, saved, savedState) = (now, new Saved(text, written.Version), state);
+                Even(text, state);
+                await Calm();
+                Changed?.Invoke();
+            });
+        }
+        finally
+        {
+            writing.Release();
+        }
+    }
+
+    /// <summary>认错了编码，照人说的重新读。读不通就还是原来的样子。</summary>
+    public async Task<bool> Reread(TextEncoding encoding)
+    {
+        if (root is not null) return await root.Reread(encoding);
+        if (!await SaveNow()) return false;
+        await writing.WaitAsync();
+        try
+        {
+            return await Model.Attempt(async () =>
+            {
+                var fresh = await Model.Library.Reopen(Doc, encoding);
+                (Coding, saved) = (fresh.Coding, new Saved(fresh.Text, fresh.Version));
+                Titles.Reset();
+                if (Draft.Replace(fresh.Text) is { } change) Apply(change);
+                savedState = Draft.State;
+                Outline();
+                Changed?.Invoke();
+            });
+        }
+        finally
+        {
+            writing.Release();
+        }
+    }
+
     /// <summary>人点的“再试一次”。还是没成也要再说一声，不然看着像没点到。</summary>
     public Task<bool> Retry()
     {
+        if (root is not null) return root.Retry();
         told = null;
-        return Save();
+        return SaveNow();
     }
 
     /// <summary>没存进去：先留一份在应用自己这里，再说是为什么。</summary>
@@ -139,6 +255,11 @@ public sealed partial class Editor
     /// <summary>等不及存完了，没存的先留下。存着的那一次不管它，后来存成了会自己清掉。</summary>
     internal async Task KeepAside()
     {
+        if (root is not null)
+        {
+            await root.KeepAside();
+            return;
+        }
         if (IsSaved) return;
         IsKept = false;
         await Model.Library.Keep(Spare());
@@ -150,6 +271,7 @@ public sealed partial class Editor
     /// <summary>这会儿的底稿。</summary>
     internal Rescue Spare()
     {
+        if (root is not null) return root.Spare();
         hasRescue = true;
         return Rescue.Of(Card, Draft.Text, saved.Text, saved.Version);
     }
@@ -157,7 +279,14 @@ public sealed partial class Editor
     /// <summary>没存进去的字不要了：回到磁盘上的样子，底稿也清掉。</summary>
     public async Task GiveUp()
     {
+        if (root is not null)
+        {
+            await root.GiveUp();
+            return;
+        }
         if (Draft.Replace(saved.Text) is { } change) Apply(change);
+        savedState = Draft.State;
+        Outline();
         await Calm();
     }
 
@@ -211,14 +340,25 @@ public sealed partial class Editor
         return true;
     }
 
+    /// <summary>收好了，不能再用。</summary>
+    public bool IsClosed => isClosed;
+
     /// <summary>
     /// 关掉之前把最后几个字存好。返回存成没有：没存成的已经留了底稿，下次打开接着写；连底稿也没留下的不关，等人再打开。
     /// </summary>
-    public async Task<bool> Close()
+    public Task<bool> Close() => closing is { IsCompleted: false } running ? running : closing = CloseNow();
+
+    /// <summary>正关着的那一次。又叫一次关的等它存完、收好，不能先说关好了。</summary>
+    private Task<bool>? closing;
+
+    private async Task<bool> CloseNow()
     {
         if (isClosed) return IsSaved;
+        if (root is not null) return await Part(root);
         isClosed = true;
         Leave();
+        Finding.Close();
+        StopWork();
         saving?.Cancel();
         var isSaved = await Save();
         if (!isSaved && !IsKept)
@@ -231,6 +371,7 @@ public sealed partial class Editor
         deafen();
         Model.Changed -= Look;
         outlining?.Cancel();
+        Titles.Stop();
         // 没存成的留着原样，下次打开还认得。
         if (isSaved) await Model.Tidy(Card.Id);
         Model.Drop(this);
@@ -241,15 +382,15 @@ public sealed partial class Editor
     private async Task CatchUp()
     {
         Pictures.Forget();
-        while (IsComposing) await Task.Delay(300);
+        while (IsAnyComposing) await Task.Delay(300);
         await writing.WaitAsync();
         try
         {
             if (isClosed) return;
             await Model.Attempt(async () =>
             {
-                var fresh = await Model.Library.Open(Doc);
-                Card = fresh.Card;
+                var fresh = await Model.Library.Open(Doc, isQuiet: true);
+                (Card, Coding) = (fresh.Card, fresh.Coding);
                 if (fresh.Version != saved.Version) await TakeIn(fresh.Text, fresh.Version);
             });
         }
@@ -263,13 +404,17 @@ public sealed partial class Editor
     /// <summary>两边改的合成一份。合不到一起，我写的留在这里，别处的另存一份，两份都在。</summary>
     private async Task TakeIn(string theirs, string version)
     {
-        if (Merge.Text(saved.Text, Draft.Text, theirs) is { } merged)
+        // 手上没有没存的字，就是别处的那一份，几十兆的日志不用去合。
+        if ((IsSaved ? theirs : Merge.Text(saved.Text, Draft.Text, theirs)) is { } merged)
         {
-            saved = new Saved(theirs, version);
+            (saved, savedState) = (new Saved(theirs, version), null);
+            // 别处改的标题，链接由那边跟着改，这里不问。
+            Titles.Reset();
             if (Draft.Replace(merged) is { } change) Apply(change);
+            Outline();
             return;
         }
         await Model.Library.SetAside(Doc, theirs);
-        saved = new Saved(theirs, version);
+        (saved, savedState) = (new Saved(theirs, version), null);
     }
 }

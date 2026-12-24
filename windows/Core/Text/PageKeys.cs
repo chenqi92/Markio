@@ -26,7 +26,7 @@ internal sealed partial class Page
         if (line.Bullet is { } bullet)
         {
             var typed = Typed.Put(Newline + text.Text(line.Start, bullet.Range.Start) + NextSign(bullet), select);
-            if (bullet.Kind is BulletKind.Number) typed.Edits.AddRange(Renumbered(at));
+            typed.Edits.AddRange(Renumbered(at));
             return typed;
         }
         // 另起一段要空一行。还在引用、列表里，新的一段也留在里面。
@@ -37,10 +37,9 @@ internal sealed partial class Page
     private string NextSign(PaintBullet bullet)
     {
         var sign = text.Text(bullet.Range);
-        if (bullet.Kind is BulletKind.Dot) return sign;
-        if (bullet.Kind is BulletKind.Task) return BeforeBox(sign) + "[ ] ";
+        if (bullet.Kind is BulletKind.Task) sign = BeforeBox(sign) + "[ ] ";
         var digits = text.Text(NumberOf(bullet));
-        return Written(ValueOf(digits) + 1) + sign[digits.Length..];
+        return digits.Length == 0 ? sign : Written(ValueOf(digits) + 1) + sign[digits.Length..];
     }
 
     private static string BeforeBox(string sign) => sign.IndexOf('[') is >= 0 and var box ? sign[..box] : sign;
@@ -61,13 +60,14 @@ internal sealed partial class Page
     private List<TextEdit> Renumbered(int after)
     {
         var (first, edits) = (this[after], new List<TextEdit>());
+        if (NumberOf(first.Bullet!) is { IsEmpty: true }) return edits;
         var last = ValueOf(text.Text(NumberOf(first.Bullet!)));
         for (var next = ItemEnd(after); next < Count; next = ItemEnd(next))
         {
             var line = this[next];
-            if (line.Quote != first.Quote || line.Level != first.Level || line.Bullet is not { Kind: BulletKind.Number } bullet) break;
+            if (line.Quote != first.Quote || line.Level != first.Level || line.Bullet is not { } bullet) break;
             var range = NumberOf(bullet);
-            if (ValueOf(text.Text(range)) != ++last) break;
+            if (range.IsEmpty || ValueOf(text.Text(range)) != ++last) break;
             edits.Add(new TextEdit(range, Written(last + 1)));
         }
         return edits;

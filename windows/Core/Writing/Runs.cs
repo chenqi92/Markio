@@ -33,6 +33,15 @@ internal sealed class Runs(PageStyle page, TextLook ground, int length)
                 Mixer.Add(range, look => look with { Face = face, Size = size, Spacing = 0 });
                 Washes.Add(new Wash(range, Use.Sunk, size));
                 break;
+            case RunKind.Formula:
+                // 露着原文的时候和行内代码一个样。
+                var (own, small) = (page.Font(Voice.Mono), Math.Round(ground.Size * 0.88 * 2) / 2);
+                Mixer.Add(range, look => look with { Face = own, Size = small, Spacing = 0 });
+                break;
+            case RunKind.Ink ink:
+                var tone = page[Use.K1 + (int)ink.Of];
+                Mixer.Add(range, look => look with { Ink = tone });
+                break;
             case RunKind.Html:
                 Mixer.Add(range, look => look with { Ink = page[Use.Ink3] });
                 break;

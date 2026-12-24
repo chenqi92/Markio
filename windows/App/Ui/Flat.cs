@@ -42,13 +42,6 @@ internal sealed partial class Flat : Button
         Click += (_, _) => act();
     }
 
-    /// <summary>图标和按下去的底色一起换。</summary>
-    public void Ink(Use use)
-    {
-        Foreground = Worn.Brush(use);
-        if (Content is Microsoft.UI.Xaml.Shapes.Path icon) icon.Fill = Foreground;
-    }
-
     /// <summary>一个图标的按钮。</summary>
     public static Flat Icon(Glyph glyph, string name, Action act, double size = 19, Use use = Use.Ink2) => new(
         Make.Icon(glyph, size, use).With(it => it.HorizontalAlignment = HorizontalAlignment.Center), name, act, hasTip: true)

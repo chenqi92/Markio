@@ -15,7 +15,30 @@ internal static class Platform
     {
         private bool isDone;
 
+        public Func<IReadOnlyList<Markio.Text.Span>> Secrets { get; init; } = () => [];
+
         public Box() => Loaded += (_, _) =>
+        {
+            AddHandler(PreviewKeyDownEvent, new KeyEventHandler((_, args) =>
+            {
+                Free();
+                if (args.Handled && !IsReadOnly) isDone = IsReadOnly = true;
+            }), true);
+            AddHandler(KeyUpEvent, new KeyEventHandler((_, _) => Free()), true);
+        };
+
+        private void Free()
+        {
+            if (isDone) isDone = IsReadOnly = false;
+        }
+    }
+
+    /// <summary>一行的输入框，也有同样的毛病。</summary>
+    public sealed partial class Field : TextBox
+    {
+        private bool isDone;
+
+        public Field() => Loaded += (_, _) =>
         {
             AddHandler(PreviewKeyDownEvent, new KeyEventHandler((_, args) =>
             {
@@ -54,6 +77,7 @@ internal static class Platform
 
     public static Fonts Fonts { get; } = new(InstalledFonts(), kind => kind switch { "serif" => "Noto Serif CJK SC", "monospace" => "DejaVu Sans Mono", _ => "Noto Sans CJK SC" });
     public static ISecretStore Secrets { get; } = new Pocket();
+    public static Writing.IDiagramArtist Artist { get; } = new Drawer();
     public static string Home { get; } = Path.Combine(root, "home");
     public static string Files { get; } = Path.Combine(root, "files");
     public static double Caption => 10;
@@ -84,6 +108,16 @@ internal static class Platform
     public static Task<string?> PickFolder(Window window) => Task.FromResult(Environment.GetEnvironmentVariable("MARKIO_PICK"));
 
     public static Task<IReadOnlyList<string>> PickImages(Window window) => Task.FromResult<IReadOnlyList<string>>([]);
+
+    /// <summary>挑哪几个文件、存到哪里，也照环境里写的来。</summary>
+    public static Task<IReadOnlyList<string>> PickFiles(Window window) =>
+        Task.FromResult<IReadOnlyList<string>>(Environment.GetEnvironmentVariable("MARKIO_FILES")?.Split('|', StringSplitOptions.RemoveEmptyEntries) ?? []);
+
+    public static Task<string?> PickSave(Window window, string name, string kind) => Task.FromResult<string?>(Path.Combine(root, name));
+
+    public static void Reveal(string path) => Console.WriteLine($"指给人看：{path}");
+
+    public static void Launch(string path) => Console.WriteLine($"交给系统打开：{path}");
 
     public static Task<byte[]> Png(byte[] data) => Task.FromResult(data);
 

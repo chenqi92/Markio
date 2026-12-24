@@ -83,6 +83,8 @@ internal sealed class Sites(string home, string files, string device, ISecretSto
     private Roster? roster;
     private Records? records;
     private Rescues? rescues;
+    private Marks? marks;
+    private Sessions? sessions;
     private Dictionary<PlaceId, Site>? all;
 
     public Lane Lane { get; } = new();
@@ -93,6 +95,48 @@ internal sealed class Sites(string home, string files, string device, ISecretSto
     public Records Records => records ??= new Records(home);
 
     public Rescues Rescues => rescues ??= new Rescues(Path.Combine(home, "drafts"));
+
+    public Marks Marks => marks ??= new Marks(home);
+
+    public Sessions Sessions => sessions ??= new Sessions(home, Lane);
+
+    /// <summary>人指定过照什么编码读的，这次打开应用期间记着。</summary>
+    public Dictionary<DocId, Markio.Text.TextEncoding> Codings { get; } = [];
+
+    /// <summary>直接打开的几个文件，不属于哪个来源。</summary>
+    public Dictionary<DocId, Loose> Loose { get; } = [];
+
+    /// <summary>上次打开过、这次还没碰的，照记下的位置找回来。</summary>
+    public Loose? LooseOf(DocId id)
+    {
+        if (Loose.TryGetValue(id, out var ready)) return ready;
+        if (Marks.Entries.Find(one => one.Id == id && one.Place is null) is not { } entry) return null;
+        return Loose[id] = new Loose(id, entry.Path);
+    }
+
+    public Loose? LooseAt(string file) => Loose.Values.FirstOrDefault(one => one.File.Equals(file, Joining.Comparison));
+
+    /// <summary>这个文件在哪个来源的哪里，不只文档。都不在、系统和同步自己留着用的，是空的。</summary>
+    public (PlaceId Place, string Path)? SpotOf(string file)
+    {
+        var real = Path.Combine(Joining.Real(Path.GetDirectoryName(file) ?? file), Path.GetFileName(file));
+        foreach (var place in Places)
+        {
+            string root;
+            try
+            {
+                root = Joining.Real(FolderOf(place.Id).Root);
+            }
+            catch (Exception error) when (error is Trouble or IOException or UnauthorizedAccessException)
+            {
+                continue;
+            }
+            if (!Joining.IsInside(real, root)) continue;
+            var path = Path.GetRelativePath(root, real).Replace(Path.DirectorySeparatorChar, '/');
+            if (Paths.IsSound(path)) return (place.Id, path);
+        }
+        return null;
+    }
 
     private Roster Roster => roster ??= new Roster(home, files);
 
@@ -192,7 +236,7 @@ internal sealed class Sites(string home, string files, string device, ISecretSto
         Passing.Try(() => Find(place)?.Ledger?.SetFact(Synced, date.ToUnixTimeMilliseconds().ToString(CultureInfo.InvariantCulture)));
 
     /// <summary>应用里删的、改的名，不见了不用再问。</summary>
-    public void Allow(string path, PlaceId place) => LedgerOf(place)?.Allow(path);
+    public void Allow(IEnumerable<string> paths, PlaceId place) => LedgerOf(place)?.Allow(paths);
 
     public IRemote? Remote(Origin origin, string secret) => origin.Remote(secret, transport);
 

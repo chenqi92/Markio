@@ -19,10 +19,13 @@ public static class Program
         WinRT.ComWrappersSupport.InitializeComWrappers();
         // 刚点了图标的是这个，能不能到前面来由它说了算，先让给开着的那个。
         AllowSetForegroundWindow(Anyone);
-        if (HandOver()) return;
+        // 交给开着的那一个时，它不知道是在哪个文件夹里敲的，先换成整个路径。
+        var files = Inbox.Files(words, Environment.CurrentDirectory);
+        if (HandOver(files)) return;
         // 系统那一套靠不住的时候，还有这一道。换个地方又装了一份的，也由它拦住。
-        using var only = OnlyOne.Enter(Platform.Home, words, _ => MarkioApp.Call(), Patience).GetAwaiter().GetResult();
+        using var only = OnlyOne.Enter(Platform.Home, files, MarkioApp.Call, Patience).GetAwaiter().GetResult();
         if (only is null) return;
+        MarkioApp.Inbox.Put(files);
         Application.Start(args =>
         {
             SynchronizationContext.SetSynchronizationContext(new DispatcherQueueSynchronizationContext(DispatcherQueue.GetForCurrentThread()));
@@ -31,7 +34,8 @@ public static class Program
     }
 
     /// <summary>已经开着一个，就把这一次交给它。返回交过去了没有。</summary>
-    private static bool HandOver()
+    /// <remarks>系统那一套只把整条命令行当一串字递过去，带空格的路径要自己再拆；带着文件的走自己的管道，一个是一个。</remarks>
+    private static bool HandOver(IReadOnlyList<string> files)
     {
         try
         {
@@ -42,6 +46,8 @@ public static class Program
                 MarkioApp.Leaving = first.UnregisterKey;
                 return false;
             }
+            // 没说通的（它正在退），返回假，接着等它退完自己开，文件不能丢。
+            if (files.Count > 0) return Task.Run(() => OnlyOne.Tell(Platform.Home, files, TimeSpan.FromSeconds(3))).GetAwaiter().GetResult();
             var now = AppInstance.GetCurrent().GetActivatedEventArgs();
             // 这个线程不能停在界面的调用上等，换一个线程去说。
             return Task.Run(() => first.RedirectActivationToAsync(now).AsTask()).Wait(TimeSpan.FromSeconds(3));

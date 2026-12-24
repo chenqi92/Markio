@@ -55,7 +55,11 @@ public abstract record Bullet
 /// <summary>表格的一格，位置从行首算起。</summary>
 /// <param name="Runs">这一格里每段字的样子，位置从这一格算起。自己折行画的时候照这一份。</param>
 /// <param name="Left">这一格的左边，从表格的左边算起。</param>
-public sealed record Cell(Span Range, CellAlign Align, string Words, Values<Dressed> Runs, double Left = 0, double Width = 0);
+public sealed record Cell(Span Range, CellAlign Align, string Words, Values<Dressed> Runs, double Left = 0, double Width = 0)
+{
+    /// <summary>夹着的公式，位置从这一格算起。</summary>
+    public Values<Sum> Maths { get; init; }
+}
 
 /// <summary>整段的一张图。高是 0 的取不到，不占地方。</summary>
 public sealed record Picture(string Target, string Label = "", double Width = 0, double Height = 0, bool IsInk = false);
@@ -83,6 +87,7 @@ public sealed record LineLook
     public Values<Wash> Washes { get; init; }
     public Values<Dots> Dots { get; init; }
     public Values<Lead> Leads { get; init; }
+    public Values<Sum> Maths { get; init; }
     public Bullet? Bullet { get; init; }
 
     /// <summary>整行的原文都收着，只看得到画出来的东西。</summary>
@@ -93,6 +98,9 @@ public sealed record LineLook
     /// <summary>一片底色的上下内边距，头一行、末一行才用上。</summary>
     public double Pad { get; init; }
     public Picture? Picture { get; init; }
+
+    /// <summary>画出来的公式、图表。</summary>
+    public Figure? Figure { get; init; }
     public Values<Cell> Cells { get; init; }
 
     /// <summary>格子放不下，字由我们自己折行画。</summary>

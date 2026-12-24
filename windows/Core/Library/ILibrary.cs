@@ -1,3 +1,5 @@
+using Markio.Text;
+
 namespace Markio;
 
 /// <summary>
@@ -53,10 +55,141 @@ public interface ILibrary : IAsyncDisposable
     /// <summary>最近改的在前。</summary>
     Task<IReadOnlyList<DocCard>> Docs();
     Task<DocCard> Create(PlaceId place, string folder, string name, string text);
-    Task<OpenedDoc> Open(DocId id);
+
+    /// <summary>一篇的名字、在哪里。不进书架的文字文件、直接打开的也问得到。</summary>
+    Task<DocCard> Card(DocId id);
+
+    /// <param name="isQuiet">不算“最近打开过”，换掉正开着的那一份时用。</param>
+    Task<OpenedDoc> Open(DocId id, bool isQuiet = false);
+
+    /// <summary>
+    /// 打开来源里的任何一个文字文件，文档也行。以后读、存、改名、以前的版本都用它的编号，和文档一样。不是文字的、认不出编码的报
+    /// <see cref="TroubleCode.Unreadable"/>，后一种可以给个 <paramref name="encoding"/> 再试。
+    /// </summary>
+    Task<OpenedDoc> Open(string path, PlaceId place, TextEncoding? encoding = null);
+
+    /// <summary>用别的编码重新读，这次打开应用期间都照它读。读不通就抛，文件和原来的读法都不动。</summary>
+    Task<OpenedDoc> Reopen(DocId id, TextEncoding encoding);
+
+    /// <summary>一个文件的编号。同一个文件每次都一样，改了名也还是它。</summary>
+    Task<DocId> IdOf(string path, PlaceId place);
 
     /// <param name="version">打开或上次存完时的那一版，磁盘上已经不是它就不写。</param>
-    Task<SaveResult> Save(DocId id, string text, string version);
+    /// <param name="coding">照它写，换行也照它统一，有字存不进去就报 <see cref="TroubleCode.Unencodable"/>，不写。不给就原来是什么还是什么，写不进去的改用 UTF-8。</param>
+    Task<SaveResult> Save(DocId id, string text, string version, Coding? coding = null);
+
+    // 来源以外的文件
+
+    /// <summary>
+    /// 打开一个文件：资源管理器里双击的、“打开文件”里挑的。不看它旁边有什么，也不在旁边留下东西。已经在哪个来源里的，就是那里面的那一篇。
+    /// </summary>
+    Task<DocCard> OpenFile(string file, TextEncoding? encoding = null);
+
+    /// <summary>这个文件是哪个来源里的哪一篇，都不是就是空的。</summary>
+    Task<DocId?> Find(string file);
+
+    /// <summary>把别处的一个抄进来，撞名就编号。原来那份不动。</summary>
+    Task<DocCard> Bring(string file, PlaceId place, string folder);
+
+    /// <summary>写成另一个文件，打开它。那里已经有东西的，<paramref name="isReplacing"/> 是真才换掉，不然报 <see cref="TroubleCode.Exists"/>。</summary>
+    Task<DocCard> SaveAs(string text, Coding coding, string file, bool isReplacing = false);
+
+    /// <summary>直接打开的几个，别的软件可能改过。回到窗口时叫一声，变过的会说 <see cref="LibraryEvent.Incoming"/>。</summary>
+    Task LookAgain();
+
+    // 文件树
+
+    /// <summary>
+    /// 一处来源的全部文件。刚打开应用时先给上次记得的（<see cref="FileTree.IsPartial"/>），看完磁盘会说一声 <see cref="LibraryEvent.Docs"/>，再来要一份就全了。
+    /// </summary>
+    Task<FileTree> Tree(PlaceId place);
+
+    /// <summary>在磁盘上的整个路径。</summary>
+    Task<string> FileOf(DocId id);
+
+    /// <summary>建一个文件夹，哪一层都行，上面几层没有的一起建。返回真正用的位置。</summary>
+    Task<string> MakeFolder(string path, PlaceId place);
+
+    /// <summary>整个文件夹改名或挪地方，链接跟着改。返回真正用的位置。</summary>
+    Task<string> MoveFolder(string path, string goal, PlaceId place);
+
+    /// <summary>连里面的附件一起进回收站，都能还原。</summary>
+    Task TrashFolder(string path, PlaceId place);
+
+    /// <summary>任何一个文件改名、挪地方，不只文档，引用它的链接一起改。</summary>
+    Task<Moved> Move(string path, string goal, PlaceId place);
+
+    /// <summary>任何一个文件进回收站。</summary>
+    Task Trash(string path, PlaceId place);
+
+    /// <summary>再来一份，放在旁边，名字往后编号。返回放在了哪里。</summary>
+    Task<string> Duplicate(string path, PlaceId place);
+
+    // 全库查找和替换
+
+    /// <summary>
+    /// 照字面一个个文件找，照树里从上到下给出来。取一个找一点，停下不取就停在那里；取消了马上停。看的是磁盘上的，正在打的字先存好再来找。
+    /// </summary>
+    /// <param name="scope">空的是全部来源。</param>
+    /// <param name="only">只看哪些文件。</param>
+    /// <exception cref="Trouble">正则写错了，头一次取的时候报。</exception>
+    IAsyncEnumerable<FileHits> Grep(Query query, Scope? scope = null, Glob? only = null, CancellationToken cancel = default);
+
+    /// <summary>
+    /// 找到的都换掉。去掉了几处、几个文件的，就把剩下的给过来。每个文件重新读、重新找，对不上的整个跳过；旧的一版都留在“以前的版本”里。
+    /// </summary>
+    Task<ReplaceReport> Replace(IReadOnlyList<FileHits> files, Query query, string words, CancellationToken cancel = default);
+
+    /// <summary>刚才那一次全部改回去。后来又改过的跳过，说出来。给出来的也能再撤销，就是重做。</summary>
+    Task<ReplaceReport> Undo(ReplaceReport report, CancellationToken cancel = default);
+
+    /// <summary>全库改一个标签，<c>#项目</c> 改了，<c>#项目/甲</c> 跟着改。</summary>
+    Task<ReplaceReport> RenameTag(string old, string now, CancellationToken cancel = default);
+
+    // 标题换说法、带走几篇
+
+    /// <summary>第几个标题（从 0 数起）改叫 <paramref name="name"/>，指着它的链接都在哪里。只是看看，什么都不写。</summary>
+    Task<Retitling> Retitling(DocId id, int heading, string name);
+
+    /// <summary>
+    /// 标题已经在正文里改好、存好了，<paramref name="was"/> 是改之前的那些标题。认不出改的是哪一个，或者没有要跟着改的，就是空的。
+    /// </summary>
+    Task<Retitling> Retitling(DocId id, IReadOnlyList<Heading> was);
+
+    /// <summary>
+    /// 照看过的改，<paramref name="leaving"/> 是去掉的几处的 <see cref="Markio.Retitling.Line.Id"/>。看过以后又变了的跳过，说出来；
+    /// 标题在的那一篇没改成，就一处都不动。能用 <see cref="Undo"/> 一次改回去。
+    /// </summary>
+    Task<ReplaceReport> Retitle(Retitling plan, IReadOnlySet<string>? leaving = null, CancellationToken cancel = default);
+
+    /// <summary>带走几篇的话都有哪些要抄，什么都不写。</summary>
+    /// <param name="withLinked">它们链接到的文档也带一层。</param>
+    Task<Outgoing> Outgoing(IReadOnlyList<DocId> docs, bool withLinked = false, CancellationToken cancel = default);
+
+    /// <summary>
+    /// 抄到 <paramref name="folder"/> 里面一个新的文件夹，返回它在哪里。名字有人用了就往后编号；取消了、出了错，一个文件都不留下。
+    /// </summary>
+    /// <param name="leaving">去掉不带的附件。</param>
+    Task<string> HandOff(Outgoing plan, string folder, string name, IReadOnlySet<string>? leaving = null, IProgress<(int Done, int All)>? progress = null,
+        CancellationToken cancel = default);
+
+    // 收藏、最近打开、上次开着什么
+
+    /// <summary>收藏的，先收藏的在前。不在了的不列，回来了还在。</summary>
+    Task<IReadOnlyList<Star>> Stars();
+    Task SetStar(bool isOn, string path, PlaceId place);
+
+    /// <summary>最近打开的在前，最多五十个。</summary>
+    Task<IReadOnlyList<Recent>> Recents();
+
+    /// <param name="id">空的是全部忘掉。</param>
+    Task ForgetRecent(DocId? id = null);
+
+    /// <summary>上次开着什么。改过名的换成现在的位置，不在了的去掉。头一次用、读不出来是空的。</summary>
+    Task<Session?> LastSession();
+
+    /// <summary>记下现在开着什么。随便多勤都行，一秒里只写一次。</summary>
+    Task Remember(Session now);
 
     /// <summary>没存进去的，最近写的在前。每一份都要让人看得见。</summary>
     Task<IReadOnlyList<Rescue>> Rescues();

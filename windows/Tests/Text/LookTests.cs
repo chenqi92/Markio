@@ -32,9 +32,9 @@ public class LookTests
     public void 行内的样子和收起来的标记()
     {
         const string text = "这是**重点**、*斜*、~~删~~、==亮==、`码`、$x^2$ 和 #茶/绿茶 😀**粗**";
-        Assert.Equal("这是重点、斜、删、亮、码、x^2 和 #茶/绿茶 😀粗", Shown(text));
+        Assert.Equal("这是重点、斜、删、亮、码、 和 #茶/绿茶 😀粗", Shown(text));
         Assert.Equal(
-            ["**重点** Strong", "*斜* Emphasis", "~~删~~ Strike", "==亮== Highlight", "`码` Code", "$x^2$ Math", "#茶/绿茶 Tag", "**粗** Strong"], Runs(text));
+            ["**重点** Strong", "*斜* Emphasis", "~~删~~ Strike", "==亮== Highlight", "`码` Code", "$x^2$ Formula", "#茶/绿茶 Tag", "**粗** Strong"], Runs(text));
         Assert.Equal("都要 和 里面有码 *不是斜体*", Shown("***都要*** 和 **里面有`码`** \\*不是斜体\\*"));
         // 跨行的强调两行各记一段。
         Assert.Equal(["**上 Strong", "下** Strong"], Runs("**上\n下**").Select(it => it.Replace("\n", "", StringComparison.Ordinal)));
@@ -125,14 +125,67 @@ public class LookTests
             ---
 
             """;
-        Assert.Equal("Front Front Front Heading1 Gap Body Body Gap Fence Code Fence Gap TableHead TableRule Table Gap Rule Gap Fence Math Fence Gap Math Gap "
+        Assert.Equal("Front Front Front Heading1 Gap Body Body Gap Fence Code Fence Gap TableHead TableRule Table Gap Rule Gap Drawing Drawing Drawing Gap Drawing Gap "
             + "Html Html Gap Footnote Gap Heading2 Heading2 Blank", Kinds(text));
         var seen = Shown(text);
         Assert.Contains("\n茶经\n", seen, StringComparison.Ordinal);
         Assert.Contains("\nlet a = 1;\n", seen, StringComparison.Ordinal);
         Assert.DoesNotContain("rust", seen, StringComparison.Ordinal);
         Assert.Contains("\n小标题\n\n", seen, StringComparison.Ordinal);
-        Assert.Contains("\nE=mc^2\n", seen, StringComparison.Ordinal);
+        Assert.DoesNotContain("mc", seen, StringComparison.Ordinal);
+        Assert.Contains(new PaintKind.Drawing(false, "E=mc^2", true, true, false), Painted(text).Select(it => it.Kind));
+    }
+
+    [Fact]
+    public void 公式和图表整块收放()
+    {
+        const string text = "上\n\n$$\na\n\n+ b\n$$\n\n```mermaid\ngraph TD\n```\n\n$\\无 x$ 和 $a$";
+        string[] shut = ["公式 收 1 0", "公式 收 1 0", "公式 收 0 0", "公式 收 1 0", "公式 收 1 0"], wide = ["图表 收 1 0", "图表 收 1 0", "图表 收 1 0"];
+        Assert.Equal([.. shut, .. wide], Open(null));
+        Assert.Equal([.. shut, .. wide], Open(0));
+        // 光标在里面空着的一行，整块都露出来。
+        Assert.Equal(["公式 开 0 1", "公式 开 0 1", "公式 开 0 0", "公式 开 0 1", "公式 开 0 1", .. wide], Open(8));
+        // 排不出来的照原文放着，不认得的图表照代码放着。
+        Assert.EndsWith("\\无 x 和 ", Shown(text), StringComparison.Ordinal);
+        Assert.Equal("Fence Code Fence", Kinds("```dot\ndigraph {}\n```"));
+        Assert.Equal("Fence Math Fence", Kinds("$$\n\\没有这个命令\n$$"));
+
+        static IEnumerable<string> Open(int? caret) => from line in Painted(text, caret is { } at ? Span.At(at) : null)
+            where line.Kind is PaintKind.Drawing
+            let own = (PaintKind.Drawing)line.Kind
+            select $"{(own.IsDiagram ? "图表" : "公式")} {(own.IsOpen ? "开" : "收")} {line.Hidden.Count} {line.Shown.Count}";
+    }
+
+    [Fact]
+    public void 代码照语言分色()
+    {
+        Assert.Equal(["let Keyword", "\"茶\" String", "// 注 Comment", "foo Name", "1 Number", "Tea Name"], Inks("```swift\nlet a = \"茶\" // 注\nfoo(1, Tea.x)\n```"));
+        Assert.Equal(["/* 一 Comment", "二 */ Comment"], Inks("```js\n/* 一\n二 */ a\n```"));
+        Assert.Equal(["'''一 String", "二''' String"], Inks("> - ```py\n>   x = '''一\n>   二'''\n>   ```"));
+        Assert.Equal(["a Keyword", "href Name", "\"#\" String", "a Keyword"], Inks("```html\n<a href=\"#\">if</a>\n```"));
+        Assert.Equal(["\"a\" Name", "\"b\" String", "\"c\" Name", "1.5 Number"], Inks("```json\n{\"a\": \"b\", \"c\": 1.5}\n```"));
+        Assert.Equal(["+ 加 String", "- 减 Keyword"], Inks("```diff\n+ 加\n- 减\n 照旧\n```"));
+        Assert.Equal(["SELECT Keyword", "-- 注 Comment"], Inks("```sql\nSELECT a -- 注\n```"));
+        Assert.Empty(Inks("```没听说过\nlet a = 1\n```"));
+        Assert.Empty(Inks("```\nlet a = 1\n```"));
+        // 引号没收尾，只到这一行。
+        Assert.Equal(["char Keyword", "\"b String", "int Keyword"], Inks("```c\nchar *a = \"b\nint c;\n```"));
+
+        static IEnumerable<string> Inks(string text) => Painted(text).SelectMany(it => it.Runs).Where(it => it.Kind is RunKind.Ink).Select(it => $"{text.Cut(it.Range)} {((RunKind.Ink)it.Kind).Of}");
+    }
+
+    [Fact]
+    public void 代码里改一个字只重涂颜色变了的行()
+    {
+        var text = "```js\n" + string.Concat(Enumerable.Repeat("let a = 1;\n", 200)) + "```\n";
+        var draft = new Draft(text);
+        var first = draft.Paint(0, Span.At(20));
+        draft.Edit(Span.At(20), "b");
+        var second = draft.Paint(first.Ticket, Span.At(21));
+        Assert.Single(second.Lines);
+        // 开了一段注释没收，后面全变色。
+        draft.Edit(Span.At(6), "/*");
+        Assert.True(draft.Paint(second.Ticket, Span.At(8)).Lines.Count > 195);
     }
 
     [Theory]

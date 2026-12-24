@@ -7,7 +7,7 @@ namespace Markio.Writing;
 /// <param name="IsProse">是不是平常的文章，中文和西文之间要空一点。</param>
 internal readonly record struct Ground(TextLook Text, LineLook Look, bool IsProse = true);
 
-internal sealed class Grounds(PageStyle page, Func<string, Picture> picture)
+internal sealed class Grounds(PageStyle page, Func<string, Picture> picture, Figures figures)
 {
     /// <summary>成片的底色里，字离左边多远。</summary>
     private const double Inset = 14;
@@ -21,7 +21,7 @@ internal sealed class Grounds(PageStyle page, Func<string, Picture> picture)
         _ => 0,
     };
 
-    public Ground Of(PaintLine line, bool isFolded)
+    public Ground Of(PaintLine line, bool isFolded, Figure? figure = null)
     {
         var size = page.Size;
         var plain = new LineLook { Block = line.Quote > 0 ? Block.Quote.It : null };
@@ -42,6 +42,13 @@ internal sealed class Grounds(PageStyle page, Func<string, Picture> picture)
             case PaintKind.Fence:
                 var fence = Slab(Block.Code.It, Use.Syn);
                 return isFolded ? fence with { Look = fence.Look with { Height = 10, Pad = 4 } } : fence;
+            case PaintKind.Drawing { IsOpen: false } drawing:
+                // 收着的几行每行还占一点，从图上面空着的里头扣。
+                var less = drawing.IsFirst ? drawing.Source.Count(it => it == '\n') + (drawing.IsFence ? 3 : 1) : 0;
+                return code with { Text = code.Text with { Ink = page[Use.Syn] }, Look = plain with { Height = 1, Pad = Pad(plain.Block, page), Figure = figure, Above = figures.Room(figure, less) } };
+            case PaintKind.Drawing drawing:
+                var slab = Slab(Block.Code.It, drawing.IsFence ? Use.Syn : Use.Ink);
+                return slab with { Look = slab.Look with { Figure = figure, Below = figures.Room(figure) } };
             case PaintKind.Credential:
                 return Slab(Block.Credential.It);
             case PaintKind.Front:

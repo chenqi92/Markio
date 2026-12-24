@@ -12,20 +12,21 @@ internal sealed class Survey(PlaceId place, Folder folder, Records records, Acti
     {
         // 先记下目录的样子再去看磁盘。这中间应用自己写过的会和它对不上，就不拿看到的去盖。
         var known = records.Shelf.Rows(place);
+        records.Shelf.Look(place);
         var listing = folder.List();
         // 索引开不了的时候只管目录，不能每一遍都把全部文件重读一次。
         Dictionary<DocId, string>? states = null;
         Passing.Try(() => states = records.Index.States(place));
 
-        var (docs, others, aside) = (Paths.Table<Folder.Item>(), Paths.Set(), Skipped.Aside(listing.Items.Select(item => item.Path)));
+        // 一看完名字就说一声，树先出来，内容慢慢读。
+        var (aside, isNew) = records.Shelf.Settle(listing, place);
+        if (isNew) changed();
+        var docs = Paths.Table<Folder.Item>();
         foreach (var item in listing.Items)
         {
-            if (aside.Contains(item.Path)) continue;
             // 两个名字只差重音字母拼法的，只认前一个。
-            if (Paths.IsDoc(item.Path)) docs.TryAdd(item.Path, item);
-            else others.Add(item.Path);
+            if (Paths.IsDoc(item.Path) && !aside.Contains(item.Path)) docs.TryAdd(item.Path, item);
         }
-        records.Shelf.SetOthers(others, place);
 
         var gone = known.Values.Where(IsGone).ToList();
         var missing = gone.GroupBy(row => row.Hash).ToDictionary(same => same.Key, same => same.ToList());
@@ -38,7 +39,7 @@ internal sealed class Survey(PlaceId place, Folder folder, Records records, Acti
         var stale = states?.Keys.Where(id => !live.Contains(id)).ToList() ?? [];
         Passing.Try(() => records.Index.Remove(stale));
         if (gone.Count > 0 || stale.Count > 0) changed();
-        return incoming;
+        return [.. incoming, .. Papers(listing)];
 
         // 文件还在、只是不归书架管了的，也算不在了。
         bool IsGone(Shelf.Row row) => !docs.ContainsKey(row.Path) && !listing.Hides(row.Path) && (aside.Contains(row.Path) || Skipped.HidesPath(row.Path) || !folder.Has(row.Path));
@@ -54,6 +55,33 @@ internal sealed class Survey(PlaceId place, Folder folder, Records records, Acti
             if (taken.Count > 0) changed();
             incoming.AddRange(taken.Where(one => one.IsIncoming).Select(one => one.Row.Id));
         }
+    }
+
+    /// <summary>打开过的文字文件里，内容在别处变过的。</summary>
+    private List<DocId> Papers(Folder.Listing listing)
+    {
+        var (incoming, known) = (new List<DocId>(), Paths.Table<Shelf.Paper>());
+        foreach (var paper in records.Shelf.Papers(place)) if (paper.Hash.Length > 0) known.TryAdd(paper.Path, paper);
+        if (known.Count == 0) return incoming;
+        foreach (var item in listing.Items)
+        {
+            if (item.IsAway || !known.TryGetValue(item.Path, out var paper) || paper.Stamp == item.Stamp) continue;
+            string hash;
+            try
+            {
+                hash = Digest.Version(folder.Read(item.Path));
+            }
+            catch (Trouble)
+            {
+                // 刚被拿走的，下一遍再说。
+                continue;
+            }
+            // 看的这会儿应用自己又存过，那不算别处改的。
+            if (records.Shelf.PaperOf(paper.Id) != paper) continue;
+            records.Shelf.Note(item, hash, paper.Id);
+            if (hash != paper.Hash) incoming.Add(paper.Id);
+        }
+        return incoming;
     }
 
     private List<Shelf.Seen> Read(Folder.Item[] items)

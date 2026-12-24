@@ -11,7 +11,7 @@ internal sealed class Reading
     public sealed record Chore(string Text, int Mark);
 
     /// <summary>再大的只有名字，不进搜索。</summary>
-    private const int MostBytes = 8 << 20;
+    public const int MostBytes = 8 << 20;
 
     private const int OpeningLength = 160;
 

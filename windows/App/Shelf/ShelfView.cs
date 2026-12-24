@@ -14,7 +14,7 @@ internal sealed partial class ShelfView : IPane
     private readonly AddPlace adder;
     private readonly Flat add;
     private readonly Grid body = new() { Background = Worn.Brush(Use.Page) };
-    private readonly StackPanel column = new() { Margin = new Thickness(0, Bar.Tall, 0, 48) };
+    private readonly StackPanel column = new() { Margin = new Thickness(0, 12, 0, 48) };
     private readonly StackPanel side = new() { Spacing = 34 };
     private readonly Grid line = Make.Line("*,300", 56);
     private readonly Part shelves = new(), needs = new(), recent = new(), sources = new();
@@ -28,10 +28,9 @@ internal sealed partial class ShelfView : IPane
     public ShelfView(AppModel model, AddPlace adder)
     {
         (this.model, this.adder) = (model, adder);
-        add = Flat.Icon(Glyph.Add, "新建（Ctrl+N）", () => _ = model.Attempt(model.NewDoc));
+        add = Flat.Icon(Glyph.Add, Acts.One(Does.NewDoc).Tip, () => _ = model.Attempt(model.NewDoc));
         Bar = new Bar("书架", add);
         body.Children.Add(Rows.Scroll(column));
-        body.Children.Add(Bar);
         body.SizeChanged += (_, args) =>
         {
             if (Math.Abs(args.NewSize.Width - width) < 1) return;

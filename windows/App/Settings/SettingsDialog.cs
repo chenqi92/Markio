@@ -28,6 +28,9 @@ internal static class SettingsDialog
         column.Children.Add(Make.Section("主题"));
         column.Children.Add(Skins(wardrobe, skin => Then(() => wardrobe.Wear(skin))));
         column.Children.Add(Shades(wardrobe, shade => Then(() => wardrobe.Light(shade))));
+        column.Children.Add(Make.Section("写").With(it => it.Margin = new Thickness(0, 28, 0, 0)));
+        column.Children.Add(Picks("打开时先看", [(ViewMode.Source, "源码"), (ViewMode.Both, "对照"), (ViewMode.Page, "排版")], () => model.OpensIn, view => model.OpensIn = view));
+        column.Children.Add(Picks("存进文件", [(true, "自动"), (false, "按 Ctrl+S 才存")], () => model.SavesItself, isOn => model.SavesItself = isOn));
         column.Children.Add(Make.Section("来源").With(it => it.Margin = new Thickness(0, 28, 0, 6)));
         column.Children.Add(sources);
         var add = Make.Line("21,*", 11, Make.Icon(Glyph.Add, 20, Use.Accent), Make.Words("添加来源", Voice.Ui, 14.5, 550, Use.Accent));
@@ -106,13 +109,38 @@ internal static class SettingsDialog
         return new Border { Child = line, Background = Worn.Brush(Use.Sunk), Padding = new Thickness(3), CornerRadius = new CornerRadius(Math.Min(Worn.Skin.Radius, 10) + 3) };
     }
 
+    /// <summary>左边说的是什么，右边几选一，点了马上算。</summary>
+    private static Grid Picks<T>(string name, IReadOnlyList<(T Value, string Name)> all, Func<T> now, Action<T> pick)
+    {
+        List<Flat> buttons = [];
+        // 按钮留着只换样子：焦点在的那一个要是没了，键盘会跑到对话框底下去。
+        void Look()
+        {
+            for (var at = 0; at < all.Count; at++) Light(buttons[at], Equals(all[at].Value, now()));
+        }
+        foreach (var one in all) buttons.Add(Choice(one.Name, false, () =>
+        {
+            pick(one.Value);
+            Look();
+        }));
+        Look();
+        var ground = new Border { Child = Make.Line(string.Join(',', all.Select(_ => "*")), 3, [.. buttons]), Background = Worn.Brush(Use.Sunk), Padding = new Thickness(3), CornerRadius = new CornerRadius(Math.Min(Worn.Skin.Radius, 10) + 3) };
+        return Make.Line("*,340", 12, Make.Words(name, Voice.Ui, 14.5), ground).With(it => it.Margin = new Thickness(0, 12, 0, 0));
+    }
+
     private static Flat Choice(string name, bool isOn, Action act)
     {
-        var words = Make.Words(name, Voice.Ui, 13.5, isOn ? 600 : 400, isOn ? Use.Ink : Use.Ink2);
+        var words = Make.Words(name, Voice.Ui, 13.5);
         words.HorizontalAlignment = HorizontalAlignment.Center;
         var choice = new Flat(words, name, act) { Height = 32, HorizontalAlignment = HorizontalAlignment.Stretch };
-        if (isOn) choice.Background = Worn.Brush(Use.Raised);
-        AutomationProperties.SetItemStatus(choice, isOn ? "正在用" : "");
+        Light(choice, isOn);
         return choice;
+    }
+
+    private static void Light(Flat choice, bool isOn)
+    {
+        if (choice.Content is TextBlock words) (words.FontWeight, words.Foreground) = (new Windows.UI.Text.FontWeight((ushort)(isOn ? 600 : 400)), Worn.Brush(isOn ? Use.Ink : Use.Ink2));
+        choice.Background = Worn.Brush(isOn ? Worn.Look[Use.Raised] : Tone.White.Faded(0));
+        AutomationProperties.SetItemStatus(choice, isOn ? "正在用" : "");
     }
 }

@@ -19,7 +19,7 @@ internal sealed partial class DocList : IPane
     public DocList(AppModel model, Section section)
     {
         (this.model, this.section) = (model, section);
-        add = Flat.Icon(Glyph.Add, "新建（Ctrl+N）", () => _ = model.Attempt(model.NewDoc));
+        add = Flat.Icon(Glyph.Add, Acts.One(Does.NewDoc).Tip, () => _ = model.Attempt(model.NewDoc));
         pane = new ListPane(new Bar("", add));
         model.Changed += Build;
         model.Moved += Choose;
@@ -56,7 +56,7 @@ internal sealed partial class DocList : IPane
     }
 }
 
-/// <summary>列表那一栏的样子：顶上一条，底下能滚。</summary>
+/// <summary>列表那一页的样子，能滚。</summary>
 internal sealed partial class ListPane : Grid
 {
     private readonly Rows rows = new();
@@ -64,22 +64,12 @@ internal sealed partial class ListPane : Grid
 
     public Bar Bar { get; }
 
-    /// <param name="head">题目下面不跟着滚的一块，搜索框放在这里。</param>
-    public ListPane(Bar bar, FrameworkElement? head = null)
+    /// <param name="bar">窗口最上面那一条里放什么。</param>
+    public ListPane(Bar bar)
     {
         (Bar, Background) = (bar, Worn.Brush(Use.List));
-        rows.View.Margin = new Thickness(8, 0, 8, 24);
+        rows.View.Margin = new Thickness(8, 6, 8, 24);
         scroll = Rows.Scroll(rows.View);
-        RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-        Children.Add(bar);
-        if (head is not null)
-        {
-            SetRow(head, 1);
-            Children.Add(head);
-        }
-        SetRow(scroll, 2);
         Children.Add(scroll);
     }
 

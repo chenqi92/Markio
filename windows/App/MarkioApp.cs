@@ -11,6 +11,9 @@ public sealed partial class MarkioApp : Application
     /// <summary>没料到的错记在这里。</summary>
     internal static Faults Faults { get; } = new(Path.Combine(Platform.Home, "faults.log"));
 
+    /// <summary>从系统里来的、要打开的文件：开的时候给的，和开着的时候又交过来的。</summary>
+    internal static Inbox Inbox { get; } = new();
+
     /// <summary>窗口开始退了，再开一次的不要再来找这一个。</summary>
     internal static Action Leaving { get; set; } = () => { };
 
@@ -36,11 +39,14 @@ public sealed partial class MarkioApp : Application
     }
 
     /// <summary>又开了一次，把开着的窗口叫到前面来。哪个线程都能叫。返回假是正在退，让它等等自己开。</summary>
-    internal static bool Call()
+    /// <param name="files">又开的那一次带着的文件。</param>
+    internal static bool Call(IReadOnlyList<string>? files = null)
     {
+        // 正在退的不接，不然文件交到它手里就没了。
+        if (window is { IsLeaving: true }) return false;
+        Inbox.Put(files ?? []);
         // 窗口还没搭好的，马上就出来了。
-        if (window is not { } now) return true;
-        return !now.IsLeaving && now.DispatcherQueue.TryEnqueue(now.Come);
+        return window is not { } now || now.DispatcherQueue.TryEnqueue(now.Come);
     }
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)

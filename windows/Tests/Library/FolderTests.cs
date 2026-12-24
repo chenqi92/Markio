@@ -147,10 +147,11 @@ public class FolderTests : Bench
     {
         disk.Put("一", "茶.md");
         var held = new FileStream(disk.File("茶.md"), FileMode.Open, FileAccess.ReadWrite, FileShare.None);
-        var watch = Stopwatch.StartNew();
-        var writing = Task.Run(() => folder.Write("二".Bytes(), "茶.md", Version("一")));
+        // 自己一条线程：别的测试占满线程池时，也马上开始。
+        var writing = Task.Factory.StartNew(() => folder.Write("二".Bytes(), "茶.md", Version("一")), default, TaskCreationOptions.LongRunning, TaskScheduler.Default);
         await Task.Delay(200);
         Assert.False(writing.IsCompleted);
+        var watch = Stopwatch.StartNew();
         await held.DisposeAsync();
         await writing;
         Assert.Equal("二", disk.Text("茶.md"));

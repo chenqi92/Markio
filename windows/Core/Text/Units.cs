@@ -5,7 +5,7 @@ namespace Markio.Text;
 /// <summary>
 /// 一段文字。越过末尾读到 0，不用处处先看长度。只是看着原来的数组，没有抄一份，文字改过以后就不能再用。
 /// </summary>
-internal readonly struct Units(char[] chars, int start, int count)
+internal readonly partial struct Units(char[] chars, int start, int count)
 {
     public Units(string text) : this(text.ToCharArray(), 0, text.Length) { }
 
@@ -107,4 +107,12 @@ internal readonly struct Units(char[] chars, int start, int count)
     }
 
     public bool IsWhite(int from, int to) => TrimWhite(from, to).IsEmpty;
+
+    /// <summary>换行符照这一篇原来的写法。</summary>
+    public string Newline => Find('\n', 0, count) switch
+    {
+        < 0 => Find('\r', 0, count) < 0 ? "\n" : "\r",
+        > 0 and var first when this[first - 1] == '\r' => "\r\n",
+        _ => "\n",
+    };
 }

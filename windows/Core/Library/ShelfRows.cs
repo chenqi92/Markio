@@ -13,6 +13,7 @@ internal sealed partial class Shelf
             CREATE TABLE docs (id TEXT PRIMARY KEY, place TEXT, path TEXT, stamp TEXT, hash TEXT, title TEXT, excerpt TEXT, words INTEGER,
                                aliases TEXT, modified INTEGER, opened INTEGER, gone INTEGER)
             """);
+        Passing.Try(() => db.Run("CREATE TABLE IF NOT EXISTS papers (id TEXT PRIMARY KEY, place TEXT, path TEXT, stamp TEXT)"));
         Load();
     }
 
@@ -21,6 +22,9 @@ internal sealed partial class Shelf
     /// <summary>读不出来的当成没有，看一遍磁盘就补上了。</summary>
     private void Load()
     {
+        var known = new List<Paper?>();
+        Passing.Try(() => known = db.Rows("SELECT id, place, path, stamp FROM papers", row => row.Id(0) is { } id && row.Id(1) is { } place ? new Paper(id, place, row.Text(2), row.Text(3)) : null));
+        foreach (var paper in known.OfType<Paper>()) Insert(paper);
         var all = new List<Row?>();
         Passing.Try(() => all = db.Rows($"SELECT {Columns} FROM docs", Read));
         foreach (var row in all)
@@ -58,7 +62,7 @@ internal sealed partial class Shelf
     private Row Put(Seen seen, PlaceId place, Row? old)
     {
         var (item, reading) = (seen.Item, seen.Reading);
-        var row = old ?? Returned(item, reading?.Hash ?? "", place) ?? new Row(Fresh(item.Path, place), place, item.Path, item.Modified);
+        var row = old ?? Returned(item, reading?.Hash ?? "", place) ?? Adopted(item, place) ?? new Row(Fresh(item.Path, place), place, item.Path, item.Modified);
         row = row with { Path = item.Path, Gone = null, Modified = item.IsAway && old is not null ? row.Modified : item.Modified };
         if (reading is not null)
         {
@@ -83,7 +87,7 @@ internal sealed partial class Shelf
     private DocId Fresh(string path, PlaceId place)
     {
         var id = new Guid(Convert.FromHexString(Digest.Hex($"{place} {Paths.Composed(path)}")).AsSpan(0, 16));
-        return rows.ContainsKey(id) ? Guid.NewGuid() : id;
+        return rows.ContainsKey(id) || papers.ContainsKey(id) ? Guid.NewGuid() : id;
     }
 
     /// <summary>放进内存里的几份名单。</summary>
@@ -93,9 +97,9 @@ internal sealed partial class Shelf
         if (old is not null)
         {
             var before = At(old.Place);
-            Drop(before.Paths, old.Path);
-            Drop(before.LostPaths, old.Path);
-            Drop(before.LostHashes, old.Hash);
+            if (Forget(before.Paths, old.Path) && before.Files is not null && (row.Gone is not null || row.Path != old.Path)) Drop(old.Path, old.Place);
+            Forget(before.LostPaths, old.Path);
+            Forget(before.LostHashes, old.Hash);
         }
         rows[row.Id] = row;
         sorted = null;
@@ -109,14 +113,13 @@ internal sealed partial class Shelf
             // 这个位置上原来记着别的一篇，它已经被盖掉了。
             if (spot.Paths.TryGetValue(row.Path, out var other) && other != row.Id) Lose([other]);
             spot.Paths[row.Path] = row.Id;
+            // 没下载的，大小只有看磁盘时才知道。
+            if (spot.Files is { } files) Put(row.Stamp.Length == 0 && files.Node(row.Path) is { } seen ? seen with { Doc = row.Id } : NodeOf(row), row.Place);
         }
         if (Clash.Original(row.Path) is { } original) copies[row.Id] = original;
         else copies.Remove(row.Id);
         if (old?.Path != row.Path || old.Aliases != row.Aliases || old.Gone != row.Gone) spot.Links = null;
 
-        void Drop(Dictionary<string, DocId> table, string key)
-        {
-            if (table.TryGetValue(key, out var id) && id == row.Id) table.Remove(key);
-        }
+        bool Forget(Dictionary<string, DocId> table, string key) => table.TryGetValue(key, out var id) && id == row.Id && table.Remove(key);
     }
 }

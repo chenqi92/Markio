@@ -76,7 +76,9 @@ public sealed partial class AppModel
         {
             if (doc == value) return;
             doc = value;
+            if (value is { } id && IsDesk) Tabs.Touch(id);
             Moved?.Invoke();
+            Touched();
         }
     }
 
@@ -124,6 +126,9 @@ public sealed partial class AppModel
                     if (name is not null && name == (section as Section.OfTag)?.Name) tagged = found;
                     Books = Book.Sort(docs, places, memory);
                     if (docs.All(it => it.Id != going)) going = null;
+                    cards = docs.ToDictionary(card => card.Id);
+                    if (showsTrees) await FetchTrees();
+                    await Follow();
                 });
                 Changed?.Invoke();
             }
@@ -195,7 +200,7 @@ public sealed partial class AppModel
         }
     }
 
-    public async Task<T?> Attempt<T>(Func<Task<T>> work) where T : class
+    public async Task<T?> Attempt<T>(Func<Task<T>> work) where T : class?
     {
         T? result = null;
         await Attempt(async () => { result = await work(); });
@@ -221,7 +226,10 @@ public sealed partial class AppModel
     /// <summary>刚关掉的那一篇存好了再打开，不然看到的是少几个字的旧样子。</summary>
     public Task Finished() => Task.WhenAll(finishing.ToList());
 
-    public DocCard? Card(DocId id) => Docs.FirstOrDefault(it => it.Id == id);
+    private Dictionary<DocId, DocCard> cards = [];
+
+    /// <summary>书架里的一篇。文字文件、单独打开的问 <see cref="Known"/>。</summary>
+    public DocCard? Card(DocId id) => cards.GetValueOrDefault(id);
 
     public Place? PlaceOf(PlaceId id) => Places.FirstOrDefault(it => it.Id == id);
 
@@ -282,7 +290,7 @@ public sealed partial class AppModel
     public bool CanWrite(PlaceId place) => PlaceOf(place) is { IsReadOnly: false };
 
     /// <summary>这一篇能不能写。不能的，改名、删除、放回旧版本、勾待办都不给。</summary>
-    public bool CanWrite(DocCard card) => CanWrite(card.Place);
+    public bool CanWrite(DocCard card) => card.IsLoose || CanWrite(card.Place);
 
     /// <summary>这一栏里能不能新建。不能就不显示那个按钮。</summary>
     public bool CanCreate(Section section) => Room(section) is not null;
@@ -339,12 +347,15 @@ public sealed partial class AppModel
         }
     }
 
-    public void Show(DocId id, Span? at = null) => Show(id, at, null);
+    public void Show(DocId id, Span? at = null) => Head(id, at, null, isPassing: false);
 
     /// <summary>打开这一篇，翻到这一节。没有这一节就停在开头。正开着的也会翻过去。</summary>
-    public void Show(DocId id, string? anchor) => Show(id, null, anchor);
+    public void Show(DocId id, string? anchor) => Head(id, null, anchor, isPassing: false);
 
-    private void Show(DocId id, Span? at, string? anchor)
+    /// <summary>只看一眼：点另一篇就换掉它，见 <see cref="Tab.IsPassing"/>。</summary>
+    public void Glance(DocId id, Span? at = null) => Head(id, at, null, isPassing: true);
+
+    private void Land(DocId id, Span? at, string? anchor)
     {
         (Place, Anchor) = (at, anchor);
         if (doc == id) Moved?.Invoke();
@@ -354,9 +365,10 @@ public sealed partial class AppModel
     public void Trash(DocCard card)
     {
         going = card.Id;
-        if (doc == card.Id) Doc = null;
+        if (doc == card.Id && !IsDesk) Doc = null;
         Run(async () =>
         {
+            await CloseTabs([card.Id], isForgetting: true);
             await Settled();
             try
             {

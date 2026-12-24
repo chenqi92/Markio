@@ -39,8 +39,14 @@ internal sealed partial class Folder(string root, bool? hasWindowsRules = null)
     {
         public List<Item> Items { get; } = [];
 
+        /// <summary>看过的文件夹，空的也在里面。</summary>
+        public List<string> Folders { get; } = [];
+
         /// <summary>没列成的文件夹。里面的文件不能当成没有了。</summary>
         public List<string> Unseen { get; } = [];
+
+        /// <summary>和另一次看到的一模一样。</summary>
+        public bool IsSame(Listing other) => Items.SequenceEqual(other.Items) && Folders.SequenceEqual(other.Folders) && Unseen.SequenceEqual(other.Unseen);
 
         public bool Hides(string path) => Unseen.Exists(folder => Paths.IsInside(path, folder));
     }
@@ -68,17 +74,19 @@ internal sealed partial class Folder(string root, bool? hasWindowsRules = null)
 
     // 看
 
-    public Listing List()
+    /// <param name="start">只看这下面的，不写就是整个。</param>
+    public Listing List(string start = "")
     {
-        var (listing, folders) = (new Listing(), new Stack<string>([""]));
+        var (listing, folders) = (new Listing(), new Stack<string>([start]));
         while (folders.TryPop(out var folder))
         {
+            if (folder.Length > 0) listing.Folders.Add(folder);
             try
             {
                 foreach (var info in new DirectoryInfo(Full(folder)).EnumerateFileSystemInfos("*", Everything)) See(info, Paths.Join(folder, info.Name));
             }
             // 最外面都看不到，说明整个文件夹这会儿够不着。
-            catch (Exception error) when (folder.Length == 0 && error is not Trouble)
+            catch (Exception error) when (folder == start && error is not Trouble)
             {
                 throw Trouble.Of(error, "这个文件夹");
             }
@@ -159,6 +167,41 @@ internal sealed partial class Folder(string root, bool? hasWindowsRules = null)
         }
     });
 
+    /// <summary>一个文件夹里有哪些名字，看不到就是空的。</summary>
+    public List<string> Names(string folder)
+    {
+        try
+        {
+            return [.. Directory.EnumerateFileSystemEntries(Full(folder), "*", Everything).Select(entry => Path.GetFileName(entry))];
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or Trouble)
+        {
+            return [];
+        }
+    }
+
+    public bool IsFolder(string path)
+    {
+        try
+        {
+            return Disk.Look(Full(path)) is { } info && Disk.IsFolder(info) && !Disk.IsLink(info);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or Trouble)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// 这个名字有没有人用了，只差大小写的也算：换台电脑也许就放不下。<paramref name="own"/> 是正要挪过来的那个，它不算。
+    /// </summary>
+    private bool IsTaken(string path, string? own = null)
+    {
+        var (folder, name) = (Paths.Folder(path), Paths.Composed(Paths.Name(path)));
+        return Names(folder).Exists(other =>
+            Paths.Composed(other).Equals(name, StringComparison.OrdinalIgnoreCase) && !(own is not null && Paths.Same(Paths.Join(folder, other), own)));
+    }
+
     private Item Describe(string path, FileInfo info)
     {
         var written = info.LastWriteTimeUtc;
@@ -172,6 +215,40 @@ internal sealed partial class Folder(string root, bool? hasWindowsRules = null)
         {
             GuardLinks(path);
             return Disk.Read(Full(path), Called(path));
+        }
+        catch (Exception error)
+        {
+            throw Trouble.Of(error, Called(path));
+        }
+    }
+
+    /// <summary>抄一份到外面去，那里不能已经有。大的也不整个读进来。</summary>
+    public void Copy(string path, string goal)
+    {
+        try
+        {
+            GuardLinks(path);
+            Busy.Wait(Called(path), () => File.Copy(Full(path), goal, overwrite: false));
+            // 原来是只读的，抄出去那份还得改得动、删得掉。
+            var now = File.GetAttributes(goal);
+            if (now.HasFlag(FileAttributes.ReadOnly)) File.SetAttributes(goal, now & ~FileAttributes.ReadOnly);
+        }
+        catch (Exception error)
+        {
+            throw Trouble.Of(error, Called(path));
+        }
+    }
+
+    /// <summary>找东西时用，几万个文件一个接一个，不去等别的程序放手。</summary>
+    /// <param name="most">只要开头这么多。</param>
+    public byte[] Glance(string path, int? most = null)
+    {
+        try
+        {
+            using var stream = new FileStream(Full(path), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, bufferSize: 0, FileOptions.SequentialScan);
+            var data = new byte[Math.Min(stream.Length, most ?? long.MaxValue)];
+            var got = stream.ReadAtLeast(data, data.Length, throwOnEndOfStream: false);
+            return got == data.Length ? data : data[..got];
         }
         catch (Exception error)
         {

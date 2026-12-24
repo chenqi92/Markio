@@ -27,7 +27,7 @@ internal sealed partial class InkPad : Grid
         undo = Flat.Icon(Glyph.Undo, "撤销（Ctrl+Z）", Board.Undo);
         redo = Flat.Icon(Glyph.Redo, "重做（Ctrl+Y）", Board.Redo);
         var bar = new Bar("", undo, redo);
-        bar.Fit([Flat.Icon(Glyph.Back, "写好了（Esc）", Leave)], isAtEdge: true);
+        bar.Fit([Flat.Icon(Glyph.Back, "写好了（Esc）", Leave)], isAtEdge: false);
         RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         RowDefinitions.Add(new RowDefinition());
         var canvas = new InkCanvas(Board);

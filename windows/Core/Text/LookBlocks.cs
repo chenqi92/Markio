@@ -1,3 +1,4 @@
+using Markio.Formulas;
 using static Markio.Text.Ascii;
 
 namespace Markio.Text;
@@ -9,7 +10,14 @@ internal sealed partial class LookBuilder
     {
         if (chunk.IsFormula(at))
         {
-            Fill(start, end, PaintKind.Math.It);
+            var source = Said(chunk.Nodes[at + 1]);
+            if (Formula.Of(source) is null)
+            {
+                Fill(start, end, PaintKind.Math.It);
+                return;
+            }
+            drawnStop = chunk.Nodes[at].Stop;
+            Draw(start, end, source, isDiagram: false, isFenced: false);
             return;
         }
         // 整段只有一张图的，画成大图。
@@ -137,6 +145,66 @@ internal sealed partial class LookBuilder
         var sign = text.SkipBlanks(last.Inner, last.End);
         var count = text.Run(mark, sign);
         if (lines.Length > 1 && count >= length && text.SkipBlanks(sign + count, last.End) == last.End) AddFence(ref last, start, end, last.Inner);
+    }
+
+    /// <summary>围栏后面写的是什么语言。</summary>
+    private string LanguageAt(int start)
+    {
+        var from = text.SkipBlanks(start + text.Run(text[start], start), text.Count);
+        var to = from;
+        while (to < text.Count && !IsSpace(text[to]) && text[to] is not ('{' or ',')) to++;
+        return text.Text(from, to).ToLowerInvariant();
+    }
+
+    /// <summary>一块代码里最多这么多字还上色。打一个字整块要重认一遍，十万字要多花四五毫秒，再长就跟不上手了。</summary>
+    private const int MostInked = 100_000;
+
+    /// <summary>代码照语言分色。引用、列表里的，每行开头的记号不算在内。</summary>
+    private void AddInks(int start, int end)
+    {
+        if (end - start > MostInked || CodeLanguage.Named(LanguageAt(start)) is not { } language) return;
+        var (words, places) = (new System.Text.StringBuilder(end - start), new List<int>());
+        var lines = Rows(start, end);
+        foreach (ref readonly var row in lines)
+        {
+            places.Add(words.Length);
+            if (row.Kind is PaintKind.Code) words.Append(text.Slice(row.Inner, row.End)).Append('\n');
+        }
+        var near = 0;
+        foreach (var (range, ink) in language.Read(words.ToString()))
+        {
+            while (near + 1 < places.Count && places[near + 1] <= range.Start) near++;
+            // 跨了几行的，一行一段。
+            for (var at = near; at < places.Count && places[at] < range.End; at++)
+            {
+                ref var row = ref lines[at];
+                if (row.Kind is not PaintKind.Code) continue;
+                var lead = row.Inner - row.Start - places[at];
+                var (from, to) = (Math.Max(range.Start, places[at]) + lead, Math.Min(range.End + lead, row.End - row.Start));
+                if (from < to) row.Runs.Add(new PaintRun(new Span(from, to), RunKind.Ink.All[(int)ink]));
+            }
+        }
+    }
+
+    /// <summary>整块画成一张图，光标进来才露出原文。</summary>
+    private void Draw(int start, int end, string source, bool isDiagram, bool isFenced)
+    {
+        var lines = Rows(start, end);
+        for (var at = 0; at < lines.Length; at++)
+        {
+            ref var row = ref lines[at];
+            var (isFirst, isLast) = (at == 0, at == lines.Length - 1);
+            row.Kind = new PaintKind.Drawing(isDiagram, source, isFirst, isLast, isFenced && (isFirst || isLast));
+            var from = isFirst ? Math.Max(row.Inner, Math.Min(start, row.End)) : row.Inner;
+            // 空着的一行没有东西可收，也要知道光标在不在这一块里。
+            row.Marks.Add(new Look.Mark(from - row.Start, Math.Max(from, row.End) - row.Start, start, end));
+        }
+    }
+
+    private string Said(in Node node)
+    {
+        var words = chunk.Read(node, text);
+        return words.Text(0, words.Count);
     }
 
     private void AddFence(ref Look.Row row, int start, int end, int from)

@@ -86,6 +86,22 @@ public static class TextCodec
         return Decoded(isLikely ? ChineseText(data) : null, TextEncoding.Gb18030);
     }
 
+    /// <summary>
+    /// 不猜，就照 <paramref name="encoding"/> 读。读不通的、写回去不是原样的是空的。开头的标记可有可无，别的都要一字不差。
+    /// </summary>
+    public static DecodedText? Decode(ReadOnlySpan<byte> data, TextEncoding encoding)
+    {
+        var mark = Mark(encoding == TextEncoding.Utf8 ? TextEncoding.Utf8Bom : encoding);
+        var body = data.StartsWith(mark) ? data[mark.Length..] : data;
+        var text = encoding switch
+        {
+            TextEncoding.Gb18030 => ChineseText(body),
+            TextEncoding.Utf16Le or TextEncoding.Utf16Be => Utf16Text(body, encoding == TextEncoding.Utf16Le),
+            _ => Utf8Text(body),
+        };
+        return text is null ? null : new DecodedText(text, encoding, NewlineOf(text));
+    }
+
     private static DecodedText Decoded(string? text, TextEncoding encoding) =>
         text is null ? throw new CodecException(CodecFailure.UnknownEncoding) : new DecodedText(text, encoding, NewlineOf(text));
 

@@ -101,12 +101,13 @@ internal sealed class Joining(Sites sites, Keeper keeper)
         sites.Hub.DocsChanged(place);
     }
 
-    private static StringComparison Comparison => OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
+    /// <summary>这个系统上两个路径怎么算一样。</summary>
+    public static StringComparison Comparison => OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
 
-    private static bool IsInside(string inner, string outer) => inner.StartsWith(Path.TrimEndingDirectorySeparator(outer) + Path.DirectorySeparatorChar, Comparison);
+    public static bool IsInside(string inner, string outer) => inner.StartsWith(Path.TrimEndingDirectorySeparator(outer) + Path.DirectorySeparatorChar, Comparison);
 
     /// <summary>自己是链接的，看它指到哪里。</summary>
-    private static string Real(string path)
+    public static string Real(string path)
     {
         try
         {

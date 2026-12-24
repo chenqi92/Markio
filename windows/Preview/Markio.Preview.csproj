@@ -21,5 +21,7 @@
     <ProjectReference Include="../Core/Markio.Core.csproj" />
     <Content Include="../../design/themes/*.json" LinkBase="design/themes" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../design/covers.json" Link="design/covers.json" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../design/diagrams/*" LinkBase="design/diagrams" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../design/fonts/OFL.txt;../../design/fonts/NOTICE.md" LinkBase="design/fonts" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

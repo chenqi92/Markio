@@ -69,11 +69,11 @@ internal static class Graphemes
         return end;
     }
 
-    /// <summary>切成一个个字。</summary>
-    public static List<string> Split(string text)
+    /// <summary>切成一个个字，最多要 <paramref name="most"/> 个。</summary>
+    public static List<string> Split(string text, int most = int.MaxValue)
     {
-        var letters = new List<string>(text.Length);
-        for (var at = 0; at < text.Length;)
+        var letters = new List<string>(Math.Min(text.Length, most));
+        for (var at = 0; at < text.Length && letters.Count < most;)
         {
             var end = Next(text, at);
             letters.Add(text[at..end]);

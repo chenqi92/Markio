@@ -53,7 +53,7 @@ internal readonly struct LineView(Look.Row[] rows, int index, int block, bool is
     public bool IsHeading => Row.Kind is PaintKind.Heading;
 
     /// <summary>正文是原样照抄的，里面的记号不当记号。</summary>
-    public bool IsVerbatim => Row.Kind is PaintKind.Code or PaintKind.Credential or PaintKind.Fence or PaintKind.Front or PaintKind.Html or PaintKind.Math;
+    public bool IsVerbatim => Row.Kind is PaintKind.Code or PaintKind.Credential or PaintKind.Fence or PaintKind.Front or PaintKind.Html or PaintKind.Math or PaintKind.Drawing;
 
     public bool IsTable => Row.Kind is PaintKind.TableHead or PaintKind.TableRule or PaintKind.Table;
 
@@ -62,6 +62,12 @@ internal readonly struct LineView(Look.Row[] rows, int index, int block, bool is
     /// <summary>这段标记露不露出来。选了一大段时只看两头：全选不该让整篇的标记一起冒出来。</summary>
     public bool Shows(in Look.Mark mark, Span? select) =>
         select is { } it && (IsNear(mark, it.Start - block) || IsNear(mark, it.End - block));
+
+    private bool Shows(Span? select)
+    {
+        foreach (ref readonly var mark in Row.Marks.All) if (Shows(mark, select)) return true;
+        return false;
+    }
 
     private static bool IsNear(in Look.Mark mark, int place) => mark.From <= place && place <= mark.To;
 
@@ -84,11 +90,13 @@ internal readonly struct LineView(Look.Row[] rows, int index, int block, bool is
         Span<Span> shown = Row.Marks.Count <= 32 ? stackalloc Span[Row.Marks.Count] : new Span[Row.Marks.Count];
         foreach (ref readonly var mark in Row.Marks.All)
         {
+            if (mark.Start == mark.End) continue;
             var range = new Span(Start + mark.Start, Start + mark.End);
             if (Shows(mark, select)) Join(shown, ref shownCount, range);
             else Join(hidden, ref hiddenCount, range);
         }
-        return Row.Drawn(Start, isGap, Values.Create<Span>(hidden[..hiddenCount]), Values.Create<Span>(shown[..shownCount]));
+        // 空着的一行没有东西可收，要问整块碰没碰着，不看露出来几段。
+        return Row.Drawn(Start, isGap, Shows(select), Values.Create<Span>(hidden[..hiddenCount]), Values.Create<Span>(shown[..shownCount]));
     }
 
     /// <summary>挨着的几段接成一段。</summary>

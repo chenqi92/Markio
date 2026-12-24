@@ -126,8 +126,11 @@ internal static class Remotes
 }
 
 /// <summary>存成文字的几样东西。写明了有哪些，裁剪过的应用里也认得。</summary>
-[JsonSourceGenerationOptions(WriteIndented = true, RespectNullableAnnotations = true, RespectRequiredConstructorParameters = true)]
+[JsonSourceGenerationOptions(WriteIndented = true, IgnoreReadOnlyProperties = true, RespectNullableAnnotations = true, RespectRequiredConstructorParameters = true)]
 [JsonSerializable(typeof(RemoteTraits))]
 [JsonSerializable(typeof(Roster.Page))]
 [JsonSerializable(typeof(Rescue))]
+[JsonSerializable(typeof(List<Star>))]
+[JsonSerializable(typeof(List<Marks.Visited>))]
+[JsonSerializable(typeof(Session))]
 internal sealed partial class Shapes : JsonSerializerContext;

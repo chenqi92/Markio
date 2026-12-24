@@ -1,5 +1,6 @@
 using Markio.Design;
 using Markio.Text;
+using Markio.Ui.Code;
 using Markio.Writing;
 using Microsoft.UI.Input;
 using Microsoft.UI.Text;
@@ -26,7 +27,8 @@ internal sealed partial class PageView : Grid, ISurface
 
     private readonly Editor editor;
     private readonly RichEditBox box;
-    private readonly Canvas under = new() { IsHitTestVisible = false }, over = new();
+    private readonly Canvas under = new() { IsHitTestVisible = false }, over = new(), lit = new() { IsHitTestVisible = false };
+    private readonly Batch<Microsoft.UI.Xaml.Shapes.Rectangle> lights;
     private readonly Dresser dresser;
     private readonly Places places;
     private readonly LineArt art;
@@ -58,11 +60,21 @@ internal sealed partial class PageView : Grid, ISurface
     /// <summary>滚动过、重画过。</summary>
     public event Action? Drawn;
 
+    /// <summary>光标挪了。</summary>
+    public event Action? Moved;
+
+    /// <summary>键盘到了这张纸上、走了。</summary>
+    public event Action<bool>? Focused;
+
+    /// <summary>按着 Ctrl 滚，字变大变小。</summary>
+    public Action<int> Zoomed { get; init; } = _ => { };
+
     public PageView(Editor editor)
     {
         this.editor = editor;
         box = new Platform.Box
         {
+            Secrets = () => Cloak.In(editor.Sheet),
             Template = (ControlTemplate)XamlReader.Load(Bare), Background = Worn.Brush(Tone.White.Faded(0)), BorderThickness = default, Padding = default, MinWidth = 0, MinHeight = 0, AcceptsReturn = true,
             TextWrapping = TextWrapping.Wrap, IsSpellCheckEnabled = false, DisabledFormattingAccelerators = DisabledFormattingAccelerators.All, SelectionFlyout = null, ContextFlyout = null,
             IsTextScaleFactorEnabled = false, SelectionHighlightColor = Worn.Brush(Use.Sel), HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Stretch, UseSystemFocusVisuals = false,
@@ -71,7 +83,8 @@ internal sealed partial class PageView : Grid, ISurface
         dresser = new Dresser(box.Document);
         places = new Places(box.Document, () => editor.Sheet);
         art = new LineArt(editor, under, over, places) { Check = editor.Check, OpenInk = target => OpenInk(target) };
-        foreach (var layer in (UIElement[])[under, box, over]) Children.Add(layer);
+        lights = Boxes.On(lit);
+        foreach (var layer in (UIElement[])[under, lit, box, over]) Children.Add(layer);
         SizeChanged += (_, args) => Clip = new RectangleGeometry { Rect = new(default, args.NewSize) };
         box.Loaded += (_, _) => Begin();
         Listen();
@@ -82,8 +95,15 @@ internal sealed partial class PageView : Grid, ISurface
         if (scroll is not null || isGone) return;
         // 撤销由编辑器记：它连着按键一起记，一步是一步。
         box.Document.UndoLimit = 0;
-        scroll = Find(box) ?? throw new InvalidOperationException("文本框里没有能滚的地方");
-        Platform.Track(scroll, under, over);
+        box.ApplyTemplate();
+        if (Find(box) is not { } found)
+        {
+            // 新开的窗口里，模板可能晚一步才搭好。
+            box.LayoutUpdated += Again;
+            return;
+        }
+        scroll = found;
+        Platform.Track(scroll, under, lit, over);
         scroll.ViewChanged += (_, _) =>
         {
             if (isGone) return;
@@ -92,6 +112,13 @@ internal sealed partial class PageView : Grid, ISurface
             Drawn?.Invoke();
         };
         editor.Attach(this);
+    }
+
+    private void Again(object? sender, object args)
+    {
+        if (!isGone && Find(box) is null) return;
+        box.LayoutUpdated -= Again;
+        Begin();
     }
 
     private static ScrollViewer? Find(DependencyObject at)
@@ -164,6 +191,15 @@ internal sealed partial class PageView : Grid, ISurface
     /// <summary>光标、鼠标那里的链接。</summary>
     public Goal? GoalAt(Windows.Foundation.Point point) => art.GoalAt(new Windows.Foundation.Point(point.X, point.Y + (scroll?.VerticalOffset ?? 0)));
 
+    /// <summary>东西拖到这里放下，光标先过来。</summary>
+    public void Aim(DragEventArgs drop)
+    {
+        if (isGone || editor.IsLocked) return;
+        var at = Math.Clamp(box.Document.GetRangeFromPoint(drop.GetPosition(box), PointOptions.ClientCoordinates).StartPosition, 0, editor.Draft.Length);
+        box.Document.Selection.SetRange(at, at);
+        editor.SelectionChanged(this);
+    }
+
     // 编辑器要的
 
     public Span Selection
@@ -178,10 +214,11 @@ internal sealed partial class PageView : Grid, ISurface
 
     public void Renew(string text, Sheet sheet, PageStyle page, Span select)
     {
-        (dresser.Margin, dresser.Top, dresser.Bottom) = (page.Margin, Lead(page), Math.Max(96, ActualHeight * 0.45));
+        (dresser.Margin, dresser.Top, dresser.Bottom) = (page.Margin, Lead(page), Tail);
         var isSame = shown.Length > 0 && Plain(text) == shown;
         // 只是换了宽窄，看着的那一行还在原来的地方。
         var keep = isSame && drawn != default ? art.First(scroll!.VerticalOffset) : 0;
+        double? steady = isSame && drawn != default && editor.IsWriting && places.Baseline(Selection.Start) - scroll!.VerticalOffset is var at && at > 0 && at < scroll.ViewportHeight ? at : null;
         Loosen(() =>
         {
             if (!isSame)
@@ -195,8 +232,15 @@ internal sealed partial class PageView : Grid, ISurface
         if (!isSame) box.Document.Selection.SetRange(select.Start, select.End);
         Lock();
         Later();
-        if (isSame && keep > 0) After(() => scroll!.ChangeView(null, art.Top(sheet.Rows[Math.Min(keep, sheet.Rows.Count - 1)]), null, true));
+        // 正在写的时候，光标那一行停在原来那么高，别的都绕着它重排。
+        if (isSame && kept is { } goal) After(() => Go(goal));
+        else if (isSame && editor.Focus is not null) Center(select.Start);
+        else if (isSame && steady is { } high) After(() => scroll!.ChangeView(null, Math.Max(0, places.Baseline(Selection.Start) - high), null, true));
+        else if (isSame && keep > 0) After(() => scroll!.ChangeView(null, art.Top(sheet.Rows[Math.Min(keep, sheet.Rows.Count - 1)]), null, true));
     }
+
+    /// <summary>末一行下面空多少。专注的时候末一行也要能摆到那么高。</summary>
+    private double Tail => Math.Max(96, ActualHeight * (editor.IsDim ? 1 - Editor.Steady : 0.45));
 
     /// <summary>纸顶上空多少。大标题是一条色带的，一直顶到上面。</summary>
     private double Lead(PageStyle page) => editor.Sheet.Rows[0].Look.IsBand ? 26 : page.IsCompact ? 14 : 30;
@@ -243,20 +287,59 @@ internal sealed partial class PageView : Grid, ISurface
 
     private double LineTop(int at, Sheet.Row row) => places.Baseline(at) - row.Look.Baseline;
 
-    public void Turn(int top) => After(() =>
+    /// <summary>说好了停在哪里。人还没动过之前，宽窄变了、重新排了，还回这里。</summary>
+    private int? kept;
+
+    public bool IsPut => kept is not null;
+
+    public void Turn(int top)
+    {
+        kept = top;
+        After(() => Go(top));
+    }
+
+    private void Go(int top)
     {
         var row = editor.Sheet.Rows[editor.Sheet.At(Math.Min(top, editor.Draft.Text.Length))];
         var to = top <= 0 ? 0 : top <= row.Start ? art.Top(row) : LineTop(top, row);
         scroll!.ChangeView(null, Math.Max(0, to), null, true);
-    });
+    }
 
     public void Show(Span range) => After(() =>
     {
+        kept = null;
         if (scroll is null || range.End > editor.Draft.Text.Length) return;
         var (top, bottom) = (places.Baseline(range.Start) - editor.Page.LineHeight, places.Baseline(range.End) + editor.Page.LineHeight);
         var (from, to) = (scroll.VerticalOffset, scroll.VerticalOffset + scroll.ViewportHeight);
         if (top < from || bottom > to) scroll.ChangeView(null, Math.Max(0, top - scroll.ViewportHeight * 0.25), null, false);
     });
+
+    public void Center(int place) => After(() =>
+    {
+        if (place > editor.Draft.Text.Length) return;
+        kept = null;
+        var to = Math.Max(0, places.Baseline(place) - editor.Page.LineHeight / 2 - scroll!.ViewportHeight * Editor.Steady);
+        if (Math.Abs(to - scroll.VerticalOffset) > 1) scroll.ChangeView(null, to, null, false);
+    });
+
+    public void Dim(Span? focus)
+    {
+        if (dresser.Bottom != Tail && editor.Sheet.Rows.Count > 0)
+        {
+            dresser.Bottom = Tail;
+            Loosen(() => dresser.Dress(editor.Sheet, [editor.Sheet.Rows.Count - 1]));
+        }
+        Later();
+    }
+
+    /// <summary>别的几段上面蒙一层纸的颜色。字本身不动，打字不会慢，图、代码块也一起淡。</summary>
+    private void Veil()
+    {
+        if (editor.Focus is not { } focus) return;
+        var rows = editor.Sheet.Rows;
+        var (first, last) = (rows[editor.Sheet.At(focus.Start)], rows[editor.Sheet.At(Math.Max(focus.Start, focus.End - 1))]);
+        art.Veil(first, last);
+    }
 
     // 文本框里的字
 
@@ -279,7 +362,7 @@ internal sealed partial class PageView : Grid, ISurface
         if (isGone) return;
         var (now, old, text) = (Read(), shown, editor.Draft.Text);
         if (now == old) return;
-        shown = now;
+        (shown, kept) = (now, null);
         if (old.Length != text.Length) return;
         var head = old.AsSpan().CommonPrefixLength(now);
         var (tail, most) = (0, Math.Min(old.Length, now.Length) - head);
@@ -323,10 +406,69 @@ internal sealed partial class PageView : Grid, ISurface
         places.Settle(dresser.Top);
         var (from, to) = Window(0.8);
         drawn = art.Paint(from, to);
+        Veil();
+        Light(from, to);
     }
 
-    /// <summary>顶上是不是一条色带，看着的时候上面的栏跟着换颜色。</summary>
-    public bool IsOnBand => editor.Sheet.Rows is [var first, ..] && first.Look.IsBand && (scroll?.VerticalOffset ?? 0) < 24;
+    // 找到的几处
+
+    private IReadOnlyList<Span> marks = [];
+    private int? markAt;
+
+    public void Mark(IReadOnlyList<Span> ranges, int? now)
+    {
+        (marks, markAt) = (ranges, now);
+        if (scroll is not null) Later();
+    }
+
+    /// <summary>找到的垫着荧光，停着的那一处深一点。只画看得见的一段。</summary>
+    private void Light(double from, double to)
+    {
+        if (marks.Count > 0)
+        {
+            var rows = editor.Sheet.Rows;
+            var (first, last) = (rows[art.First(from)].Start, rows[Math.Min(rows.Count - 1, art.First(to))].End);
+            var (size, calm, now) = (editor.Page.Size, Worn.Brush(Worn.Look[Use.Mark].Faded(0.7)), Worn.Brush(Use.Mark));
+            for (var at = 0; at < marks.Count; at++)
+            {
+                if (marks[at].End < first) continue;
+                if (marks[at].Start > last) break;
+                foreach (var (left, right, baseline) in places.Pieces(marks[at]))
+                {
+                    lights.Put(left - 1, baseline - size * 1.08, right - left + 2, size * 1.42, at == markAt ? now : calm, 3);
+                    if (at == markAt) lights.Put(left - 1, baseline + size * 0.3, right - left + 2, 2, Worn.Brush(Use.Accent));
+                }
+            }
+        }
+        lights.Done();
+    }
+
+    // 和源码那一面对齐
+
+    private double Most => scroll?.ScrollableHeight ?? 0;
+
+    /// <summary>停在哪一行、过去了几成。</summary>
+    public Perch Perch => scroll is null || editor.Sheet.Rows.Count == 0 ? default : Perch.Of(scroll.VerticalOffset, Most, y =>
+    {
+        var row = editor.Sheet.Rows[art.First(y)];
+        var (top, high) = Spot(row);
+        return (row.Start, top, high);
+    });
+
+    public void Align(Perch perch)
+    {
+        if (scroll is null || editor.Sheet.Rows.Count == 0) return;
+        var to = perch.Offset(Most, place => Spot(editor.Sheet.Rows[editor.Sheet.At(Math.Min(place, editor.Draft.Length))]));
+        if (Math.Abs(to - scroll.VerticalOffset) > 0.5) scroll.ChangeView(null, to, null, true);
+    }
+
+    /// <summary>这一行的顶在多远，到下一行有多高。</summary>
+    private (double Top, double High) Spot(Sheet.Row row)
+    {
+        var (rows, top) = (editor.Sheet.Rows, art.Top(row));
+        var next = editor.Sheet.At(Math.Min(row.End, editor.Draft.Length));
+        return (top, Math.Max(1, next < rows.Count && rows[next].Start > row.Start ? art.Top(rows[next]) - top : row.Look.Height));
+    }
 
     // 打字
 
@@ -352,9 +494,25 @@ internal sealed partial class PageView : Grid, ISurface
             // 按着鼠标选字的时候，不许一边选一边露出记号，字会跑。
             if (isPressed) isStale = true;
             else editor.SelectionChanged(this);
+            Moved?.Invoke();
         };
-        box.GotFocus += (_, _) => editor.Write(true, this);
-        box.LostFocus += (_, _) => editor.Write(false, this);
+        box.GotFocus += (_, _) =>
+        {
+            Focused?.Invoke(true);
+            editor.Write(true, this);
+        };
+        box.LostFocus += (_, _) =>
+        {
+            editor.Write(false, this);
+            Focused?.Invoke(false);
+        };
+        box.AddHandler(PointerWheelChangedEvent, new PointerEventHandler((_, args) =>
+        {
+            kept = null;
+            if (!args.KeyModifiers.HasFlag(VirtualKeyModifiers.Control)) return;
+            args.Handled = true;
+            Zoomed(Math.Sign(args.GetCurrentPoint(this).Properties.MouseWheelDelta));
+        }), true);
         box.PreviewKeyDown += (_, args) => args.Handled = !isGone && Key(args.Key);
         box.Paste += (_, args) =>
         {
@@ -384,6 +542,7 @@ internal sealed partial class PageView : Grid, ISurface
     {
         // 正打着拼音，回车、退格、上下都是输入法的。
         if (editor.IsComposing || key == Taken) return false;
+        kept = null;
         var with = (IsHeld(VirtualKey.Control) ? VirtualKeyModifiers.Control : 0) | (IsHeld(VirtualKey.Shift) ? VirtualKeyModifiers.Shift : 0) | (IsHeld(VirtualKey.Menu) ? VirtualKeyModifiers.Menu : 0);
         if (with == 0 && Peek(key)) return true;
         switch (key)
@@ -399,13 +558,6 @@ internal sealed partial class PageView : Grid, ISurface
             case VirtualKey.Tab when with is 0 or VirtualKeyModifiers.Shift && !editor.IsLocked:
                 if (!editor.Press(with == 0 ? TextKey.Tab : TextKey.BackTab) && with == 0) editor.Insert("\t");
                 return true;
-            case VirtualKey.Z when with == VirtualKeyModifiers.Control:
-                editor.Undo();
-                return true;
-            case VirtualKey.Y when with == VirtualKeyModifiers.Control:
-            case VirtualKey.Z when with == (VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift):
-                editor.RedoStep();
-                return true;
             case VirtualKey.C when with == VirtualKeyModifiers.Control:
                 Copy();
                 return true;
@@ -415,10 +567,9 @@ internal sealed partial class PageView : Grid, ISurface
             case VirtualKey.V when with.HasFlag(VirtualKeyModifiers.Control) && !with.HasFlag(VirtualKeyModifiers.Menu):
                 Paste();
                 return true;
+            default:
+                return false;
         }
-        if (FormatItem.Of(key, with) is not { } item) return false;
-        editor.Press(item.Does);
-        return true;
     }
 
     // 剪贴板：给出去、拿进来的都是原文，字体颜色不要
@@ -452,7 +603,7 @@ internal sealed partial class PageView : Grid, ISurface
 
     private void Down(PointerRoutedEventArgs args)
     {
-        (isPressed, LastPoint) = (true, args.GetCurrentPoint(this).Position);
+        (isPressed, LastPoint, kept) = (true, args.GetCurrentPoint(this).Position, null);
         if (args.KeyModifiers.HasFlag(VirtualKeyModifiers.Control) && GoalAt(LastPoint) is { } goal) After(() => Follow(goal));
     }
 

@@ -57,6 +57,17 @@ internal sealed class Screen(Document document, int ticket, Span? select)
         return new LineView(rows, index, starts[chunk], isGap);
     }
 
+    /// <summary>以前那一次的一行。那时没轮到画的，原文已经不在了，算不出来，就是空的。</summary>
+    private LineView? Past(int chunk, int index, Units text)
+    {
+        if (!chunks[chunk].IsPainted) return null;
+        var rows = Rows(chunk, text);
+        // 是不是间隔，还要看旁边的那一块。
+        if (rows[index].IsBlank && (index == 0 && chunk > 0 && !chunks[chunk - 1].IsPainted
+            || index + 1 == rows.Length && chunk + 1 < chunks.Length && !chunks[chunk + 1].IsPainted)) return null;
+        return Line(chunk, index, text);
+    }
+
     /// <summary>整篇。</summary>
     public Values<PaintLine> All(Units text)
     {
@@ -67,6 +78,27 @@ internal sealed class Screen(Document document, int ticket, Span? select)
         }
         return new Values<PaintLine>([.. lines]);
     }
+
+    /// <summary><paramref name="range"/> 碰到的几行。</summary>
+    public Values<PaintLine> Within(Span range, Units text)
+    {
+        var lines = new List<PaintLine>();
+        for (var chunk = ChunkAt(range.Start); chunk <= ChunkAt(range.End); chunk++)
+        {
+            var rows = Rows(chunk, text);
+            for (var index = RowAt(Math.Max(range.Start, starts[chunk]), chunk, text); index < rows.Length; index++)
+            {
+                var own = starts[chunk] + rows[index].Start;
+                // 篇末那个空行也要给出去。
+                if (own >= range.End && own > range.Start && own < text.Count) break;
+                lines.Add(Line(chunk, index, text).Draw(select));
+            }
+        }
+        return new Values<PaintLine>([.. lines]);
+    }
+
+    /// <summary>涂好以后还没有改过。</summary>
+    public bool IsFresh => touched is null;
 
     /// <summary>和 <paramref name="old"/> 那一次不一样的几行。</summary>
     public Values<PaintLine> Since(Screen old, Units text)
@@ -106,21 +138,23 @@ internal sealed class Screen(Document document, int ticket, Span? select)
         for (var index = 0; index < Rows(chunk, text).Length; index++)
         {
             var line = Line(chunk, index, text);
-            if (old.IsTouched(line, this) || !line.Matches(old.Line(twin, index, text), select, old.select)) lines.Add(line.Draw(select));
+            if (old.IsTouched(line, this) || old.Past(twin, index, text) is not { } was || !line.Matches(was, select, old.select)) lines.Add(line.Draw(select));
         }
     }
 
     /// <summary>换过的几块。改动前面的行从头数，后面的从尾数，和原来的对着比。</summary>
     private void Compare(Span middle, Span gone, Screen old, Units text, List<PaintLine> lines)
     {
-        var (rows, olds) = (Listed(middle, text), old.Listed(gone, text));
+        // 有一块那时没画过，就数不出原来有几行，对不上号，整个重画。
+        var isKnown = old.chunks.Skip(gone.Start).Take(gone.End - gone.Start).All(it => it.IsPainted);
+        var (rows, olds) = (Listed(middle, text), isKnown ? old.Listed(gone, text) : []);
         for (var index = 0; index < rows.Count; index++)
         {
             var line = Line(rows[index].Chunk, rows[index].Row, text);
             if (!old.IsTouched(line, this))
             {
                 var twin = old.touched is { } fresh && line.Start > fresh.End ? index - rows.Count + olds.Count : index;
-                if (twin >= 0 && twin < olds.Count && line.Matches(old.Line(olds[twin].Chunk, olds[twin].Row, text), select, old.select)) continue;
+                if (twin >= 0 && twin < olds.Count && old.Past(olds[twin].Chunk, olds[twin].Row, text) is { } was && line.Matches(was, select, old.select)) continue;
             }
             lines.Add(line.Draw(select));
         }

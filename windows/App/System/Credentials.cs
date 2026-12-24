@@ -47,7 +47,7 @@ internal sealed partial class Credentials : ISecretStore
     {
         if (!Read(Target(name), Generic, 0, out var found))
         {
-            return Marshal.GetLastWin32Error() is NotFound ? null : throw Failed("读不出来");
+            return Marshal.GetLastWin32Error() is NotFound ? null : throw Failed("打不开了，请重新填一次", TroubleCode.BadCredentials);
         }
         try
         {
@@ -75,7 +75,7 @@ internal sealed partial class Credentials : ISecretStore
         {
             Marshal.Copy(data, 0, blob, data.Length);
             var credential = new Credential { Type = Generic, TargetName = Target(name), BlobSize = data.Length, Blob = blob, Persist = KeptOnThisMachine, UserName = "Markio" };
-            if (!Write(ref credential, 0)) throw Failed("存不进去");
+            if (!Write(ref credential, 0)) throw Failed("换不进去");
         }
         finally
         {
@@ -84,5 +84,5 @@ internal sealed partial class Credentials : ISecretStore
         }
     }
 
-    private static Trouble Failed(string what) => new(TroubleCode.Other, $"密码{what}：{new Win32Exception(Marshal.GetLastWin32Error()).Message}");
+    private static Trouble Failed(string what, TroubleCode code = TroubleCode.Other) => new(code, $"存着的密码{what}：{new Win32Exception(Marshal.GetLastWin32Error()).Message}");
 }

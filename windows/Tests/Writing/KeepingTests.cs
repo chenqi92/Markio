@@ -712,4 +712,16 @@ public class KeepingTests : DesktopBench
         await Handy.Until(async () => (await desk.Library.Rescues()).Single().Text.EndsWith("又写的\n", StringComparison.Ordinal), "后来的字也留下");
         Directory.Move(desk.Folder.Root + "拔了", desk.Folder.Root);
     });
+
+    /// <summary>两处一起要关它，后说的那个也要等存完、收好，不能先说关好了。</summary>
+    [Fact]
+    public void 正关着又叫一次关_等它真的关完() => Writing("一\n", async open =>
+    {
+        open.Paper.Choose(1);
+        open.Paper.Type("二");
+        var first = open.Editor.Close();
+        Assert.True(await open.Editor.Close());
+        Assert.True(first.IsCompleted);
+        Assert.Equal(("一二\n", 0), (open.Disk, open.Model.Editors.Count));
+    });
 }

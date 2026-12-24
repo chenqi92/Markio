@@ -27,8 +27,8 @@ type Handler struct {
 	Root *os.Root
 	// Prefix 是地址前面的部分，例如 `/dav`。
 	Prefix string
-	// Changed 在有东西变了以后叫一声。
-	Changed func()
+	// Changed 在有东西变了以后叫一声，说是哪个请求、哪几处。
+	Changed func(r *http.Request, names ...string)
 
 	// mu 让看条件和动手之间插不进别的写。
 	mu  sync.RWMutex
@@ -76,9 +76,16 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if status != 0 {
 		w.WriteHeader(status)
 	}
-	isWrite := r.Method == http.MethodPut || r.Method == http.MethodDelete || r.Method == "MOVE"
-	if isWrite && status < 300 && h.Changed != nil {
-		h.Changed()
+	if h.Changed == nil || status >= 300 {
+		return
+	}
+	switch r.Method {
+	case http.MethodPut, http.MethodDelete:
+		h.Changed(r, name)
+	case "MOVE":
+		address, _ := url.Parse(r.Header.Get("Destination"))
+		to, _ := h.place(address.Path)
+		h.Changed(r, name, to)
 	}
 }
 

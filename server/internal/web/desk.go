@@ -385,7 +385,11 @@ func (s *Server) writeDraft(folder, title, body string) (string, error) {
 	if body != "" {
 		content += "\n" + body + "\n"
 	}
-	return s.shelf.Library().Write(folder, title, content)
+	name, err := s.shelf.Library().Write(folder, title, content)
+	if err == nil {
+		s.news.add("", name)
+	}
+	return name, err
 }
 
 // ---------- 没写到的 ----------

@@ -45,6 +45,9 @@ var (
 	errAPIFew      = &apiError{http.StatusConflict, "few_differs", "这一本已经公开了，给谁看要在整本上改"}
 	errAPINoDocs   = &apiError{http.StatusBadRequest, "no_docs", "还没公开的，要说公开哪几篇"}
 	errAPIState    = &apiError{http.StatusBadRequest, "bad_state", "只能改成 waiting、solved 或 spam"}
+	errAPIKeyGone  = &apiError{http.StatusUnauthorized, "unauthorized", "设备密码不对，或者已经收回了"}
+	errAPIWait     = &apiError{http.StatusBadRequest, "bad_wait", "wait 是等几秒，写一个数"}
+	errAPICrowd    = &apiError{http.StatusServiceUnavailable, "crowded", "挂着等的太多了，过一会儿再来"}
 	errAPINoFolder = &apiError{http.StatusNotFound, "no_book", "库里没有这一本"}
 )
 
@@ -83,6 +86,7 @@ func (s *Server) routeAPI(mux *http.ServeMux) {
 		}))
 	}
 	read("/site", s.apiSite)
+	read("/changes", s.apiNews)
 	read("/books", s.apiBooks)
 	read("/book", s.apiBook)
 	write("PUT /book", s.apiBook, s.apiPutBook, s.apiBook)
@@ -124,7 +128,7 @@ func (s *Server) apiOnly(how http.HandlerFunc) http.HandlerFunc {
 			s.apiFail(w, &apiError{status, "slow_down", "密码猜错太多次，过几分钟再来"})
 		default:
 			w.Header().Set("WWW-Authenticate", `Basic realm="Markio", charset="UTF-8"`)
-			s.apiFail(w, &apiError{status, "unauthorized", "设备密码不对，或者已经收回了"})
+			s.apiFail(w, errAPIKeyGone)
 		}
 	}
 }

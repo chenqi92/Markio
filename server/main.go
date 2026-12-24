@@ -86,6 +86,7 @@ func serve(args []string) error {
 	defer stop()
 	go server.Watch(ctx.Done())
 	site := &http.Server{Handler: server.Handler(), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}
+	site.RegisterOnShutdown(server.Leave)
 	done := make(chan error, 1)
 	go func() { done <- site.Serve(listener) }()
 	select {

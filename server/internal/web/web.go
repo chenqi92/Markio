@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"net/netip"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -76,6 +77,7 @@ type Server struct {
 	look     atomic.Pointer[look]
 	// stirred 在库里有东西变了以后有一个。
 	stirred chan struct{}
+	news    *news
 
 	asks, logins, devices, doors *keys.Limit
 
@@ -112,7 +114,7 @@ func Open(library *shelf.Library, folder string) (*Server, error) {
 		folder: folder, shelf: books, talk: questions, keys: owner, settings: Settings{Name: "Markio", Skin: skin.All()[0].ID, Loose: "随手记"}, stirred: make(chan struct{}, 1),
 		asks: keys.NewLimit(12, 10*time.Minute), logins: keys.NewLimit(8, 5*time.Minute), devices: keys.NewLimit(20, 5*time.Minute), doors: keys.NewLimit(10, 10*time.Minute),
 		answers: keys.NewLimit(10, 10*time.Minute), everyone: keys.NewLimit(60, 10*time.Minute), answering: make(chan struct{}, 4), model: model.NewClient(), bell: bell.New(),
-		docs: library, started: time.Now(),
+		docs: library, started: time.Now(), news: newNews(),
 	}
 	if err := disk.Rescue(s.settingsFile(), &s.settings); err != nil {
 		return nil, err
@@ -123,7 +125,7 @@ func Open(library *shelf.Library, folder string) (*Server, error) {
 	if s.meter, err = openMeter(folder, func() *time.Location { return zoneOf(s.current().Zone) }); err != nil {
 		return nil, err
 	}
-	s.sync = &dav.Handler{Root: library.Root(), Prefix: "/dav", Changed: s.stir}
+	s.sync = &dav.Handler{Root: library.Root(), Prefix: "/dav", Changed: s.moved}
 	s.pages = template.Must(template.New("").Funcs(template.FuncMap{"icon": icon, "day": s.dayOf, "moment": s.momentOf, "ago": s.agoOf, "size": sizeOf, "stem": titleOf, "comma": comma, "sections": func() []choice { return sections }}).ParseFS(files, "pages/*.html"))
 	s.dress()
 	s.rebuild()
@@ -171,6 +173,19 @@ func (s *Server) change(how func(*Settings)) error {
 func (s *Server) options(base string) shelf.Options {
 	return shelf.Options{Base: base, Loose: s.current().Loose, Math: tex.MathML, Code: hue.Paint}
 }
+
+// moved 是同步进来的有几处变了。
+func (s *Server) moved(r *http.Request, names ...string) {
+	// 先传到旁边再换上去的，旁边那一份不用说。
+	names = slices.DeleteFunc(names, func(name string) bool { return strings.HasPrefix(name, ".") || strings.Contains(name, "/.") })
+	if len(names) > 0 {
+		s.news.add(r.Header.Get(clientHeader), names...)
+	}
+	s.stir()
+}
+
+// Leave 让挂着等消息的都回去，关服务端以前叫。
+func (s *Server) Leave() { s.news.close() }
 
 func (s *Server) stir() {
 	select {

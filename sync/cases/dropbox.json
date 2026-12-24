@@ -1,0 +1,367 @@
+{
+ "about": "Dropbox：做一件事要发哪些请求、回来以后算什么。来源是 /笔记。写法和 onedrive.json 一样；hash 是 content_hash。",
+ "cases": [
+  {
+   "name": "第一次：说没有了才算列全",
+   "do": {
+    "list": null
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://api.dropboxapi.com/2/files/list_folder",
+      "body": "{\"path\":\"/笔记\",\"recursive\":true,\"include_deleted\":false,\"limit\":2000}"
+     },
+     {
+      "status": 200,
+      "body": "{\"entries\":[{\".tag\":\"folder\",\"name\":\"笔记\",\"path_lower\":\"/笔记\",\"path_display\":\"/笔记\"},{\".tag\":\"file\",\"name\":\"茶.md\",\"path_lower\":\"/笔记/茶.md\",\"path_display\":\"/笔记/茶.md\",\"rev\":\"r1\",\"content_hash\":\"h1\",\"size\":3}],\"cursor\":\"c1\",\"has_more\":true}"
+     }
+    ],
+    [
+     {
+      "method": "POST",
+      "url": "https://api.dropboxapi.com/2/files/list_folder/continue",
+      "body": "{\"cursor\":\"c1\"}"
+     },
+     {
+      "status": 200,
+      "body": "{\"entries\":[{\".tag\":\"file\",\"name\":\"酒.md\",\"path_lower\":\"/笔记/深/酒.md\",\"path_display\":\"/笔记/深/酒.md\",\"rev\":\"r2\",\"content_hash\":\"h2\",\"size\":3},{\".tag\":\"file\",\"name\":\"在线.paper\",\"path_lower\":\"/笔记/在线.paper\",\"path_display\":\"/笔记/在线.paper\",\"rev\":\"r3\",\"content_hash\":\"h3\",\"size\":3,\"is_downloadable\":false}],\"cursor\":\"c2\",\"has_more\":false}"
+     }
+    ]
+   ],
+   "out": {
+    "files": {
+     "茶.md": {
+      "rev": "r1",
+      "hash": "h1"
+     },
+     "深/酒.md": {
+      "rev": "r2",
+      "hash": "h2"
+     }
+    },
+    "unclear": [
+     "在线.paper"
+    ],
+    "cursor": "c2"
+   }
+  },
+  {
+   "name": "以后：删掉一个文件夹，里面的都没了",
+   "known": {
+    "files": {
+     "茶.md": {
+      "rev": "r1",
+      "hash": "h1"
+     },
+     "深/酒.md": {
+      "rev": "r2",
+      "hash": "h2"
+     },
+     "深/a/b.md": {
+      "rev": "r5",
+      "hash": "h5"
+     }
+    }
+   },
+   "do": {
+    "list": "c2"
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://api.dropboxapi.com/2/files/list_folder/continue",
+      "body": "{\"cursor\":\"c2\"}"
+     },
+     {
+      "status": 200,
+      "body": "{\"entries\":[{\".tag\":\"deleted\",\"name\":\"深\",\"path_lower\":\"/笔记/深\",\"path_display\":\"/笔记/深\"},{\".tag\":\"file\",\"name\":\"茶.md\",\"path_lower\":\"/笔记/茶.md\",\"path_display\":\"/笔记/茶.md\",\"rev\":\"r6\",\"content_hash\":\"h6\",\"size\":3}],\"cursor\":\"c3\",\"has_more\":false}"
+     }
+    ]
+   ],
+   "out": {
+    "files": {
+     "茶.md": {
+      "rev": "r6",
+      "hash": "h6"
+     }
+    },
+    "cursor": "c3"
+   }
+  },
+  {
+   "name": "问的位置作废了：从头列",
+   "known": {
+    "files": {
+     "茶.md": {
+      "rev": "r1",
+      "hash": "h1"
+     }
+    }
+   },
+   "do": {
+    "list": "old"
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://api.dropboxapi.com/2/files/list_folder/continue",
+      "body": "{\"cursor\":\"old\"}"
+     },
+     {
+      "status": 409,
+      "body": "{\"error_summary\":\"reset/..\",\"error\":{\".tag\":\"reset\"}}"
+     }
+    ],
+    [
+     {
+      "method": "POST",
+      "url": "https://api.dropboxapi.com/2/files/list_folder",
+      "body": "{\"path\":\"/笔记\",\"recursive\":true,\"include_deleted\":false,\"limit\":2000}"
+     },
+     {
+      "status": 200,
+      "body": "{\"entries\":[{\".tag\":\"file\",\"name\":\"茶.md\",\"path_lower\":\"/笔记/茶.md\",\"path_display\":\"/笔记/茶.md\",\"rev\":\"r1\",\"content_hash\":\"h1\",\"size\":3}],\"cursor\":\"c9\",\"has_more\":false}"
+     }
+    ]
+   ],
+   "out": {
+    "files": {
+     "茶.md": {
+      "rev": "r1",
+      "hash": "h1"
+     }
+    },
+    "cursor": "c9"
+   }
+  },
+  {
+   "name": "文件夹不见了：不是空的，是出错",
+   "do": {
+    "list": null
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://api.dropboxapi.com/2/files/list_folder",
+      "body": "{\"path\":\"/笔记\",\"recursive\":true,\"include_deleted\":false,\"limit\":2000}"
+     },
+     {
+      "status": 409,
+      "body": "{\"error_summary\":\"path/not_found/\",\"error\":{\".tag\":\"path\",\"path\":{\".tag\":\"not_found\"}}}"
+     }
+    ]
+   ],
+   "error": "notFound"
+  },
+  {
+   "name": "新建：中文名字在头里要写成 \\u，四个字节的写成两截",
+   "do": {
+    "create": "𠮷茶.md",
+    "text": "春茶"
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://content.dropboxapi.com/2/files/upload",
+      "headers": {
+       "dropbox-api-arg": "{\"path\":\"/\\u7b14\\u8bb0/\\ud842\\udfb7\\u8336.md\",\"mode\":\"add\",\"autorename\":false,\"strict_conflict\":true,\"mute\":true}",
+       "content-type": "application/octet-stream"
+      },
+      "body": "春茶"
+     },
+     {
+      "status": 200,
+      "body": "{\"name\":\"𠮷茶.md\",\"path_lower\":\"/笔记/𠮷茶.md\",\"path_display\":\"/笔记/𠮷茶.md\",\"rev\":\"r7\",\"content_hash\":\"h7\",\"size\":3}"
+     }
+    ]
+   ],
+   "out": {
+    "rev": "r7",
+    "hash": "h7"
+   }
+  },
+  {
+   "name": "替换：带着那一版",
+   "do": {
+    "replace": "茶.md",
+    "over": {
+     "rev": "r1",
+     "hash": "h1"
+    },
+    "text": "新茶"
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://content.dropboxapi.com/2/files/upload",
+      "headers": {
+       "dropbox-api-arg": "{\"path\":\"/\\u7b14\\u8bb0/\\u8336.md\",\"mode\":{\".tag\":\"update\",\"update\":\"r1\"},\"autorename\":false,\"strict_conflict\":true,\"mute\":true}"
+      },
+      "body": "新茶"
+     },
+     {
+      "status": 200,
+      "body": "{\"name\":\"茶.md\",\"path_lower\":\"/笔记/茶.md\",\"path_display\":\"/笔记/茶.md\",\"rev\":\"r8\",\"content_hash\":\"h8\",\"size\":3}"
+     }
+    ]
+   ],
+   "out": {
+    "rev": "r8",
+    "hash": "h8"
+   }
+  },
+  {
+   "name": "替换：别人先写了",
+   "do": {
+    "replace": "茶.md",
+    "over": {
+     "rev": "r1",
+     "hash": "h1"
+    },
+    "text": "新茶"
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://content.dropboxapi.com/2/files/upload",
+      "headers": {
+       "dropbox-api-arg": "{\"path\":\"/\\u7b14\\u8bb0/\\u8336.md\",\"mode\":{\".tag\":\"update\",\"update\":\"r1\"},\"autorename\":false,\"strict_conflict\":true,\"mute\":true}"
+      },
+      "body": "新茶"
+     },
+     {
+      "status": 409,
+      "body": "{\"error_summary\":\"path/conflict/file/..\",\"error\":{\".tag\":\"path\",\"reason\":{\".tag\":\"conflict\",\"conflict\":{\".tag\":\"file\"}}}}"
+     }
+    ]
+   ],
+   "refused": true
+  },
+  {
+   "name": "删：带着那一版",
+   "do": {
+    "remove": "茶.md",
+    "over": {
+     "rev": "r1",
+     "hash": "h1"
+    }
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://api.dropboxapi.com/2/files/delete_v2",
+      "body": "{\"path\":\"/笔记/茶.md\",\"parent_rev\":\"r1\"}"
+     },
+     {
+      "status": 200,
+      "body": "{\"metadata\":{\".tag\":\"file\",\"name\":\"茶.md\",\"path_lower\":\"/笔记/茶.md\",\"path_display\":\"/笔记/茶.md\",\"rev\":\"r1\",\"content_hash\":\"h1\",\"size\":3}}"
+     }
+    ]
+   ],
+   "out": true
+  },
+  {
+   "name": "改名：新名字有人占着",
+   "do": {
+    "move": "茶.md",
+    "to": "酒.md",
+    "over": {
+     "rev": "r1",
+     "hash": "h1"
+    }
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://api.dropboxapi.com/2/files/move_v2",
+      "body": "{\"from_path\":\"/笔记/茶.md\",\"to_path\":\"/笔记/酒.md\",\"autorename\":false,\"allow_ownership_transfer\":false}"
+     },
+     {
+      "status": 409,
+      "body": "{\"error_summary\":\"to/conflict/file/..\",\"error\":{\".tag\":\"to\",\"to\":{\".tag\":\"conflict\",\"conflict\":{\".tag\":\"file\"}}}}"
+     }
+    ]
+   ],
+   "refused": true
+  },
+  {
+   "name": "只改大小写：先挪到旁边再挪回来",
+   "do": {
+    "move": "tea.md",
+    "to": "Tea.md",
+    "over": {
+     "rev": "r1",
+     "hash": "h1"
+    }
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://api.dropboxapi.com/2/files/move_v2",
+      "body": "{\"from_path\":\"/笔记/tea.md\",\"to_path\":\"/笔记/.markio-tmp-Tea.md\",\"autorename\":false,\"allow_ownership_transfer\":false}"
+     },
+     {
+      "status": 200,
+      "body": "{\"metadata\":{\".tag\":\"file\",\"name\":\".markio-tmp-Tea.md\",\"path_lower\":\"/笔记/.markio-tmp-tea.md\",\"path_display\":\"/笔记/.markio-tmp-Tea.md\",\"rev\":\"r2\",\"content_hash\":\"h1\",\"size\":3}}"
+     }
+    ],
+    [
+     {
+      "method": "POST",
+      "url": "https://api.dropboxapi.com/2/files/move_v2",
+      "body": "{\"from_path\":\"/笔记/.markio-tmp-Tea.md\",\"to_path\":\"/笔记/Tea.md\",\"autorename\":false,\"allow_ownership_transfer\":false}"
+     },
+     {
+      "status": 200,
+      "body": "{\"metadata\":{\".tag\":\"file\",\"name\":\"Tea.md\",\"path_lower\":\"/笔记/tea.md\",\"path_display\":\"/笔记/Tea.md\",\"rev\":\"r3\",\"content_hash\":\"h1\",\"size\":3}}"
+     }
+    ]
+   ],
+   "out": {
+    "rev": "r3",
+    "hash": "h1"
+   }
+  },
+  {
+   "name": "太快了",
+   "do": {
+    "read": "茶.md",
+    "over": {
+     "rev": "r1",
+     "hash": "h1"
+    }
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://content.dropboxapi.com/2/files/download",
+      "headers": {
+       "dropbox-api-arg": "{\"path\":\"/\\u7b14\\u8bb0/\\u8336.md\"}"
+      }
+     },
+     {
+      "status": 429,
+      "headers": {
+       "retry-after": "5"
+      },
+      "body": "{\"error\":{\"reason\":{\".tag\":\"too_many_requests\"},\"retry_after\":5}}"
+     }
+    ]
+   ],
+   "error": "slow",
+   "wait": 5
+  }
+ ]
+}

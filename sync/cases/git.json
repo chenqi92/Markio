@@ -1,0 +1,567 @@
+{
+ "about": "自己实现 git 的 HTTPS 协议时要对得上的样本，都由真的 git 造出来。base64 的是原样的字节。",
+ "packets": [
+  {
+   "name": "一行、分段、结束",
+   "bytes": "MDAwYWhlbGxvCjAwMDEwMDA1eDAwMDIwMDAw",
+   "out": [
+    "hello\n",
+    1,
+    "x",
+    2,
+    0
+   ]
+  },
+  {
+   "name": "长度不对的要报错",
+   "bytes": "MDAwMw==",
+   "error": true
+  },
+  {
+   "name": "断在半截的要报错",
+   "bytes": "MDAxMGFiYw==",
+   "error": true
+  }
+ ],
+ "repos": [
+  {
+   "format": "sha1",
+   "advert": "MDAwZXZlcnNpb24gMgowMDE1YWdlbnQ9Z2l0LzIuNDMuMAowMDEzbHMtcmVmcz11bmJvcm4KMDAyN2ZldGNoPXNoYWxsb3cgd2FpdC1mb3ItZG9uZSBmaWx0ZXIKMDAxMnNlcnZlci1vcHRpb24KMDAxN29iamVjdC1mb3JtYXQ9c2hhMQowMDEwb2JqZWN0LWluZm8KMDAwMA==",
+   "refs": {
+    "bytes": "MDA1MGJmYWI4YjUyMDFhMTIxNmFlMDQwZjA0MzdjNTc0NzIzYTNmZWFmMjUgSEVBRCBzeW1yZWYtdGFyZ2V0OnJlZnMvaGVhZHMvbWFpbgowMDNkYmZhYjhiNTIwMWExMjE2YWUwNDBmMDQzN2M1NzQ3MjNhM2ZlYWYyNSByZWZzL2hlYWRzL21haW4KMDAwMA==",
+    "head": "refs/heads/main",
+    "out": {
+     "refs/heads/main": "bfab8b5201a1216ae040f0437c574723a3feaf25"
+    }
+   },
+   "fetches": [
+    {
+     "name": "第一次，只要最新的一层",
+     "request": "MDAxMmNvbW1hbmQ9ZmV0Y2gKMDAxN29iamVjdC1mb3JtYXQ9c2hhMQowMDAxMDAzMndhbnQgNDUzNjlhY2ExNWU0Zjk5YWEyMzAyZGVkMTVhZDdkODIxMjk1YzhmNgowMDBkZGVlcGVuIDEKMDAxMG5vLXByb2dyZXNzCjAwMGVvZnMtZGVsdGEKMDAwOWRvbmUKMDAwMA==",
+     "want": "45369aca15e4f99aa2302ded15ad7d821295c8f6",
+     "bytes": "MDAxMXNoYWxsb3ctaW5mbwowMDM0c2hhbGxvdyA0NTM2OWFjYTE1ZTRmOTlhYTIzMDJkZWQxNWFkN2Q4MjEyOTVjOGY2MDAwMTAwMGRwYWNrZmlsZQowNGVjAVBBQ0sAAAACAAAADZ4JeJwrKUpNVUgxSjNJMkkxMTdOTUwzT7YwMTM1MzAzMTM0Sk1LNk41Mk00tjQzSzbiSiwtycgvUni6of/lzA4Fm5LURIfUisTcgpxUveT8XDsFQ3MzMwMwUNA2sDAw4AKK5maWlKSSoofr+Zo1T3Y0PFuzkAsA5Q01haQTeJwzNDIAAoWnHaufTujVy01hCG3aWeikvN9+ptXFX3Ib3wc7rwv/ZwJRM3sfw/H4F7cnau5pYtDaFmW0plXz7La4IkMziPTaCU92T366azKDIBZgaGBgZmKi8HzlLpAlz+Y+mr3p4jVn727NdeVRNw496QmeCLHkRcusZ3PWMBQeK6soy3Xj2uTTkSN9b9KXdtuvuVAjXvRs0zUEGeL41TOw0OZEjuSvXdFXp7yUEbhtsxihBqTCwVV/zrr69JUHdQNevlVfz8s5f+E8qDU92xhalE6FNJoK7OJ1smKr2137ZlePuDVU/8tl014u3Aoy4gJv+JalT2xuLXtzdkfmsdXd7/tqeQAgdoHKOXice7ls2suFW/VyUwAeuwVkoQJ4nDM0MDAzMVEw1CvIS2c4sWVOz1WJpy0TJ3n/MfP/lMe4IoATAMicDT+wQHicY2BkYmZhZWPn4OTi5uHl4xcQFBIWERUTl5CUkpaRlZNXUFRSVlFVU9fQ1NLW0dXTNzA0MjYxNTO3sLSytrG1s3dwdHJ2cXVz9/D08vbx9fMPCAwKDgkNC4+IjIqOiY2LT0hMSk5JTUvPyMzKzsnNyy8oLCouKS0rr6isqq6pratvaGxqbmlta+/o7Oru6e3rnzBx0uQpU6dNnzFz1uw5c+fNX7Bw0eIlS5ctX7Fy1eo1a9et37Bx0+YtW7dt37Fz1+49e/ftP3Dw0OEjR48dP3Hy1OkzZ8+dv3Dx0uUrV69dv3Hz1u07d+/df/Dw0eMnT589f/Hy1es3b9+9//Dx0+cvX799//Hz1+8/f//9Zxj1/6j/R7D/AeTJ/hAweJwDAAAAAAGiAnicMzQwMDc1VXixfaJecQaD14TDQU8k9wpKTuJYYbHqS+7K8t4zANpiDl2zAXicU1bUT8rM0y/O4EpNzshXeLp0LxcAOskG0bICeJwBIgDd/+aOkuWcqOaWh+S7tuWkueWJjemdoui/mOaYr+WQjumdogqpoReOtgF4nAEWAOn/5q+U5paH5Lu25aS55ZCN5a2X55+tCrdSDyylAnicASUA2v8xMDA2NDQg5rC05ripLm1kANWuoKhl7Wcrn6gtWiKmm/o91nQ8N90RfbLGAXicndY7CsJQEEDR3lVkCc7Pz+5UMCgkjdiLIIIYwcIiBHdjXqKVWzBb8LYDt5rDe9NXVTbO3sfi+yy6+6OrL2l9TeWybfapOQ/DlJf9bdvWp7TJP7vDa7Ea9UMjoFHQGGgcNAGaCWimoJmBZk52iiAQCUIoCLEgBIMQDUI4CPEgBIQQEUpEKHobiAglIpSIUCJCiQglIpSIUCLCiAgjIgx9F0SEERFGRBgRYUSEERFGRDgR4USEExGOLggiwokIJyKciHAiwomIICKCiAgiIoiIQEclERFERBARQUTEvyJ+fW8l8bkBeJxTVni5bNrLhVu5uKKjX/Rs03+2YcuzHStjY7kAqHwNIFiGVzIM8XMMGUxiuE2p3KYzgYgwMDA2AQUwMDAw",
+     "commit": "45369aca15e4f99aa2302ded15ad7d821295c8f6",
+     "shallow": [
+      "45369aca15e4f99aa2302ded15ad7d821295c8f6"
+     ],
+     "tree": {
+      "别名.md": [
+       "120000",
+       "5582b9714223bf3f993ad1fa1eb1ef5343ae57fe"
+      ],
+      "图/1.png": [
+       "100644",
+       "c8b49c8cd518e58491924bfc364ff26e01a85009"
+      ],
+      "子仓库": [
+       "160000",
+       "1111111111111111111111111111111111111111"
+      ],
+      "空.md": [
+       "100644",
+       "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"
+      ],
+      "脚本/跑.sh": [
+       "100755",
+       "4a90c352e419bd11199208a838aaf46da9778dcc"
+      ],
+      "茶-1.md": [
+       "100644",
+       "41f54951713cc86c19faba5bd594e91c10db3ca3"
+      ],
+      "茶.md": [
+       "100644",
+       "40452f9cae7f67a9c12d50e9ed27af0d099fa19e"
+      ],
+      "茶/水温.md": [
+       "100644",
+       "d5aea0a865ed672b9fa82d5a22a69bfa3dd6743c"
+      ],
+      "首页.md": [
+       "100644",
+       "d00d57b4a5e43cdaa6eccdb869c6ab8bef8e7d0c"
+      ]
+     },
+     "files": {
+      "别名.md": "6aaW6aG1Lm1k",
+      "图/1.png": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0+P0BBQkNERUZHSElKS0xNTk9QUVJTVFVWV1hZWltcXV5fYGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6e3x9fn+AgYKDhIWGh4iJiouMjY6PkJGSk5SVlpeYmZqbnJ2en6ChoqOkpaanqKmqq6ytrq+wsbKztLW2t7i5uru8vb6/wMHCw8TFxsfIycrLzM3Oz9DR0tPU1dbX2Nna29zd3t/g4eLj5OXm5+jp6uvs7e7v8PHy8/T19vf4+fr7/P3+/wABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4fICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj9AQUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVpbXF1eX2BhYmNkZWZnaGlqa2xtbm9wcXJzdHV2d3h5ent8fX5/gIGCg4SFhoeIiYqLjI2Oj5CRkpOUlZaXmJmam5ydnp+goaKjpKWmp6ipqqusra6vsLGys7S1tre4ubq7vL2+v8DBwsPExcbHyMnKy8zNzs/Q0dLT1NXW19jZ2tvc3d7f4OHi4+Tl5ufo6err7O3u7/Dx8vP09fb3+Pn6+/z9/v8AAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8wMTIzNDU2Nzg5Ojs8PT4/QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl9gYWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXp7fH1+f4CBgoOEhYaHiImKi4yNjo+QkZKTlJWWl5iZmpucnZ6foKGio6SlpqeoqaqrrK2ur7CxsrO0tba3uLm6u7y9vr/AwcLDxMXGx8jJysvMzc7P0NHS09TV1tfY2drb3N3e3+Dh4uPk5ebn6Onq6+zt7u/w8fLz9PX29/j5+vv8/f7/AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0+P0BBQkNERUZHSElKS0xNTk9QUVJTVFVWV1hZWltcXV5fYGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6e3x9fn+AgYKDhIWGh4iJiouMjY6PkJGSk5SVlpeYmZqbnJ2en6ChoqOkpaanqKmqq6ytrq+wsbKztLW2t7i5uru8vb6/wMHCw8TFxsfIycrLzM3Oz9DR0tPU1dbX2Nna29zd3t/g4eLj5OXm5+jp6uvs7e7v8PHy8/T19vf4+fr7/P3+/w==",
+      "空.md": "",
+      "脚本/跑.sh": "IyEvYmluL3NoCmVjaG8g5aW9Cg==",
+      "茶-1.md": "5o6S5Zyo5paH5Lu25aS55YmN6Z2i6L+Y5piv5ZCO6Z2iCg==",
+      "茶.md": "5q+U5paH5Lu25aS55ZCN5a2X55+tCg==",
+      "茶/水温.md": "56ysIDAg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCAxIOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgMiDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDMg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCA0IOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgNSDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDYg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCA3IOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgOCDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDkg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCAxMCDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDExIOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgMTIg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCAxMyDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDE0IOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgMTUg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCAxNiDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDE3IOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgMTgg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCAxOSDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDIwIOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgMjEg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCAyMiDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDIzIOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgMjQg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCAyNSDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDI2IOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgMjcg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCAyOCDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDI5IOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgMzAg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCAzMSDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDMyIOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgMzMg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCAzNCDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDM1IOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgMzYg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCAzNyDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDM4IOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgMzkg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCA0MCDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDQxIOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgNDIg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCA0MyDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDQ0IOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgNDUg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCA0NiDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDQ3IOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgNDgg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCA0OSDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDUwIOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgNTEg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCA1MiDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDUzIOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgNTQg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCA1NSDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDU2IOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgNTcg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCA1OCDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDU5IOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggo=",
+      "首页.md": "IyDpppbpobUKCltb6Iy2L+awtOa4qV1dCg=="
+     }
+    },
+    {
+     "name": "以后，只要变了的；里面有靠旧文件拼的",
+     "request": "MDAxMmNvbW1hbmQ9ZmV0Y2gKMDAxN29iamVjdC1mb3JtYXQ9c2hhMQowMDAxMDAzMndhbnQgYmZhYjhiNTIwMWExMjE2YWUwNDBmMDQzN2M1NzQ3MjNhM2ZlYWYyNQowMDM1c2hhbGxvdyA0NTM2OWFjYTE1ZTRmOTlhYTIzMDJkZWQxNWFkN2Q4MjEyOTVjOGY2CjAwMzJoYXZlIDQ1MzY5YWNhMTVlNGY5OWFhMjMwMmRlZDE1YWQ3ZDgyMTI5NWM4ZjYKMDAwZGRlZXBlbiAxCjAwMTBuby1wcm9ncmVzcwowMDBlb2ZzLWRlbHRhCjAwMGV0aGluLXBhY2sKMDAwOWRvbmUKMDAwMA==",
+     "want": "bfab8b5201a1216ae040f0437c574723a3feaf25",
+     "have": "45369aca15e4f99aa2302ded15ad7d821295c8f6",
+     "bytes": "MDAxMXNoYWxsb3ctaW5mbwowMDM0c2hhbGxvdyBiZmFiOGI1MjAxYTEyMTZhZTA0MGYwNDM3YzU3NDcyM2EzZmVhZjI1MDAwMTAwMGRwYWNrZmlsZQowMTlkAVBBQ0sAAAACAAAABZ4MeJyVyzsKAjEQANA+p0gvyMxk8wMRrzKbTFBw3WWJ4BEsBGtL+y2sPY8fvIVewfbBq6OI9tGbZDlQQJMNh0jSIkMpbRvBg6WUyVBCNfAou6oba1zkxGilKTEykwHKktFy9jkQUrQpFKd4X9f9qJ+38+dy1IsqvJIDd8NW5qnvlhq9cwCAAHoGAUD9tNvUKv8c9Z6mx/30mq7qC4xEQyv+A9L0tNRz6vfIRlYGRhLvw+JaOWbCeJwBPgDB/7QCtAKQbxvmlrAubWQA6OwM+MkyfeD/TBVG5Tp83FHSDG+RinEUNQRBP9NHnntgDHiJbKMWopoApyOTDwElhVwaiTp4nHs2bcOzuUufz2rhAgAneQZkpQJ4nDM0MDAzMVF4tmHLsx0r9XJTGNYFL2O+GqabsdHaa4Oy1Rllo7mzMwEblw9P9wHVrqCoZe1nK5+oLVoippv6PdZ0PHiceyTxRGKDPhvbkx2dT3sbJxeyG29OY/vDCgCBnwpYDB65C8IR3jmh+NP9G1Mcz9HFAjAwMDYBPDAwMDA=",
+     "commit": "bfab8b5201a1216ae040f0437c574723a3feaf25",
+     "shallow": [
+      "bfab8b5201a1216ae040f0437c574723a3feaf25"
+     ],
+     "tree": {
+      "别名.md": [
+       "120000",
+       "5582b9714223bf3f993ad1fa1eb1ef5343ae57fe"
+      ],
+      "图/1.png": [
+       "100644",
+       "c8b49c8cd518e58491924bfc364ff26e01a85009"
+      ],
+      "子仓库": [
+       "160000",
+       "1111111111111111111111111111111111111111"
+      ],
+      "新.md": [
+       "100644",
+       "e8ec0cf8c9327de0ff4c1546e53a7cdc51d20c6f"
+      ],
+      "脚本/跑.sh": [
+       "100755",
+       "4a90c352e419bd11199208a838aaf46da9778dcc"
+      ],
+      "茶-1.md": [
+       "100644",
+       "41f54951713cc86c19faba5bd594e91c10db3ca3"
+      ],
+      "茶.md": [
+       "100644",
+       "40452f9cae7f67a9c12d50e9ed27af0d099fa19e"
+      ],
+      "茶/水温.md": [
+       "100644",
+       "ae53a603d5562d68b13b4ab0233acc23329d9b69"
+      ],
+      "首页.md": [
+       "100644",
+       "d00d57b4a5e43cdaa6eccdb869c6ab8bef8e7d0c"
+      ]
+     },
+     "files": {
+      "别名.md": "6aaW6aG1Lm1k",
+      "图/1.png": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0+P0BBQkNERUZHSElKS0xNTk9QUVJTVFVWV1hZWltcXV5fYGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6e3x9fn+AgYKDhIWGh4iJiouMjY6PkJGSk5SVlpeYmZqbnJ2en6ChoqOkpaanqKmqq6ytrq+wsbKztLW2t7i5uru8vb6/wMHCw8TFxsfIycrLzM3Oz9DR0tPU1dbX2Nna29zd3t/g4eLj5OXm5+jp6uvs7e7v8PHy8/T19vf4+fr7/P3+/wABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4fICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj9AQUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVpbXF1eX2BhYmNkZWZnaGlqa2xtbm9wcXJzdHV2d3h5ent8fX5/gIGCg4SFhoeIiYqLjI2Oj5CRkpOUlZaXmJmam5ydnp+goaKjpKWmp6ipqqusra6vsLGys7S1tre4ubq7vL2+v8DBwsPExcbHyMnKy8zNzs/Q0dLT1NXW19jZ2tvc3d7f4OHi4+Tl5ufo6err7O3u7/Dx8vP09fb3+Pn6+/z9/v8AAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8wMTIzNDU2Nzg5Ojs8PT4/QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl9gYWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXp7fH1+f4CBgoOEhYaHiImKi4yNjo+QkZKTlJWWl5iZmpucnZ6foKGio6SlpqeoqaqrrK2ur7CxsrO0tba3uLm6u7y9vr/AwcLDxMXGx8jJysvMzc7P0NHS09TV1tfY2drb3N3e3+Dh4uPk5ebn6Onq6+zt7u/w8fLz9PX29/j5+vv8/f7/AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0+P0BBQkNERUZHSElKS0xNTk9QUVJTVFVWV1hZWltcXV5fYGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6e3x9fn+AgYKDhIWGh4iJiouMjY6PkJGSk5SVlpeYmZqbnJ2en6ChoqOkpaanqKmqq6ytrq+wsbKztLW2t7i5uru8vb6/wMHCw8TFxsfIycrLzM3Oz9DR0tPU1dbX2Nna29zd3t/g4eLj5OXm5+jp6uvs7e7v8PHy8/T19vf4+fr7/P3+/w==",
+      "新.md": "5paw5p2l55qECg==",
+      "脚本/跑.sh": "IyEvYmluL3NoCmVjaG8g5aW9Cg==",
+      "茶-1.md": "5o6S5Zyo5paH5Lu25aS55YmN6Z2i6L+Y5piv5ZCO6Z2iCg==",
+      "茶.md": "5q+U5paH5Lu25aS55ZCN5a2X55+tCg==",
+      "茶/水温.md": "56ysIDAg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCAxIOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgMiDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDMg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCA0IOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgNSDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDYg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCA3IOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgOCDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDkg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCAxMCDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDExIOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgMTIg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCAxMyDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDE0IOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgMTUg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCAxNiDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDE3IOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgMTgg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCAxOSDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDIwIOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgMjEg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCAyMiDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDIzIOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgMjQg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCAyNSDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDI2IOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgMjcg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCAyOCDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDI5IOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKzkuInljYHooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDMxIOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgMzIg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCAzMyDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDM0IOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgMzUg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCAzNiDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDM3IOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgMzgg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCAzOSDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDQwIOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgNDEg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCA0MiDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDQzIOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgNDQg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCA0NSDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDQ2IOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgNDcg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCA0OCDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDQ5IOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgNTAg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCA1MSDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDUyIOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgNTMg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCA1NCDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDU1IOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgNTYg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCA1NyDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDU4IOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgNTkg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCg==",
+      "首页.md": "IyDpppbpobUKCltb6Iy2L+awtOa4qV1dCg=="
+     }
+    },
+    {
+     "name": "只要目录，不要内容",
+     "request": "MDAxMmNvbW1hbmQ9ZmV0Y2gKMDAxN29iamVjdC1mb3JtYXQ9c2hhMQowMDAxMDAzMndhbnQgYmZhYjhiNTIwMWExMjE2YWUwNDBmMDQzN2M1NzQ3MjNhM2ZlYWYyNQowMDBkZGVlcGVuIDEKMDAxNWZpbHRlciBibG9iOm5vbmUKMDAxMG5vLXByb2dyZXNzCjAwMGVvZnMtZGVsdGEKMDAwOWRvbmUKMDAwMA==",
+     "want": "bfab8b5201a1216ae040f0437c574723a3feaf25",
+     "noFiles": true,
+     "bytes": "MDAxMXNoYWxsb3ctaW5mbwowMDM0c2hhbGxvdyBiZmFiOGI1MjAxYTEyMTZhZTA0MGYwNDM3YzU3NDcyM2EzZmVhZjI1MDAwMTAwMGRwYWNrZmlsZQowMjVhAVBBQ0sAAAACAAAABZ4MeJyVyzsKAjEQANA+p0gvyMxk8wMRrzKbTFBw3WWJ4BEsBGtL+y2sPY8fvIVewfbBq6OI9tGbZDlQQJMNh0jSIkMpbRvBg6WUyVBCNfAou6oba1zkxGilKTEykwHKktFy9jkQUrQpFKd4X9f9qJ+38+dy1IsqvJIDd8NW5qnvlhq9cwCAAHoGAUD9tNvUKv8c9Z6mx/30mq7qC4xEQyukE3icMzQyAAKFpx2rn07o1ctNYQht2lnopLzffqbVxV9yG98HO68L/2cCUTN7H8Px+Be3J2ruaWLQ2hZltKZV8+y2uCJDM4j02glPdk9+umsygyAWYGhgYGZiovBs2gaQJS/e8Pw4aVT74L+PqNtTq5o7gZd48iGWvGiZ9WzOGobCY2UVZbluXJt8OnKk70360m77NRdqxIuebbqGIEMcv3oGFtqcyJH8tSv66pSXMgK3bRYj1IBUOLjqz1lXn77yoG7Ay7fq63k55y+cB7WmZxuDKYuj/WX3edUJPBWdOYvFFs1iWK4M1f9y2bSXC7eCjLjAG75l6RObW8venN2ReWx19/u+Wh4AKo+ABqECeJwzNDAwMzFRMNQryEtnOLFlTs9ViactEyd5/zHz/5THuCKAEwDInA0/ogJ4nDM0MDA3NVV4sX2iXnEGg9eEw0FPJPcKSk7iWGGx6kvuyvLeMwDaYg5dpQJ4nDM0MDAzMVF4tmHLsx0r9XJTGNYFL2O+GqabsdHaa4Oy1Rllo7mzMwEblw9PfHl22+hkB8lv1LfGG2Kegn5hezAwMDYBIjAwMDA=",
+     "commit": "bfab8b5201a1216ae040f0437c574723a3feaf25",
+     "shallow": [
+      "bfab8b5201a1216ae040f0437c574723a3feaf25"
+     ],
+     "tree": {
+      "别名.md": [
+       "120000",
+       "5582b9714223bf3f993ad1fa1eb1ef5343ae57fe"
+      ],
+      "图/1.png": [
+       "100644",
+       "c8b49c8cd518e58491924bfc364ff26e01a85009"
+      ],
+      "子仓库": [
+       "160000",
+       "1111111111111111111111111111111111111111"
+      ],
+      "新.md": [
+       "100644",
+       "e8ec0cf8c9327de0ff4c1546e53a7cdc51d20c6f"
+      ],
+      "脚本/跑.sh": [
+       "100755",
+       "4a90c352e419bd11199208a838aaf46da9778dcc"
+      ],
+      "茶-1.md": [
+       "100644",
+       "41f54951713cc86c19faba5bd594e91c10db3ca3"
+      ],
+      "茶.md": [
+       "100644",
+       "40452f9cae7f67a9c12d50e9ed27af0d099fa19e"
+      ],
+      "茶/水温.md": [
+       "100644",
+       "ae53a603d5562d68b13b4ab0233acc23329d9b69"
+      ],
+      "首页.md": [
+       "100644",
+       "d00d57b4a5e43cdaa6eccdb869c6ab8bef8e7d0c"
+      ]
+     }
+    },
+    {
+     "name": "单独要一个文件",
+     "request": "MDAxMmNvbW1hbmQ9ZmV0Y2gKMDAxN29iamVjdC1mb3JtYXQ9c2hhMQowMDAxMDAzMndhbnQgYWU1M2E2MDNkNTU2MmQ2OGIxM2I0YWIwMjMzYWNjMjMzMjlkOWI2OQowMDEwbm8tcHJvZ3Jlc3MKMDAwZW9mcy1kZWx0YQowMDA5ZG9uZQowMDAw",
+     "want": "ae53a603d5562d68b13b4ab0233acc23329d9b69",
+     "bytes": "MDAwZHBhY2tmaWxlCjAwZmQBUEFDSwAAAAIAAAABtMYBeJyd1jsKwkAUQNHeVWQJvp+f3algMJA0Yi+CCKKChUUI7sZMopVbMFvwtsPcag5vXn+9ZuPsfSi/z7K7P7r6nNaXVC3bZpea03CY8qq/FW19TJv8s92/FqtRPzQCGgWNgcZBE6CZgGYKmhlo5uRNEQQiQQgFIRaEYBCiQQgHIR6EgBAiQokIRbOBiFAiQokIJSKUiFAiQokIBSLauhgugTFOTBj6MIgJIyaMmDBiwogJIyaMTAknU8KJCCciHO0QRIQTEU5EOBHhRIQTEUFEBBERREQQEYHWSiIiiIggIoKIiH9F/AAVLykwMDE5AWbEfEomJZ2fpCXZfEC8swK0h/bbMDAwNgFCMDAwMA==",
+     "blob": "56ysIDAg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCAxIOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgMiDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDMg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCA0IOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgNSDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDYg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCA3IOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgOCDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDkg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCAxMCDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDExIOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgMTIg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCAxMyDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDE0IOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgMTUg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCAxNiDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDE3IOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgMTgg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCAxOSDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDIwIOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgMjEg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCAyMiDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDIzIOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgMjQg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCAyNSDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDI2IOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgMjcg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCAyOCDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDI5IOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKzkuInljYHooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDMxIOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgMzIg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCAzMyDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDM0IOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgMzUg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCAzNiDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDM3IOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgMzgg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCAzOSDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDQwIOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgNDEg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCA0MiDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDQzIOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgNDQg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCA0NSDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDQ2IOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgNDcg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCA0OCDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDQ5IOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgNTAg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCA1MSDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDUyIOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgNTMg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCA1NCDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDU1IOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgNTYg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCA1NyDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDU4IOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgNTkg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCg=="
+    }
+   ],
+   "error": {
+    "bytes": "MDA0OUVSUiB1cGxvYWQtcGFjazogbm90IG91ciByZWYgMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMQ==",
+    "say": "upload-pack: not our ref 0000000000000000000000000000000000000001"
+   },
+   "commit": {
+    "on": "bfab8b5201a1216ae040f0437c574723a3feaf25",
+    "put": {
+     "首页.md": "IyDpppbpobUKCuaUuei/h+S6hgo=",
+     "茶/新的/岩茶.md": "5LiA55m+5bqmCg==",
+     "脚本/跑.sh": "IyEvYmluL3NoCmVjaG8g5pS55LqGCg=="
+    },
+    "gone": [
+     "新.md"
+    ],
+    "author": "小陈 <tea@example.com>",
+    "when": 1766000200,
+    "zone": "+0800",
+    "message": "更新 4 个文件\n",
+    "tree": {
+     "别名.md": [
+      "120000",
+      "5582b9714223bf3f993ad1fa1eb1ef5343ae57fe"
+     ],
+     "图/1.png": [
+      "100644",
+      "c8b49c8cd518e58491924bfc364ff26e01a85009"
+     ],
+     "子仓库": [
+      "160000",
+      "1111111111111111111111111111111111111111"
+     ],
+     "脚本/跑.sh": [
+      "100755",
+      "956727cf91316ef6ee7e7b00ae3b08c96511e7e1"
+     ],
+     "茶-1.md": [
+      "100644",
+      "41f54951713cc86c19faba5bd594e91c10db3ca3"
+     ],
+     "茶.md": [
+      "100644",
+      "40452f9cae7f67a9c12d50e9ed27af0d099fa19e"
+     ],
+     "茶/新的/岩茶.md": [
+      "100644",
+      "99ce556a73b7f72a98aca6ee45b2f49900b74ed5"
+     ],
+     "茶/水温.md": [
+      "100644",
+      "ae53a603d5562d68b13b4ab0233acc23329d9b69"
+     ],
+     "首页.md": [
+      "100644",
+      "5a4365874a8454f1f4de192f7bd6c43ef7fec75a"
+     ]
+    },
+    "root": "6ef75c08fbce4e04838415722ec5df1d4294b976",
+    "id": "8fa78177bf7b10092991ff8e092f89777dcd486c"
+   }
+  },
+  {
+   "format": "sha256",
+   "advert": "MDAwZXZlcnNpb24gMgowMDE1YWdlbnQ9Z2l0LzIuNDMuMAowMDEzbHMtcmVmcz11bmJvcm4KMDAyN2ZldGNoPXNoYWxsb3cgd2FpdC1mb3ItZG9uZSBmaWx0ZXIKMDAxMnNlcnZlci1vcHRpb24KMDAxOW9iamVjdC1mb3JtYXQ9c2hhMjU2CjAwMTBvYmplY3QtaW5mbwowMDAw",
+   "refs": {
+    "bytes": "MDA2ODUyZmFiNTdmNzAyOWYyY2UxMWQ3Mzg2MzY2MGVlZGUxNGQ3MTQ2NDJlNzVhNDY2ZTgyMzE0OGQ0ZTNkODFhNzcgSEVBRCBzeW1yZWYtdGFyZ2V0OnJlZnMvaGVhZHMvbWFpbgowMDU1NTJmYWI1N2Y3MDI5ZjJjZTExZDczODYzNjYwZWVkZTE0ZDcxNDY0MmU3NWE0NjZlODIzMTQ4ZDRlM2Q4MWE3NyByZWZzL2hlYWRzL21haW4KMDAwMA==",
+    "head": "refs/heads/main",
+    "out": {
+     "refs/heads/main": "52fab57f7029f2ce11d73863660eede14d714642e75a466e823148d4e3d81a77"
+    }
+   },
+   "fetches": [
+    {
+     "name": "第一次，只要最新的一层",
+     "request": "MDAxMmNvbW1hbmQ9ZmV0Y2gKMDAxOW9iamVjdC1mb3JtYXQ9c2hhMjU2CjAwMDEwMDRhd2FudCAwMTZiYjIyYTEwZTkxYjBiNTQzNzY2NzUxOGRmZDMwMzBiNGE4YzYxMzI5NzJhYjJmNjNhNzIxYWQyYmU0OTU2CjAwMGRkZWVwZW4gMQowMDEwbm8tcHJvZ3Jlc3MKMDAwZW9mcy1kZWx0YQowMDA5ZG9uZQowMDAw",
+     "want": "016bb22a10e91b0b5437667518dfd3030b4a8c6132972ab2f63a721ad2be4956",
+     "bytes": "MDAxMXNoYWxsb3ctaW5mbwowMDRjc2hhbGxvdyAwMTZiYjIyYTEwZTkxYjBiNTQzNzY2NzUxOGRmZDMwMzBiNGE4YzYxMzI5NzJhYjJmNjNhNzIxYWQyYmU0OTU2MDAwMTAwMGRwYWNrZmlsZQowNTliAVBBQ0sAAAACAAAADZYLeJwrKUpNVbBISkpLtkw0NkkzSzJLNAfiVGOLVIPkVDOzlNSkFCPDJKOkRBOTlEQj0xRLk1Rjc0szkzSDpFQjC3MTU3MTQ67E0pKM/CKFpxv6X87sULApSU10SK1IzC3ISdVLzs+1UzA0NzMzAAMFbQMLAwMuoGhuZklJKil6uJ6vWfNkR8OzNQu5AO18PQOgGnicMzQyAAKFpx2rn07o1ctNYdgmER7B6BiyqKiuq/Lw8/cz+kPOpsZH3lNrvBkruGD7VBUTiPrZ+xherry7MPp8USLv9h3rqo8LrU4S/dFRuLi5YrJ6f8nBJS4zDc0gStdOeLJ78tNdkxkECQBDAwMzExOF5yt3gRzibsXvY/1ipVnjovTHG18uv3NLsNU5/6Hj95KJCouZiySEIQ550TLr2Zw1DE3Xj+8tltlyeo1nwCf3q4ZbTixNv3RzUkXd75WS+e+0b72BGv2iZ5uuIchwrinsmxtCNC7rPn0ypUM4m/PyN8ZnnuYdkb8uld6M/nJlL0I9SHWky5WpChPVpv4+pRQXOFnksv7HB/uTmXa7v18T96G8aPtkqFN6tjGY3fpQofpZp4PZTO3bsf+WfyM+PO3i0Z1ZofOXl2n3zvxdUHNfLpv2cuFWkNH3ZHSWLy0/1LruZfXJV19Ywpn3uVtlth2rjp9jLqISrfoPAB97tU45eJx7uWzay4Vb9XJTAB67BWStAnicAS0A0v8xMDA2NDQgMS5wbmcASQPqpAfeOBSf1d76gfwm8u0mXfO4e8sv7WyQh4ImMn6P4xQ4sEB4nGNgZGJmYWVj5+Dk4ubh5eMXEBQSFhEVE5eQlJKWkZWTV1BUUlZRVVPX0NTS1tHV0zcwNDI2MTUzt7C0sraxtbN3cHRydnF1c/fw9PL28fXzDwgMCg4JDQuPiIyKjomNi09ITEpOSU1Lz8jMys7JzcsvKCwqLiktK6+orKquqa2rb2hsam5pbWvv6Ozq7unt658wcdLkKVOnTZ8xc9bsOXPnzV+wcNHiJUuXLV+xctXqNWvXrd+wcdPmLVu3bd+xc9fuPXv37T9w8NDhI0ePHT9x8tTpM2fPnb9w8dLlK1evXb9x89btO3fv3X/w8NHjJ0+fPX/x8tXrN2/fvf/w8dPnL1+/ff/x89fvP3///WcY9f+o/0ew/wHkyf4QMHicAwAAAAABrgJ4nDM0MDA3NVV4sX2iXnEGg8rDEh3r9M5QMf+GkJch5slcTT3R+w+obeHW9l58e78bJwCCpRGaswF4nFNW1E/KzNMvzuBKTc7IV3i6dC8XADrJBtGyAnicASIA3f/mjpLlnKjmlofku7blpLnliY3pnaLov5jmmK/lkI7pnaIKqaEXjrYBeJwBFgDp/+avlOaWh+S7tuWkueWQjeWtl+efrQq3Ug8soQN4nAExAM7/MTAwNjQ0IOawtOa4qS5tZAAA7SK5OQNLzb+l68cUsH6ZqKzKGN0Zffuphyj+ZxW8GB8hFzeyxgF4nJ3WOwrCUBBA0d5VZAnOz8/uVDAoJI3YiyCCGMHCIgR3Y16ilVswW/C2A7eaw3vTV1U2zt7H4vssuvujqy9pfU3lsm32qTkPw5SX/W3b1qe0yT+7w2uxGvVDI6BR0BhoHDQBmglopqCZgWZOdoogEAlCKAixIASDEA1COAjxIASEEBFKRCh6G4gIJSKUiFAiQokIJSKUiFAiwogIIyIMfRdEhBERRkQYEWFEhBERRkQ4EeFEhBMRji4IIsKJCCcinIhwIsKJiCAigogIIiKIiEBHJRERREQQEUFExL8ifn1vJfG5AXicU1Z4uWzay4Vbubiio1/0bNN/tmHLsx0rY2O5AKh8DSCBjpAMarXZaddmsdoxRn7AxT/t4nieS5aAa08kjoicMDAwNgEGMDAwMA==",
+     "commit": "016bb22a10e91b0b5437667518dfd3030b4a8c6132972ab2f63a721ad2be4956",
+     "shallow": [
+      "016bb22a10e91b0b5437667518dfd3030b4a8c6132972ab2f63a721ad2be4956"
+     ],
+     "tree": {
+      "别名.md": [
+       "120000",
+       "b6185758014154a2727e8a79c3e7ef988f54cd655f59de2681d95d11a0b79524"
+      ],
+      "图/1.png": [
+       "100644",
+       "4903eaa407de38149fd5defa81fc26f2ed265df3b87bcb2fed6c90878226327e"
+      ],
+      "子仓库": [
+       "160000",
+       "1111111111111111111111111111111111111111111111111111111111111111"
+      ],
+      "空.md": [
+       "100644",
+       "473a0f4c3be8a93681a267e3b1e9a7dcda1185436fe141f7749120a303721813"
+      ],
+      "脚本/跑.sh": [
+       "100755",
+       "24e1742c3b678955164f8054e95437630a828c5bbfc026b40b2b4ba3dbbf4609"
+      ],
+      "茶-1.md": [
+       "100644",
+       "0a9407b3805428d32de5e49488136b09d3f601e649378859fad275d95bf4d4bd"
+      ],
+      "茶.md": [
+       "100644",
+       "5944d49520912695fbca225e519314d32ff1e0bf6302bb47efac5ef07772b793"
+      ],
+      "茶/水温.md": [
+       "100644",
+       "00ed22b939034bcdbfa5ebc714b07e99a8acca18dd197dfba98728fe6715bc18"
+      ],
+      "首页.md": [
+       "100644",
+       "de1c2ca7a577c285aee97bc9eaf4045703be473a6986c67b5f9c3714245b25fe"
+      ]
+     },
+     "files": {
+      "别名.md": "6aaW6aG1Lm1k",
+      "图/1.png": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0+P0BBQkNERUZHSElKS0xNTk9QUVJTVFVWV1hZWltcXV5fYGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6e3x9fn+AgYKDhIWGh4iJiouMjY6PkJGSk5SVlpeYmZqbnJ2en6ChoqOkpaanqKmqq6ytrq+wsbKztLW2t7i5uru8vb6/wMHCw8TFxsfIycrLzM3Oz9DR0tPU1dbX2Nna29zd3t/g4eLj5OXm5+jp6uvs7e7v8PHy8/T19vf4+fr7/P3+/wABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4fICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj9AQUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVpbXF1eX2BhYmNkZWZnaGlqa2xtbm9wcXJzdHV2d3h5ent8fX5/gIGCg4SFhoeIiYqLjI2Oj5CRkpOUlZaXmJmam5ydnp+goaKjpKWmp6ipqqusra6vsLGys7S1tre4ubq7vL2+v8DBwsPExcbHyMnKy8zNzs/Q0dLT1NXW19jZ2tvc3d7f4OHi4+Tl5ufo6err7O3u7/Dx8vP09fb3+Pn6+/z9/v8AAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8wMTIzNDU2Nzg5Ojs8PT4/QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl9gYWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXp7fH1+f4CBgoOEhYaHiImKi4yNjo+QkZKTlJWWl5iZmpucnZ6foKGio6SlpqeoqaqrrK2ur7CxsrO0tba3uLm6u7y9vr/AwcLDxMXGx8jJysvMzc7P0NHS09TV1tfY2drb3N3e3+Dh4uPk5ebn6Onq6+zt7u/w8fLz9PX29/j5+vv8/f7/AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0+P0BBQkNERUZHSElKS0xNTk9QUVJTVFVWV1hZWltcXV5fYGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6e3x9fn+AgYKDhIWGh4iJiouMjY6PkJGSk5SVlpeYmZqbnJ2en6ChoqOkpaanqKmqq6ytrq+wsbKztLW2t7i5uru8vb6/wMHCw8TFxsfIycrLzM3Oz9DR0tPU1dbX2Nna29zd3t/g4eLj5OXm5+jp6uvs7e7v8PHy8/T19vf4+fr7/P3+/w==",
+      "空.md": "",
+      "脚本/跑.sh": "IyEvYmluL3NoCmVjaG8g5aW9Cg==",
+      "茶-1.md": "5o6S5Zyo5paH5Lu25aS55YmN6Z2i6L+Y5piv5ZCO6Z2iCg==",
+      "茶.md": "5q+U5paH5Lu25aS55ZCN5a2X55+tCg==",
+      "茶/水温.md": "56ysIDAg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCAxIOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgMiDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDMg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCA0IOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgNSDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDYg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCA3IOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgOCDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDkg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCAxMCDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDExIOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgMTIg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCAxMyDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDE0IOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgMTUg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCAxNiDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDE3IOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgMTgg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCAxOSDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDIwIOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgMjEg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCAyMiDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDIzIOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgMjQg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCAyNSDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDI2IOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgMjcg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCAyOCDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDI5IOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgMzAg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCAzMSDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDMyIOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgMzMg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCAzNCDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDM1IOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgMzYg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCAzNyDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDM4IOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgMzkg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCA0MCDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDQxIOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgNDIg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCA0MyDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDQ0IOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgNDUg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCA0NiDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDQ3IOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgNDgg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCA0OSDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDUwIOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgNTEg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCA1MiDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDUzIOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgNTQg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCA1NSDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDU2IOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgNTcg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCA1OCDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDU5IOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggo=",
+      "首页.md": "IyDpppbpobUKCltb6Iy2L+awtOa4qV1dCg=="
+     }
+    },
+    {
+     "name": "以后，只要变了的；里面有靠旧文件拼的",
+     "request": "MDAxMmNvbW1hbmQ9ZmV0Y2gKMDAxOW9iamVjdC1mb3JtYXQ9c2hhMjU2CjAwMDEwMDRhd2FudCA1MmZhYjU3ZjcwMjlmMmNlMTFkNzM4NjM2NjBlZWRlMTRkNzE0NjQyZTc1YTQ2NmU4MjMxNDhkNGUzZDgxYTc3CjAwNGRzaGFsbG93IDAxNmJiMjJhMTBlOTFiMGI1NDM3NjY3NTE4ZGZkMzAzMGI0YThjNjEzMjk3MmFiMmY2M2E3MjFhZDJiZTQ5NTYKMDA0YWhhdmUgMDE2YmIyMmExMGU5MWIwYjU0Mzc2Njc1MThkZmQzMDMwYjRhOGM2MTMyOTcyYWIyZjYzYTcyMWFkMmJlNDk1NgowMDBkZGVlcGVuIDEKMDAxMG5vLXByb2dyZXNzCjAwMGVvZnMtZGVsdGEKMDAwZXRoaW4tcGFjawowMDA5ZG9uZQowMDAw",
+     "want": "52fab57f7029f2ce11d73863660eede14d714642e75a466e823148d4e3d81a77",
+     "have": "016bb22a10e91b0b5437667518dfd3030b4a8c6132972ab2f63a721ad2be4956",
+     "bytes": "MDAxMXNoYWxsb3ctaW5mbwowMDRjc2hhbGxvdyA1MmZhYjU3ZjcwMjlmMmNlMTFkNzM4NjM2NjBlZWRlMTRkNzE0NjQyZTc1YTQ2NmU4MjMxNDhkNGUzZDgxYTc3MDAwMTAwMGRwYWNrZmlsZQowMjA2AVBBQ0sAAAACAAAABZ4PeJyVzE1KBDEQQOF9TpG9IFWVSlIBEa9S6apGwXaGJgMewcXArF2674Vrz+MP3sK+gtsH3xurexSewNGo5ZZcoM6GVIm0C3OiztmqEGeaADw3SwY8m2plATHuHI66+tOIgKX33SF4ww49c6ql1IxisyVI0FllKpio1f1Oc0laCdWoO7dcgp7G/WGNX++X39eXeDNc7/xZl+OjX0+H5TbivgMABIhXIABhr8vDGP4fE3627fPj/L29hT93wk7f9gWLv8mjT2tqe2rjjgzmbevSGyukTaJdlON5ZPC+KHRXQXicAVYAqf+gA6ADkJMn5pawLm1kAN+M4FwDdWXYfFn5TyYSrzl/KFhEgSWMCHPLXwMorw1akbqVIMpjxi6jyV7n2+GZf2oSXPlgzB+1I1A9UQ20RApedeKAk28BMW1vJaA6eJx7Nm3Ds7lLn89q4QIAJ3kGZKEDeJwBMQDO/zEwMDY0NCDmsLTmuKkubWQAL9QAFEUosAxqIvRgJZ4pCFg8QtSP+RfAWfVkWdo1+/vVihUN9wEA7SK5OQNLzb+l68cUsH6ZqKzKGN0Zffuphyj+ZxW8GHiceyTxRGKDPhvbkx2dT3sbJxeyG29OY/vDCgCBnwpYnYQ33McjZP2bbaKVjknm9kFgyCIbZDfH7/zxYGQ27jAwMDYB9DAwMDA=",
+     "commit": "52fab57f7029f2ce11d73863660eede14d714642e75a466e823148d4e3d81a77",
+     "shallow": [
+      "52fab57f7029f2ce11d73863660eede14d714642e75a466e823148d4e3d81a77"
+     ],
+     "tree": {
+      "别名.md": [
+       "120000",
+       "b6185758014154a2727e8a79c3e7ef988f54cd655f59de2681d95d11a0b79524"
+      ],
+      "图/1.png": [
+       "100644",
+       "4903eaa407de38149fd5defa81fc26f2ed265df3b87bcb2fed6c90878226327e"
+      ],
+      "子仓库": [
+       "160000",
+       "1111111111111111111111111111111111111111111111111111111111111111"
+      ],
+      "新.md": [
+       "100644",
+       "df8ce05c037565d87c59f94f2612af397f28584481258c0873cb5f0328af0d5a"
+      ],
+      "脚本/跑.sh": [
+       "100755",
+       "24e1742c3b678955164f8054e95437630a828c5bbfc026b40b2b4ba3dbbf4609"
+      ],
+      "茶-1.md": [
+       "100644",
+       "0a9407b3805428d32de5e49488136b09d3f601e649378859fad275d95bf4d4bd"
+      ],
+      "茶.md": [
+       "100644",
+       "5944d49520912695fbca225e519314d32ff1e0bf6302bb47efac5ef07772b793"
+      ],
+      "茶/水温.md": [
+       "100644",
+       "2fd400144528b00c6a22f460259e2908583c42d48ff917c059f56459da35fbfb"
+      ],
+      "首页.md": [
+       "100644",
+       "de1c2ca7a577c285aee97bc9eaf4045703be473a6986c67b5f9c3714245b25fe"
+      ]
+     },
+     "files": {
+      "别名.md": "6aaW6aG1Lm1k",
+      "图/1.png": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0+P0BBQkNERUZHSElKS0xNTk9QUVJTVFVWV1hZWltcXV5fYGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6e3x9fn+AgYKDhIWGh4iJiouMjY6PkJGSk5SVlpeYmZqbnJ2en6ChoqOkpaanqKmqq6ytrq+wsbKztLW2t7i5uru8vb6/wMHCw8TFxsfIycrLzM3Oz9DR0tPU1dbX2Nna29zd3t/g4eLj5OXm5+jp6uvs7e7v8PHy8/T19vf4+fr7/P3+/wABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4fICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj9AQUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVpbXF1eX2BhYmNkZWZnaGlqa2xtbm9wcXJzdHV2d3h5ent8fX5/gIGCg4SFhoeIiYqLjI2Oj5CRkpOUlZaXmJmam5ydnp+goaKjpKWmp6ipqqusra6vsLGys7S1tre4ubq7vL2+v8DBwsPExcbHyMnKy8zNzs/Q0dLT1NXW19jZ2tvc3d7f4OHi4+Tl5ufo6err7O3u7/Dx8vP09fb3+Pn6+/z9/v8AAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8wMTIzNDU2Nzg5Ojs8PT4/QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl9gYWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXp7fH1+f4CBgoOEhYaHiImKi4yNjo+QkZKTlJWWl5iZmpucnZ6foKGio6SlpqeoqaqrrK2ur7CxsrO0tba3uLm6u7y9vr/AwcLDxMXGx8jJysvMzc7P0NHS09TV1tfY2drb3N3e3+Dh4uPk5ebn6Onq6+zt7u/w8fLz9PX29/j5+vv8/f7/AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0+P0BBQkNERUZHSElKS0xNTk9QUVJTVFVWV1hZWltcXV5fYGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6e3x9fn+AgYKDhIWGh4iJiouMjY6PkJGSk5SVlpeYmZqbnJ2en6ChoqOkpaanqKmqq6ytrq+wsbKztLW2t7i5uru8vb6/wMHCw8TFxsfIycrLzM3Oz9DR0tPU1dbX2Nna29zd3t/g4eLj5OXm5+jp6uvs7e7v8PHy8/T19vf4+fr7/P3+/w==",
+      "新.md": "5paw5p2l55qECg==",
+      "脚本/跑.sh": "IyEvYmluL3NoCmVjaG8g5aW9Cg==",
+      "茶-1.md": "5o6S5Zyo5paH5Lu25aS55YmN6Z2i6L+Y5piv5ZCO6Z2iCg==",
+      "茶.md": "5q+U5paH5Lu25aS55ZCN5a2X55+tCg==",
+      "茶/水温.md": "56ysIDAg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCAxIOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgMiDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDMg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCA0IOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgNSDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDYg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCA3IOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgOCDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDkg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCAxMCDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDExIOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgMTIg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCAxMyDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDE0IOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgMTUg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCAxNiDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDE3IOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgMTgg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCAxOSDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDIwIOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgMjEg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCAyMiDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDIzIOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgMjQg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCAyNSDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDI2IOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgMjcg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCAyOCDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDI5IOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKzkuInljYHooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDMxIOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgMzIg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCAzMyDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDM0IOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgMzUg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCAzNiDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDM3IOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgMzgg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCAzOSDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDQwIOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgNDEg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCA0MiDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDQzIOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgNDQg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCA0NSDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDQ2IOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgNDcg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCA0OCDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDQ5IOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgNTAg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCA1MSDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDUyIOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgNTMg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCA1NCDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDU1IOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgNTYg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCA1NyDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDU4IOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgNTkg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCg==",
+      "首页.md": "IyDpppbpobUKCltb6Iy2L+awtOa4qV1dCg=="
+     }
+    },
+    {
+     "name": "只要目录，不要内容",
+     "request": "MDAxMmNvbW1hbmQ9ZmV0Y2gKMDAxOW9iamVjdC1mb3JtYXQ9c2hhMjU2CjAwMDEwMDRhd2FudCA1MmZhYjU3ZjcwMjlmMmNlMTFkNzM4NjM2NjBlZWRlMTRkNzE0NjQyZTc1YTQ2NmU4MjMxNDhkNGUzZDgxYTc3CjAwMGRkZWVwZW4gMQowMDE1ZmlsdGVyIGJsb2I6bm9uZQowMDEwbm8tcHJvZ3Jlc3MKMDAwZW9mcy1kZWx0YQowMDA5ZG9uZQowMDAw",
+     "want": "52fab57f7029f2ce11d73863660eede14d714642e75a466e823148d4e3d81a77",
+     "noFiles": true,
+     "bytes": "MDAxMXNoYWxsb3ctaW5mbwowMDRjc2hhbGxvdyA1MmZhYjU3ZjcwMjlmMmNlMTFkNzM4NjM2NjBlZWRlMTRkNzE0NjQyZTc1YTQ2NmU4MjMxNDhkNGUzZDgxYTc3MDAwMTAwMGRwYWNrZmlsZQowMzEzAVBBQ0sAAAACAAAABZ4PeJyVzE1KBDEQQOF9TpG9IFWVSlIBEa9S6apGwXaGJgMewcXArF2674Vrz+MP3sK+gtsH3xurexSewNGo5ZZcoM6GVIm0C3OiztmqEGeaADw3SwY8m2plATHuHI66+tOIgKX33SF4ww49c6ql1IxisyVI0FllKpio1f1Oc0laCdWoO7dcgp7G/WGNX++X39eXeDNc7/xZl+OjX0+H5TbivgMABIhXIABhr8vDGP4fE3627fPj/L29hT93wk7foBp4nDM0MgAChacdq59O6NXLTWHYJhEewegYsqiorqvy8PP3M/pDzqbGR95Ta7wZK7hg+1QVE4j62fsYXq68uzD6fFEi7/Yd66qPC61OEv3RUbi4uWKyen/JwSUuMw3NIErXTniye/LTXZMZBAkAQwMDMxMThWfTNoAccr/nQQxzaeqNmsif/mpC6y3rNSJcGlV7OIpPxzNrrOeNgjjkRcusZ3PWMDRdP763WGbL6TWeAZ/crxpuObE0/dLNSRV1v1dK5r/TvvUGavSLnm26hiDDuaawb24I0bis+/TJlA7hbM7L3xifeZp3RP66VHoz+suVvQj1INWRLlemKkxUm/r7lFJc4GSRy/ofH+xPZtrt/n5N3Ifyou2ToU7p2cZwKvmY3uKTcc9vP5xZnyUU8zPhjPxW5QDbQN4tLlxxpY8aoOa+XDbt5cKtIKPvyegsX1p+qHXdy+qTr76whDPvc7fKbDtWHT/HXEQlWvUfAPoBsmutAnicAS0A0v8xMDA2NDQgMS5wbmcASQPqpAfeOBSf1d76gfwm8u0mXfO4e8sv7WyQh4ImMn6P4xQ4rgJ4nDM0MDA3NVV4sX2iXnEGg8rDEh3r9M5QMf+GkJch5slcTT3R+w+obeHW9l58e78bJwCCpRGaoQN4nAExAM7/MTAwNjQ0IOawtOa4qS5tZAAv1AAURSiwDGoi9GAlnikIWDxC1I/5F8BZ9WRZ2jX7+9WKFQ176w0oV3fifN6OndNSmOCvHlUMLBxrCKAK4nZWmtEtMDAwNgGxMDAwMA==",
+     "commit": "52fab57f7029f2ce11d73863660eede14d714642e75a466e823148d4e3d81a77",
+     "shallow": [
+      "52fab57f7029f2ce11d73863660eede14d714642e75a466e823148d4e3d81a77"
+     ],
+     "tree": {
+      "别名.md": [
+       "120000",
+       "b6185758014154a2727e8a79c3e7ef988f54cd655f59de2681d95d11a0b79524"
+      ],
+      "图/1.png": [
+       "100644",
+       "4903eaa407de38149fd5defa81fc26f2ed265df3b87bcb2fed6c90878226327e"
+      ],
+      "子仓库": [
+       "160000",
+       "1111111111111111111111111111111111111111111111111111111111111111"
+      ],
+      "新.md": [
+       "100644",
+       "df8ce05c037565d87c59f94f2612af397f28584481258c0873cb5f0328af0d5a"
+      ],
+      "脚本/跑.sh": [
+       "100755",
+       "24e1742c3b678955164f8054e95437630a828c5bbfc026b40b2b4ba3dbbf4609"
+      ],
+      "茶-1.md": [
+       "100644",
+       "0a9407b3805428d32de5e49488136b09d3f601e649378859fad275d95bf4d4bd"
+      ],
+      "茶.md": [
+       "100644",
+       "5944d49520912695fbca225e519314d32ff1e0bf6302bb47efac5ef07772b793"
+      ],
+      "茶/水温.md": [
+       "100644",
+       "2fd400144528b00c6a22f460259e2908583c42d48ff917c059f56459da35fbfb"
+      ],
+      "首页.md": [
+       "100644",
+       "de1c2ca7a577c285aee97bc9eaf4045703be473a6986c67b5f9c3714245b25fe"
+      ]
+     }
+    },
+    {
+     "name": "单独要一个文件",
+     "request": "MDAxMmNvbW1hbmQ9ZmV0Y2gKMDAxOW9iamVjdC1mb3JtYXQ9c2hhMjU2CjAwMDEwMDRhd2FudCAyZmQ0MDAxNDQ1MjhiMDBjNmEyMmY0NjAyNTllMjkwODU4M2M0MmQ0OGZmOTE3YzA1OWY1NjQ1OWRhMzVmYmZiCjAwMTBuby1wcm9ncmVzcwowMDBlb2ZzLWRlbHRhCjAwMDlkb25lCjAwMDA=",
+     "want": "2fd400144528b00c6a22f460259e2908583c42d48ff917c059f56459da35fbfb",
+     "bytes": "MDAwZHBhY2tmaWxlCjAxMWQBUEFDSwAAAAIAAAABtMYBeJyd1jsKwkAUQNHeVWQJvp+f3algMJA0Yi+CCKKChUUI7sZMopVbMFvwtsPcag5vXn+9ZuPsfSi/z7K7P7r6nNaXVC3bZpea03CY8qq/FW19TJv8s92/FqtRPzQCGgWNgcZBE6CZgGYKmhlo5uRNEQQiQQgFIRaEYBCiQQgHIR6EgBAiQokIRbOBiFAiQokIJSKUiFAiQokIBSLauhgugTFOTBj6MIgJIyaMmDBiwogJIyaMTAknU8KJCCciHO0QRIQTEU5EOBHhRIQTEUFEBBERREQQEYHWSiIiiIggIoKIiH9F/AAVLylmtUI/nJFmiT4KUOa9i3AqFWiEnfLdUmwRR/HaC0yjFjAwMDYB3TAwMDA=",
+     "blob": "56ysIDAg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCAxIOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgMiDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDMg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCA0IOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgNSDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDYg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCA3IOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgOCDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDkg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCAxMCDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDExIOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgMTIg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCAxMyDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDE0IOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgMTUg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCAxNiDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDE3IOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgMTgg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCAxOSDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDIwIOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgMjEg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCAyMiDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDIzIOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgMjQg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCAyNSDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDI2IOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgMjcg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCAyOCDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDI5IOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKzkuInljYHooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDMxIOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgMzIg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCAzMyDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDM0IOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgMzUg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCAzNiDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDM3IOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgMzgg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCAzOSDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDQwIOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgNDEg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCA0MiDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDQzIOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgNDQg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCA0NSDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDQ2IOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgNDcg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCA0OCDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDQ5IOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgNTAg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCA1MSDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDUyIOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgNTMg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCA1NCDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDU1IOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgNTYg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCuesrCA1NyDooYzvvIzmsLTmuKnlhavljYHkupTluqbvvIzlho3nrYnkuKTliIbpkp/jgIIK56ysIDU4IOihjO+8jOawtOa4qeWFq+WNgeS6lOW6pu+8jOWGjeetieS4pOWIhumSn+OAggrnrKwgNTkg6KGM77yM5rC05rip5YWr5Y2B5LqU5bqm77yM5YaN562J5Lik5YiG6ZKf44CCCg=="
+    }
+   ],
+   "error": {
+    "bytes": "MDA2MUVSUiB1cGxvYWQtcGFjazogbm90IG91ciByZWYgMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMQ==",
+    "say": "upload-pack: not our ref 0000000000000000000000000000000000000000000000000000000000000001"
+   },
+   "commit": {
+    "on": "52fab57f7029f2ce11d73863660eede14d714642e75a466e823148d4e3d81a77",
+    "put": {
+     "首页.md": "IyDpppbpobUKCuaUuei/h+S6hgo=",
+     "茶/新的/岩茶.md": "5LiA55m+5bqmCg==",
+     "脚本/跑.sh": "IyEvYmluL3NoCmVjaG8g5pS55LqGCg=="
+    },
+    "gone": [
+     "新.md"
+    ],
+    "author": "小陈 <tea@example.com>",
+    "when": 1766000200,
+    "zone": "+0800",
+    "message": "更新 4 个文件\n",
+    "tree": {
+     "别名.md": [
+      "120000",
+      "b6185758014154a2727e8a79c3e7ef988f54cd655f59de2681d95d11a0b79524"
+     ],
+     "图/1.png": [
+      "100644",
+      "4903eaa407de38149fd5defa81fc26f2ed265df3b87bcb2fed6c90878226327e"
+     ],
+     "子仓库": [
+      "160000",
+      "1111111111111111111111111111111111111111111111111111111111111111"
+     ],
+     "脚本/跑.sh": [
+      "100755",
+      "d4d8472a684a3638015524c4545af6d85b5fd131d519a4b1a38f0d02ec8154f8"
+     ],
+     "茶-1.md": [
+      "100644",
+      "0a9407b3805428d32de5e49488136b09d3f601e649378859fad275d95bf4d4bd"
+     ],
+     "茶.md": [
+      "100644",
+      "5944d49520912695fbca225e519314d32ff1e0bf6302bb47efac5ef07772b793"
+     ],
+     "茶/新的/岩茶.md": [
+      "100644",
+      "e8ce1e5dc79cd801de9c5a355f03b89b16da67958769234bc871682714828a47"
+     ],
+     "茶/水温.md": [
+      "100644",
+      "2fd400144528b00c6a22f460259e2908583c42d48ff917c059f56459da35fbfb"
+     ],
+     "首页.md": [
+      "100644",
+      "214e4801ed03877e36c55f68ca1bace9b07dfcaafd381ba746f94edb4fd08b62"
+     ]
+    },
+    "root": "9f3e8172004c694b879f4ce428fac570f0e3b3564a032ecac53eac2bcd2791cf",
+    "id": "6e647bfbdf2f8e54361d120cc57fc6a7a3c36c2cfba0bf160b95f88ee0bd442f"
+   }
+  }
+ ],
+ "reports": [
+  {
+   "name": "写成了",
+   "bytes": "MDAyZQEwMDBldW5wYWNrIG9rCjAwMTdvayByZWZzL2hlYWRzL21haW4KMDAwMDAwMDA=",
+   "out": "ok"
+  },
+  {
+   "name": "别人先写了",
+   "bytes": "MDA0YwJlcnJvcjogY2Fubm90IGxvY2sgcmVmICdyZWZzL2hlYWRzL21haW4nOiBpcyBhdCA5M2M3IGJ1dCBleHBlY3RlZCBjM2E4CjAwNDgBMDAwZXVucGFjayBvawowMDMxbmcgcmVmcy9oZWFkcy9tYWluIGF0b21pYyB0cmFuc2FjdGlvbiBmYWlsZWQKMDAwMDAwMDA=",
+   "out": "rejected",
+   "say": "atomic transaction failed"
+  },
+  {
+   "name": "不让直接写的分支",
+   "bytes": "MDA0ZAEwMDBldW5wYWNrIG9rCjAwMzZuZyByZWZzL2hlYWRzL21haW4gcHJvdGVjdGVkIGJyYW5jaCBob29rIGRlY2xpbmVkCjAwMDAwMDAw",
+   "out": "rejected",
+   "say": "protected branch hook declined"
+  },
+  {
+   "name": "包坏了",
+   "bytes": "MDA1MwEwMDI0dW5wYWNrIGluZGV4LXBhY2sgYWJub3JtYWwgZXhpdAowMDI2bmcgcmVmcy9oZWFkcy9tYWluIHVucGFja2VyIGVycm9yCjAwMDAwMDAw",
+   "out": "rejected",
+   "say": "unpacker error"
+  },
+  {
+   "name": "没用分道的老服务器",
+   "bytes": "MDAwZXVucGFjayBvawowMDE3b2sgcmVmcy9oZWFkcy9tYWluCjAwMDA=",
+   "out": "ok"
+  },
+  {
+   "name": "没说完就断了",
+   "bytes": "MDAxMwEwMDBldW5wYWNrIG9rCg==",
+   "out": "unknown"
+  }
+ ],
+ "pointers": [
+  {
+   "text": "version https://git-lfs.github.com/spec/v1\noid sha256:4d7a214614ab2935c943f9e0ff69d22eadbb8f32b1258daaa5e2ca24d17e2393\nsize 12345\n",
+   "size": 12345
+  },
+  {
+   "text": "# 说说 version https://git-lfs.github.com/spec/v1\n",
+   "size": null
+  },
+  {
+   "text": "version https://git-lfs.github.com/spec/v1\n没有别的\n",
+   "size": null
+  }
+ ]
+}

@@ -1,0 +1,318 @@
+{
+ "about": "登录和换令牌。app 是应用编号 APP，回调地址 app://back，范围 “读 写”。时间都是秒。",
+ "challenge": [
+  {
+   "verifier": "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk",
+   "out": "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+  }
+ ],
+ "authorize": {
+  "service": {
+   "authorize": "https://a.example/auth",
+   "scope": "读 写",
+   "extra": {
+    "token_access_type": "offline"
+   }
+  },
+  "redirect": "app://back",
+  "verifier": "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk",
+  "state": "S1",
+  "query": {
+   "client_id": "APP",
+   "response_type": "code",
+   "redirect_uri": "app://back",
+   "code_challenge": "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+   "code_challenge_method": "S256",
+   "state": "S1",
+   "scope": "读 写",
+   "token_access_type": "offline"
+  }
+ },
+ "returns": [
+  {
+   "url": "app://back?code=C1&state=S1",
+   "out": "C1"
+  },
+  {
+   "name": "不是这一次发起的，不认",
+   "url": "app://back?code=C1&state=S2",
+   "error": "stranger"
+  },
+  {
+   "name": "没带记号，不认",
+   "url": "app://back?code=C1",
+   "error": "stranger"
+  },
+  {
+   "name": "点了不同意",
+   "url": "app://back?error=access_denied&state=S1",
+   "error": "cancelled"
+  },
+  {
+   "name": "别的地址，不认",
+   "url": "app://other?code=C1&state=S1",
+   "error": "stranger"
+  }
+ ],
+ "exchange": {
+  "form": {
+   "client_id": "APP",
+   "grant_type": "authorization_code",
+   "code": "C1",
+   "redirect_uri": "app://back",
+   "code_verifier": "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
+  }
+ },
+ "tokens": [
+  {
+   "name": "平常的",
+   "body": "{\"access_token\":\"A1\",\"refresh_token\":\"R1\",\"expires_in\":3600,\"token_type\":\"Bearer\"}",
+   "at": 1000,
+   "out": {
+    "access": "A1",
+    "refresh": "R1",
+    "until": 4600
+   }
+  },
+  {
+   "name": "续的时候没给新的续期令牌，接着用旧的",
+   "before": {
+    "access": "A0",
+    "refresh": "R0",
+    "until": 900
+   },
+   "body": "{\"access_token\":\"A1\",\"expires_in\":14400}",
+   "at": 1000,
+   "out": {
+    "access": "A1",
+    "refresh": "R0",
+    "until": 15400
+   }
+  },
+  {
+   "name": "给了新的，旧的就不要了",
+   "before": {
+    "access": "A0",
+    "refresh": "R0",
+    "until": 900
+   },
+   "body": "{\"access_token\":\"A1\",\"refresh_token\":\"R1\",\"expires_in\":7200}",
+   "at": 1000,
+   "out": {
+    "access": "A1",
+    "refresh": "R1",
+    "until": 8200
+   }
+  },
+  {
+   "name": "没说多久到期",
+   "body": "{\"access_token\":\"A1\"}",
+   "at": 1000,
+   "out": {
+    "access": "A1"
+   }
+  },
+  {
+   "name": "没有令牌就是没成",
+   "body": "{\"error\":\"invalid_grant\"}",
+   "at": 1000,
+   "error": "login"
+  },
+  {
+   "name": "不是 JSON",
+   "body": "<html>",
+   "at": 1000,
+   "error": "badServer"
+  }
+ ],
+ "renew": [
+  {
+   "name": "还早",
+   "until": 4600,
+   "at": 1000,
+   "out": false
+  },
+  {
+   "name": "不到五分钟就到期，先换",
+   "until": 1299,
+   "at": 1000,
+   "out": true
+  },
+  {
+   "name": "正好五分钟，先换",
+   "until": 1300,
+   "at": 1000,
+   "out": true
+  },
+  {
+   "name": "已经过了",
+   "until": 900,
+   "at": 1000,
+   "out": true
+  },
+  {
+   "name": "不知道什么时候到期，等它说不行再换",
+   "at": 1000,
+   "out": false
+  }
+ ],
+ "device": [
+  {
+   "body": "{\"error\":\"authorization_pending\"}",
+   "interval": 5,
+   "out": "wait",
+   "next": 5
+  },
+  {
+   "body": "{\"error\":\"slow_down\"}",
+   "interval": 5,
+   "out": "wait",
+   "next": 10
+  },
+  {
+   "body": "{\"error\":\"slow_down\",\"interval\":20}",
+   "interval": 5,
+   "out": "wait",
+   "next": 20
+  },
+  {
+   "body": "{\"error\":\"expired_token\"}",
+   "interval": 5,
+   "out": "expired"
+  },
+  {
+   "body": "{\"error\":\"access_denied\"}",
+   "interval": 5,
+   "out": "cancelled"
+  },
+  {
+   "body": "{\"access_token\":\"A1\",\"refresh_token\":\"R1\",\"expires_in\":28800}",
+   "interval": 5,
+   "out": "done"
+  },
+  {
+   "body": "{\"error\":\"device_flow_disabled\"}",
+   "interval": 5,
+   "out": "login"
+  }
+ ],
+ "git": [
+  {
+   "host": "github.com",
+   "user": "",
+   "token": "ghu_x",
+   "oauth": true,
+   "out": "x-access-token:ghu_x"
+  },
+  {
+   "host": "gitlab.com",
+   "user": "",
+   "token": "t",
+   "oauth": true,
+   "out": "oauth2:t"
+  },
+  {
+   "host": "gitee.com",
+   "user": "chen",
+   "token": "t",
+   "oauth": false,
+   "out": "chen:t"
+  },
+  {
+   "host": "bitbucket.org",
+   "user": "",
+   "token": "t",
+   "oauth": false,
+   "out": "x-bitbucket-api-token-auth:t"
+  },
+  {
+   "host": "git.example.com",
+   "user": "",
+   "token": "t",
+   "oauth": false,
+   "out": "git:t"
+  }
+ ],
+ "addresses": [
+  {
+   "text": "https://github.com/chen/notes",
+   "out": "https://github.com/chen/notes.git"
+  },
+  {
+   "text": "github.com/chen/notes",
+   "out": "https://github.com/chen/notes.git"
+  },
+  {
+   "text": "git@github.com:chen/notes.git",
+   "out": "https://github.com/chen/notes.git"
+  },
+  {
+   "text": "ssh://git@gitee.com/chen/notes.git",
+   "out": "https://gitee.com/chen/notes.git"
+  },
+  {
+   "text": "https://github.com/chen/notes/tree/main/日记",
+   "out": "https://github.com/chen/notes.git",
+   "branch": "main",
+   "folder": "日记"
+  },
+  {
+   "text": "https://gitlab.com/a/b/notes/-/tree/dev",
+   "out": "https://gitlab.com/a/b/notes.git",
+   "branch": "dev"
+  },
+  {
+   "text": "https://chen:secret@git.example.com:8443/x.git",
+   "out": "https://git.example.com:8443/x.git",
+   "user": "chen",
+   "token": "secret"
+  },
+  {
+   "text": "http://192.168.1.8:3000/chen/notes",
+   "out": "http://192.168.1.8:3000/chen/notes.git"
+  },
+  {
+   "text": "随便写的",
+   "out": null
+  }
+ ],
+ "messages": [
+  {
+   "put": [
+    "茶/水温.md"
+   ],
+   "new": [],
+   "gone": [],
+   "out": "更新 水温"
+  },
+  {
+   "put": [],
+   "new": [
+    "茶/水温.md"
+   ],
+   "gone": [],
+   "out": "新建 水温"
+  },
+  {
+   "put": [],
+   "new": [],
+   "gone": [
+    "图/1.png"
+   ],
+   "out": "删除 1.png"
+  },
+  {
+   "put": [
+    "a.md",
+    "b.md"
+   ],
+   "new": [
+    "c.md"
+   ],
+   "gone": [
+    "d.md"
+   ],
+   "out": "更新 4 个文件"
+  }
+ ]
+}

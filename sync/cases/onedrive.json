@@ -1,0 +1,600 @@
+{
+ "about": "OneDrive：做一件事要发哪些请求、回来以后算什么。来源是编号 F 的文件夹。令牌是 T1，每个请求都带 Authorization: Bearer T1，headers 里写 null 的是一定不能带。headers 只写要紧的，多带别的不算错；正文是 JSON 的比内容，别的比字节。known 是上次记着的。out 是做成以后；refused 是对面那份变了，没有写；error 是没成，cases 里说是哪一种。folders 是 编号: [在来源里的位置, 上一层]。",
+ "cases": [
+  {
+   "name": "第一次：几页拼起来，只要这个文件夹里的，同一项以最后一次为准",
+   "do": {
+    "list": null
+   },
+   "exchanges": [
+    [
+     {
+      "method": "GET",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/root/delta"
+     },
+     {
+      "status": 200,
+      "body": "{\"value\":[{\"id\":\"R\",\"name\":\"root\",\"folder\":{},\"parentReference\":{\"id\":null},\"root\":{}},{\"id\":\"F\",\"name\":\"笔记\",\"folder\":{},\"parentReference\":{\"id\":\"R\"}},{\"id\":\"X\",\"name\":\"别的\",\"folder\":{},\"parentReference\":{\"id\":\"R\"}},{\"id\":\"9\",\"name\":\"无关.md\",\"file\":{\"hashes\":{\"quickXorHash\":\"h9\"}},\"size\":3,\"eTag\":\"ec9\",\"cTag\":\"c9\",\"parentReference\":{\"id\":\"X\"}},{\"id\":\"1\",\"name\":\"茶.md\",\"file\":{\"hashes\":{\"quickXorHash\":\"h1\"}},\"size\":3,\"eTag\":\"ec1\",\"cTag\":\"c1\",\"parentReference\":{\"id\":\"F\"}}],\"@odata.nextLink\":\"https://graph.microsoft.com/v1.0/me/drive/root/delta?token=2\"}"
+     }
+    ],
+    [
+     {
+      "method": "GET",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/root/delta?token=2"
+     },
+     {
+      "status": 200,
+      "body": "{\"value\":[{\"id\":\"S\",\"name\":\"深\",\"folder\":{},\"parentReference\":{\"id\":\"F\"}},{\"id\":\"2\",\"name\":\"酒.md\",\"file\":{\"hashes\":{\"quickXorHash\":\"h2\"}},\"size\":3,\"eTag\":\"ec2\",\"cTag\":\"c2\",\"parentReference\":{\"id\":\"S\"}},{\"id\":\"1\",\"name\":\"茶.md\",\"file\":{\"hashes\":{\"quickXorHash\":\"h3\"}},\"size\":3,\"eTag\":\"ec3\",\"cTag\":\"c3\",\"parentReference\":{\"id\":\"F\"}}],\"@odata.deltaLink\":\"https://graph.microsoft.com/v1.0/me/drive/root/delta?token=A\"}"
+     }
+    ]
+   ],
+   "out": {
+    "files": {
+     "茶.md": {
+      "id": "1",
+      "cTag": "c3",
+      "hash": "h3"
+     },
+     "深/酒.md": {
+      "id": "2",
+      "cTag": "c2",
+      "hash": "h2"
+     }
+    },
+    "cursor": "https://graph.microsoft.com/v1.0/me/drive/root/delta?token=A",
+    "folders": {
+     "F": [
+      "",
+      null
+     ],
+     "S": [
+      "深",
+      "F"
+     ]
+    }
+   }
+  },
+  {
+   "name": "没等到最后一页就断了：不能当成全了",
+   "do": {
+    "list": null
+   },
+   "exchanges": [
+    [
+     {
+      "method": "GET",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/root/delta"
+     },
+     {
+      "status": 200,
+      "body": "{\"value\":[{\"id\":\"F\",\"name\":\"笔记\",\"folder\":{},\"parentReference\":{\"id\":\"R\"}}],\"@odata.nextLink\":\"https://graph.microsoft.com/v1.0/me/drive/root/delta?token=2\"}"
+     }
+    ],
+    [
+     {
+      "method": "GET",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/root/delta?token=2"
+     },
+     {
+      "status": 500,
+      "body": ""
+     }
+    ]
+   ],
+   "error": "badServer"
+  },
+  {
+   "name": "以后只问变了什么：改名的文件夹里面的跟着走，删了的没了",
+   "known": {
+    "files": {
+     "茶.md": {
+      "id": "1",
+      "cTag": "c3",
+      "hash": "h3"
+     },
+     "深/酒.md": {
+      "id": "2",
+      "cTag": "c2",
+      "hash": "h2"
+     }
+    },
+    "folders": {
+     "F": [
+      "",
+      null
+     ],
+     "S": [
+      "深",
+      "F"
+     ]
+    }
+   },
+   "do": {
+    "list": "https://graph.microsoft.com/v1.0/me/drive/root/delta?token=A"
+   },
+   "exchanges": [
+    [
+     {
+      "method": "GET",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/root/delta?token=A"
+     },
+     {
+      "status": 200,
+      "body": "{\"value\":[{\"id\":\"S\",\"name\":\"浅\",\"folder\":{},\"parentReference\":{\"id\":\"F\"}},{\"id\":\"1\",\"deleted\":{\"state\":\"deleted\"},\"parentReference\":{\"id\":\"F\"}}],\"@odata.deltaLink\":\"https://graph.microsoft.com/v1.0/me/drive/root/delta?token=B\"}"
+     }
+    ]
+   ],
+   "out": {
+    "files": {
+     "浅/酒.md": {
+      "id": "2",
+      "cTag": "c2",
+      "hash": "h2"
+     }
+    },
+    "cursor": "https://graph.microsoft.com/v1.0/me/drive/root/delta?token=B",
+    "folders": {
+     "F": [
+      "",
+      null
+     ],
+     "S": [
+      "浅",
+      "F"
+     ]
+    }
+   }
+  },
+  {
+   "name": "问的那个位置太旧了：从头列，不能当成全删了",
+   "known": {
+    "files": {
+     "茶.md": {
+      "id": "1",
+      "cTag": "c3",
+      "hash": "h3"
+     }
+    },
+    "folders": {
+     "F": [
+      "",
+      null
+     ]
+    }
+   },
+   "do": {
+    "list": "https://graph.microsoft.com/v1.0/me/drive/root/delta?token=old"
+   },
+   "exchanges": [
+    [
+     {
+      "method": "GET",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/root/delta?token=old"
+     },
+     {
+      "status": 410,
+      "headers": {
+       "location": "https://graph.microsoft.com/v1.0/me/drive/root/delta?token="
+      },
+      "body": "{\"error\":{\"code\":\"resyncChangesApplyDifferences\"}}"
+     }
+    ],
+    [
+     {
+      "method": "GET",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/root/delta?token="
+     },
+     {
+      "status": 200,
+      "body": "{\"value\":[{\"id\":\"F\",\"name\":\"笔记\",\"folder\":{},\"parentReference\":{\"id\":\"R\"}},{\"id\":\"1\",\"name\":\"茶.md\",\"file\":{\"hashes\":{\"quickXorHash\":\"h3\"}},\"size\":3,\"eTag\":\"ec3\",\"cTag\":\"c3\",\"parentReference\":{\"id\":\"F\"}}],\"@odata.deltaLink\":\"https://graph.microsoft.com/v1.0/me/drive/root/delta?token=C\"}"
+     }
+    ]
+   ],
+   "out": {
+    "files": {
+     "茶.md": {
+      "id": "1",
+      "cTag": "c3",
+      "hash": "h3"
+     }
+    },
+    "cursor": "https://graph.microsoft.com/v1.0/me/drive/root/delta?token=C",
+    "folders": {
+     "F": [
+      "",
+      null
+     ]
+    }
+   }
+  },
+  {
+   "name": "别人共享的快捷方式和 OneNote 说不清，不当成没有",
+   "do": {
+    "list": null
+   },
+   "exchanges": [
+    [
+     {
+      "method": "GET",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/root/delta"
+     },
+     {
+      "status": 200,
+      "body": "{\"value\":[{\"id\":\"F\",\"name\":\"笔记\",\"folder\":{},\"parentReference\":{\"id\":\"R\"}},{\"id\":\"7\",\"name\":\"共享\",\"remoteItem\":{\"id\":\"z\"},\"parentReference\":{\"id\":\"F\"}},{\"id\":\"8\",\"name\":\"本子\",\"package\":{\"type\":\"oneNote\"},\"parentReference\":{\"id\":\"F\"}}],\"@odata.deltaLink\":\"https://graph.microsoft.com/v1.0/me/drive/d\"}"
+     }
+    ]
+   ],
+   "out": {
+    "files": {},
+    "unclear": [
+     "共享",
+     "本子"
+    ],
+    "cursor": "https://graph.microsoft.com/v1.0/me/drive/d",
+    "folders": {
+     "F": [
+      "",
+      null
+     ]
+    }
+   }
+  },
+  {
+   "name": "新建：同名的不盖，名字转成网址里的写法",
+   "do": {
+    "create": "茶 100%.md",
+    "in": "F",
+    "text": "春茶"
+   },
+   "exchanges": [
+    [
+     {
+      "method": "PUT",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/F:/%E8%8C%B6%20100%25.md:/content?@microsoft.graph.conflictBehavior=fail",
+      "body": "春茶"
+     },
+     {
+      "status": 201,
+      "body": "{\"id\":\"5\",\"name\":\"茶 100%.md\",\"file\":{\"hashes\":{\"quickXorHash\":\"h5\"}},\"size\":3,\"eTag\":\"ec5\",\"cTag\":\"c5\",\"parentReference\":{\"id\":\"F\"}}"
+     }
+    ]
+   ],
+   "out": {
+    "id": "5",
+    "cTag": "c5",
+    "hash": "h5"
+   }
+  },
+  {
+   "name": "新建：已经有了",
+   "do": {
+    "create": "茶.md",
+    "in": "F",
+    "text": "春茶"
+   },
+   "exchanges": [
+    [
+     {
+      "method": "PUT",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/F:/%E8%8C%B6.md:/content?@microsoft.graph.conflictBehavior=fail",
+      "body": "春茶"
+     },
+     {
+      "status": 409,
+      "body": "{\"error\":{\"code\":\"nameAlreadyExists\"}}"
+     }
+    ]
+   ],
+   "refused": true
+  },
+  {
+   "name": "新建：回来说建到别处去了，不算成",
+   "do": {
+    "create": "茶.md",
+    "in": "F",
+    "text": "春茶"
+   },
+   "exchanges": [
+    [
+     {
+      "method": "PUT",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/F:/%E8%8C%B6.md:/content?@microsoft.graph.conflictBehavior=fail",
+      "body": "春茶"
+     },
+     {
+      "status": 201,
+      "body": "{\"id\":\"5\",\"name\":\"别的.md\",\"file\":{\"hashes\":{\"quickXorHash\":\"h5\"}},\"size\":3,\"eTag\":\"ec5\",\"cTag\":\"c5\",\"parentReference\":{\"id\":\"Q\"}}"
+     }
+    ]
+   ],
+   "error": "badServer"
+  },
+  {
+   "name": "替换：先开会话核对 cTag，再传；传的那一步不带令牌",
+   "do": {
+    "replace": "茶.md",
+    "over": {
+     "id": "1",
+     "cTag": "c3",
+     "hash": "h3"
+    },
+    "text": "新茶"
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/1/createUploadSession",
+      "headers": {
+       "if-match": "c3"
+      },
+      "body": "{}"
+     },
+     {
+      "status": 200,
+      "body": "{\"uploadUrl\":\"https://up.example/s\"}"
+     }
+    ],
+    [
+     {
+      "method": "PUT",
+      "url": "https://up.example/s",
+      "headers": {
+       "content-range": "bytes 0-5/6",
+       "authorization": null
+      },
+      "body": "新茶"
+     },
+     {
+      "status": 200,
+      "body": "{\"id\":\"1\",\"name\":\"茶.md\",\"file\":{\"hashes\":{\"quickXorHash\":\"h4\"}},\"size\":3,\"eTag\":\"ec4\",\"cTag\":\"c4\",\"parentReference\":{\"id\":\"F\"}}"
+     }
+    ]
+   ],
+   "out": {
+    "id": "1",
+    "cTag": "c4",
+    "hash": "h4"
+   }
+  },
+  {
+   "name": "替换：对面真的变了",
+   "do": {
+    "replace": "茶.md",
+    "over": {
+     "id": "1",
+     "cTag": "c3",
+     "hash": "h3"
+    },
+    "text": "新茶"
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/1/createUploadSession",
+      "headers": {
+       "if-match": "c3"
+      },
+      "body": "{}"
+     },
+     {
+      "status": 412,
+      "body": ""
+     }
+    ],
+    [
+     {
+      "method": "GET",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/1"
+     },
+     {
+      "status": 200,
+      "body": "{\"id\":\"1\",\"name\":\"茶.md\",\"file\":{\"hashes\":{\"quickXorHash\":\"h8\"}},\"size\":3,\"eTag\":\"ec8\",\"cTag\":\"c8\",\"parentReference\":{\"id\":\"F\"}}"
+     }
+    ]
+   ],
+   "refused": true
+  },
+  {
+   "name": "替换：标记自己长了，内容没变，只再试一次",
+   "do": {
+    "replace": "茶.md",
+    "over": {
+     "id": "1",
+     "cTag": "c3",
+     "hash": "h3"
+    },
+    "text": "新茶"
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/1/createUploadSession",
+      "headers": {
+       "if-match": "c3"
+      },
+      "body": "{}"
+     },
+     {
+      "status": 412,
+      "body": ""
+     }
+    ],
+    [
+     {
+      "method": "GET",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/1"
+     },
+     {
+      "status": 200,
+      "body": "{\"id\":\"1\",\"name\":\"茶.md\",\"file\":{\"hashes\":{\"quickXorHash\":\"h3\"}},\"size\":3,\"eTag\":\"ec3\",\"cTag\":\"c3\",\"parentReference\":{\"id\":\"F\"}}"
+     }
+    ],
+    [
+     {
+      "method": "POST",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/1/createUploadSession",
+      "headers": {
+       "if-match": "c3"
+      },
+      "body": "{}"
+     },
+     {
+      "status": 412,
+      "body": ""
+     }
+    ]
+   ],
+   "refused": true
+  },
+  {
+   "name": "删：带着 cTag",
+   "do": {
+    "remove": "茶.md",
+    "over": {
+     "id": "1",
+     "cTag": "c3",
+     "hash": "h3"
+    }
+   },
+   "exchanges": [
+    [
+     {
+      "method": "DELETE",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/1",
+      "headers": {
+       "if-match": "c3"
+      }
+     },
+     {
+      "status": 204,
+      "body": null
+     }
+    ]
+   ],
+   "out": true
+  },
+  {
+   "name": "删：已经没了也算删了",
+   "do": {
+    "remove": "茶.md",
+    "over": {
+     "id": "1",
+     "cTag": "c3",
+     "hash": "h3"
+    }
+   },
+   "exchanges": [
+    [
+     {
+      "method": "DELETE",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/1",
+      "headers": {
+       "if-match": "c3"
+      }
+     },
+     {
+      "status": 404,
+      "body": "{\"error\":{\"code\":\"itemNotFound\"}}"
+     }
+    ]
+   ],
+   "out": true
+  },
+  {
+   "name": "改名：新名字有人占着",
+   "do": {
+    "move": "茶.md",
+    "to": "酒.md",
+    "in": "F",
+    "over": {
+     "id": "1",
+     "cTag": "c3",
+     "hash": "h3"
+    }
+   },
+   "exchanges": [
+    [
+     {
+      "method": "PATCH",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/1?@microsoft.graph.conflictBehavior=fail",
+      "headers": {
+       "if-match": "c3"
+      },
+      "body": "{\"parentReference\":{\"id\":\"F\"},\"name\":\"酒.md\"}"
+     },
+     {
+      "status": 409,
+      "body": "{\"error\":{\"code\":\"nameAlreadyExists\"}}"
+     }
+    ]
+   ],
+   "refused": true
+  },
+  {
+   "name": "太快了：照它说的秒数等",
+   "do": {
+    "read": "茶.md",
+    "over": {
+     "id": "1",
+     "cTag": "c3",
+     "hash": "h3"
+    }
+   },
+   "exchanges": [
+    [
+     {
+      "method": "GET",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/1/content"
+     },
+     {
+      "status": 429,
+      "headers": {
+       "retry-after": "7"
+      },
+      "body": ""
+     }
+    ]
+   ],
+   "error": "slow",
+   "wait": 7
+  },
+  {
+   "name": "令牌过期：换新的再问一次；换新的也不行就请人重新登录",
+   "do": {
+    "read": "茶.md",
+    "over": {
+     "id": "1",
+     "cTag": "c3",
+     "hash": "h3"
+    }
+   },
+   "exchanges": [
+    [
+     {
+      "method": "GET",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/1/content"
+     },
+     {
+      "status": 401,
+      "body": ""
+     }
+    ],
+    [
+     {
+      "method": "POST",
+      "url": "https://login.microsoftonline.com/common/oauth2/v2.0/token",
+      "body": "client_id=APP&grant_type=refresh_token&refresh_token=R1&scope=Files.ReadWrite%20offline_access"
+     },
+     {
+      "status": 400,
+      "body": "{\"error\":\"invalid_grant\"}"
+     }
+    ]
+   ],
+   "error": "badCredentials"
+  }
+ ]
+}

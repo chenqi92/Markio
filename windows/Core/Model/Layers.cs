@@ -21,6 +21,9 @@ public sealed class Layers
 
     private static TaskCompletionSource Next() => new(TaskCreationOptions.RunContinuationsAsynchronously);
 
+    /// <summary>一个都不剩了，键盘才好还回去。</summary>
+    public bool IsEmpty => all.Count == 0;
+
     /// <summary>开一个，等人答完。盖着别的，自己就在最上面；被别的盖着，先收起来，轮到了再开。</summary>
     /// <param name="box">认它用的。</param>
     /// <param name="show">真的打开。没有作答，返回的是零。</param>

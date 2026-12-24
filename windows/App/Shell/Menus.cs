@@ -99,7 +99,8 @@ internal static class Menus
         }
         finally
         {
-            Closed?.Invoke();
+            // 下面还压着一个，它马上摆回来，键盘不能跑到它底下去。
+            if (layers.IsEmpty) Closed?.Invoke();
         }
     }
 

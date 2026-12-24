@@ -88,6 +88,14 @@ try {
     # 两行都放上光标再打一个字，存进去还是 CRLF。
     Keys '^{HOME}%+{DOWN}'; Keys 'x'; Start-Sleep 3; Shot 15-几个光标
     if ([IO.File]::ReadAllText($file) -cne "x第一行`r`nx第二行`r`n") { throw '几个光标写的字没存对' }
+    # 选着字去快速打开，按下去的那一下回车不能接着落进正文，把选着的字换成空行。
+    $page = Join-Path "$env:RUNNER_TEMP/带 空格" 'enter.md'
+    [IO.File]::WriteAllText($page, "one line`n")
+    $again = Start-Process "$app/Markio.exe" -ArgumentList "`"$page`"" -PassThru; if (-not $again.WaitForExit(15000)) { $again.Kill(); throw '又开出来一个' }
+    Start-Sleep 2; Keys '^a'; Keys '^k'; Keys 'tea'; Start-Sleep 1; Keys '{ENTER}'; Start-Sleep 3; Shot 15-快速打开回车
+    if ([IO.File]::ReadAllText($page) -cne "one line`n") { throw '快速打开的回车落进了正文' }
+    # 没选模型的时候：面板说先选一个，点了就到设置里那一节。
+    Keys '^j'; Shot 15-还没选模型; Tap 先选一个模型 用哪一家; Shot 15-设置里的模型; Keys '{ESC}'; Start-Sleep 1; Keys '^j'
     [void]$run.CloseMainWindow(); if (-not $run.WaitForExit(15000)) { throw '关不掉' }
     Open; Tap Tea; Shot 16-写的还在 3
     [void]$run.CloseMainWindow()

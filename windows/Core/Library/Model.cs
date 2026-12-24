@@ -95,6 +95,40 @@ public sealed record Moved(string Path, int Links);
 /// <param name="Range">这一段在原文的哪里，跳过去用。只有题目对得上时没有。</param>
 public sealed record Found(DocCard Card, string Snippet, Values<Span> Marks, Span? Range);
 
+/// <summary>能回答一个问题的一段。</summary>
+/// <param name="Section">在哪一节里，没有就是空的。</param>
+/// <param name="Range">在原文的哪里，跳过去用。</param>
+/// <param name="Cover">问题里要紧的词，这一段里有几成。</param>
+/// <param name="Quote">最相关的一两句，<paramref name="Marks"/> 是问到的字。</param>
+public sealed record Passage(DocCard Card, string Section, string Text, Span Range, double Score, double Cover, string Quote, Values<Span> Marks);
+
+/// <param name="Match">找到的能不能当答案。</param>
+public sealed record Sought(Chat.Match Match, IReadOnlyList<Passage> Found);
+
+/// <summary>提议的一处改动，人点了才写。</summary>
+/// <param name="Old">原来的文字，要和原文一字不差、只有一处。加在末尾、新建的没有。</param>
+/// <param name="New">换成的、加上的，新建的是全文。</param>
+public sealed record Proposal(Guid Id, ProposalKind Kind, PlaceId Place, string Path, string Old, string New)
+{
+    /// <summary>照它改过的样子，换不了的是空的。</summary>
+    public string? Applied(string text)
+    {
+        if (Kind == ProposalKind.Append) return Joined(text, New);
+        var at = Old.Length == 0 ? -1 : text.IndexOf(Old, StringComparison.Ordinal);
+        return at < 0 || text.IndexOf(Old, at + 1, StringComparison.Ordinal) >= 0 ? null : string.Concat(text.AsSpan(0, at), New, text.AsSpan(at + Old.Length));
+    }
+
+    /// <summary>加在末尾，和前面隔一个空行。</summary>
+    internal static string Joined(string text, string more)
+    {
+        var newline = text.Contains("\r\n") ? "\r\n" : "\n";
+        var words = more.EvenLines().Trim('\n').Replace("\n", newline);
+        return text.TrimEnd().Length == 0 ? words + newline : $"{text.TrimEnd()}{newline}{newline}{words}{newline}";
+    }
+}
+
+public enum ProposalKind { Edit, Append, Create }
+
 public sealed record TagCount(string Name, int Count);
 
 /// <param name="Mark">方括号里那个字的位置。</param>
@@ -143,6 +177,12 @@ public abstract record LibraryEvent
     /// <summary>这一篇在别处被改过，正开着的要并进来。</summary>
     public sealed record Incoming(DocId Doc) : LibraryEvent;
 }
+
+/// <summary>索引里的一段。</summary>
+/// <param name="Hash">照内容算的，内容一样就一样。</param>
+public sealed record PartMark(long Key, long Hash);
+
+public sealed record PartText(long Key, long Hash, string Title, string Section, string Text);
 
 /// <summary>放密码的地方。Windows 上是凭据管理器。可能从任何线程上来问。</summary>
 public interface ISecretStore

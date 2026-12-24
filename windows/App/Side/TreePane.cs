@@ -229,7 +229,7 @@ internal sealed partial class TreePane : UserControl, IPart
             case VirtualKey.PageDown or VirtualKey.PageUp:
                 for (var step = 0; step < rows.Page; step++) Tree.Move(args.Key == VirtualKey.PageDown ? 1 : -1);
                 break;
-            case VirtualKey.Enter when Tree.LeadRow is { } row: Enter(row); break;
+            case VirtualKey.Enter when Tree.LeadRow is { } row: this.After(() => Enter(row)); break;
             case VirtualKey.F2 when Tree.LeadRow?.Where is { } own: model.StartRenaming(own); break;
             case VirtualKey.Delete when Tree.Picked is { Count: > 0 } picked: _ = hands.Trash(picked); break;
             case VirtualKey.Application or VirtualKey.F10 when Tree.LeadRow is { } row: menu.Of(row)?.ShowAt(this); break;

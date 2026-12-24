@@ -9,7 +9,8 @@ namespace Markio.Ui;
 /// <summary>挑主题、管来源。</summary>
 internal static class SettingsDialog
 {
-    public static async Task Show(XamlRoot root, AppModel model, Wardrobe wardrobe, AddPlace adder)
+    /// <param name="isAboutModels">直接看“模型”那一节。</param>
+    public static async Task Show(XamlRoot root, AppModel model, Wardrobe wardrobe, AddPlace adder, bool isAboutModels = false)
     {
         var column = new StackPanel { Width = 560, Margin = new Thickness(0, 0, 18, 0) };
         var dialog = Menus.Dialog(root, "设置", Rows.Scroll(column));
@@ -31,6 +32,15 @@ internal static class SettingsDialog
         column.Children.Add(Make.Section("写").With(it => it.Margin = new Thickness(0, 28, 0, 0)));
         column.Children.Add(Picks("打开时先看", [(ViewMode.Source, "源码"), (ViewMode.Both, "对照"), (ViewMode.Page, "排版")], () => model.OpensIn, view => model.OpensIn = view));
         column.Children.Add(Picks("存进文件", [(true, "自动"), (false, "按 Ctrl+S 才存")], () => model.SavesItself, isOn => model.SavesItself = isOn));
+        if (model.Assistant is { } assistant)
+        {
+            var name = Make.Section("模型").With(it => it.Margin = new Thickness(0, 28, 0, 0));
+            column.Children.Add(name);
+            column.Children.Add(new Chat.ModelsPart(model, assistant));
+            column.Children.Add(new Chat.SensingPart(model, assistant));
+            column.Children.Add(new Chat.ServingPart(model, assistant));
+            if (isAboutModels) name.Loaded += (_, _) => name.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false, VerticalAlignmentRatio = 0 });
+        }
         column.Children.Add(Make.Section("来源").With(it => it.Margin = new Thickness(0, 28, 0, 6)));
         column.Children.Add(sources);
         var add = Make.Line("21,*", 11, Make.Icon(Glyph.Add, 20, Use.Accent), Make.Words("添加来源", Voice.Ui, 14.5, 550, Use.Accent));
@@ -110,7 +120,10 @@ internal static class SettingsDialog
     }
 
     /// <summary>左边说的是什么，右边几选一，点了马上算。</summary>
-    private static Grid Picks<T>(string name, IReadOnlyList<(T Value, string Name)> all, Func<T> now, Action<T> pick)
+    internal static Grid Picks<T>(string name, IReadOnlyList<(T Value, string Name)> all, Func<T> now, Action<T> pick) => Picks(name, all, now, pick, out _);
+
+    /// <param name="look">点了以后过一会儿才算数、又可能反悔的，算完了叫一声，照实换样子。</param>
+    internal static Grid Picks<T>(string name, IReadOnlyList<(T Value, string Name)> all, Func<T> now, Action<T> pick, out Action look)
     {
         List<Flat> buttons = [];
         // 按钮留着只换样子：焦点在的那一个要是没了，键盘会跑到对话框底下去。
@@ -124,6 +137,7 @@ internal static class SettingsDialog
             Look();
         }));
         Look();
+        look = Look;
         var ground = new Border { Child = Make.Line(string.Join(',', all.Select(_ => "*")), 3, [.. buttons]), Background = Worn.Brush(Use.Sunk), Padding = new Thickness(3), CornerRadius = new CornerRadius(Math.Min(Worn.Skin.Radius, 10) + 3) };
         return Make.Line("*,340", 12, Make.Words(name, Voice.Ui, 14.5), ground).With(it => it.Margin = new Thickness(0, 12, 0, 0));
     }

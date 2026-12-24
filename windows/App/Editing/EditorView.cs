@@ -16,7 +16,8 @@ internal sealed partial class EditorView : IPane
     /// <summary>换样子时旧的一页交给新的一页的。文字、撤销、滚到哪里在 <see cref="Editor"/> 那里，不在这里。</summary>
     /// <param name="IsWriting">光标在纸上。</param>
     /// <param name="Ink">正写着的手写。</param>
-    public readonly record struct Baton(bool IsWriting, InkSheet? Ink);
+    /// <param name="Errand">正替人做着的一件事。</param>
+    public readonly record struct Baton(bool IsWriting, InkSheet? Ink, Markio.Chat.Errand? Errand = null);
 
     private readonly MainWindow window;
     private readonly AppModel model;
@@ -25,7 +26,7 @@ internal sealed partial class EditorView : IPane
     private readonly Grid body = new() { Background = Worn.Brush(Use.Page) }, stage = new(), paper = new();
     private readonly Border coding = new(), side = new();
     private readonly Seam seam;
-    private readonly Flat trouble, locked, outline, more;
+    private readonly Flat trouble, locked, outline, ask, more;
     private readonly ViewSwitch views;
     private readonly FormatRow format;
     private Editor? editor;
@@ -51,6 +52,7 @@ internal sealed partial class EditorView : IPane
     {
         (this.window, this.model, this.hands, Id, this.baton) = (window, model, hands, id, baton);
         outline = Flat.Icon(Glyph.Outline, Acts.One(Does.Outline).Tip, Outline);
+        ask = Flat.Icon(Glyph.Chat, Acts.Chat.Tip, () => hands.ShowChat(!hands.IsChatOut));
         more = Flat.Icon(Glyph.More, "更多", () => { });
         trouble = Flat.Icon(Glyph.Trouble, "没存进去", () => { }, use: Use.Need);
         locked = Flat.Icon(Glyph.Locked, "只看不改", () => { });
@@ -63,7 +65,7 @@ internal sealed partial class EditorView : IPane
                 if (editor is not null) menu().ShowAt(button, new FlyoutShowOptions { Placement = FlyoutPlacementMode.BottomEdgeAlignedRight });
             };
         }
-        Bar = new Bar("", trouble, locked, views, outline, more) { Row = format };
+        Bar = new Bar("", trouble, locked, views, outline, ask, more) { Row = format };
         seam = new Seam(stage, x =>
         {
             hands.Memory.Split = x / Math.Max(1, stage.ActualWidth);
@@ -128,6 +130,7 @@ internal sealed partial class EditorView : IPane
         editor.Reach = hands.Run;
         editor.IsDim = isDim;
         model.Changed += Note;
+        if (model.Assistant is { } assistant) assistant.Changed += Look;
         find = new FindBar(editor) { Closed = Write };
         Grid.SetColumn(find, 0);
         body.Children.Add(find);
@@ -139,6 +142,7 @@ internal sealed partial class EditorView : IPane
         Moved?.Invoke();
         if (baton.IsWriting) Write();
         if (baton.Ink is { } sheet) OpenInk(sheet);
+        if (baton.Errand is { } errand) Put(errand);
         Reveal();
     }
 
@@ -165,6 +169,7 @@ internal sealed partial class EditorView : IPane
         (seam.Visibility, seam.Margin) = (mode == ViewMode.Both ? Visibility.Visible : Visibility.Collapsed, new Thickness(left - Seam.Wide / 2, 0, 0, 0));
         code?.Dress(Style());
         if (mode != ViewMode.Source && paper.ActualWidth > 1) own.Use(Page());
+        Follow(isFresh: false);
     }
 
     private void Lay(Editor own, ViewMode mode)
@@ -195,6 +200,7 @@ internal sealed partial class EditorView : IPane
         made.Scrolled += () =>
         {
             if (isCodeLeading && page is not null && laid == ViewMode.Both) page.Align(made.Perch);
+            Follow(isFresh: false);
         };
         return made;
     }
@@ -216,6 +222,7 @@ internal sealed partial class EditorView : IPane
         made.Drawn += () =>
         {
             suggest?.Follow();
+            Follow(isFresh: false);
             if (!isCodeLeading && laid == ViewMode.Both) code?.Align(made.Perch);
         };
         Menus.Context(made, () => Here(made));
@@ -257,7 +264,7 @@ internal sealed partial class EditorView : IPane
 
     private void SettleSide(Editor own)
     {
-        var isOut = hands.Memory.ShowsOutline && IsRoomy && own.Card.IsDoc;
+        var isOut = hands.Memory.ShowsOutline && IsRoomy && own.Card.IsDoc && !hands.IsChatOut;
         if (isOut == side.Child is not null) return;
         beside?.Leave();
         beside = isOut ? new OutlineView(own, hands, () => { }) { Width = OutlineView.Wide } : null;
@@ -267,7 +274,7 @@ internal sealed partial class EditorView : IPane
     private void Outline()
     {
         if (editor is not { } own) return;
-        if (IsRoomy || !own.Card.IsDoc)
+        if (IsRoomy || !own.Card.IsDoc || hands.IsChatOut)
         {
             hands.Run(Does.Outline);
             return;
@@ -295,6 +302,8 @@ internal sealed partial class EditorView : IPane
         (trouble.Visibility, locked.Visibility) = (When(editor?.Trouble is not null), When(isLocked));
         format.Visibility = When(editor is not null && !isLocked && editor.Modes.Contains(ViewMode.Page));
         outline.Visibility = When(editor?.Card.IsDoc != false);
+        // 还没选模型的，这里不添东西。
+        ask.Visibility = When(model.Assistant?.Now is not null);
         if (editor is { } own) views.Look(own.Mode, own.Modes);
         if (editor?.Trouble is { } why) ToolTipService.SetToolTip(trouble.Named($"没存进去：{why.Message}"), why.Message);
         suggest?.Look();
@@ -352,9 +361,15 @@ internal sealed partial class EditorView : IPane
         }
     }
 
-    /// <summary>退出键：查找那一条开着就关上。</summary>
+    /// <summary>退出键：卡片摆着先收卡片，查找那一条开着就关上。</summary>
     public bool Escape()
     {
+        if (card is not null)
+        {
+            Drop();
+            Write();
+            return true;
+        }
         if (editor?.Finding.IsShown != true) return false;
         editor.Finding.Close();
         Write();
@@ -367,6 +382,7 @@ internal sealed partial class EditorView : IPane
     /// <summary>标签关了，编辑器由 <see cref="AppModel.CloseTabs"/> 收，这里只管撤走。</summary>
     public void Leave()
     {
+        Drop();
         TakeDown();
         Depart();
     }
@@ -374,7 +390,7 @@ internal sealed partial class EditorView : IPane
     /// <summary>换样子、藏得太久了：这一页撤走，那一篇还开着，新的一页接过去。</summary>
     public Baton Detach()
     {
-        var left = editor is null ? baton : new Baton(IsWriting, Pad?.Sheet);
+        var left = editor is null ? baton : new Baton(IsWriting, Pad?.Sheet, Unpin());
         if (editor is { IsClosed: false }) editor.Detach();
         Leave();
         return left;
@@ -386,6 +402,7 @@ internal sealed partial class EditorView : IPane
         isLeft = true;
         if (editor is null) return;
         model.Changed -= Note;
+        if (model.Assistant is { } assistant) assistant.Changed -= Look;
         editor.Changed -= Look;
         find?.Leave();
         beside?.Leave();

@@ -78,6 +78,19 @@ public class SizeTests : LibraryBench
             times.Add($"搜“{query}”：{best.TotalMilliseconds:F1} 毫秒");
             if (Many is null) Assert.True(best < TimeSpan.FromMilliseconds(500), $"{query} 用了 {best}");
         }
+        // 问一句话要给每一段打分，比找几个字慢；一万篇也得等得起。
+        foreach (var question in (string[])["日记和周报怎么安排？", "饕餮是什么", "word12 出现在哪一天的会议里？", "茶"])
+        {
+            var best = TimeSpan.MaxValue;
+            for (var turn = 0; turn < 3 && best > TimeSpan.FromMilliseconds(500); turn++)
+            {
+                var watch = Stopwatch.StartNew();
+                Assert.True((await library.Ask(question)).Found.Count > 0, question);
+                if (watch.Elapsed < best) best = watch.Elapsed;
+            }
+            times.Add($"问“{question}”：{best.TotalMilliseconds:F1} 毫秒");
+            if (Many is null) Assert.True(best < TimeSpan.FromMilliseconds(500), $"{question} 用了 {best}");
+        }
         Assert.Equal(count, (await Timed("标签", library.Tags))[0].Count);
         var todos = await Timed("待办", () => library.Todos());
         Assert.Equal(((count + 2) / 3, (count + 2) / 3), (todos.Count, todos.Select(todo => todo.Card.Id).Distinct().Count()));

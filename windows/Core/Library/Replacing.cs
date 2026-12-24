@@ -9,10 +9,12 @@ public sealed record ReplaceReport
     /// <param name="Count">改了几处。</param>
     public sealed record Changed(PlaceId Place, string Path, DocId Doc, int Count);
 
-    public sealed record Skip(PlaceId Place, string Path, string Why);
+    /// <param name="Proposal">是提议的哪一处。空的是整个文件都没改成。</param>
+    public sealed record Skip(PlaceId Place, string Path, string Why, Guid? Proposal = null);
 
     /// <param name="Version">改完是哪一版，现在还是它才改回去。</param>
-    internal sealed record Back(PlaceId Place, DocId Doc, string Version, List<TextEdit> Edits);
+    /// <param name="IsNew">是新建的，改回去就是放进回收站。</param>
+    internal sealed record Back(PlaceId Place, DocId Doc, string Version, List<TextEdit> Edits, bool IsNew = false);
 
     public IReadOnlyList<Changed> Files { get; init; } = [];
     public IReadOnlyList<Skip> Skipped { get; init; } = [];
@@ -23,6 +25,9 @@ public sealed record ReplaceReport
     /// <summary>一共改了几处。</summary>
     public int Count => Files.Sum(one => one.Count);
     public bool CanUndo => Undo.Count > 0;
+
+    /// <summary>接在 <paramref name="last"/> 后面改的，合成一次：撤销时先撤后改的。同一个文件改过两次的，两步都留着。</summary>
+    internal ReplaceReport After(ReplaceReport last) => this with { Files = [.. last.Files, .. Files], Undo = [.. Undo, .. last.Undo] };
 }
 
 /// <summary>照字面找，几个文件一起换。</summary>
@@ -127,11 +132,72 @@ internal sealed class Replacing(Sites sites, Keeper keeper, Lookup lookup, Docs 
     }
 
     /// <summary>刚才那一次全部改回去。后来又改过的跳过，说出来。给出来的也能再撤销，就是重做。</summary>
-    public Task<ReplaceReport> Undo(ReplaceReport report, CancellationToken cancel) => Rewrite(report.Undo.Select(step =>
+    public async Task<ReplaceReport> Undo(ReplaceReport report, CancellationToken cancel)
     {
-        var path = Records.Shelf.KnownOf(step.Doc)?.Path ?? report.Files.FirstOrDefault(one => one.Doc == step.Doc)?.Path ?? "";
-        return new Job(step.Place, path, step.Doc, _ => step.Edits, step.Version);
-    }), cancel);
+        string PathOf(ReplaceReport.Back step) => Records.Shelf.KnownOf(step.Doc)?.Path ?? report.Files.FirstOrDefault(one => one.Doc == step.Doc)?.Path ?? "";
+        var done = await Rewrite(report.Undo.Where(step => !step.IsNew).Select(step => new Job(step.Place, PathOf(step), step.Doc, _ => step.Edits, step.Version)), cancel);
+        foreach (var step in report.Undo.Where(step => step.IsNew))
+        {
+            var path = PathOf(step);
+            try
+            {
+                // 建好以后又写过字的，不能扔。
+                if (Digest.Version(await docs.Read(path, step.Place)) != step.Version) throw Altered();
+                await docs.Trash(step.Doc);
+                done = done with { Files = [.. done.Files, new ReplaceReport.Changed(step.Place, path, step.Doc, 1)] };
+            }
+            catch (Exception error) when (error is Trouble or IOException or UnauthorizedAccessException or DatabaseFailure or Folder.Changed)
+            {
+                done = done with { Skipped = [.. done.Skipped, new ReplaceReport.Skip(step.Place, path, Trouble.Of(error, $"“{Paths.Name(path)}”").Message)] };
+            }
+        }
+        return done;
+    }
+
+    /// <summary>人点过头的几处。同一个文件的几处照先后一起改，算一次。</summary>
+    public async Task<ReplaceReport> Apply(IReadOnlyList<Proposal> all, CancellationToken cancel)
+    {
+        var missed = new Dictionary<Guid, ReplaceReport.Skip>();
+        var done = await Rewrite(all.Where(one => one.Kind != ProposalKind.Create).GroupBy(one => $"{one.Place}/{one.Path}", Paths.It)
+            .Select(same => new Job(same.First().Place, same.First().Path, null, text => Edits([.. same], text))), cancel);
+        foreach (var one in all.Where(one => one.Kind == ProposalKind.Create))
+        {
+            try
+            {
+                if (cancel.IsCancellationRequested) throw new Trouble(TroubleCode.Other, "停下了，还没改到");
+                var card = await docs.Create(one.Place, Paths.Folder(one.Path), Paths.Stem(one.Path), one.New);
+                var version = Digest.Version(await docs.Read(card.Path, card.Place));
+                done = done with { Files = [.. done.Files, new ReplaceReport.Changed(card.Place, card.Path, card.Id, 1)], Undo = [.. done.Undo, new ReplaceReport.Back(card.Place, card.Id, version, [], IsNew: true)] };
+            }
+            catch (Exception error) when (error is Trouble or IOException or UnauthorizedAccessException or DatabaseFailure or Folder.Changed)
+            {
+                missed[one.Id] = new ReplaceReport.Skip(one.Place, one.Path, Trouble.Of(error, $"“{Paths.Name(one.Path)}”").Message, one.Id);
+            }
+        }
+        return done with { Skipped = [.. done.Skipped, .. missed.Values] };
+
+        IReadOnlyList<TextEdit> Edits(List<Proposal> steps, string text)
+        {
+            var (now, edits, isApart) = (text, new List<TextEdit>(), true);
+            foreach (var step in steps)
+            {
+                missed.Remove(step.Id);
+                if (step.Applied(now) is not { } next)
+                {
+                    missed[step.Id] = new ReplaceReport.Skip(step.Place, step.Path, now.Contains(step.Old, StringComparison.Ordinal) ? "这句话有好几处，分不清是哪一处" : "这一处后来又改过，没有动", step.Id);
+                    continue;
+                }
+                now = next;
+                // 几处互不相干的，一处算一处，数得清改了几处。
+                var at = step.Kind == ProposalKind.Edit ? text.IndexOf(step.Old, StringComparison.Ordinal) : -1;
+                isApart &= at >= 0 && step.Applied(text) is not null && !edits.Exists(one => at < one.Range.End && one.Range.Start < at + step.Old.Length);
+                if (isApart) edits.Add(new TextEdit(new Span(at, at + step.Old.Length), step.New));
+            }
+            edits = [.. edits.OrderBy(one => one.Range.Start)];
+            if (isApart && Text.Edits.Apply(edits, text) == now) return edits;
+            return [.. Step.Between(text, now).Patches.Select(one => new TextEdit(one.Range, one.New))];
+        }
+    }
 
     /// <summary>全库改一个标签，<c>#项目</c> 改了，<c>#项目/甲</c> 跟着改。代码、公式、网址里的不是标签，不动。</summary>
     public async Task<ReplaceReport> RenameTag(string old, string now, CancellationToken cancel)

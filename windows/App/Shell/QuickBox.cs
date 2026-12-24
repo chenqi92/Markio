@@ -140,6 +140,8 @@ internal sealed partial class QuickBox : Grid
     {
         if (on >= found.Count) return;
         var item = found[on];
+        // 连按两下回车的，第二下不再做一遍。
+        found = [];
         close();
         if (isApart && item is QuickItem.File file)
         {

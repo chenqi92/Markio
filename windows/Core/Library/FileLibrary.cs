@@ -201,6 +201,8 @@ public sealed class FileLibrary : ILibrary
     public Task<ReplaceReport> Replace(IReadOnlyList<FileHits> files, Query query, string words, CancellationToken cancel = default) =>
         Do(() => replacing.Replace(files, query, words, cancel));
 
+    public Task<ReplaceReport> Apply(IReadOnlyList<Proposal> all, CancellationToken cancel = default) => Do(() => replacing.Apply(all, cancel));
+
     public Task<ReplaceReport> Undo(ReplaceReport report, CancellationToken cancel = default) => Do(() => replacing.Undo(report, cancel));
 
     public Task<ReplaceReport> RenameTag(string old, string now, CancellationToken cancel = default) => Do(() => replacing.RenameTag(old, now, cancel));
@@ -247,6 +249,12 @@ public sealed class FileLibrary : ILibrary
     public Task<IReadOnlyList<DocCard>> Follow(string target, DocId from) => Do(() => lookup.Follow(target, from));
 
     public Task<IReadOnlyList<Found>> Search(string query, int limit = 50) => Do(() => lookup.Search(query, limit));
+
+    public Task<Sought> Ask(string question, int most = 12, Scope? scope = null, IReadOnlyDictionary<long, double>? near = null) => Do(() => lookup.Answers(question, most, scope, near));
+
+    public Task<IReadOnlyList<PartMark>> Parts() => Do(lookup.Parts);
+
+    public Task<IReadOnlyList<PartText>> Parts(IReadOnlyList<long> keys) => Do(() => lookup.Parts(keys));
 
     public Task<IReadOnlyList<Found>> Backlinks(DocId id) => Do(() => lookup.Backlinks(id));
 

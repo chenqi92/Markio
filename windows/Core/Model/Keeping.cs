@@ -54,7 +54,7 @@ public sealed partial class AppModel
     /// <summary>另开一个窗口用的：资料库、设置、画图表的是同一份，标签、停在哪里各是各的。</summary>
     public AppModel Branch() => new(this);
 
-    private AppModel(AppModel main) : this(main.Library, main.memory) => (this.main, IsDesk, Diagrams) = (main.main ?? main, true, main.Diagrams);
+    private AppModel(AppModel main) : this(main.Library, main.memory) => (this.main, IsDesk, Diagrams, Assistant) = (main.main ?? main, true, main.Diagrams, main.Assistant);
 
     /// <summary>别的窗口关了它，这边的标签上又没有，就收好。</summary>
     internal void LetGo(Editor editor)
@@ -76,6 +76,7 @@ public sealed partial class AppModel
     {
         await CloseTabs([.. Tabs.List.Select(tab => tab.Id)], isSure: true);
         await Finished();
+        chat?.Leave();
         Library.Happened -= Hear;
     }
 
@@ -247,6 +248,7 @@ public sealed partial class AppModel
     {
         var (start, limit) = (Environment.TickCount64, most ?? Patience);
         await Within(limit, Note());
+        if (Assistant is not null) await Within(limit, Assistant.Leave());
         await Leave(limit);
         var rest = limit - TimeSpan.FromMilliseconds(Environment.TickCount64 - start);
         await Within(rest > Closing ? rest : Closing, Library.DisposeAsync().AsTask());

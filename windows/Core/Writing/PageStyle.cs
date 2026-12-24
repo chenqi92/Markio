@@ -11,8 +11,12 @@ public sealed record PageStyle(Look Look, double Room, bool IsCompact, double Sc
     public Skin Skin => Look.Skin;
     public double Size { get; } = Math.Round(Look.Skin.Type.Size * Scale * 2) / 2;
 
+    /// <summary>一张条子：夹在别的东西中间，两边留得少，有多宽用多宽，和上下的对得齐。</summary>
+    public const double SlipMargin = 18;
+    public bool IsSlip { get; init; }
+
     /// <summary>一行有多宽。</summary>
-    public double Width => Math.Floor(Math.Max(Size * 8, Math.Min(Room - 2 * (IsCompact ? 22 : 48), Math.Round(Skin.Type.Measure * Size))));
+    public double Width => IsSlip ? Math.Max(Size * 6, Math.Floor(Room - 2 * SlipMargin)) : Math.Floor(Math.Max(Size * 8, Math.Min(Room - 2 * (IsCompact ? 22 : 48), Math.Round(Skin.Type.Measure * Size))));
 
     /// <summary>两边各留多少。</summary>
     public double Margin => Math.Max(0, Math.Floor((Room - Width) / 2));
@@ -20,7 +24,7 @@ public sealed record PageStyle(Look Look, double Room, bool IsCompact, double Sc
     public Tone this[Use use] => Look[use];
 
     public double LineHeight => Math.Round(Size * Skin.Type.Leading);
-    public bool IsRuled => Skin.Slot.Surface == "ruled";
+    public bool IsRuled => Skin.Slot.Surface == "ruled" && !IsSlip;
 
     /// <summary>段和段之间。印着横线的纸上空一整行，字才落得在线上。</summary>
     public double Gap => IsRuled ? LineHeight : Math.Round(Size * 0.95);

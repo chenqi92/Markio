@@ -48,6 +48,8 @@ public sealed partial class Editor
         get
         {
             if (root is not null) return root.IsSaved;
+            // 条子没有文件，没什么要存的。
+            if (isSlip) return true;
             if (Draft.State == savedState) return true;
             if (!Draft.Holds(saved.Text)) return false;
             savedState = Draft.State;

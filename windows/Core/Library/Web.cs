@@ -6,7 +6,7 @@ using System.Text;
 namespace Markio;
 
 /// <summary>真的走网络。</summary>
-internal sealed class Web : ITransport, IDisposable
+internal sealed class Web : ITransport, IStreams, IDisposable
 {
     private readonly HttpClient client;
 
@@ -66,6 +66,65 @@ internal sealed class Web : ITransport, IDisposable
         catch (IOException error)
         {
             throw new Trouble(TroubleCode.Offline, "网络断了", error);
+        }
+    }
+
+    public async Task<HttpFlow> Open(HttpAsk ask, TimeSpan patience, CancellationToken cancel)
+    {
+        var idle = new CancellationTokenSource();
+        HttpResponseMessage? reply = null;
+        try
+        {
+            using var request = Request(ask, () => idle.CancelAfter(patience));
+            // 头发出去就等着，等的时候人也能停。
+            reply = await Guarded(token => client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token), idle, patience, cancel).ConfigureAwait(false);
+            var headers = HttpAsk.Table();
+            foreach (var (name, values) in reply.Headers.NonValidated) headers[name] = values.ToString();
+            var body = await reply.Content.ReadAsStreamAsync(cancel).ConfigureAwait(false);
+            var own = reply;
+            return new HttpFlow((int)reply.StatusCode, headers,
+                (into, stop) => new ValueTask<int>(Guarded(token => body.ReadAsync(into, token).AsTask(), idle, patience, stop)), () =>
+                {
+                    own.Dispose();
+                    idle.Dispose();
+                });
+        }
+        catch
+        {
+            reply?.Dispose();
+            idle.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>做一步，太久没动静、断了都换成 <see cref="Trouble"/>。</summary>
+    private static async Task<T> Guarded<T>(Func<CancellationToken, Task<T>> step, CancellationTokenSource idle, TimeSpan patience, CancellationToken cancel)
+    {
+        idle.CancelAfter(patience);
+        using var both = CancellationTokenSource.CreateLinkedTokenSource(idle.Token, cancel);
+        try
+        {
+            return await step(both.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancel.IsCancellationRequested)
+        {
+            throw new OperationCanceledException(cancel);
+        }
+        catch (OperationCanceledException error)
+        {
+            throw idle.IsCancellationRequested ? new Trouble(TroubleCode.Slow, "等了很久，服务器没有回应", error) : new Trouble(TroubleCode.Offline, "连不上这台服务器", error);
+        }
+        catch (HttpRequestException error)
+        {
+            throw Explain(error);
+        }
+        catch (IOException error)
+        {
+            throw new Trouble(TroubleCode.Offline, "网络断了", error);
+        }
+        finally
+        {
+            if (!idle.IsCancellationRequested) idle.CancelAfter(Timeout.InfiniteTimeSpan);
         }
     }
 

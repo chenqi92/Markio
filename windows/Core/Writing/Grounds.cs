@@ -89,7 +89,7 @@ internal sealed class Grounds(PageStyle page, Func<string, Picture> picture, Fig
         var (size, slot) = (page.HeadingSize(level), page.Skin.Slot.Title);
         var text = new TextLook(page.Font(Voice.Heading), size, page.HeadingWeight(level), page[Use.Heading], page.Skin.Type.Tracking * size);
         var look = body.Look with { Height = Math.Round(size * (level == 1 ? 1.28 : 1.45)), IsCentered = level == 1 && slot == "center" };
-        if (slot == "band" && level == 1 && isTop) return new Ground(text with { Ink = page[Use.BarInk] }, look with { IsBand = true, Below = 24 });
+        if (slot == "band" && level == 1 && isTop && !page.IsSlip) return new Ground(text with { Ink = page[Use.BarInk] }, look with { IsBand = true, Below = 24 });
         var above = isTop ? 0 : Math.Round(page.Size * level switch { 1 => 1.4, 2 => 1.2, 3 => 0.6, _ => 0.3 });
         if (!page.IsRuled) return new Ground(text, look with { Above = above, Below = level == 1 ? Math.Round(page.Size * 0.2) : 0 });
         // 占整数行，前后空一行，后面的字才还落在线上。

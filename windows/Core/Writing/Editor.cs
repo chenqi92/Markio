@@ -37,6 +37,9 @@ public interface ISurface
 
     /// <summary>标出找到的几处，<paramref name="now"/> 是停在第几处。</summary>
     void Mark(IReadOnlyList<Span> ranges, int? now) { }
+
+    /// <summary>从别处跳过来的，这一段亮一下，看得见说的是哪里。</summary>
+    void Flash(Span range) { }
 }
 
 /// <summary>一篇正开着的文档。文字以 <see cref="Draft"/> 为准，屏幕上改了什么就告诉它，它说怎么涂就怎么涂。只在界面线程上用。</summary>
@@ -185,7 +188,7 @@ public sealed partial class Editor
     /// <summary>排过的公式，换了字体才重来。</summary>
     public Maths Maths => maths?.Fits(Page) == true ? maths : maths = new Maths(ruler, Page.Font(Voice.Text), Page.Font(Voice.Mono));
 
-    private Styler Styler => new(Page, ruler, Pictures.Of, Maths, (source, isOpen) => Model.Diagrams?.State(source, Page.Skin, Page.Size, isOpen, FitDiagrams) ?? DiagramState.Broken.It);
+    private Styler Styler => new(Page, ruler, Pictures.Of, Maths, (source, isOpen) => IsGrowing ? DiagramState.Broken.It : Model.Diagrams?.State(source, Page.Skin, Page.Size, isOpen, FitDiagrams) ?? DiagramState.Broken.It);
 
     // 从头摆好
 
@@ -312,6 +315,18 @@ public sealed partial class Editor
         ScheduleSave();
     }
 
+    /// <summary>这一段换成别的字，算一步撤销。正拼着字、锁着的时候不换，返回假。</summary>
+    public bool Swap(Span range, string words)
+    {
+        if (IsLocked || IsAnyComposing || range.Start < 0 || range.End > Draft.Length) return false;
+        var edit = new TextEdit(range, words.EvenLines());
+        var change = new TextChange([edit], Span.At(range.Start + edit.Text.Length));
+        Draft.Edit(change, [Picked]);
+        Apply(change);
+        ScheduleSave();
+        return true;
+    }
+
     public void Undo() => Step(IsLocked ? null : Draft.Undo());
 
     public void RedoStep() => Step(IsLocked ? null : Draft.Redo());
@@ -356,16 +371,18 @@ public sealed partial class Editor
 
     /// <summary>翻到这一处，光标也过去。</summary>
     /// <param name="isSection">去的是一节的开头，摆到最上面，底下整节都看得见；别的看得见就行。</param>
-    public void Reveal(Span range, bool isSection = false)
+    /// <param name="isAfter">刚放进去的字：光标停在它后面，接着写不会盖掉它。</param>
+    public void Reveal(Span range, bool isSection = false, bool isAfter = false)
     {
         var most = Draft.Length;
         var here = new Span(Math.Min(range.Start, most), Math.Min(range.End, most));
         if (IsCoding && code is not null)
         {
-            Carets = new Carets([here]);
+            Carets = new Carets([isAfter ? Span.At(here.End) : here]);
             code.Hold(Carets);
             if (isSection) code.Turn(here.Start);
             else code.Show(here);
+            if (!isSection && !here.IsEmpty) code.Flash(here);
             Settle();
         }
         if (surface is null)
@@ -373,9 +390,10 @@ public sealed partial class Editor
             if (!IsCoding || code is null) waiting = (range, isSection);
             return;
         }
-        surface.Rewrite([], Span.At(here.Start));
+        surface.Rewrite([], Span.At(isAfter ? here.End : here.Start));
         if (isSection) surface.Turn(here.Start);
         else surface.Show(here);
+        if (!isSection && !here.IsEmpty) surface.Flash(here);
     }
 
     /// <param name="isFresh">刚写上去的。撤销、重做回来的不算，不再问要连哪一篇。</param>

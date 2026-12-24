@@ -19,14 +19,34 @@ internal sealed class Hands(MainWindow window, AppModel model, IMemory memory, A
 
     private Editor? Editor => model.EditorOf(model.Doc);
 
+    /// <summary>做好了，说一声。</summary>
+    public void Good(string words) => window.Say(words, isGood: true);
+
+    /// <summary>面板开着，大纲让出来。</summary>
+    public bool IsChatOut => desk.IsChatOut;
+    public void ShowChat(bool isOut) => desk.ShowChat(isOut);
+
+    /// <summary>去设置里挑模型。</summary>
+    public void PickModel() => window.OpenSettings(isAboutModels: true);
+
     // 菜单
+
+    /// <summary>选了模型，又正开着一篇文档。正文还没读出来也算，不等它。</summary>
+    public bool HasJobs => model.Assistant?.Now is not null && model.Doc is { } id && model.Known(id)?.IsDoc == true;
+
+    /// <summary>让模型在这一篇里做的几件。</summary>
+    public MenuFlyoutSubItem? Jobs() => !HasJobs ? null : Menus.Sub("交给模型", Glyph.Chat, JobItems);
+
+    /// <summary>十几件画的是同一个图标，挤在一起反而不好认，不画。</summary>
+    public IEnumerable<MenuFlyoutItemBase> JobItems => Acts.Jobs.Select(act => Item(act with { Glyph = null }));
 
     public MenuFlyoutItemBase Item(Act act)
     {
         var item = act.Does switch
         {
             Does.Side => Menus.Toggle(act.Name, desk.IsSideOut, () => Run(act)),
-            Does.Outline => Menus.Toggle(act.Name, memory.ShowsOutline, () => Run(act)),
+            Does.Outline => Menus.Toggle(act.Name, memory.ShowsOutline && !desk.IsChatOut, () => Run(act)),
+            Does.Chat => Menus.Toggle(act.Name, desk.IsChatOut, () => desk.ShowChat(!desk.IsChatOut)),
             Does.Focus => Menus.Toggle(act.Name, desk.IsFocusing, () => Run(act)),
             Does.Wrap => Menus.Toggle(act.Name, memory.WrapsLines, () => Run(act)),
             Does.Blanks => Menus.Toggle(act.Name, memory.ShowsBlanks, () => Run(act)),
@@ -112,7 +132,13 @@ internal sealed class Hands(MainWindow window, AppModel model, IMemory memory, A
             case Does.Settings: window.OpenSettings(); break;
 
             case Does.Side: desk.ShowSide(!desk.IsSideOut); break;
-            case Does.Outline: memory.ShowsOutline = !memory.ShowsOutline; desk.View?.Settle(); desk.Settle(); break;
+            case Does.Outline:
+                // 和面板换着用一处地方。
+                memory.ShowsOutline = desk.IsChatOut || !memory.ShowsOutline;
+                desk.ShowChat(false);
+                desk.View?.Settle();
+                desk.Settle();
+                break;
             case Does.Focus: desk.IsFocusing = !desk.IsFocusing; break;
             case Does.Wrap: memory.WrapsLines = !memory.WrapsLines; desk.View?.Settle(); break;
             case Does.Blanks: memory.ShowsBlanks = !memory.ShowsBlanks; desk.View?.Settle(); break;
@@ -144,6 +170,11 @@ internal sealed class Hands(MainWindow window, AppModel model, IMemory memory, A
                 break;
             case Does.Picture: desk.View?.PickImage(); break;
             case Does.Ink: desk.View?.OpenInk((string?)null); break;
+            case Does.Chat: desk.TurnChat(); break;
+            case Does.Task:
+                desk.Uncover();
+                desk.View?.Begin(act.Job!);
+                break;
         }
     }
 

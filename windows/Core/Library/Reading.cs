@@ -15,6 +15,12 @@ internal sealed class Reading
 
     private const int OpeningLength = 160;
 
+    /// <summary>一小节里挨着的几块凑到差不多这么长，当一段拿来回答问题。</summary>
+    private const int PartLength = 260;
+
+    /// <summary>能拿来回答问题的一段：从第几块到第几块，在哪一节里。</summary>
+    public sealed record Part(int First, int Last, string Section, string Text, Span Range);
+
     public string Hash { get; }
     public string? Title { get; }
     public string Excerpt { get; } = "";
@@ -24,6 +30,7 @@ internal sealed class Reading
     public List<Mention> Links { get; } = [];
     public List<string> Tags { get; } = [];
     public List<Chore> Todos { get; } = [];
+    public List<Part> Parts { get; } = [];
 
     /// <summary>不是文字的、太大的，只记下是哪一版。</summary>
     public Reading(byte[] data)
@@ -48,6 +55,30 @@ internal sealed class Reading
             if (!task.IsDone) Todos.Add(new Chore(task.Text, task.Mark.Start));
         }
         Excerpt = Opening();
+        Cut(about.Headings);
+    }
+
+    /// <summary>切成能拿来回答的段落。标题自己不算一段，写在它底下那几段的“哪一节”里。</summary>
+    private void Cut(IReadOnlyList<Heading> headings)
+    {
+        var (first, last, size, section) = (-1, -1, 0, (int?)null);
+        for (var at = 0; at < Blocks.Count; at++)
+        {
+            var block = Blocks[at];
+            if (block.Kind is BlockKind.Heading or BlockKind.Diagram) continue;
+            if (first >= 0 && (block.Section != section || size + block.Text.Length > PartLength)) Flush();
+            if (first < 0) (first, section, size) = (at, block.Section, 0);
+            (last, size) = (at, size + block.Text.Length);
+        }
+        if (first >= 0) Flush();
+
+        void Flush()
+        {
+            var name = section is { } own && own < headings.Count ? headings[own].Text.Trim() : "";
+            var inside = Blocks[first..(last + 1)].Where(block => block.Kind is not (BlockKind.Heading or BlockKind.Diagram)).ToList();
+            Parts.Add(new Part(first, last, name == Title ? "" : name, string.Join('\n', inside.Select(block => block.Text)), new Span(inside[0].Range.Start, inside.Max(block => block.Range.End))));
+            first = -1;
+        }
     }
 
     /// <summary>去掉空白的字数。</summary>

@@ -24,6 +24,9 @@ public interface ICodeSurface
     /// <summary>标出找到的几处，<paramref name="now"/> 是停在第几处。</summary>
     void Mark(IReadOnlyList<Span> ranges, int? now) { }
 
+    /// <summary>从别处跳过来的，这一段亮一下。</summary>
+    void Flash(Span range) { }
+
     /// <summary>最上面露着的是原文哪一处。</summary>
     int Top => 0;
 

@@ -25,9 +25,12 @@ internal sealed partial class PageView : Grid, ISurface
         </ControlTemplate>
         """;
 
+    /// <summary>条子自己不滚，有多高铺多高，滚的是外面那一层。</summary>
+    private static string Still => Bare.Replace("VerticalScrollMode=\"Auto\" VerticalScrollBarVisibility=\"Auto\"", "VerticalScrollMode=\"Disabled\" VerticalScrollBarVisibility=\"Hidden\"");
+
     private readonly Editor editor;
     private readonly RichEditBox box;
-    private readonly Canvas under = new() { IsHitTestVisible = false }, over = new(), lit = new() { IsHitTestVisible = false };
+    private readonly Canvas under = new() { IsHitTestVisible = false }, over = new(), lit = new() { IsHitTestVisible = false }, glow = new() { IsHitTestVisible = false };
     private readonly Batch<Microsoft.UI.Xaml.Shapes.Rectangle> lights;
     private readonly Dresser dresser;
     private readonly Places places;
@@ -57,6 +60,9 @@ internal sealed partial class PageView : Grid, ISurface
     /// <summary>先问一声的按键，返回真就是有人接了。</summary>
     public Func<VirtualKey, bool> Peek { get; init; } = _ => false;
 
+    /// <summary>拷贝出去的字，走之前再换一下。</summary>
+    public Func<string, string> Give { get; init; } = words => words;
+
     /// <summary>滚动过、重画过。</summary>
     public event Action? Drawn;
 
@@ -75,16 +81,16 @@ internal sealed partial class PageView : Grid, ISurface
         box = new Platform.Box
         {
             Secrets = () => Cloak.In(editor.Sheet),
-            Template = (ControlTemplate)XamlReader.Load(Bare), Background = Worn.Brush(Tone.White.Faded(0)), BorderThickness = default, Padding = default, MinWidth = 0, MinHeight = 0, AcceptsReturn = true,
+            Template = (ControlTemplate)XamlReader.Load(editor.IsSlip ? Still : Bare), Background = Worn.Brush(Tone.White.Faded(0)), BorderThickness = default, Padding = default, MinWidth = 0, MinHeight = 0, AcceptsReturn = true,
             TextWrapping = TextWrapping.Wrap, IsSpellCheckEnabled = false, DisabledFormattingAccelerators = DisabledFormattingAccelerators.All, SelectionFlyout = null, ContextFlyout = null,
-            IsTextScaleFactorEnabled = false, SelectionHighlightColor = Worn.Brush(Use.Sel), HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Stretch, UseSystemFocusVisuals = false,
+            IsTextScaleFactorEnabled = false, SelectionHighlightColor = Worn.Brush(Use.Sel), SelectionHighlightColorWhenNotFocused = Worn.Brush(Worn.Look[Use.Sel].Faded(0.6)), HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Stretch, UseSystemFocusVisuals = false,
             FontFamily = Worn.Family(Voice.Text), Foreground = Worn.Brush(Use.Ink), Language = "zh-CN",
         }.Named(editor.Card.Name);
         dresser = new Dresser(box.Document);
         places = new Places(box.Document, () => editor.Sheet);
         art = new LineArt(editor, under, over, places) { Check = editor.Check, OpenInk = target => OpenInk(target) };
         lights = Boxes.On(lit);
-        foreach (var layer in (UIElement[])[under, lit, box, over]) Children.Add(layer);
+        foreach (var layer in (UIElement[])[under, lit, glow, box, over]) Children.Add(layer);
         SizeChanged += (_, args) => Clip = new RectangleGeometry { Rect = new(default, args.NewSize) };
         box.Loaded += (_, _) => Begin();
         Listen();
@@ -103,7 +109,7 @@ internal sealed partial class PageView : Grid, ISurface
             return;
         }
         scroll = found;
-        Platform.Track(scroll, under, lit, over);
+        Platform.Track(scroll, under, lit, glow, over);
         scroll.ViewChanged += (_, _) =>
         {
             if (isGone) return;
@@ -182,6 +188,15 @@ internal sealed partial class PageView : Grid, ISurface
         return new Windows.Foundation.Point(places.Box(at).Left, places.Baseline(at) - editor.Page.Size - (scroll?.VerticalOffset ?? 0));
     }
 
+    /// <summary>这一段在屏幕上从多高到多高。</summary>
+    public (double Left, double Top, double Bottom) Spot(Text.Span range)
+    {
+        if (scroll is null) return (0, 0, 0);
+        var (most, over) = (editor.Draft.Length, scroll.VerticalOffset);
+        var (from, to) = (Math.Min(range.Start, most), Math.Min(Math.Max(range.Start, range.End - 1), most));
+        return (places.Box(from).Left, places.Baseline(from) - editor.Page.Size * 1.2 - over, places.Baseline(to) + editor.Page.Size * 0.5 - over);
+    }
+
     /// <summary>鼠标、笔最后落在哪里，右键菜单照这里来。</summary>
     public Windows.Foundation.Point LastPoint { get; private set; }
 
@@ -240,10 +255,10 @@ internal sealed partial class PageView : Grid, ISurface
     }
 
     /// <summary>末一行下面空多少。专注的时候末一行也要能摆到那么高。</summary>
-    private double Tail => Math.Max(96, ActualHeight * (editor.IsDim ? 1 - Editor.Steady : 0.45));
+    private double Tail => editor.IsSlip ? 0 : Math.Max(96, ActualHeight * (editor.IsDim ? 1 - Editor.Steady : 0.45));
 
     /// <summary>纸顶上空多少。大标题是一条色带的，一直顶到上面。</summary>
-    private double Lead(PageStyle page) => editor.Sheet.Rows[0].Look.IsBand ? 26 : page.IsCompact ? 14 : 30;
+    private double Lead(PageStyle page) => editor.IsSlip ? 0 : editor.Sheet.Rows[0].Look.IsBand ? 26 : page.IsCompact ? 14 : 30;
 
     public void Rewrite(IReadOnlyList<TextEdit> edits, Span select)
     {
@@ -377,6 +392,7 @@ internal sealed partial class PageView : Grid, ISurface
     /// <summary>这会儿看得见的一段，上下各多 <paramref name="spare"/> 屏。</summary>
     private (double From, double To) Window(double spare)
     {
+        if (editor.IsSlip) return (seen.From - 200, seen.To + 200);
         var (top, high) = (scroll?.VerticalOffset ?? 0, Math.Max(200, ActualHeight));
         return (top - high * spare, top + high * (1 + spare));
     }
@@ -408,6 +424,48 @@ internal sealed partial class PageView : Grid, ISurface
         drawn = art.Paint(from, to);
         Veil();
         Light(from, to);
+        if (!editor.IsSlip || Math.Ceiling(art.Bottom) is not (> 0 and var high) || Math.Abs(high - Height) < 1) return;
+        Height = high;
+        Grown?.Invoke();
+    }
+
+    // 条子
+
+    private (double From, double To) seen = (0, 1200);
+
+    /// <summary>变高、变矮了。</summary>
+    public event Action? Grown;
+
+    /// <summary>外面滚到了哪里：从这张条子的顶上算起，露着的是哪一段。</summary>
+    public void See(double from, double to)
+    {
+        seen = (from, to);
+        if (scroll is not null && (from < drawn.From || to > drawn.To)) Paint();
+    }
+
+    // 从别处跳过来的，亮一下
+
+    private Span? lamp;
+
+    public void Flash(Span range)
+    {
+        lamp = range;
+        After(() =>
+        {
+            if (lamp != range || range.End > editor.Draft.Text.Length) return;
+            glow.Children.Clear();
+            // 一行一行来，空行、行尾的换行符不亮。
+            for (var (at, text) = (range.Start, editor.Draft.Text); at < range.End && glow.Children.Count < 60;)
+            {
+                var stop = text.IndexOf('\n', at, range.End - at) is >= 0 and var found ? found : range.End;
+                if (!text.AsSpan(at, stop - at).IsWhiteSpace()) foreach (var (left, right, baseline) in places.Pieces(new Text.Span(at, stop))) Boxes.Glow(glow, left - 3, baseline - editor.Page.Size * 1.12, right - left + 6, editor.Page.Size * 1.5);
+                at = stop + 1;
+            }
+            Boxes.Fade(glow, () =>
+            {
+                if (lamp == range) glow.Children.Clear();
+            });
+        });
     }
 
     // 找到的几处
@@ -578,7 +636,7 @@ internal sealed partial class PageView : Grid, ISurface
     {
         if (Chosen is not { Length: > 0 } words) return;
         var parcel = new DataPackage();
-        parcel.SetText(words.Replace("\n", "\r\n"));
+        parcel.SetText(Give(words).Replace("\n", "\r\n"));
         Clipboard.SetContent(parcel);
     }
 
@@ -604,13 +662,15 @@ internal sealed partial class PageView : Grid, ISurface
     private void Down(PointerRoutedEventArgs args)
     {
         (isPressed, LastPoint, kept) = (true, args.GetCurrentPoint(this).Position, null);
-        if (args.KeyModifiers.HasFlag(VirtualKeyModifiers.Control) && GoalAt(LastPoint) is { } goal) After(() => Follow(goal));
+        if (!editor.IsSlip && args.KeyModifiers.HasFlag(VirtualKeyModifiers.Control) && GoalAt(LastPoint) is { } goal) After(() => Follow(goal));
     }
 
     private void Up()
     {
         if (!isPressed) return;
         isPressed = false;
+        // 条子不是用来写的，点一下就是要去那里；拖着选字的不算。
+        if (editor.IsSlip && Selection.IsEmpty && GoalAt(LastPoint) is { } goal) After(() => Follow(goal));
         if (!isStale) return;
         isStale = false;
         editor.SelectionChanged(this);

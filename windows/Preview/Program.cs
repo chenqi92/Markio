@@ -22,6 +22,11 @@ public static class Program
         var memory = new SavedMemory(Path.Combine(Platform.Home, "memory.json"));
         if (Environment.GetEnvironmentVariable("MARKIO_SKIN") is { Length: > 0 } skin) memory.Skin = skin;
         if (Enum.TryParse<Shade>(Environment.GetEnvironmentVariable("MARKIO_SHADE"), ignoreCase: true, out var shade)) memory.Shade = shade;
+        // 本机的假模型在哪里。只在还没挑过的时候填。
+        if (Environment.GetEnvironmentVariable("MARKIO_MODEL") is { Length: > 0 } fake && memory.Talking.Now is null)
+        {
+            memory.Talking = memory.Talking with { Now = new Markio.Chat.Pick("custom", "cha-large-2026", "", 262144), Bases = new Dictionary<string, string> { ["custom"] = fake }, Allowed = Environment.GetEnvironmentVariable("MARKIO_ALLOWED") is null ? [] : [fake.Replace("/v1", "")] };
+        }
     }
 
     /// <summary>头一次打开时放些东西进去：<c>MARKIO_DEMO</c> 下面每个文件夹当一处来源。</summary>

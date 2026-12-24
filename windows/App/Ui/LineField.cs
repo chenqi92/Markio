@@ -29,7 +29,7 @@ internal sealed partial class LineField : Grid
     /// <summary>字变了。程序自己填的不算。</summary>
     public event Action<string>? Typed;
 
-    /// <summary>先问一声的按键，返回真就是接了。</summary>
+    /// <summary>先问一声的按键，返回真就是接了。回车不管接没接，都不再往外传。</summary>
     public Func<VirtualKey, bool, bool> Press { get; init; } = (_, _) => false;
 
     private bool isFilling, isComposing;
@@ -64,6 +64,11 @@ internal sealed partial class LineField : Grid
         {
             if (isComposing) return;
             var isShift = Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
+            if (args.Key == VirtualKey.Enter)
+            {
+                args.Handled = this.After(() => Press(VirtualKey.Enter, isShift));
+                return;
+            }
             args.Handled = Press(args.Key, isShift);
         };
     }

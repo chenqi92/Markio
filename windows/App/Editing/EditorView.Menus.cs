@@ -76,7 +76,7 @@ internal sealed partial class EditorView
         var own = editor!;
         var isDoc = own.Card.IsDoc;
         return Menus.Of(
-            hands.Item(Does.Find), own.IsLocked ? null : hands.Item(Does.Replace), Menus.Split(),
+            hands.Item(Does.Find), own.IsLocked ? null : hands.Item(Does.Replace), Menus.Split(), hands.Jobs(),
             own.IsLocked ? null : hands.Lines(), Menus.Split(),
             hands.Item(Does.Wrap), hands.Item(Does.Blanks), hands.Item(Does.Focus), Menus.Split(),
             Menus.Item("复制全文", Glyph.Doc, () => CopyAll(own)),
@@ -100,7 +100,7 @@ internal sealed partial class EditorView
         var goal = page.GoalAt(page.LastPoint);
         var hasWords = page.Chosen.Length > 0;
         MenuFlyoutItemBase?[] open = goal is null ? [] : [Menus.Item("打开链接", Glyph.Link, () => Follow(goal)), Menus.Split()];
-        return Menus.Of([.. open, .. Clips(hasWords, page.Cut, page.Copy, page.Paste, page.ChooseAll), Menus.Split(), .. Shapes()]);
+        return Menus.Of([.. open, .. Clips(hasWords, page.Cut, page.Copy, page.Paste, page.ChooseAll), Menus.Split(), hands.Jobs(), .. Shapes()]);
     }
 
     private MenuFlyout HereInCode()
@@ -108,7 +108,7 @@ internal sealed partial class EditorView
         var own = code!;
         return Menus.Of([
             .. Clips(own.Chosen.Length > 0, own.Cut, own.Copy, own.Paste, () => editor!.Act(Text.CaretAction.Everything)), Menus.Split(),
-            editor!.IsLocked ? null : hands.Lines(), .. Shapes(), Menus.Split(), hands.Item(Does.Bookmark), hands.Item(Does.Fold)]);
+            hands.Jobs(), editor!.IsLocked ? null : hands.Lines(), .. Shapes(), Menus.Split(), hands.Item(Does.Bookmark), hands.Item(Does.Fold)]);
     }
 
     private IEnumerable<MenuFlyoutItemBase?> Clips(bool hasWords, Action cut, Action copy, Action paste, Action all)

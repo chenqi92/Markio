@@ -1,4 +1,5 @@
 using System.Net.NetworkInformation;
+using Markio.Chat;
 using Markio.Design;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
@@ -41,8 +42,10 @@ internal sealed partial class MainWindow : Window
     {
         (this.wardrobe, this.memory, this.first) = (wardrobe, memory, first);
         library = first?.library ?? new(Platform.Home, Platform.Files, Environment.MachineName, Platform.Secrets);
-        model = first?.model.Branch() ?? new AppModel(library, memory) { IsDesk = true, Diagrams = new Markio.Writing.Diagrams(Platform.Artist) };
+        model = first?.model.Branch() ?? new AppModel(library, memory) { IsDesk = true, Diagrams = new Markio.Writing.Diagrams(Platform.Artist), Assistant = new Assistant(Platform.Home, Platform.Secrets, memory) };
         adder = new AddPlace(this, model);
+        // 头一次往一个地方发，先说清楚发去哪里。
+        model.Chat!.Consent = async route => await Menus.Ask(root.XamlRoot, $"选中的字和你问到的笔记会发到 {route.Host}", null, "发");
         Title = "Markio";
         if (first is not null) model.Moved += Name;
         Content = root;
@@ -129,6 +132,12 @@ internal sealed partial class MainWindow : Window
         await model.Begin();
         await model.ShowTrees();
         await model.Restore();
+        // 上次开着给别的工具用的口子，接着开。开不了的在设置里说，不拦着人写字。
+        if (model.Assistant is { } assistant)
+        {
+            _ = model.Attempt(() => assistant.Serving.Begin(library));
+            assistant.Sensing.Begin(library);
+        }
         MarkioApp.Inbox.Listen(() => DispatcherQueue.TryEnqueue(() => _ = model.Attempt(Receive)));
     }
 
@@ -169,11 +178,12 @@ internal sealed partial class MainWindow : Window
         root.Children.Add(desk);
     }
 
-    public void OpenSettings() => _ = model.Attempt(async () =>
+    /// <param name="isAboutModels">直接看“模型”那一节。</param>
+    public void OpenSettings(bool isAboutModels = false) => _ = model.Attempt(async () =>
     {
         // 在里面换了主题，关掉以后已经是另一张纸了，光标要自己放回去。
         var wasWriting = desk?.IsWriting == true;
-        await SettingsDialog.Show(root.XamlRoot, model, wardrobe, adder);
+        await SettingsDialog.Show(root.XamlRoot, model, wardrobe, adder, isAboutModels);
         if (wasWriting) desk?.Write();
     });
 
@@ -256,11 +266,12 @@ internal sealed partial class MainWindow : Window
 
     /// <summary>在底下说一句。</summary>
     /// <param name="act">后面跟一个能点的，叫什么。</param>
-    public void Say(string words, string? act = null, Action? run = null)
+    /// <param name="isGood">做好了，不是没做成。</param>
+    public void Say(string words, string? act = null, Action? run = null, bool isGood = false)
     {
         if (toast is not null) root.Children.Remove(toast);
         Toast now = null!;
-        now = toast = new Toast(words, act, () =>
+        now = toast = new Toast(words, act, isGood: isGood, run: () =>
         {
             root.Children.Remove(now);
             run?.Invoke();

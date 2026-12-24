@@ -18,6 +18,7 @@ internal sealed partial class SearchPane : Grid, IPart
     private readonly Hands hands;
     private readonly StackPanel top = new() { Spacing = 6, Padding = new Thickness(10, 2, 10, 6) };
     private readonly Border told = new();
+    private readonly Part quotes = new();
     private readonly FixedRows rows = new(25);
     private readonly LineField words, filler, only;
     private readonly ContentControl options = new() { IsTabStop = false, VerticalAlignment = VerticalAlignment.Center }, tools = new() { IsTabStop = false, HorizontalContentAlignment = HorizontalAlignment.Stretch };
@@ -45,12 +46,12 @@ internal sealed partial class SearchPane : Grid, IPart
             Build();
         };
         foreach (var one in (UIElement[])[words, filler, only, tools]) top.Children.Add(one);
-        RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        for (var at = 0; at < 3; at++) RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         RowDefinitions.Add(new RowDefinition());
-        SetRow(told, 1);
-        SetRow(rows, 2);
-        foreach (var one in (UIElement[])[top, told, rows]) Children.Add(one);
+        SetRow(quotes, 1);
+        SetRow(told, 2);
+        SetRow(rows, 3);
+        foreach (var one in (UIElement[])[top, quotes, told, rows]) Children.Add(one);
         this.Named("查找");
         Sweep.Changed += Build;
         model.Side.Changed += Called;
@@ -117,6 +118,7 @@ internal sealed partial class SearchPane : Grid, IPart
             }),
             SideRow.Switch(Glyph.Swap, "替换", sweep.IsReplacing, () => Replace(!sweep.IsReplacing)));
         told.Child = sweep.Report is { } report ? ReportBox.Of(sweep, report) : sweep.Query.Words.Length > 0 ? Summary() : null;
+        quotes.Show(sweep.Quotes, () => sweep.Quotes.Count == 0 ? null : Make.Column(6, [.. sweep.Quotes.Select(Quote)]).With(it => it.Padding = new Thickness(10, 0, 10, 8)));
         var all = sweep.Rows;
         var change = sweep.IsReplacing ? (sweep.Query, sweep.Filler) : default;
         rows.Show(all.Count, at => (all[at], change, IsLead(all[at]), model.Doc is { } doc && all[at] is SweepRow.OfFile file && file.File.Doc == doc), at => Row(all[at]));
@@ -159,7 +161,7 @@ internal sealed partial class SearchPane : Grid, IPart
     private Grid Summary()
     {
         var sweep = Sweep;
-        var about = sweep.Failure ?? (sweep.Count > 0 ? $"{sweep.Files.Count} 个文件，{sweep.Count:N0} 处" + (sweep.IsPaused ? "，太多了，先列这些" : "") : sweep.IsDone ? "没有找到" : "");
+        var about = sweep.Failure ?? (sweep.Count > 0 ? $"{sweep.Files.Count} 个文件，{sweep.Count:N0} 处" + (sweep.IsPaused ? "，太多了，先列这些" : "") : sweep.IsDone && sweep.Quotes.Count == 0 ? "没有找到" : "");
         var words = Make.Words(about, Voice.Ui, 12.5, use: sweep.Failure is null ? Use.SideInk2 : Use.Bad, leading: 1.35, lines: 3);
         AutomationProperties.SetLiveSetting(words, AutomationLiveSetting.Polite);
         Button? act = sweep.IsPaused ? Small("接着找", () => _ = sweep.More()) : sweep.IsWriting || sweep.IsRunning && sweep.Count > 0 ? Small("停", sweep.Stop) : null;
@@ -168,6 +170,18 @@ internal sealed partial class SearchPane : Grid, IPart
         var line = Make.Line("*,Auto,Auto,Auto", 6, words, ring, act, all);
         (line.Padding, line.MinHeight) = (new Thickness(13, 0, 11, 6), 30);
         return line;
+    }
+
+    /// <summary>打的像问句，先摆两三句原文，点了跳到那一段。</summary>
+    private Flat Quote(Passage one)
+    {
+        var words = Words(new HitWords(one.Quote, [.. one.Marks], []), Use.SideInk).With(it => (it.TextWrapping, it.MaxLines, it.LineHeight) = (TextWrapping.Wrap, 4, 19));
+        var from = Make.Words(one.Section.Length > 0 && one.Section != one.Card.Name ? $"{one.Card.Name} · {one.Section}" : one.Card.Name, Voice.Ui, 12, use: Use.SideInk2);
+        var round = new CornerRadius(Math.Min(Worn.Skin.Radius, 8));
+        return new Flat(new Border { Child = Make.Column(2, words, from), Padding = new Thickness(9, 6, 9, 7), BorderBrush = Worn.Brush(Use.SideLine), BorderThickness = new Thickness(1), CornerRadius = round }, $"{one.Quote}，{one.Card.Name}", () => model.Show(one.Card.Id, one.Range))
+        {
+            HorizontalAlignment = HorizontalAlignment.Stretch, CornerRadius = round,
+        };
     }
 
     internal static Button Small(string name, Action act)

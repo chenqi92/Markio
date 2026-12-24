@@ -77,7 +77,7 @@ public sealed partial class Editor
             return [.. Model.Docs.Where(it => it.Id != Doc && it.Original is null && it.Name.Contains(asking.Words, StringComparison.CurrentCultureIgnoreCase)).Take(MostCards).Select(it => new Choice(it.Name, Glyph.Doc, it.Folder, it, null))];
         }
         // 说得正好的排在前面。
-        return [.. Acts.Commands.Where(it => it.IsLike(asking.Words)).OrderBy(it => !it.IsExactly(asking.Words)).Select(it => new Choice(it.Name, it.Glyph ?? Glyph.Lines, "", null, it))];
+        return [.. Acts.Commands.Where(it => it.IsLike(asking.Words) && (it.Job is null || Model.Assistant?.Now is not null)).OrderBy(it => !it.IsExactly(asking.Words)).Select(it => new Choice(it.Name, it.Glyph ?? Glyph.Lines, "", null, it))];
     }
 
     /// <summary>列着东西的时候，上下键、回车、退出键归它用。返回假是没列着。</summary>

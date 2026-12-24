@@ -57,6 +57,8 @@ public class LayersTests
         Assert.False(first.IsCompleted);
         name.End(Answer.Yes);
         Assert.Equal(Answer.Yes, await second);
+        // 下面的还要回来，键盘先别还给对话框底下。
+        Assert.False(layers.IsEmpty);
         await Settle();
         Assert.Equal("开设置", seen[^1]);
         Assert.False(first.IsCompleted);

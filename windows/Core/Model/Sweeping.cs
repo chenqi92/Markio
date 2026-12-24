@@ -81,6 +81,9 @@ public sealed class Sweeping
     /// <summary>点到了哪一处。</summary>
     public string? Lead { get; set; }
 
+    /// <summary>打的像一句问话，笔记里能回答它的两三段。摆在结果上面。</summary>
+    public IReadOnlyList<Passage> Quotes { get; private set; } = [];
+
     public IReadOnlyList<SweepFile> Files => files;
     public IReadOnlyList<SweepFile> SkippedFiles => skipped;
     public bool IsRunning { get; private set; }
@@ -131,7 +134,7 @@ public sealed class Sweeping
         (IsPaused, Failure, most, asked) = (false, null, Step, null);
         if (Query.Words.Length == 0)
         {
-            (files, skipped, IsDone, IsRunning, Lead) = ([], [], false, false, null);
+            (files, skipped, IsDone, IsRunning, Lead, Quotes) = ([], [], false, false, null, []);
             Changed?.Invoke();
             return;
         }
@@ -145,6 +148,11 @@ public sealed class Sweeping
             mine.Token.ThrowIfCancellationRequested();
             (files, skipped, Lead, asked) = ([], [], null, ask.Query);
             if (isNew) Report = null;
+            // 先摆出来，后面照字面找的慢慢来。
+            var quotes = !IsReplacing && !ask.Query.IsRegex && Chat.Question.Is(ask.Query.Words) ? await model.Library.Ask(ask.Query.Words, 3, ScopeOf(ask.Reach)) : null;
+            mine.Token.ThrowIfCancellationRequested();
+            Quotes = quotes is { Match: not Chat.Match.Nothing } ? quotes.Found : [];
+            if (Quotes.Count > 0) Changed?.Invoke();
             flow = model.Library.Grep(ask.Query, ScopeOf(ask.Reach), new Glob(ask.Only), mine.Token).GetAsyncEnumerator(mine.Token);
             await Pull(mine.Token);
             if (files.Count == 0 && !IsReplacing && Failure is null) await Loosely(ask, mine.Token);
@@ -155,7 +163,7 @@ public sealed class Sweeping
         }
         catch (Trouble trouble)
         {
-            (files, skipped, Failure) = ([], [], trouble.Message);
+            (files, skipped, Failure, Quotes) = ([], [], trouble.Message, []);
         }
         if (mine.IsCancellationRequested) return;
         (IsRunning, IsDone) = (false, true);
@@ -356,6 +364,12 @@ public sealed class Sweeping
     /// <summary>改一节的标题，指到它的链接一起改。<paramref name="leaving"/> 里的几处不改。返回改了多少，空的是没做成。</summary>
     public Task<ReplaceReport?> Retitle(Retitling plan, IReadOnlySet<string> leaving) =>
         IsWriting ? Task.FromResult<ReplaceReport?>(null) : Write(async cancel => await model.Library.Retitle(plan, leaving, cancel));
+
+    /// <summary>人点过头的几处改动写进去，算一次，能撤销。空的是没做成。</summary>
+    public Task<ReplaceReport?> Apply(IReadOnlyList<Proposal> all) => IsWriting ? Task.FromResult<ReplaceReport?>(null) : Write(async cancel => await model.Library.Apply(all, cancel));
+
+    /// <summary>撤销指定的那一次，不一定是最近一次。</summary>
+    public Task<ReplaceReport?> Undo(ReplaceReport report) => IsWriting ? Task.FromResult<ReplaceReport?>(null) : Write(async cancel => await model.Library.Undo(report, cancel));
 
     /// <summary>改名也走这里，做完说改了多少，能撤销。</summary>
     private async Task<ReplaceReport?> Write(Func<CancellationToken, Task<ReplaceReport?>> change)

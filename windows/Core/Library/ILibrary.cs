@@ -140,6 +140,11 @@ public interface ILibrary : IAsyncDisposable
     /// </summary>
     Task<ReplaceReport> Replace(IReadOnlyList<FileHits> files, Query query, string words, CancellationToken cancel = default);
 
+    /// <summary>
+    /// 人点过头的几处改动，一次写进去。写之前每个文件重新读，对不上的那一处跳过、说出来；旧的一版都留着，能用 <see cref="Undo"/> 一次改回去。
+    /// </summary>
+    Task<ReplaceReport> Apply(IReadOnlyList<Proposal> all, CancellationToken cancel = default);
+
     /// <summary>刚才那一次全部改回去。后来又改过的跳过，说出来。给出来的也能再撤销，就是重做。</summary>
     Task<ReplaceReport> Undo(ReplaceReport report, CancellationToken cancel = default);
 
@@ -237,6 +242,17 @@ public interface ILibrary : IAsyncDisposable
     /// <summary>正文里写的链接指向哪几篇，近的在前。</summary>
     Task<IReadOnlyList<DocCard>> Follow(string target, DocId from);
     Task<IReadOnlyList<Found>> Search(string query, int limit = 50);
+
+    /// <summary>找能回答 <paramref name="question"/> 的几段，像的在前。不用模型，照字面打分。</summary>
+    /// <param name="scope">空的是全部来源。</param>
+    /// <param name="near">意思相近的那几段和像几成，照 <see cref="PartMark.Hash"/> 记。给了就和字面的合着排。</param>
+    Task<Sought> Ask(string question, int most = 12, Scope? scope = null, IReadOnlyDictionary<long, double>? near = null);
+
+    /// <summary>索引里现在一共有哪几段。</summary>
+    Task<IReadOnlyList<PartMark>> Parts();
+
+    /// <summary>照给的先后，已经不在了的不给。</summary>
+    Task<IReadOnlyList<PartText>> Parts(IReadOnlyList<long> keys);
     Task<IReadOnlyList<Found>> Backlinks(DocId id);
     Task<IReadOnlyList<TagCount>> Tags();
     Task<IReadOnlyList<DocCard>> Docs(string tag);

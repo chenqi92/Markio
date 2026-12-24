@@ -17,6 +17,7 @@ public enum Does
     NextSame, AllSame, CaretAbove, CaretBelow, SplitCarets, Tool, DropMarked, KeepMarked,
     Fold, FoldAll, UnfoldAll, Bookmark, NextBookmark, LastBookmark, ForgetBookmarks,
     Format, Picture, Ink,
+    Chat, Task,
 }
 
 /// <summary>要有什么才做得了。用不上的在菜单里是灰的，在快速打开里不出现。</summary>
@@ -35,6 +36,9 @@ public enum Need
 
     /// <summary>找到了几处，变得成几个光标。</summary>
     Hits,
+
+    /// <summary>有面板；选好了模型，正开着一篇。</summary>
+    Chat, Model,
 }
 
 /// <summary>键盘要停在哪里，这个快捷键才算数。停在搜索框里的时候，正文的键不归它管。</summary>
@@ -50,6 +54,9 @@ public sealed record Act(string Name, Does Does, Need Need = Need.Nothing, Reach
 
     public LineTool? Tool { get; init; }
     public TextKey? Format { get; init; }
+
+    /// <summary>让模型做的一件。</summary>
+    public Chat.ChatTask? Job { get; init; }
     public Glyph? Glyph { get; init; }
 
     /// <summary>在行首打 <c>/</c> 时，拼音、英文怎么找得到它。</summary>
@@ -133,6 +140,11 @@ public static class Acts
         Of("自动换行", Does.Wrap, "Alt+Z"), Of("空格和制表符", Does.Blanks), Of("放大", Does.ZoomIn, "Ctrl+="), Of("缩小", Does.ZoomOut, "Ctrl+-"), Of("原来大小", Does.ZoomBack, "Ctrl+0"),
     ];
 
+    /// <summary>面板，和让模型在这一篇里做的几件。名字、找得到的写法都照几端共用的那一份。</summary>
+    public static readonly Act Chat = Of("问一问", Does.Chat, "Ctrl+J", Need.Chat, glyph: Glyph.Chat);
+
+    public static readonly IReadOnlyList<Act> Jobs = [.. Markio.Chat.Shared.Tasks.Select(job => Of(job.NeedsWords ? job.Name + "…" : job.Name, Does.Task, need: Need.Model, glyph: Glyph.Chat) with { Job = job, Aliases = job.Keys })];
+
     public static readonly IReadOnlyList<Act> Views = [Of("源码", Does.Source, "Ctrl+1", Need.Editor, glyph: Glyph.Code), Of("对照", Does.Both, "Ctrl+2", Need.Mode), Of("排版", Does.Page, "Ctrl+3", Need.Mode)];
 
     public static readonly IReadOnlyList<Act> Carets =
@@ -204,12 +216,12 @@ public static class Acts
     ];
 
     /// <summary>行首打 <c>/</c> 时列出来的。</summary>
-    public static readonly IReadOnlyList<Act> Commands = [.. Headings.Skip(1), .. Blocks, .. Extras, .. Inserts];
+    public static readonly IReadOnlyList<Act> Commands = [.. Headings.Skip(1), .. Blocks, .. Extras, .. Inserts, .. Jobs];
 
     /// <summary>快速打开里打 <c>&gt;</c> 列的全部，照这个先后。</summary>
     public static readonly IReadOnlyList<Act> All =
     [
-        .. Make, .. Doc, .. Edit, .. Go.Skip(2), .. Views, .. Show, .. Places, .. Tabs, .. Carets, .. Moves, .. Sorts, .. Tidies, .. Cases, .. Folds, .. Marks, .. Headings, .. Inks, .. Blocks, .. Extras, .. Inserts,
+        .. Make, .. Doc, .. Edit, .. Go.Skip(2), .. Views, .. Show, .. Places, .. Tabs, .. Carets, .. Moves, .. Sorts, .. Tidies, .. Cases, .. Folds, .. Marks, .. Headings, .. Inks, .. Blocks, .. Extras, .. Inserts, Chat, .. Jobs,
     ];
 
     /// <summary>有快捷键的全部，键到事。</summary>
@@ -233,6 +245,7 @@ public static class Acts
             Need.Closed => model.Tabs.Closed.Count > 0,
             Need.Back => model.CanGoBack,
             Need.Ahead => model.CanGoAhead,
+            Need.Chat => model.Assistant is not null,
             _ when editor is null => false,
             Need.Editor => true,
             Need.Writing => !editor.IsLocked,
@@ -241,6 +254,7 @@ public static class Acts
             Need.Coding => editor.Mode != ViewMode.Page,
             Need.Lines => editor.Mode != ViewMode.Page && !editor.IsLocked,
             Need.Marked => editor.Mode != ViewMode.Page && editor.Bookmarks.Count > 0,
+            Need.Model => model.Assistant?.Now is not null && editor.Card.IsDoc,
             Need.Hits => editor.Mode != ViewMode.Page && editor.Finding.Hits.Count > 0,
             _ => false,
         };

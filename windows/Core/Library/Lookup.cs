@@ -1,3 +1,4 @@
+using Markio.Chat;
 using Markio.Text;
 
 namespace Markio;
@@ -108,6 +109,40 @@ internal sealed class Lookup(Sites sites, Keeper keeper)
         }
         return output;
     }
+
+    public async Task<Sought> Answers(string question, int most, Scope? scope, IReadOnlyDictionary<long, double>? near = null)
+    {
+        var within = scope switch
+        {
+            Scope.InPlace it => Ids(card => card.Place == it.Place),
+            Scope.InFolder it => Ids(card => new Where(card.Place, card.Path).IsInside(new Where(it.Place, it.Path))),
+            Scope.InDocs it => it.Docs.ToHashSet(),
+            _ => null,
+        };
+        var (found, asked) = await Ask(index => index.Answers(question, most, within, near));
+        var output = new List<Passage>();
+        // 打分按两个字一块。只问一个字的对不上，照平常的搜索找，不然写过的也会说成没写过。
+        if (found.Count == 0 && asked.Count > 0 && asked.TrueForAll(word => word.EnumerateRunes().Count() == 1))
+        {
+            output.AddRange((await Search(question, most * 4)).Where(one => one.Range is not null && within?.Contains(one.Card.Id) != false).Take(most).Select(one => new Passage(one.Card, "", one.Snippet, one.Range!.Value, 0, 0, one.Snippet, one.Marks)));
+            return new Sought(output.Count > 0 ? Match.Maybe : Match.Nothing, output);
+        }
+        foreach (var one in found)
+        {
+            if (Records.Shelf.Card(one.Doc) is not { } card) continue;
+            var (quote, marks) = Question.Quote(one.Text, asked, 150);
+            output.Add(new Passage(card, one.Section, one.Text, one.Range, one.Score, one.Cover, quote.Replace('\n', ' ').Replace('\t', ' '), [.. marks]));
+        }
+        // 字面对不上、意思相近的，算“也许”。
+        var match = Question.Judge(output.Select(one => one.Cover));
+        return new Sought(match == Match.Nothing && near is { Count: > 0 } && output.Count > 0 ? Match.Maybe : match, output);
+
+        HashSet<DocId> Ids(Func<DocCard, bool> isIn) => [.. Records.Shelf.Cards().Where(isIn).Select(card => card.Id)];
+    }
+
+    public async Task<IReadOnlyList<PartMark>> Parts() => await Ask(index => index.Parts());
+
+    public async Task<IReadOnlyList<PartText>> Parts(IReadOnlyList<long> keys) => await Ask(index => index.Parts(keys));
 
     public async Task<IReadOnlyList<Found>> Backlinks(DocId id)
     {

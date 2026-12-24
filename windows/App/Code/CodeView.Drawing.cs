@@ -192,6 +192,7 @@ internal sealed partial class CodeView
             Cover(marks[at], rows, shift, at == markAt ? now : mark, isLine: false);
             if (at == markAt) Cover(marks[at], rows, shift, Worn.Brush(Use.Accent), isLine: false, isUnder: true);
         }
+        if (lamp is { } lit && lit.End >= seen.Start && lit.Start <= seen.End) Cover(lit, rows, shift, now, isLine: false);
         foreach (var caret in carets.All)
         {
             if (!caret.Range.IsEmpty && caret.Range.End >= seen.Start && caret.Range.Start <= seen.End) Cover(caret.Range, rows, shift, sel, isLine: true);

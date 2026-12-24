@@ -81,6 +81,9 @@ internal sealed class LineArt(Editor editor, Canvas below, Canvas above, Places 
         return low;
     }
 
+    /// <summary>末一行的底在哪里。</summary>
+    public double Bottom => editor.Sheet.Rows is [.., var last] ? Of(last, false, true).Bottom : 0;
+
     public double Top(Sheet.Row row) => places.Baseline(row.Start) - row.Look.Baseline - row.Look.SpaceAbove;
 
     private Place Of(Sheet.Row row, bool isTop, bool isEnd)

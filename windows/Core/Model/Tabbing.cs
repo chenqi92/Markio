@@ -18,6 +18,14 @@ public sealed partial class AppModel
     /// <summary>画图表的。没有给就是画不了，图表照原文放着。</summary>
     public Diagrams? Diagrams { get; set; }
 
+    /// <summary>模型那一头，几个窗口共用一份。没有给就没有面板。</summary>
+    public Chat.Assistant? Assistant { get; set; }
+
+    private Chat.ChatState? chat;
+
+    /// <summary>这个窗口的面板。</summary>
+    public Chat.ChatState? Chat => Assistant is null ? null : chat ??= new Chat.ChatState(this, Assistant, main is null);
+
     /// <summary>主窗口是库模式：开着的排成标签，不看的也留着。</summary>
     public bool IsDesk { get; set; }
 

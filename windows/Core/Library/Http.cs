@@ -54,6 +54,39 @@ internal interface ITransport
     Task<HttpReply> Send(HttpAsk ask, CancellationToken cancel);
 }
 
+/// <summary>边收边看的：回应的头先到，内容来一点给一点。</summary>
+internal interface IStreams
+{
+    /// <summary>不跟着跳转，免得把密钥带到没说好的地方。</summary>
+    /// <param name="patience">这么久没有动静就算断了。</param>
+    Task<HttpFlow> Open(HttpAsk ask, TimeSpan patience, CancellationToken cancel);
+}
+
+/// <summary>正在来的一个回应。用完要关，没收完的就此不收。</summary>
+/// <param name="read">取一点，没有了是 0。断了、等太久了抛 <see cref="Trouble"/>。</param>
+internal sealed class HttpFlow(int status, IReadOnlyDictionary<string, string> headers, Func<Memory<byte>, CancellationToken, ValueTask<int>> read, Action close) : IAsyncDisposable
+{
+    public int Status => status;
+
+    public string? Header(string name) => headers.GetValueOrDefault(name);
+
+    public ValueTask<int> Read(Memory<byte> into, CancellationToken cancel) => read(into, cancel);
+
+    /// <summary>全收下来，最多 <paramref name="most"/> 个字节。</summary>
+    public async Task<string> Text(int most, CancellationToken cancel)
+    {
+        var (body, chunk) = (new MemoryStream(), new byte[16_384]);
+        while (body.Length < most && await read(chunk, cancel).ConfigureAwait(false) is > 0 and var size) body.Write(chunk, 0, size);
+        return System.Text.Encoding.UTF8.GetString(body.GetBuffer(), 0, (int)Math.Min(body.Length, most));
+    }
+
+    public ValueTask DisposeAsync()
+    {
+        close();
+        return ValueTask.CompletedTask;
+    }
+}
+
 /// <summary>一台服务器：带上凭据，跟着跳转。</summary>
 /// <param name="authorize">给请求加上凭据。只对用户填的那台主机调用。</param>
 internal sealed class Server(Uri home, ITransport transport, Func<HttpAsk, HttpAsk> authorize)

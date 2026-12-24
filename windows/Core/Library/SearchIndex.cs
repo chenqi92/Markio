@@ -11,7 +11,7 @@ internal sealed partial class SearchIndex(string file) : IDisposable
     public sealed record Entry(Shelf.Row Row, Reading Reading);
 
     /// <summary>改了切词的办法或者下面的结构，就要加一。</summary>
-    private const int Layout = 1;
+    private const int Layout = 3;
 
     /// <summary>全文索引不另存一份原文，删的时候要交回当初写进去的字，所以 docs.names 和 blocks.text 要留着。</summary>
     private const string Schema = """
@@ -26,7 +26,10 @@ internal sealed partial class SearchIndex(string file) : IDisposable
         CREATE INDEX tags_key ON tags (key);
         CREATE TABLE todos (doc INTEGER, mark INTEGER, text TEXT);
         CREATE INDEX todos_doc ON todos (doc);
-        CREATE VIRTUAL TABLE words USING fts5(names, body, content = '', tokenize = 'ascii', prefix = '1')
+        CREATE VIRTUAL TABLE words USING fts5(names, body, content = '', tokenize = 'ascii', prefix = '1');
+        CREATE TABLE parts (key INTEGER PRIMARY KEY, doc INTEGER, start INTEGER, end INTEGER, size INTEGER, hash INTEGER, title TEXT, section TEXT, text TEXT);
+        CREATE INDEX parts_doc ON parts (doc);
+        CREATE VIRTUAL TABLE asks USING fts5(title, section, body, content = '', contentless_delete = 1, tokenize = 'ascii', detail = column)
         """;
 
     /// <summary>隔开几段的记号，免得上一段的末尾和下一段的开头连成一个词。</summary>
@@ -100,7 +103,7 @@ internal sealed partial class SearchIndex(string file) : IDisposable
                 {
                     used.Dispose();
                     Database.Delete(file);
-                    (ends, isEmptied) = (null, true);
+                    (ends, isEmptied, sizes) = (null, true, null);
                     resets++;
                 }
             }
@@ -113,6 +116,7 @@ internal sealed partial class SearchIndex(string file) : IDisposable
     private void Change(Action<Database> work) => Use(ends => ends.Writing, db =>
     {
         db.Transaction(() => work(db));
+        Interlocked.Increment(ref changes);
         return 0;
     });
 
@@ -165,6 +169,7 @@ internal sealed partial class SearchIndex(string file) : IDisposable
             }
         }
         foreach (var todo in reading.Todos) db.Run("INSERT INTO todos VALUES (?1, ?2, ?3)", key, todo.Mark, todo.Text);
+        PutParts(key, row.Title ?? Paths.Stem(row.Path), reading.Parts, db);
     }
 
     public void Remove(IReadOnlyCollection<DocId> ids)
@@ -184,8 +189,9 @@ internal sealed partial class SearchIndex(string file) : IDisposable
         if (db.Rows("SELECT key, names FROM docs WHERE doc = ?1", row => (row.Long(0), row.Text(1)), id) is not [var (key, names)]) return null;
         var texts = db.Rows("SELECT text FROM blocks WHERE doc = ?1 ORDER BY seq", row => row.Text(0), key);
         db.Run("INSERT INTO words (words, rowid, names, body) VALUES ('delete', ?1, ?2, ?3)", key, names, Body(texts));
+        db.Run("DELETE FROM asks WHERE rowid IN (SELECT key FROM parts WHERE doc = ?1)", key);
         db.Run("DELETE FROM docs WHERE key = ?1", key);
-        foreach (var table in (string[])["blocks", "links", "tags", "todos"]) db.Run($"DELETE FROM {table} WHERE doc = ?1", key);
+        foreach (var table in (string[])["blocks", "links", "tags", "todos", "parts"]) db.Run($"DELETE FROM {table} WHERE doc = ?1", key);
         return key;
     }
 

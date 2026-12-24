@@ -222,6 +222,26 @@ internal sealed partial class CodeView : Pointed, ICodeSurface
         Later();
     }
 
+    /// <summary>从别处跳过来的一段。画的时候照现在滚到的地方来，所以只记着是哪一段、还亮不亮。</summary>
+    private Span? lamp;
+
+    public async void Flash(Span range)
+    {
+        lamp = range;
+        Later();
+        await Task.Delay(1500);
+        if (lamp != range) return;
+        lamp = null;
+        Later();
+    }
+
+    /// <summary>这一段在屏幕上从多高到多高。</summary>
+    public (double Left, double Top, double Bottom) Spot(Span range)
+    {
+        var row = layout.At(Math.Min(range.Start, editor.Draft.Length));
+        return (GutterWide + Lead + Math.Max(0, layout.X(layout.Row(row), Math.Min(range.Start, editor.Draft.Length)) - left), row * High - top, (layout.At(Math.Min(range.End, editor.Draft.Length)) + 1) * High - top);
+    }
+
     public void Show(Span range)
     {
         var (from, to) = (layout.At(range.Start) * High, (layout.At(range.End) + 1) * High);

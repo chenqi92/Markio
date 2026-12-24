@@ -1,4 +1,5 @@
 using Markio.Design;
+using Markio.Ui.Chat;
 using Markio.Ui.Editing;
 using Markio.Ui.Side;
 using Microsoft.UI.Input;
@@ -61,6 +62,9 @@ internal sealed partial class Desk : Grid
         }
         middle.Background = Worn.Brush(Use.Page);
         middle.Children.Add(rest);
+        middle.ColumnDefinitions.Add(new ColumnDefinition());
+        middle.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(0) });
+        middle.SizeChanged += (_, _) => SettleChat();
         top.Background = Worn.Brush(Use.Bar);
         ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         ColumnDefinitions.Add(new ColumnDefinition());
@@ -74,6 +78,7 @@ internal sealed partial class Desk : Grid
         model.Moved += Moved;
         model.Side.Changed += Settle;
         model.Tabs.Changed += PruneRest;
+        if (model.Chat is { } chat) chat.Changed += SettleChat;
         SizeChanged += (_, _) => Settle();
         AddHandler(PreviewKeyDownEvent, new KeyEventHandler((_, args) => Down(args)), false);
         AddHandler(PreviewKeyUpEvent, new KeyEventHandler((_, args) => Up(args.Key)), true);
@@ -94,11 +99,14 @@ internal sealed partial class Desk : Grid
     public EditorView.Baton Detach()
     {
         var left = View?.Detach() ?? default;
-        foreach (var view in views.Where(it => it != View)) view.Detach();
+        // 藏着的那几页交不过去，正做着的事停下。
+        foreach (var view in views.Where(it => it != View)) view.Detach().Errand?.Stop();
         views.Clear();
         model.Moved -= Moved;
         model.Side.Changed -= Settle;
         model.Tabs.Changed -= PruneRest;
+        if (model.Chat is { } chat) chat.Changed -= SettleChat;
+        panel?.Leave();
         Menus.Closed -= Return;
         Side.Leave();
         tabs.Leave();
@@ -245,7 +253,7 @@ internal sealed partial class Desk : Grid
             var old = views[0];
             views.RemoveAt(0);
             middle.Children.Remove(old.Body);
-            old.Detach();
+            old.Detach().Errand?.Stop();
         }
     }
 
@@ -308,6 +316,7 @@ internal sealed partial class Desk : Grid
         (seam.Visibility, seam.Margin) = (isOut && isRoomy ? Visibility.Visible : Visibility.Collapsed, new Thickness(wide - Seam.Wide / 2, 0, 0, 0));
         ColumnDefinitions[0].Width = new GridLength(isOut && isRoomy ? wide : 0);
         tabs.Visibility = status.Visibility = isFocusing ? Visibility.Collapsed : Visibility.Visible;
+        SettleChat();
         // 侧栏收着，开它的按钮、新建都到最上面来。
         var isBare = !isOut || !isRoomy;
         List<UIElement> before = [];
@@ -323,6 +332,79 @@ internal sealed partial class Desk : Grid
         memory.Zoom = zoom;
         View?.Settle();
         status.Look();
+    }
+
+    // 面板：和大纲换着用右边那一栏，窄的时候盖住整个主区
+
+    private ChatPane? panel;
+    private Seam? edge;
+    private bool isAbreast = true, isCovering;
+
+    /// <summary>面板看得见。</summary>
+    public bool IsChatOut => model.Chat?.IsShown == true && (isAbreast || isCovering) && !isFocusing;
+
+    /// <summary>快捷键：没开就打开；开着、光标不在里面就过去；在里面就收起来。</summary>
+    public void TurnChat()
+    {
+        if (IsChatOut && panel is not null && !IsIn(panel)) panel.Enter();
+        else ShowChat(!IsChatOut);
+    }
+
+    public void ShowChat(bool isOut)
+    {
+        if (model.Chat is not { } chat || isOut == IsChatOut) return;
+        if (isOut) IsFocusing = false;
+        isCovering = isOut;
+        chat.Show(isOut);
+        SettleChat();
+        View?.Settle();
+        if (isOut) panel?.Enter();
+        else View?.Write();
+    }
+
+    /// <summary>窄的时候盖着正文的先让开，那边要用。</summary>
+    public void Uncover()
+    {
+        if (IsChatOut && !isAbreast) ShowChat(false);
+    }
+
+    private void SettleChat()
+    {
+        if (model.Chat is not { } chat || middle.ActualWidth < 1) return;
+        var was = isAbreast;
+        isAbreast = middle.ActualWidth - chat.Width >= 400;
+        // 从宽变窄，面板先收起来，不盖住正看着的。
+        if (was && !isAbreast) isCovering = false;
+        var isOut = IsChatOut;
+        if (isOut && panel is null)
+        {
+            panel = new ChatPane(model, hands, chat, () => ShowChat(false));
+            edge = new Seam(middle, x => chat.Resize(middle.ActualWidth - x), () => chat.Resize(360)) { HorizontalAlignment = HorizontalAlignment.Left };
+            // 后来打开的几页在它下面。
+            Canvas.SetZIndex(panel, 5);
+            Canvas.SetZIndex(edge, 6);
+            middle.Children.Add(panel);
+            middle.Children.Add(edge);
+        }
+        else if (!isOut && panel is not null)
+        {
+            // 正在里面打字的，拿走之前先把键盘接回来，不然它会跳到左上角的按钮上去。
+            var wasIn = IsIn(panel);
+            if (wasIn) rest.Focus(FocusState.Programmatic);
+            panel.Leave();
+            middle.Children.Remove(panel);
+            middle.Children.Remove(edge);
+            (panel, edge) = (null, null);
+            if (wasIn) View?.Write();
+            View?.Settle();
+        }
+        middle.ColumnDefinitions[1].Width = new GridLength(isOut && isAbreast ? chat.Width : 0);
+        if (panel is null || edge is null) return;
+        SetColumn(panel, isAbreast ? 1 : 0);
+        SetColumnSpan(panel, isAbreast ? 1 : 2);
+        SetColumn(edge, 1);
+        edge.Margin = new Thickness(-Seam.Wide / 2, 0, 0, 0);
+        edge.Visibility = isAbreast ? Visibility.Visible : Visibility.Collapsed;
     }
 
     // 快速打开
@@ -357,6 +439,15 @@ internal sealed partial class Desk : Grid
         var held = (IsHeld(VirtualKey.Control) ? Held.Ctrl : 0) | (IsHeld(VirtualKey.Shift) ? Held.Shift : 0) | (IsHeld(VirtualKey.Menu) ? Held.Alt : 0);
         if (args.Key == VirtualKey.Escape && held == Held.None && quick is null)
         {
+            if (panel is not null && IsIn(panel))
+            {
+                // 正说着的停下；没说着的，光标回正文。窄的时候面板盖着正文，也收起来。
+                args.Handled = true;
+                if (panel.Escape()) return;
+                Uncover();
+                View?.Write();
+                return;
+            }
             // 几个光标、选着的字、列出来的链接、写着的手写，由它们自己先收。
             if (View is not { IsHolding: false } view) return;
             if (view.Escape()) args.Handled = true;

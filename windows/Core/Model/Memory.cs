@@ -33,6 +33,9 @@ public interface IMemory
     bool ShowsOutline { get => false; set { } }
     double Split { get => 0.5; set { } }
 
+    /// <summary>用哪家的哪个模型，问过哪些地址。</summary>
+    Chat.Talking Talking { get => new(); set { } }
+
     /// <summary>窗口上次多大、放在哪里：左、上、宽、高。</summary>
     IReadOnlyList<int>? Window { get; set; }
 }

@@ -52,7 +52,7 @@ public class ShellTests : DesktopBench
         Assert.DoesNotContain(keys, key => key.With.HasFlag(Held.Ctrl | Held.Alt));
         // 没按着别的键就会打出字来的，不能拿来做事。
         Assert.DoesNotContain(keys, key => key.With is Held.None or Held.Shift && key.Code is < 0x70 or > 0x87);
-        Assert.Null(Acts.Of(Chord.Parse("Ctrl+J"), Reaches.Code));
+        Assert.Equal(Does.Chat, Acts.Of(Chord.Parse("Ctrl+J"), Reaches.Anywhere)?.Does);
         Assert.Equal(all.Count, all.Select(act => act.Name).Distinct().Count());
         Assert.All(Enum.GetValues<Does>(), does => Assert.Contains(all, act => act.Does == does));
         Assert.All(all, act => Assert.True(act.Does != Does.Tool || act.Tool is not null));

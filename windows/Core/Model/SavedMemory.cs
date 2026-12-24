@@ -22,6 +22,7 @@ public sealed class SavedMemory : IMemory
         public double Zoom { get; init; } = 1;
         public bool ShowsOutline { get; init; }
         public double Split { get; init; } = 0.5;
+        public Chat.Talking Talking { get; init; } = new();
     }
 
     private readonly string file;
@@ -54,6 +55,8 @@ public sealed class SavedMemory : IMemory
     public double Zoom { get => Markio.Zoom.Fit(kept.Zoom); set => Keep(kept with { Zoom = value }); }
     public bool ShowsOutline { get => kept.ShowsOutline; set => Keep(kept with { ShowsOutline = value }); }
     public double Split { get => Math.Clamp(kept.Split, 0.1, 0.9); set => Keep(kept with { Split = value }); }
+
+    public Chat.Talking Talking { get => kept.Talking; set => Keep(kept with { Talking = value }); }
 
     public IReadOnlyDictionary<string, int> BookColors
     {

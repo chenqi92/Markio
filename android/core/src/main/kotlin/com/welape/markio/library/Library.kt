@@ -162,6 +162,9 @@ interface Library {
      */
     suspend fun replace(files: List<FileHits>, query: Query, words: String, goesOn: () -> Boolean = { true }): ReplaceReport
 
+    /** 照人点过头的单子改。写之前再看一眼：那几个字还在、而且只有一处才换；要新建的那里已经有了就跳过。能用 [undo] 一次改回去，新建的进回收站。 */
+    suspend fun carryOut(changes: List<Proposal>): ReplaceReport
+
     /** 刚才那一次全部改回去。后来又改过的跳过。给出来的也能再撤销，就是重做。 */
     suspend fun undo(report: ReplaceReport): ReplaceReport
 
@@ -212,6 +215,15 @@ interface Library {
     suspend fun locate(target: String, from: DocID): String?
     suspend fun follow(target: String, from: DocID): List<DocCard>
     suspend fun search(query: String, limit: Int = 50, place: PlaceID? = null): List<Found>
+
+    /** 能回答这句话的几段，照字面打分，不用模型。`scope` 是在哪里找。 */
+    suspend fun answers(question: String, scope: Scope = Scope.All, most: Int = 12): Answers
+
+    /** 每一篇现在是哪一版，变了的才用重新看。 */
+    suspend fun editions(): Map<DocID, String>
+
+    /** 这几篇切成的一段段，和 [answers] 切得一样。 */
+    suspend fun passages(docs: Collection<DocID>): List<Answered>
     suspend fun backlinks(id: DocID): List<Found>
     suspend fun tags(): List<TagCount>
     suspend fun docs(tag: String): List<DocCard>

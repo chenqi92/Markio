@@ -60,6 +60,12 @@ internal sealed class Refused(message: String) : Exception(message) {
     class No(override val trouble: Trouble) : Refused(trouble.message)
 }
 
+/** 一边来一边给的。 */
+internal interface Streaming : Transport {
+    /** 成了的先叫一声 `begin`，再一收到就交给 `take`，它说假就不收了；没成的整个收下来放在回应里。都在网络的线程上叫。 */
+    suspend fun stream(request: HttpRequest, begin: () -> Unit = {}, take: (ByteArray, Int) -> Boolean): HttpReply
+}
+
 /** `Sun, 06 Nov 1994 08:49:37 GMT`，连同破折号隔开的老写法都自己拆：格式化器认得太死。 */
 internal object HttpDate {
     private val months = listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")

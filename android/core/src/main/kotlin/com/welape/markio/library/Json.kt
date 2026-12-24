@@ -25,24 +25,41 @@ internal object Json {
         out.append('"')
         for (unit in text) when {
             unit == '"' || unit == '\\' -> out.append('\\').append(unit)
+            unit == '\n' -> out.append("\\n")
             unit < ' ' || unit.isSurrogate() -> out.append("\\u").append("%04x".format(unit.code))
             else -> out.append(unit)
         }
         out.append('"')
     }
 
-    /** 写坏了的是空的，和写着 `null` 一样。 */
-    fun read(text: String): Any? = try {
-        val reader = Reader(text)
+    /** 写坏了的是空的，和写着 `null` 一样。`isExact` 是数照原来的写法留着，送回去一个字不差。 */
+    fun read(text: String, isExact: Boolean = false): Any? = try {
+        val reader = Reader(text, isExact)
         reader.value().takeIf { reader.isOver }
     } catch (_: Broken) {
         null
     }
 
+    /** 照原来写法留着的数。 */
+    class Written(private val text: String) : Number() {
+        override fun toDouble() = text.toDouble()
+        override fun toFloat() = text.toFloat()
+        override fun toLong() = toDouble().toLong()
+        override fun toInt() = toDouble().toInt()
+        override fun toShort() = toInt().toShort()
+        override fun toByte() = toInt().toByte()
+        override fun toString() = text
+        override fun equals(other: Any?) = other is Number && other.toDouble() == toDouble()
+        override fun hashCode() = toDouble().hashCode()
+    }
+
     private class Broken : Exception()
 
-    private class Reader(private val text: String) {
+    private class Reader(private val text: String, private val isExact: Boolean) {
         private var at = 0
+
+        /** 一层套一层太深的不读，不然会把栈撑破。 */
+        private var depth = 0
         val isOver: Boolean get() = peek() == END
 
         private fun peek(): Char {
@@ -56,7 +73,12 @@ internal object Json {
             if (!isFine) throw Broken()
         }
 
-        fun value(): Any? = when (peek()) {
+        fun value(): Any? {
+            want(++depth < DEEPEST)
+            return read().also { depth-- }
+        }
+
+        private fun read(): Any? = when (peek()) {
             '{' -> LinkedHashMap<String, Any?>().also { out ->
                 at++
                 if (!take('}')) {
@@ -84,7 +106,7 @@ internal object Json {
                     "true" -> true
                     "false" -> false
                     "null" -> null
-                    else -> word.toDoubleOrNull() ?: throw Broken()
+                    else -> word.takeIf { it.lastOrNull()?.isDigit() == true }?.toDoubleOrNull()?.let { if (isExact) Written(word) else it } ?: throw Broken()
                 }
             }
         }
@@ -119,6 +141,7 @@ internal object Json {
 
         private companion object {
             const val END = '\u0000'
+            const val DEEPEST = 200
         }
     }
 }

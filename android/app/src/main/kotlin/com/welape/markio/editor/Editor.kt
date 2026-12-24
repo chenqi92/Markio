@@ -9,6 +9,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.welape.markio.aide.Doing
 import com.welape.markio.code.CodeView
 import com.welape.markio.code.Flags
 import com.welape.markio.code.Folds
@@ -127,6 +128,9 @@ class Editor(val model: AppModel, opened: OpenedDoc, page: PageStyle) : Unfinish
     /** 正文里改了标题，问一句链接要不要跟着改。 */
     internal val titles = Titles(this, scope)
     var count by mutableIntStateOf(opened.card.words); private set
+
+    /** 正替这一篇写着的一件事，等人说换不换。 */
+    var doing by mutableStateOf<Doing?>(null)
 
     /** 正在写，键盘或者笔在这里。 */
     var isWriting by mutableStateOf(false); private set
@@ -268,6 +272,7 @@ class Editor(val model: AppModel, opened: OpenedDoc, page: PageStyle) : Unfinish
         isLeft = true
         saving?.cancel()
         working?.cancel()
+        doing?.drop()
         finding.stop()
         settle()
         if (!isLeft || draft.text != saved.text && draft.text != aside) return
@@ -443,7 +448,7 @@ class Editor(val model: AppModel, opened: OpenedDoc, page: PageStyle) : Unfinish
     }
 
     fun reveal(spot: Spot) = when (spot) {
-        is Spot.Words -> reveal(spot.range)
+        is Spot.Words -> { reveal(spot.range); if (spot.isLit) flash(spot.range); Unit }
         is Spot.Top -> Span.at(minOf(spot.place, draft.units.count)).let { surface?.show(it, isTop = true); code?.show(it, isTop = true); Unit }
         // 刚打开的时候大纲还没算出来，直接在字里找。没有这一节就停在开头。
         is Spot.Heading -> { Links.section(spot.anchor, draft.text)?.let { reveal(Span.at(it.start)) }; Unit }
@@ -461,7 +466,8 @@ class Editor(val model: AppModel, opened: OpenedDoc, page: PageStyle) : Unfinish
         noteCaret()
     }
 
-    private fun bring(range: Span) {
+    /** 翻到看得见这里，光标不动。 */
+    internal fun bring(range: Span) {
         surface?.show(range)
         code?.show(range)
     }
@@ -503,6 +509,19 @@ class Editor(val model: AppModel, opened: OpenedDoc, page: PageStyle) : Unfinish
     fun mark(hits: List<Span>, now: Int) {
         surface?.mark(hits, now)
         code?.mark(hits, now)
+    }
+
+    private var flashing: Job? = null
+
+    /** 跳过来的那几个字亮一下，看得见是哪里。 */
+    private fun flash(range: Span) {
+        if (range.end > draft.units.count) return
+        flashing?.cancel()
+        flashing = scope.launch {
+            mark(listOf(range), 0)
+            delay(1_600)
+            if (finding.isShown) finding.mark() else mark(emptyList(), -1)
+        }
     }
 
     /** 跳到第几行第几个字，都从 1 数起。过了头就停在末尾。 */
@@ -753,6 +772,7 @@ class Editor(val model: AppModel, opened: OpenedDoc, page: PageStyle) : Unfinish
         flags.move(edits, draft.lines, draft.units)
         flagged()
         finding.edited(moves)
+        doing?.moved(moves)
     }
 
     private fun apply(change: TextChange, by: Side? = null) {

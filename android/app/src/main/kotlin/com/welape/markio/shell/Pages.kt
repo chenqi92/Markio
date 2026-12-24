@@ -56,6 +56,10 @@ internal fun rememberPages(model: AppModel): @Composable (Section) -> Unit {
     }
 }
 
+/** 问的那一页开着没有、说的是哪一次、正填着的半句话，也一样。 */
+@Composable
+internal fun KeepAide(model: AppModel) { rememberSaveable(saver = listSaver<AppModel, String>({ it.aide.kept() }, { model.also { one -> one.aide.restore(it) } })) { model } }
+
 /** 切出去被系统收走了，再回来还是这一页、这一篇、看到的那一行。 */
 @Composable
 internal fun KeepSeat(model: AppModel) {

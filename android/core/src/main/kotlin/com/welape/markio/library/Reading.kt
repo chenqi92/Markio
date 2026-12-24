@@ -1,5 +1,6 @@
 package com.welape.markio.library
 
+import com.welape.markio.ai.Cleaned
 import com.welape.markio.text.Block
 import com.welape.markio.text.Graphemes
 import com.welape.markio.text.Span
@@ -24,6 +25,10 @@ internal class Reading(data: ByteArray) {
         private set
     var blocks: List<Block> = emptyList()
         private set
+
+    /** 里面有不能发的那几块，照整篇洗过的样子。只看这一块认不出来：前面的“密码”、表头都在别的块里。 */
+    var clean: Map<Int, String> = emptyMap()
+        private set
     var links: List<Mention> = emptyList()
         private set
     var tags: List<String> = emptyList()
@@ -42,6 +47,8 @@ internal class Reading(data: ByteArray) {
         words = count(text)
         aliases = about.front?.aliases.orEmpty()
         blocks = about.blocks.filter { it.kind != Block.Kind.CREDENTIAL && it.text.isNotEmpty() }
+        val whole = Cleaned.Whole(text)
+        clean = blocks.withIndex().filter { whole.hides(it.value.range) }.associate { it.index to whole.cut(it.value.range).text }
         links = about.links.filter { !it.isExternal && it.target.isNotEmpty() }.map { Mention(it.target, it.label, it.range) }
         tags = about.tags.map { it.name }
         todos = about.tasks.filter { !it.isDone }.map { Task(it.text, it.mark.start) }

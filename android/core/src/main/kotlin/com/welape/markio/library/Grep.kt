@@ -29,6 +29,14 @@ sealed interface Scope {
     data class OfDocs(val docs: List<DocID>) : Scope
 }
 
+/** 这一篇在不在里面。 */
+internal fun Scope.holds(card: DocCard): Boolean = when (this) {
+    Scope.All -> true
+    is Scope.OfPlace -> card.place == place
+    is Scope.OfFolder -> card.place == place && (path.isEmpty() || card.path.startsWith("$path/"))
+    is Scope.OfDocs -> card.id in docs
+}
+
 /** 一个文件里找到的。 */
 data class FileHits(
     val place: PlaceID,

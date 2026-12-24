@@ -20,11 +20,36 @@ class ReplaceReport internal constructor(
     data class Skipped(val place: PlaceID, val path: String, val why: String)
 
     /** [version] 是改完是哪一版，现在还是它才改回去。 */
-    internal class Undo(val place: PlaceID, val path: String, val doc: DocID, val version: String, val edits: List<TextEdit>)
+    internal class Undo(val place: PlaceID, val path: String, val doc: DocID, val version: String, val edits: List<TextEdit>, /** 整篇是新建的，改回去就是扔进回收站。 */ val isMade: Boolean = false)
 
     /** 一共改了几处。 */
     val count: Int get() = changed.sumOf { it.count }
     val canUndo: Boolean get() = undo.isNotEmpty()
+}
+
+/** 提出来的一处改动，人点了头才写。路径是来源里的相对位置。 */
+sealed interface Proposal {
+    val place: PlaceID
+    val path: String
+
+    /** 一篇里的 [old] 换成 [new]，空的就是删掉。 */
+    data class Edit(override val place: PlaceID, override val path: String, val doc: DocID, val old: String, val new: String) : Proposal
+
+    /** 在末尾加一段。 */
+    data class Append(override val place: PlaceID, override val path: String, val doc: DocID, val text: String) : Proposal
+
+    /** 新建一篇。 */
+    data class Create(override val place: PlaceID, override val path: String, val text: String) : Proposal
+}
+
+/** 换行照这个文件的来。 */
+private fun fitted(words: String, text: String) = if ("\r\n" in text) words.replace("\r\n", "\n").replace("\n", "\r\n") else words
+
+/** [old] 在 [text] 里的唯一一处。没有的、不止一处说不清是哪一处的，是空的。 */
+internal fun only(old: String, text: String): Span? {
+    val words = fitted(old, text).ifEmpty { return null }
+    val at = text.indexOf(words)
+    return if (at < 0 || text.indexOf(words, at + 1) >= 0) null else Span(at, at + words.length)
 }
 
 /** 几个文件一起换。每个文件重新读、重新找，已经对不上的整个跳过；旧的一版都留着，开着的那几篇会收到 [LibraryEvent.Incoming]。 */
@@ -48,8 +73,51 @@ internal class Replacing(private val sites: Sites, private val docs: Docs) {
     }
 
     /** 刚才那一次全部改回去。后来又改过的跳过，说出来。给出来的也能再撤销，就是重做。 */
-    suspend fun undo(report: ReplaceReport): ReplaceReport =
-        rewrite(report.undo.map { one -> Rewrite(one.place, records.catalog.known(one.doc)?.path ?: one.path, one.doc, one.version) { one.edits } })
+    suspend fun undo(report: ReplaceReport): ReplaceReport {
+        val (made, changed) = report.undo.partition { it.isMade }
+        val back = rewrite(changed.map { one -> Rewrite(one.place, records.catalog.known(one.doc)?.path ?: one.path, one.doc, one.version) { one.edits } })
+        val gone = ArrayList<ReplaceReport.Changed>()
+        val kept = ArrayList<ReplaceReport.Skipped>()
+        for (one in made) {
+            val path = records.catalog.known(one.doc)?.takeIf { !it.isGone }?.path ?: one.path
+            try {
+                // 新建以后又写过的，就是人自己的了。
+                if (docs.open(one.doc, isQuiet = true).version != one.version) throw changed()
+                docs.trash(one.doc)
+                gone += ReplaceReport.Changed(one.place, path, one.doc, 1)
+            } catch (trouble: Trouble) {
+                kept += ReplaceReport.Skipped(one.place, path, trouble.message)
+            }
+        }
+        // 同一篇的几处，重做也要倒着来。
+        return ReplaceReport(back.changed + gone, back.skipped + kept, back.undo.asReversed())
+    }
+
+    /** 照人点过头的单子改。同一篇的几处一起写，一处对不上不耽误别的。 */
+    suspend fun carryOut(changes: List<Proposal>): ReplaceReport {
+        val done = ArrayList<ReplaceReport>()
+        for (one in changes) done += when (one) {
+            is Proposal.Create -> make(one)
+            is Proposal.Edit -> rewrite(listOf(Rewrite(one.place, one.path, one.doc) { text -> listOf(TextEdit(only(one.old, text) ?: throw changed(), fitted(one.new, text))) }))
+            is Proposal.Append -> rewrite(listOf(Rewrite(one.place, one.path, one.doc) { text -> listOf(TextEdit(Span.at(text.length), fitted(tail(text) + one.text.trim('\n') + "\n", text))) }))
+        }
+        return ReplaceReport(done.flatMap { it.changed }, done.flatMap { it.skipped }, done.flatMap { it.undo }.asReversed())
+    }
+
+    private suspend fun make(one: Proposal.Create): ReplaceReport = try {
+        sites.writable(one.place)
+        val path = Paths.check(one.path)
+        if (sites.folder(one.place).run { it.has(path) }) throw Trouble(Trouble.Code.Exists, "已经有同名的了")
+        val card = docs.create(one.place, Paths.folder(path), Paths.stem(path), one.text)
+        val version = docs.open(card.id, isQuiet = true).version
+        ReplaceReport(listOf(ReplaceReport.Changed(one.place, card.path, card.id, 1)), emptyList(), listOf(ReplaceReport.Undo(one.place, card.path, card.id, version, emptyList(), isMade = true)))
+    } catch (trouble: Trouble) {
+        ReplaceReport(emptyList(), listOf(ReplaceReport.Skipped(one.place, one.path, trouble.message)), emptyList())
+    }
+
+    /** 加在末尾之前，和上面隔开一行。 */
+    private fun tail(text: String) = if (text.isBlank()) "" else "\n".repeat(2 - text.takeLastWhile { it == '\n' || it == '\r' }.count { it == '\n' }.coerceAtMost(2))
+
 
     /** 全库改一个标签，`#项目` 改了，`#项目/甲` 跟着改。代码、公式、网址里的不是标签，不动。 */
     suspend fun retag(old: String, new: String): ReplaceReport {

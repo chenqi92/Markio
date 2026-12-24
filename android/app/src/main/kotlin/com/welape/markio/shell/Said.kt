@@ -49,7 +49,7 @@ internal fun BoxScope.Said(model: AppModel) {
     }
     val now = look
     val shape = RoundedCornerShape(now.skin.shape.radiusLarge.coerceIn(8.dp, 16.dp))
-    val bottom = WindowInsets.safeDrawing.asPaddingValues().calculateBottomPadding() + if (model.isDesk) 44.dp else if (model.doc == null) 92.dp else 20.dp
+    val bottom = WindowInsets.safeDrawing.asPaddingValues().calculateBottomPadding() + if (model.isDesk) 44.dp else if (model.aide.isOpen) 128.dp else if (model.doc == null) 92.dp else 20.dp
     Box(Modifier.align(Alignment.BottomCenter).padding(horizontal = 16.dp).padding(bottom = bottom).widthIn(max = 520.dp).fillMaxWidth(), Alignment.BottomCenter) {
         Column(Modifier.shadow(12.dp, shape).background(now[Use.Raised], shape).border(1.dp, now[Use.Line], shape).padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp)) {
             Row(Modifier.heightIn(min = 44.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {

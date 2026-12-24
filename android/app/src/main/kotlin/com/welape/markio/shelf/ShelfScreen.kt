@@ -70,7 +70,7 @@ fun ShelfScreen(model: AppModel) {
     var showsAll by rememberSaveable { mutableStateOf(false) }
     Screen(
         "书架", under = Use.Page,
-        actions = listOf(Action(Glyph.Add, "新建", model::newDoc), Action(Glyph.More, "更多") { isMore = true }),
+        actions = listOfNotNull(if (model.aide.isReady) Action(Glyph.Chat, "问") { model.aide.put(!model.aide.isOpen) } else null, Action(Glyph.Add, "新建", model::newDoc), Action(Glyph.More, "更多") { isMore = true }),
         menu = { ShelfMenu(model, isMore) { isMore = false } },
     ) { room ->
         if (model.isLoaded) BoxWithConstraints {

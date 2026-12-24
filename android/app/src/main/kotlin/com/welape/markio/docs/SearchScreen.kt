@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -41,6 +42,8 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.welape.markio.aide.Quotes
+import com.welape.markio.aide.quotesFor
 import com.welape.markio.design.Glyph
 import com.welape.markio.design.Hairline
 import com.welape.markio.design.Icon
@@ -64,11 +67,13 @@ fun SearchScreen(model: AppModel) {
             model.found = model.attempt { model.library.search(query) }.orEmpty()
         }
     }
+    val quotes = quotesFor(model, words)
     Screen("搜索") { room ->
         val hits = model.found
-        if (hits?.isEmpty() == true) Empty(Glyph.Search, "没有找到“${words.trim()}”")
+        if (hits?.isEmpty() == true && quotes.isEmpty()) Empty(Glyph.Search, "没有找到“${words.trim()}”")
         LazyColumn(Modifier.fillMaxSize(), contentPadding = room) {
             item("输入") { SearchField(words, "搜索全部来源") { model.words = it } }
+            item("答案") { Quotes(model, words, quotes) }
             if (hits != null) itemsIndexed(hits, { at, _ -> at }) { at, hit ->
                 if (at > 0) Hairline(Modifier.padding(horizontal = 20.dp))
                 FoundRow(hit) { model.show(hit) }
@@ -104,7 +109,7 @@ private fun Tags(model: AppModel) {
 
 /** 找东西的那一格。`isEager` 是一出来就要键盘。 */
 @Composable
-internal fun SearchField(words: String, label: String, isEager: Boolean = true, change: (String) -> Unit) = Row(
+internal fun SearchField(words: String, label: String, isEager: Boolean = true, /** 按了回车。没有要做的就只收键盘。 */ go: (() -> Unit)? = null, change: (String) -> Unit) = Row(
     Modifier.padding(horizontal = 20.dp).padding(top = 6.dp, bottom = 12.dp).fillMaxWidth().height(48.dp).background(look[Use.Sunk], CircleShape).padding(horizontal = 15.dp),
     Arrangement.spacedBy(10.dp), Alignment.CenterVertically,
 ) {
@@ -116,7 +121,7 @@ internal fun SearchField(words: String, label: String, isEager: Boolean = true, 
         if (words.isEmpty()) Words(label, style(Voice.Ui, 16f, use = Use.Ink3), Modifier.clearAndSetSemantics {})
         BasicTextField(
             words, change, Modifier.fillMaxWidth().focusRequester(focus).semantics { contentDescription = label }, textStyle = style(Voice.Ui, 16f), singleLine = true,
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), cursorBrush = SolidColor(look[Use.Accent]),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = go?.let { act -> { act() } }), cursorBrush = SolidColor(look[Use.Accent]),
         )
     }
     if (words.isNotEmpty()) Box(Modifier.size(32.dp).clickable(role = Role.Button) { change("") }.semantics { contentDescription = "清空" }, Alignment.Center) {

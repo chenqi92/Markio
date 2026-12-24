@@ -41,6 +41,8 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import com.welape.markio.aide.Quotes
+import com.welape.markio.aide.quotesFor
 import com.welape.markio.design.Glyph
 import com.welape.markio.design.Icon
 import com.welape.markio.design.Look
@@ -88,7 +90,9 @@ internal fun SearchPane(model: AppModel) {
             }
         }
         val report = sweep.report
-        if (report != null) ReportBox(sweep, report) else if (sweep.query.words.isNotEmpty()) Summary(sweep)
+        val quotes = quotesFor(model, if (report == null && !sweep.isReplacing && !sweep.query.isRegex) sweep.query.words else "")
+        if (report == null && !sweep.isReplacing && !sweep.query.isRegex) Quotes(model, sweep.query.words, quotes, 16.dp, Use.SideInk, Use.SideInk2, Use.SideWash)
+        if (report != null) ReportBox(sweep, report) else if (sweep.query.words.isNotEmpty() && !(quotes.isNotEmpty() && sweep.isDone && sweep.count == 0 && sweep.failure == null)) Summary(sweep)
         val list = rememberLazyListState()
         LaunchedEffect(sweep.lead) {
             val at = sweep.rows.indexOfFirst { it.id == sweep.lead }

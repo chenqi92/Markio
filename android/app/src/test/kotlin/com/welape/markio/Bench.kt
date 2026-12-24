@@ -8,6 +8,8 @@ import android.view.KeyEvent
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.widget.FrameLayout
+import com.welape.markio.ai.Assistant
+import com.welape.markio.aide.spare
 import com.welape.markio.design.Look
 import com.welape.markio.design.Skin
 import com.welape.markio.design.Use
@@ -27,13 +29,13 @@ import org.robolectric.Robolectric
 import org.robolectric.Shadows.shadowOf
 
 /** 一张开着的纸，放在一个真的窗口里，打字走输入法那条路。 */
-class Bench(text: String, skin: String = "native", isDark: Boolean = false, val library: MemoryLibrary = MemoryLibrary(), artist: DiagramArtist = NoArtist) {
+class Bench(text: String, skin: String = "native", isDark: Boolean = false, val library: MemoryLibrary = MemoryLibrary(), artist: DiagramArtist = NoArtist, assistant: Assistant = spare()) {
     val file = library.put("运维/数据库备份.md", text)
     private val activity = OnScreen.noted(Robolectric.buildActivity(Activity::class.java)).setup().get()
     private val metrics = activity.resources.displayMetrics
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     val look = Look(skins.first { it.id == skin }, isDark)
-    val model = AppModel(library, PlainMemory(), scope, artist)
+    val model = AppModel(library, PlainMemory(), scope, assistant, artist)
     val editor = Editor(model, runBlocking { library.open(file.card.id) }, PageStyle(look, metrics.widthPixels.toFloat(), true, metrics.density))
     val scroller = PageScroller(activity, editor)
     val page get() = scroller.page

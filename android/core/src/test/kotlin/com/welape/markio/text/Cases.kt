@@ -4,8 +4,10 @@ import java.io.File
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** 仓库里的 `dialect/`，几端的实现读的是同一份。 */
-val dialect: File = generateSequence(File("").absoluteFile) { it.parentFile }.map { File(it, "dialect") }.first { it.isDirectory }
+/** 仓库里的 `dialect/`、`ai/`，几端的实现读的是同一份。 */
+val dialect: File = shared("dialect")
+val ai: File = shared("ai")
+private fun shared(name: String) = generateSequence(File("").absoluteFile) { it.parentFile }.map { File(it, name) }.first { it.isDirectory }
 
 /** 用例里的一条。JSON 的对象是 `Map`，数组是 `List`。 */
 class Case(private val fields: Map<String, Any?>) {
@@ -30,8 +32,8 @@ fun texts(value: Any?): List<String>? = (value as? List<*>)?.map { it as String 
 fun fieldsOf(value: Any?): Map<String, Any?> = value as Map<String, Any?>? ?: emptyMap()
 
 /** `keys` 是认识的字段。多出来的多半是名字写错了，其实没检查，所以要报错。 */
-fun cases(name: String, keys: Set<String>): List<Case> {
-    val file = fieldsOf(plain(JSONObject(File(dialect, name).readText())))
+fun cases(name: String, keys: Set<String>, folder: File = dialect): List<Case> {
+    val file = fieldsOf(plain(JSONObject(File(folder, name).readText())))
     check(file.keys.all { it == "about" || it == "cases" }) { "$name 的样子不对" }
     return (file["cases"] as List<*>).map { item ->
         val strange = fieldsOf(item).keys - keys - "name"
@@ -39,7 +41,7 @@ fun cases(name: String, keys: Set<String>): List<Case> {
     }
 }
 
-private fun plain(value: Any?): Any? = when (value) {
+fun plain(value: Any?): Any? = when (value) {
     is JSONObject -> value.keySet().associateWith { plain(value[it]) }
     is JSONArray -> value.map(::plain)
     is Number -> value.toDouble()

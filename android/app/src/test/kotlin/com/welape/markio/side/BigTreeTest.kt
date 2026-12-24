@@ -8,6 +8,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import com.welape.markio.aide.spare
 import com.welape.markio.Bench
 import com.welape.markio.OnScreen
 import com.welape.markio.PlainMemory
@@ -103,7 +104,7 @@ class BigTreeTest : OnScreen() {
         var from = 0L
         val own = shed.library
         val library = object : Library by own { override suspend fun lastSession() = run { from = System.nanoTime(); own.lastSession() } }
-        val model = AppModel(library, PlainMemory(), CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate))
+        val model = AppModel(library, PlainMemory(), CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate), spare())
         val window = noted(Robolectric.buildActivity(ComponentActivity::class.java))
         val activity = window.get().apply { setTheme(android.R.style.Theme_Material_Light_NoActionBar) }
         window.create()

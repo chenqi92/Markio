@@ -164,7 +164,8 @@ class RehomeTest : Bench() {
             val kit = kit(goal)
             val id = kit.card("茶.md").id
             val moving = launch(Dispatchers.Default) { kit.library.rehome(kit.place, goal.path) }
-            var last = ""
+            // 搬得太快，一次都没存进去的，那边就是原来的。
+            var last = files.getValue("茶.md")
             var at = 0
             while (!moving.isCompleted) {
                 val text = "第 ${++at} 次\n"

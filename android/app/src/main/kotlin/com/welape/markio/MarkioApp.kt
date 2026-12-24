@@ -2,6 +2,7 @@ package com.welape.markio
 
 import android.app.Application
 import android.os.Build
+import com.welape.markio.ai.Assistant
 import com.welape.markio.design.CoverArt
 import com.welape.markio.drawing.WebArtist
 import com.welape.markio.design.Skin
@@ -23,14 +24,16 @@ class MarkioApp : Application() {
     val covers by lazy { CoverArt(read("covers.json")) }
 
     val model by lazy {
+        val home = filesDir.resolve("home")
+        val secrets = KeystoreSecrets(this)
         val library = FileLibrary(
-            home = filesDir.resolve("home"),
+            home = home,
             // 用数据线拿得到，不锁在应用里面。
             files = getExternalFilesDir(null) ?: filesDir.resolve("files"),
-            device = Build.MODEL, secrets = KeystoreSecrets(this), trees = TreeOpener(this),
+            device = Build.MODEL, secrets = secrets, trees = TreeOpener(this),
             mayReachLocal = { LocalAccess.isAllowed(this) },
         )
-        AppModel(library, memory, CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate), WebArtist(this)).also { watchNetwork(it.keeping::online) }
+        AppModel(library, memory, CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate), Assistant(home, secrets) { LocalAccess.isAllowed(this) }, WebArtist(this)).also { watchNetwork(it.keeping::online) }
     }
 
     private fun read(path: String) = assets.open(path).bufferedReader().use { it.readText() }

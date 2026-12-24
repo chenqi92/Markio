@@ -81,7 +81,7 @@ internal class Index(private val file: File) : AutoCloseable {
         val key = old ?: db.lastID
         db.run("INSERT INTO words (rowid, names, body) VALUES (?, ?, ?)", key, names, folded(reading.blocks.map { it.text }).joinToString(WALL))
         reading.blocks.forEachIndexed { seq, it ->
-            db.run("INSERT INTO blocks VALUES (?, ?, ?, ?, ?, ?)", key, seq, it.kind.code, it.range.start, it.range.end, it.text)
+            db.run("INSERT INTO blocks VALUES (?, ?, ?, ?, ?, ?, ?)", key, seq, it.kind.code, it.range.start, it.range.end, it.text, reading.clean[seq])
         }
         for (link in reading.links) {
             db.run("INSERT INTO links VALUES (?, ?, ?, ?, ?, ?)", key, tail(link.target), link.target, link.label, link.range.start, link.range.end)
@@ -114,7 +114,7 @@ internal class Index(private val file: File) : AutoCloseable {
     }
 
     companion object {
-        private const val LAYOUT = 1
+        private const val LAYOUT = 2
 
         /** 隔开几段的记号，免得上一段的末尾和下一段的开头连成一个词。 */
         private const val WALL = " ¶ "
@@ -126,11 +126,11 @@ internal class Index(private val file: File) : AutoCloseable {
 
         fun tagKey(name: String): String = Normalizer.normalize(name, Normalizer.Form.NFKC).lowered()
 
-        /** 全文索引不另存一份原文，删的时候要交回当初写进去的字，所以 `docs.names` 和 `blocks.text` 要留着。 */
+        /** 全文索引不另存一份原文，删的时候要交回当初写进去的字，所以 `docs.names` 和 `blocks.text` 要留着。`blocks.clean` 是能发出去的样子，和 `text` 一样的空着。 */
         private val SCHEMA = listOf(
             "CREATE TABLE docs (key INTEGER PRIMARY KEY, doc TEXT UNIQUE, place TEXT, state TEXT, names TEXT)",
             "CREATE INDEX docs_place ON docs (place)",
-            "CREATE TABLE blocks (doc INTEGER, seq INTEGER, kind TEXT, start INTEGER, end INTEGER, text TEXT)",
+            "CREATE TABLE blocks (doc INTEGER, seq INTEGER, kind TEXT, start INTEGER, end INTEGER, text TEXT, clean TEXT)",
             "CREATE INDEX blocks_doc ON blocks (doc, seq)",
             "CREATE TABLE links (doc INTEGER, tail TEXT, target TEXT, label TEXT, start INTEGER, end INTEGER)",
             "CREATE INDEX links_doc ON links (doc)",

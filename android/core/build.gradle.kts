@@ -7,7 +7,13 @@ kotlin {
 java { targetCompatibility = JavaVersion.VERSION_17 }
 
 // 排公式的字体各平台读同一份，不另抄。许可要跟着字体一起发。
-tasks.processResources { from("../../design/fonts") { include("markio-math.woff2", "OFL.txt", "NOTICE.md"); into("markio") } }
+tasks.processResources {
+    from("../../design/fonts") { include("markio-math.woff2", "OFL.txt", "NOTICE.md"); into("markio") }
+    // 能接哪几家、能做哪几件事，各平台也读同一份。
+    from("../../ai") { include("*.json"); into("markio/ai") }
+    // 只留大陆能直接用的几家：gradle … -Pmarkio.cn=true
+    if (providers.gradleProperty("markio.cn").orNull == "true") from("../../ai") { include("providers.json"); rename { "cn.json" }; into("markio/ai") }
+}
 
 dependencies {
     api("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0")
@@ -22,6 +28,6 @@ dependencies {
 tasks.test {
     useJUnitPlatform()
     // 只改了用例也要重跑，不然会拿上次的结果说通过。
-    inputs.dir(rootProject.file("../dialect")).withPathSensitivity(PathSensitivity.RELATIVE)
+    for (name in listOf("dialect", "ai")) inputs.dir(rootProject.file("../$name")).withPathSensitivity(PathSensitivity.RELATIVE)
     maxHeapSize = "1g"
 }

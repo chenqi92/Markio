@@ -143,6 +143,29 @@ class LibraryTest : Bench() {
         assertEquals(listOf(opened.card.id), desk.library.docs().map { it.id })
     }
 
+    /** 搬家收尾时清掉旧的那一份，正好赶在记账前面，也是这样。 */
+    @Test
+    fun 刚写好就被拿走了也算写成() = test {
+        var isTaken = false
+        val desk = desk("茶.md" to "春茶", trees = { root ->
+            val real = disks.open(root)
+            object : Tree by real {
+                override fun replace(path: String, data: ByteArray) {
+                    real.replace(path, data)
+                    if (isTaken) java.io.File(root, path).renameTo(java.io.File(root, "好茶.md"))
+                    isTaken = false
+                }
+            }
+        })
+        val opened = desk.library.open(desk.card("茶.md").id)
+        isTaken = true
+        val done = assertIs<SaveResult.Written>(desk.library.save(opened.card.id, "夏茶", opened.version))
+        assertEquals(mapOf("好茶.md" to "夏茶"), desk.folder.all())
+        desk.library.refresh(desk.place)
+        assertEquals("夏茶", desk.library.open(desk.card("好茶.md").id).text)
+        assertEquals(done.version, desk.library.open(desk.card("好茶.md").id).version)
+    }
+
     @Test
     fun 刚扔掉的还有几个字没存就跟进回收站() = test {
         val desk = desk("茶.md" to "春茶")

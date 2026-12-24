@@ -325,7 +325,7 @@ internal class CodeTouch(private val view: CodeView) {
             override fun onCreateActionMode(mode: ActionMode, menu: Menu) = true.also { fill(menu) }
             override fun onPrepareActionMode(mode: ActionMode, menu: Menu) = true.also { menu.clear(); fill(menu) }
             override fun onActionItemClicked(mode: ActionMode, item: MenuItem): Boolean {
-                if (item.itemId == FIND) view.editor.finding.open(isReplacing = false) else view.menu(item.itemId)
+                if (item.itemId == FIND) view.editor.finding.open(isReplacing = false) else if (!view.editor.model.aide.pick(item.itemId, view.editor, view.select)) view.menu(item.itemId)
                 if (item.itemId == android.R.id.selectAll) mode.invalidate() else close()
                 return true
             }
@@ -349,6 +349,7 @@ internal class CodeTouch(private val view: CodeView) {
         add(android.R.id.paste, android.R.string.paste, view.isFree)
         add(android.R.id.selectAll, android.R.string.selectAll, view.select.length < view.text.count)
         if (hasPick) menu.add(Menu.NONE, FIND, menu.size(), "查找")
+        for ((id, title, isOn) in view.editor.model.aide.offers(view.editor, view.select)) if (isOn) menu.add(Menu.NONE, id, menu.size(), title)
     }
 
     fun close() {

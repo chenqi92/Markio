@@ -29,6 +29,7 @@ import com.welape.markio.platform.toOpen
 import com.welape.markio.settings.Wardrobe
 import com.welape.markio.shelf.LocalWardrobe
 import com.welape.markio.shell.Act
+import com.welape.markio.shell.Holding
 import com.welape.markio.shell.Root
 
 class MainActivity : ComponentActivity() {
@@ -67,12 +68,14 @@ class MainActivity : ComponentActivity() {
         intent.toGift()?.let(model::receive)
     }
 
+    private val holding = Holding()
+
     /** 接了键盘的时候。先问是不是整个应用的快捷键，别的才交给正文。 */
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val model = (application as MarkioApp).model
         // 松开 Ctrl，挨个换的标签才算定下来。
         if (event.action == KeyEvent.ACTION_UP && (event.keyCode == KeyEvent.KEYCODE_CTRL_LEFT || event.keyCode == KeyEvent.KEYCODE_CTRL_RIGHT)) model.tabs.settle(model.doc)
-        return Act.press(model, this, event) || super.dispatchKeyEvent(event)
+        return holding.isStray(event, currentFocus) || Act.press(model, this, event) || super.dispatchKeyEvent(event)
     }
 
     override fun onProvideKeyboardShortcuts(data: MutableList<KeyboardShortcutGroup>, menu: Menu?, device: Int) {

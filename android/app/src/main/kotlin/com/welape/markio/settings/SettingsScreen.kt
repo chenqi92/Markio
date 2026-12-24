@@ -37,6 +37,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import com.welape.markio.aide.ModelForm
 import com.welape.markio.design.Cover
 import com.welape.markio.design.Glyph
 import com.welape.markio.design.Hairline
@@ -96,6 +97,10 @@ fun SettingsList(model: AppModel, wardrobe: Wardrobe) = LazyColumn(Modifier.padd
         // 打开的时候，手上没存的马上存好。
         Switched("自动保存", sight.savesItself) { sight.savesItself = it; if (it) model.act { model.keeping.saveAll() } }
         Spacer(Modifier.height(20.dp))
+    }
+    item("模型") {
+        ModelForm(model.aide)
+        Spacer(Modifier.height(26.dp))
     }
     item("来源") { SectionTitle("来源", Modifier.padding(bottom = 4.dp)) }
     items(model.places, { it.id.toString() }) { place ->

@@ -153,6 +153,10 @@ open class MemoryLibrary : Library {
     override suspend fun grep(query: Query, scope: Scope, glob: Glob) = emptyFlow<FileHits>()
     override suspend fun replace(files: List<FileHits>, query: Query, words: String, goesOn: () -> Boolean): ReplaceReport = throw Trouble(Trouble.Code.Other, "没有做")
     override suspend fun undo(report: ReplaceReport) = report
+    override suspend fun answers(question: String, scope: Scope, most: Int) = Answers.none
+    override suspend fun editions() = emptyMap<DocID, String>()
+    override suspend fun passages(docs: Collection<DocID>) = emptyList<Answered>()
+    override suspend fun carryOut(changes: List<Proposal>): ReplaceReport = throw Trouble(Trouble.Code.Other, "没有做")
     override suspend fun renameTag(old: String, new: String): ReplaceReport = throw Trouble(Trouble.Code.Other, "没有做")
     override suspend fun retitling(id: DocID, heading: Int, name: String): Retitling = throw Trouble(Trouble.Code.Other, "没有做")
     override suspend fun retitling(id: DocID, was: List<Heading>): Retitling = throw Trouble(Trouble.Code.Other, "没有做")

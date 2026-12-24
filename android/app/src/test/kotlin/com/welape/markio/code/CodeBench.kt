@@ -10,6 +10,7 @@ import android.view.MotionEvent
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.widget.FrameLayout
+import com.welape.markio.aide.spare
 import com.welape.markio.Bench
 import com.welape.markio.MemoryLibrary
 import com.welape.markio.OnScreen
@@ -42,7 +43,7 @@ class CodeBench(text: String, path: String = "日志.log", val library: MemoryLi
     private val activity = OnScreen.noted(Robolectric.buildActivity(Activity::class.java)).setup().get()
     private val metrics = activity.resources.displayMetrics
     val look = Look(Bench.skins.first { it.id == "native" }, isDark)
-    val model = AppModel(library, PlainMemory(), CoroutineScope(SupervisorJob() + Dispatchers.Main)).also { it.sight.view = ViewMode.Code }
+    val model = AppModel(library, PlainMemory(), CoroutineScope(SupervisorJob() + Dispatchers.Main), spare()).also { it.sight.view = ViewMode.Code }
     val editor = Editor(model, runBlocking { library.open(file.card.id, false) }, PageStyle(look, metrics.widthPixels.toFloat(), true, metrics.density))
     val view = CodeView(activity, editor)
     val text get() = editor.draft.text

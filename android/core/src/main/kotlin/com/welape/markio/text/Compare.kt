@@ -17,6 +17,46 @@ object Compare {
         return out
     }
 
+    /** 并在一起看时的一截。 */
+    data class Piece(val text: String, val kind: Kind) {
+        enum class Kind { SAME, GONE, NEW }
+    }
+
+    /** 旧的新的并成一份，照先后：没变的，去掉的，新添的。改动小的只拆改过的词，改掉一大半的先整段旧的再整段新的，不拆碎。 */
+    fun merged(old: String, new: String): List<Piece> {
+        val out = ArrayList<Piece>()
+        fun add(text: String, kind: Piece.Kind) {
+            if (text.isEmpty()) return
+            if (out.lastOrNull()?.kind == kind) out[out.size - 1] = Piece(out.last().text + text, kind) else out += Piece(text, kind)
+        }
+        // 一行连着它的换行，接起来才是原样。
+        val was = old.split(Regex("(?<=\\n)"))
+        val now = new.split(Regex("(?<=\\n)"))
+        var (i, j) = 0 to 0
+        fun same(until: Int) { while (i < until) { add(was[i], Piece.Kind.SAME); i++; j++ } }
+        for (change in Merge.changes(was, now)) {
+            same(change.old.start)
+            val before = was.subList(change.old.start, change.old.end).joinToString("")
+            val after = now.subList(change.new.start, change.new.end).joinToString("")
+            val (a, b) = Merge.words(before) to Merge.words(after)
+            val parts = Merge.changes(a, b)
+            if ((b.size - parts.sumOf { it.new.length }) * 2 < maxOf(a.size, b.size)) { add(before, Piece.Kind.GONE); add(after, Piece.Kind.NEW) } else {
+                var at = 0
+                for (part in parts) {
+                    add(a.subList(at, part.old.start).joinToString(""), Piece.Kind.SAME)
+                    add(a.subList(part.old.start, part.old.end).joinToString(""), Piece.Kind.GONE)
+                    add(b.subList(part.new.start, part.new.end).joinToString(""), Piece.Kind.NEW)
+                    at = part.old.end
+                }
+                add(a.subList(at, a.size).joinToString(""), Piece.Kind.SAME)
+            }
+            i = change.old.end
+            j = change.new.end
+        }
+        same(was.size)
+        return out
+    }
+
     /** 这几行里改过的，位置从这几行开头算起。 */
     private fun parts(old: String, new: String): List<Span> {
         val was = Merge.words(old)

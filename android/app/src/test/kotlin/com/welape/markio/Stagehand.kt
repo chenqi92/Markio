@@ -32,6 +32,8 @@ import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.children
+import com.welape.markio.ai.Assistant
+import com.welape.markio.aide.spare
 import com.welape.markio.design.CoverArt
 import com.welape.markio.design.LocalCovers
 import com.welape.markio.design.Look
@@ -58,9 +60,9 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.shadows.ShadowChoreographer
 
 /** 整个应用开在一个真的窗口里。平常用内存里的资料库，也能换成真的。`saved` 是上次被系统收走时记下的。 */
-class Stagehand(skin: String = "native", isDark: Boolean = false, val shelf: Library = MemoryLibrary(), saved: Bundle? = null, artist: DiagramArtist = NoArtist) {
+class Stagehand(skin: String = "native", isDark: Boolean = false, val shelf: Library = MemoryLibrary(), saved: Bundle? = null, artist: DiagramArtist = NoArtist, assistant: Assistant = spare()) {
     val library get() = shelf as MemoryLibrary
-    val model = AppModel(shelf, PlainMemory(), CoroutineScope(SupervisorJob() + Dispatchers.Main), artist)
+    val model = AppModel(shelf, PlainMemory(), CoroutineScope(SupervisorJob() + Dispatchers.Main), assistant, artist)
     init {
         // 一帧就是一帧的时间。不然遇到一直在动的，就永远停不下来。
         ShadowChoreographer.setPaused(true)
@@ -141,11 +143,11 @@ class Stagehand(skin: String = "native", isDark: Boolean = false, val shelf: Lib
         error("等不到：$what")
     }
 
-    /** 点一下写着 `words` 的那个，或者念出来是 `words` 的。弹出来的菜单、抽屉里也找。 */
+    /** 点一下写着 `words` 的那个，或者念出来是 `words` 的。弹出来的菜单、抽屉里也找。灰着的点了不算，等它能点。 */
     fun tap(words: String, wait: Long = 600) {
-        val nodes = nodes()
-        val node = nodes.lastOrNull { it.says(words) && SemanticsActions.OnClick in it.config }
-            ?: error("没有“$words”。有的是：${said()}")
+        fun find() = nodes().lastOrNull { it.says(words) && SemanticsActions.OnClick in it.config }
+        if (find()?.config?.contains(SemanticsProperties.Disabled) == true) wait("“$words”能点") { find()?.config?.contains(SemanticsProperties.Disabled) != true }
+        val node = find() ?: error("没有“$words”。有的是：${said()}")
         node.config[SemanticsActions.OnClick].action!!.invoke()
         pass(wait)
     }
@@ -195,6 +197,11 @@ class Stagehand(skin: String = "native", isDark: Boolean = false, val shelf: Lib
     fun fill(label: String, text: String) {
         val node = nodes().lastOrNull { SemanticsActions.SetText in it.config && (it.says(label) || it.config[SemanticsProperties.EditableText].text == label) } ?: error("没有“$label”这一格。有的是：${said()}")
         node.config[SemanticsActions.SetText].action!!.invoke(AnnotatedString(text))
+        pass(300)
+    }
+    /** 写完按了键盘上的回车。 */
+    fun enter(label: String) {
+        nodes().last { it.says(label) && SemanticsActions.OnImeAction in it.config }.config[SemanticsActions.OnImeAction].action!!.invoke()
         pass(300)
     }
     fun filled(label: String) = nodes().last { it.says(label) && SemanticsActions.SetText in it.config }.config[SemanticsProperties.EditableText].text

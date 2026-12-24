@@ -284,7 +284,12 @@ internal class Docs(private val sites: Sites) {
         } catch (error: Folder.Changed) {
             return error.now?.let(::changed)
         }
-        noted(data)
+        try {
+            noted(data)
+        } catch (trouble: Trouble) {
+            // 字已经写好了，记账前被搬走的，下次盘点认得出来，不能说成没存上。
+            if (trouble.code != Trouble.Code.NotFound) throw trouble
+        }
         return SaveResult.Written(Digest.version(data))
     }
 

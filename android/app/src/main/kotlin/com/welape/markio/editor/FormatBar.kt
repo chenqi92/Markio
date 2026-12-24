@@ -44,6 +44,7 @@ internal fun FormatBar(editor: Editor, backdrop: Backdrop, pick: () -> Unit, ink
         Modifier.widthIn(max = 720.dp).height(52.dp).glass(backdrop, 26.dp).horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        Tasks(editor)
         Box {
             Key(Glyph.Heading, "标题") { isPicking = true }
             DropdownMenu(isPicking, { isPicking = false }) {
@@ -75,6 +76,7 @@ private fun CodeBar(editor: Editor, backdrop: Backdrop, line: () -> Unit) {
         @Composable fun Word(text: String, name: String, act: () -> Unit) = Box(Modifier.height(48.dp).clickable(role = Role.Button, onClick = act).semantics { contentDescription = name }.padding(horizontal = 11.dp), Alignment.Center) {
             Words(text, style(Voice.Ui, 15f, 550, Use.BarInk))
         }
+        Tasks(editor)
         Key(Glyph.Undo, "撤销", editor.canUndo) { editor.undo() }
         Key(Glyph.Redo, "重做", editor.canRedo) { editor.redoStep() }
         Key(Glyph.Indent, "缩进") { editor.code?.act(CaretAction.Tab) }
@@ -90,6 +92,18 @@ private fun CodeBar(editor: Editor, backdrop: Backdrop, line: () -> Unit) {
             DropdownMenu(open == "编码", close) { EncodingChoices(editor, close); Split(); NewlineChoices(editor, close) }
         }
         if (editor.modes.size > 1) for (item in listOf(FormatItem.strong, FormatItem.highlight) + FormatItem.blocks + FormatItem.link) Key(item.glyph, item.name) { editor.press(item.does) }
+    }
+}
+
+/** 替人改这一段。没选好模型就没有这一颗。 */
+@Composable
+private fun Tasks(editor: Editor) {
+    val aide = editor.model.aide
+    if (!aide.isReady) return
+    var isOpen by remember { mutableStateOf(false) }
+    Box {
+        Key(Glyph.Chat, "改写、翻译、总结") { isOpen = true }
+        DropdownMenu(isOpen, { isOpen = false }) { for (task in aide.tasks(editor)) Choice(task.name) { isOpen = false; aide.start(task, editor) } }
     }
 }
 

@@ -5,6 +5,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.welape.markio.ai.Assistant
+import com.welape.markio.aide.Aide
 import com.welape.markio.drawing.DiagramArtist
 import com.welape.markio.drawing.Diagrams
 import com.welape.markio.drawing.NoArtist
@@ -41,7 +43,7 @@ import kotlinx.coroutines.launch
 
 /** 界面看到的全部数据。动静从资料库来，这里只负责重新取一遍，不自己记账。只在主线程上用。 */
 @Stable
-class AppModel(val library: Library, private val memory: Memory, private val scope: CoroutineScope, artist: DiagramArtist = NoArtist) {
+class AppModel(val library: Library, private val memory: Memory, private val scope: CoroutineScope, assistant: Assistant, artist: DiagramArtist = NoArtist) {
     /** 正看着哪一栏。 */
     sealed interface Section {
         data object Shelf : Section
@@ -91,8 +93,8 @@ class AppModel(val library: Library, private val memory: Memory, private val sco
 
     /** 打开一篇以后翻到哪里。 */
     sealed interface Spot {
-        /** 搜索、反向链接点进来，这几个字要看得见。 */
-        data class Words(val range: Span) : Spot
+        /** 搜索、反向链接点进来，这几个字要看得见。`isLit` 是还要亮一下。 */
+        data class Words(val range: Span, val isLit: Boolean = false) : Spot
 
         /** 链接里 `#` 后面的那一节。 */
         data class Heading(val anchor: String) : Spot
@@ -240,7 +242,10 @@ class AppModel(val library: Library, private val memory: Memory, private val sco
     val diagrams = Diagrams(artist, scope)
 
     /** 手上没存完的，和切走、回来时要做的。 */
-    val keeping = Keeping(library, scope, ::finished) { if (isRestored) library.remember(session()) }
+    val keeping = Keeping(library, scope, ::finished) { if (isRestored) library.remember(session()); aide.pause() }
+
+    /** 问和改：选了哪个模型，说到哪里了。 */
+    val aide = Aide(this, assistant, scope)
 
     /** 正开着的编辑器各自关心自己那一篇。 */
     private val listeners = HashMap<DocID, MutableList<() -> Unit>>()
@@ -263,6 +268,7 @@ class AppModel(val library: Library, private val memory: Memory, private val sco
             if ((where is Section.OfBook || where is Section.OfPlace || where is Section.InFolder) && placeOf(where) == null) section = root
         }
         attempt { restore() }
+        attempt { aide.begin() }
         isRestored = true
         // 刚从手机的样子展开、或者被系统收走又回来的，正看着的那一篇也要有个标签。
         if (isDesk) doc?.let(::find)?.let { tabs.open(it, null) }
@@ -293,7 +299,7 @@ class AppModel(val library: Library, private val memory: Memory, private val sco
         when (event) {
             is LibraryEvent.Status -> status = status + (event.place to library.status(event.place))
             is LibraryEvent.Incoming -> tell(event.doc)
-            is LibraryEvent.Docs -> attempt { refresh() }
+            is LibraryEvent.Docs -> { attempt { refresh() }; aide.near.follow() }
         }
     }
 
@@ -552,6 +558,8 @@ class AppModel(val library: Library, private val memory: Memory, private val sco
     fun back(): Boolean {
         if (doc != visitor) visitor = null
         if (quick != null) { quick = null; return true }
+        if (aide.isOpen && !isDesk) { aide.put(false); return true }
+        if (aide.comeBack()) return true
         if (isDesk && side.isNarrow && side.isOut) { side.put(false); return true }
         when {
             doc != null -> editor?.takeIf { it.isUnsaved && !isDesk }?.let { one -> closing = Closing(listOf(one)) { doc = null } } ?: run { doc = null }

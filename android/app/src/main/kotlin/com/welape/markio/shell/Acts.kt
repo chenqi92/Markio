@@ -4,6 +4,7 @@ import android.app.Activity
 import android.view.KeyEvent
 import android.view.KeyboardShortcutGroup
 import android.view.KeyboardShortcutInfo
+import com.welape.markio.ai.Shared
 import com.welape.markio.editor.Editor
 import com.welape.markio.editor.FormatItem
 import com.welape.markio.editor.LINE_TOOLS
@@ -67,6 +68,8 @@ class Act(val name: String, val key: Chord? = null, val need: Need = Need.Always
 
         /** 键盘在正文里，不在查找那一条、不在起名字的那一格。 */
         Here({ it.editor?.run { isActive && !isLocked } == true }),
+        /** 选好了模型，手上也有一篇。 */
+        Aided({ it.aide.isReady && it.editor != null }),
         Flagged({ it.editor?.hasFlags == true }), Dropping({ it.editor?.run { hasFlags && !isLocked } == true }),
     }
 
@@ -99,6 +102,7 @@ class Act(val name: String, val key: Chord? = null, val need: Need = Need.Always
             Act("全部标签") { it.model.look(View.TAGS) },
             Act("全部待办") { it.model.look(View.TODOS) },
             Act("回收站") { it.model.go(Section.Bin) },
+            Act("问", ctrl(KeyEvent.KEYCODE_J), isOn = { it.aide.isOpen }) { it.model.aide.toggle() },
         )
 
         private val doc = listOf(
@@ -153,7 +157,9 @@ class Act(val name: String, val key: Chord? = null, val need: Need = Need.Always
         private val lines = LINE_TOOLS.flatten().map { (tool, name) -> Act(name, lineKeys[tool], if (tool in lineKeys) Need.Code else Need.Writing) { it.editor?.run(tool) } }
         private val formats = FormatItem.all.map { item -> Act(item.name, item.chord, Need.Page) { it.editor?.choosing?.take(item) } }
 
-        val all = desk + steps + doc + lines + flags + formats
+        private val tasks = Shared.tasks.map { task -> Act(task.name, need = Need.Aided) { hands -> hands.editor?.let { hands.model.aide.start(task, it) } } }
+
+        val all = desk + steps + doc + lines + flags + formats + tasks
 
         /** 列表里写不下第二个的那几个快捷键。 */
         private val also = listOf(
@@ -173,7 +179,8 @@ class Act(val name: String, val key: Chord? = null, val need: Need = Need.Always
             // F2 在树里是改名。
             if (event.keyCode == KeyEvent.KEYCODE_F2 && model.isInTree) return false
             val act = (desk + steps + doc + lines + flags + also).firstOrNull { it.key?.matches(event) == true && it.need.holds(model) } ?: return false
-            act.run(Hands(model, activity))
+            // 开关按住不放的只算一下，不然一直闪。
+            if (event.repeatCount == 0 || act.isOn == null) act.run(Hands(model, activity))
             return true
         }
 

@@ -27,11 +27,11 @@ import okhttp3.Response
 import okio.Buffer
 import okio.BufferedSink
 
-/** 真的走网络。`mayReachLocal` 是系统让不让连本地网络里的机器。 */
-internal class Web(timeout: Long = 30, private val most: Long = roomy(), names: Dns = Dns.SYSTEM, private val mayReachLocal: () -> Boolean = { true }) : Transport, AutoCloseable {
+/** 真的走网络。`patience` 是连上以后最多等多久没有动静，`mayReachLocal` 是系统让不让连本地网络里的机器。 */
+internal class Web(timeout: Long = 30, private val most: Long = roomy(), names: Dns = Dns.SYSTEM, patience: Long = timeout, private val mayReachLocal: () -> Boolean = { true }) : Streaming, AutoCloseable {
     private val client = OkHttpClient.Builder()
         .dns { host -> names.lookup(host).also { if (LocalNetwork.isBarred(it) && !mayReachLocal()) throw Barred() } }
-        .connectTimeout(timeout, TimeUnit.SECONDS).readTimeout(timeout, TimeUnit.SECONDS).writeTimeout(timeout, TimeUnit.SECONDS)
+        .connectTimeout(timeout, TimeUnit.SECONDS).readTimeout(patience, TimeUnit.SECONDS).writeTimeout(timeout, TimeUnit.SECONDS)
         // 整个要多久不限：大文件慢慢来，半天没有动静才算断了。
         .followRedirects(false).followSslRedirects(false)
         .dispatcher(Dispatcher().apply { maxRequestsPerHost = 16 })
@@ -42,7 +42,25 @@ internal class Web(timeout: Long = 30, private val most: Long = roomy(), names: 
         client.connectionPool.evictAll()
     }
 
-    override suspend fun send(request: HttpRequest): HttpReply {
+    override suspend fun send(request: HttpRequest): HttpReply = call(request, ::take)
+
+    override suspend fun stream(request: HttpRequest, begin: () -> Unit, take: (ByteArray, Int) -> Boolean): HttpReply = call(request.with(headers = request.headers + ("Accept-Encoding" to "identity"))) { response ->
+        if (!response.isSuccessful) take(response) else {
+            begin()
+            val source = response.body.source()
+            val bytes = ByteArray(16_384)
+            var all = 0L
+            while (true) {
+                val count = source.read(bytes)
+                if (count < 0 || !take(bytes, count)) break
+                all += count
+                if (all > most) throw tooLarge("对面的回应")
+            }
+            HttpReply(response.code, headers(response))
+        }
+    }
+
+    private suspend fun call(request: HttpRequest, take: (Response) -> HttpReply): HttpReply {
         // 不先看一眼的话，系统只是不让包出去，要等很久才说连不上。
         if (LocalNetwork.isLocal(request.url.host) && !mayReachLocal()) throw explain(Barred(), false)
         val headers = Headers.Builder().add("User-Agent", "Markio")
@@ -57,7 +75,7 @@ internal class Web(timeout: Long = 30, private val most: Long = roomy(), names: 
 
                 override fun onResponse(call: Call, response: Response) {
                     val reply = try {
-                        response.use(::take)
+                        response.use(take)
                     } catch (error: IOException) {
                         return done.resumeWithException(explain(error, contact.isMade))
                     } catch (trouble: Trouble) {
@@ -88,9 +106,10 @@ internal class Web(timeout: Long = 30, private val most: Long = roomy(), names: 
         val source = response.body.source()
         val body = Buffer()
         while (source.read(body, 65_536) >= 0) if (body.size > most) throw tooLarge("对面的文件")
-        val headers = response.headers.names().associate { it.lowercase(java.util.Locale.ROOT) to response.headers.values(it).joinToString(", ") }
-        return HttpReply(response.code, headers, body.readByteArray())
+        return HttpReply(response.code, headers(response), body.readByteArray())
     }
+
+    private fun headers(response: Response) = response.headers.names().associate { it.lowercase(java.util.Locale.ROOT) to response.headers.values(it).joinToString(", ") }
 
     private fun body(request: HttpRequest): RequestBody? =
         if (request.method == "GET" || request.method == "HEAD") null else Once(request.body ?: ByteArray(0), isOneShot = request.method != "PROPFIND")

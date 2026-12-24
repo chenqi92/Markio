@@ -40,6 +40,8 @@ import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.welape.markio.aide.Panel
+import com.welape.markio.aide.panelWidth
 import com.welape.markio.design.Use
 import com.welape.markio.design.look
 import com.welape.markio.library.DocID
@@ -55,7 +57,9 @@ val LocalDesk = staticCompositionLocalOf { false }
 @Composable
 fun Desk(model: AppModel, width: Dp, pages: @Composable (Section) -> Unit, editor: @Composable (DocID, (() -> Unit)?) -> Unit) {
     val side = model.side
-    val isRoomy = width >= 840.dp
+    val aside = if (model.aide.isOpen) panelWidth(width) else 0.dp
+    // 右边开着问的那一栏时，剩下的地方不够，侧栏就先收在一边。
+    val isRoomy = width - aside >= 840.dp
     val safe = WindowInsets.safeDrawing.asPaddingValues()
     // 在摆侧栏之前就定下来，不让它先闪一下再收。
     remember(isRoomy) { side.fit(!isRoomy) }
@@ -83,6 +87,10 @@ fun Desk(model: AppModel, width: Dp, pages: @Composable (Section) -> Unit, edito
                 }
                 val isTyping = WindowInsets.ime.asPaddingValues().calculateBottomPadding() > 0.dp
                 if (!isTyping) StatusBar(model, Modifier.padding(bottom = safe.calculateBottomPadding()))
+            }
+            if (model.aide.isOpen) {
+                Box(Modifier.width(1.dp).fillMaxHeight().background(look[Use.Line]))
+                Panel(model, isPage = false, Modifier.width(aside).fillMaxHeight().padding(top = safe.calculateTopPadding()))
             }
         }
         if (isRoomy && isOut) Edge(model, Modifier.padding(start = room - 10.dp))

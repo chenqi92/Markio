@@ -87,10 +87,19 @@ class Choosing internal constructor(private val editor: Editor, private val scop
         if (asking.isCommand) {
             // 单独打开的文件旁边放不了东西。说得正好的排在前面。
             val fits = FormatItem.commands.filter { it.isLike(asking.words) && (it.extra == null || !editor.card.isLoose) }.sortedBy { !it.isExactly(asking.words) }
-            return fits.map { item -> Offer(item.name, item.glyph, "") { put(item, Span(asking.at, caret)) } }
+            return fits.map { item -> Offer(item.name, item.glyph, "") { put(item, Span(asking.at, caret)) } } + tasks(asking)
         }
         val hash = asking.words.indexOf('#')
         return if (hash < 0) docs(asking) else headings(asking, asking.words.take(hash), asking.words.drop(hash + 1))
+    }
+
+    /** 选好了模型的，还能替人改这一段、接着写。 */
+    private fun tasks(asking: Asking): List<Offer> {
+        val aide = editor.model.aide
+        val words = asking.words
+        if (!aide.isReady) return emptyList()
+        return aide.tasks(editor).filter { words.isEmpty() || it.name.contains(words) || it.keys.split(' ').any { key -> key.startsWith(words, ignoreCase = true) } }
+            .map { task -> Offer(task.name, Glyph.Chat, "") { editor.instead(null, Span(asking.at, caret)); aide.start(task, editor) } }
     }
 
     private val near get() = editor.model.docs.filter { it.place == editor.card.place }

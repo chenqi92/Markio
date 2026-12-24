@@ -2,6 +2,11 @@ package com.welape.markio.shell
 
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
@@ -10,12 +15,16 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import com.welape.markio.aide.AideSheets
+import com.welape.markio.aide.Panel
 import com.welape.markio.design.Use
 import com.welape.markio.design.look
 import com.welape.markio.docs.Errands
@@ -27,11 +36,14 @@ import com.welape.markio.model.AppModel
 import com.welape.markio.model.AppModel.Section
 import com.welape.markio.places.Placing
 import com.welape.markio.platform.Picking
+import com.welape.markio.platform.openAppSettings
+import com.welape.markio.platform.rememberLocalAccess
 
 /** 窄的地方是下面一条，宽的地方是侧栏。折叠屏开合只是换个宽窄：正写着的那一篇搬过去，光标、撤销都还在。 */
 @Composable
 fun Root(model: AppModel) {
     KeepSeat(model)
+    KeepAide(model)
     LifecycleEventEffect(Lifecycle.Event.ON_START, onEvent = model.keeping::comeBack)
     LifecycleEventEffect(Lifecycle.Event.ON_STOP, onEvent = model.keeping::goAway)
     val stage = remember { Stage() }
@@ -42,14 +54,17 @@ fun Root(model: AppModel) {
     } }
     CompositionLocalProvider(LocalStage provides stage) {
         BoxWithConstraints(Modifier.fillMaxSize().background(look[Use.Page])) {
-            if (maxWidth < 600.dp) Phone(model, pages, editor) else Desk(model, maxWidth, pages, editor)
+            if (maxWidth < 600.dp) {
+                Phone(model, pages, editor)
+                AnimatedVisibility(model.aide.isOpen, enter = slideInVertically { it / 6 } + fadeIn(), exit = slideOutVertically { it / 6 } + fadeOut()) { Panel(model, isPage = true, Modifier.fillMaxSize()) }
+            } else Desk(model, maxWidth, pages, editor)
             stage.over?.invoke()
             Said(model)
             model.quick?.let { start -> QuickOpen(model, start, Act.Hands(model, LocalActivity.current)) }
         }
     }
     val activity = LocalActivity.current
-    BackHandler(model.doc != null || model.section != Section.Shelf || model.quick != null || model.isDesk && model.side.isNarrow && model.side.isOut) {
+    BackHandler(model.aide.isOpen && !model.isDesk || model.doc != null || model.section != Section.Shelf || model.quick != null || model.isDesk && model.side.isNarrow && model.side.isOut) {
         val isVisit = model.doc != null && model.doc == model.visitor
         model.back()
         // 从文件管理器来的，看完还回到那里。
@@ -58,6 +73,10 @@ fun Root(model: AppModel) {
     Picking(model)
     Placing(model)
     Errands(model)
+    val context = LocalContext.current
+    val access = rememberLocalAccess()
+    SideEffect { model.aide.reach = access; model.aide.openSettings = context::openAppSettings }
+    AideSheets(model)
     model.trouble?.let { trouble ->
         val remedy = model.remedy
         AlertDialog(

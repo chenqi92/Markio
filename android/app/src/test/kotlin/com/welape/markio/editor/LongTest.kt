@@ -1,5 +1,6 @@
 package com.welape.markio.editor
 
+import com.welape.markio.aide.spare
 import com.welape.markio.Bench
 import com.welape.markio.MemoryLibrary
 import com.welape.markio.OnScreen
@@ -25,7 +26,7 @@ class LongTest : OnScreen() {
         val library = MemoryLibrary()
         val file = library.put("长.md", "# 长\n\n**一段**\n")
         val look = Look(Bench.skins.first(), false)
-        val editor = Editor(AppModel(library, PlainMemory(), CoroutineScope(SupervisorJob() + Dispatchers.Main)), runBlocking { library.open(file.card.id) }, PageStyle(look, 360f, true, 1f))
+        val editor = Editor(AppModel(library, PlainMemory(), CoroutineScope(SupervisorJob() + Dispatchers.Main), spare()), runBlocking { library.open(file.card.id) }, PageStyle(look, 360f, true, 1f))
         val shown = ArrayList<PageText>()
         editor.surface = Proxy.newProxyInstance(javaClass.classLoader, arrayOf(Surface::class.java)) { _, what, with ->
             when (what.name) { "renew" -> shown.add(with[0] as PageText).let { }; "getWords" -> shown.last(); "getSelection" -> Span.at(0); "isComposing" -> false; else -> null }

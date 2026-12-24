@@ -31,6 +31,7 @@ class FileLibrary internal constructor(home: File, files: File, device: String, 
     private val headings = Headings(sites, docs, replacing)
     private val handing = Handing(sites, docs, trees)
     private val lookup = Lookup(sites)
+    private val answering = Answering(sites, lookup)
     private val joining = Joining(sites)
     private val rehoming = Rehoming(sites, joining)
 
@@ -120,6 +121,7 @@ class FileLibrary internal constructor(home: File, files: File, device: String, 
     override suspend fun remember(now: Session) = seeing { sites.seats.remember(now) }
     override suspend fun grep(query: Query, scope: Scope, glob: Glob) = seeing { grep.run(query, scope, glob) }
     override suspend fun replace(files: List<FileHits>, query: Query, words: String, goesOn: () -> Boolean) = writing { replacing.replace(files, query, words, goesOn) }
+    override suspend fun carryOut(changes: List<Proposal>) = writing { replacing.carryOut(changes) }
     override suspend fun undo(report: ReplaceReport) = writing { replacing.undo(report) }
     override suspend fun renameTag(old: String, new: String) = writing { replacing.retag(old, new) }
     override suspend fun retitling(id: DocID, heading: Int, name: String) = seeing { headings.plan(id, heading, name) }
@@ -137,6 +139,9 @@ class FileLibrary internal constructor(home: File, files: File, device: String, 
     override suspend fun locate(target: String, from: DocID) = seeing { lookup.locate(target, from) }
     override suspend fun follow(target: String, from: DocID) = seeing { lookup.follow(target, from) }
     override suspend fun search(query: String, limit: Int, place: PlaceID?) = seeing { lookup.search(query, limit, place) }
+    override suspend fun answers(question: String, scope: Scope, most: Int) = seeing { answering.find(question, scope, most) }
+    override suspend fun editions() = seeing { answering.editions() }
+    override suspend fun passages(docs: Collection<DocID>) = seeing { answering.passages(docs) }
     override suspend fun backlinks(id: DocID) = seeing { lookup.backlinks(id) }
     override suspend fun tags() = seeing { lookup.tags() }
     override suspend fun docs(tag: String) = seeing { lookup.docs(tag) }

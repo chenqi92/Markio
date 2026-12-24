@@ -43,6 +43,7 @@ import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputConnectionWrapper
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
+import android.widget.TextView
 import androidx.core.view.ViewCompat
 import androidx.core.view.inputmethod.EditorInfoCompat
 import androidx.core.view.inputmethod.InputConnectionCompat
@@ -87,15 +88,11 @@ class PageView(context: Context, val editor: Editor) : EditText(context), Surfac
         setEditableFactory(PageText.Maker)
         background = null
         gravity = Gravity.TOP or Gravity.START
-        includeFontPadding = false
         inputType = WORDS
         imeOptions = EditorInfo.IME_FLAG_NO_FULLSCREEN or EditorInfo.IME_FLAG_NO_EXTRACT_UI
         importantForAutofill = IMPORTANT_FOR_AUTOFILL_NO
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) importantForContentCapture = IMPORTANT_FOR_CONTENT_CAPTURE_NO
-        breakStrategy = LineBreaker.BREAK_STRATEGY_SIMPLE
-        hyphenationFrequency = Layout.HYPHENATION_FREQUENCY_NONE
-        // 句号、逗号、后引号不许跑到行首。
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) lineBreakStyle = LineBreakConfig.LINE_BREAK_STYLE_STRICT
+        setType()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) textCursorDrawable = Caret()
         customSelectionActionModeCallback = LinkMenu()
         customInsertionActionModeCallback = LinkMenu()
@@ -176,16 +173,7 @@ class PageView(context: Context, val editor: Editor) : EditText(context), Surfac
 
     override fun fit(page: PageStyle) {
         art = LineArt(page, editor.pictures::sight)
-        // 篇末空着的那一行没有字可以挂样子，系统照这个字号给它高度，所以字号要大到正好是一行。
-        paint.typeface = page.text()
-        val natural = paint.apply { textSize = page.size }.fontMetricsInt.let { it.descent - it.ascent }
-        setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, page.size * page.lineHeight / max(1, natural))
-        typeface = page.text()
-        setTextColor(page.color(Use.Ink))
-        highlightColor = page.color(Use.Sel)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            for (handle in listOfNotNull(textSelectHandle, textSelectHandleLeft, textSelectHandleRight)) handle.mutate().setTint(page.color(Use.Accent))
-        }
+        dress(page)
         pad()
     }
 
@@ -452,7 +440,12 @@ class PageView(context: Context, val editor: Editor) : EditText(context), Surfac
         private fun isBackspace(before: Int, after: Int) = before == 1 && after == 0 && !isComposing && selection.isEmpty && editor.press(TextKey.Backspace)
     }
 
+    /** 刚拿来挑了一样的那个键。还按着没松开的，不能再当成打字。 */
+    private var picked = 0
+
     override fun onKeyDown(code: Int, event: KeyEvent): Boolean {
+        if (event.repeatCount > 0 && code == picked) return true
+        picked = 0
         val key = when (code) {
             KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> TextKey.Enter
             KeyEvent.KEYCODE_DEL -> TextKey.Backspace
@@ -462,7 +455,7 @@ class PageView(context: Context, val editor: Editor) : EditText(context), Surfac
         if (!event.isCtrlPressed && !event.isAltPressed && !event.isShiftPressed && !isComposing && editor.choosing.offers.isNotEmpty()) when (code) {
             KeyEvent.KEYCODE_DPAD_UP -> return editor.choosing.choose(Choosing.Step.Up)
             KeyEvent.KEYCODE_DPAD_DOWN -> return editor.choosing.choose(Choosing.Step.Down)
-            KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.KEYCODE_TAB -> return editor.choosing.choose(Choosing.Step.Accept)
+            KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.KEYCODE_TAB -> return editor.choosing.choose(Choosing.Step.Accept).also { if (it) picked = code }
             KeyEvent.KEYCODE_ESCAPE -> return editor.choosing.choose(Choosing.Step.Cancel)
         }
         if (key != null && !isLocked && !event.isCtrlPressed && !event.isAltPressed) {
@@ -624,12 +617,15 @@ class PageView(context: Context, val editor: Editor) : EditText(context), Surfac
             put(OPEN, "打开链接", goal(selectionStart) != null)
             put(TITLE, "改标题，链接跟着改…", !isLocked && editor.heading >= 0)
             put(LARGE, "放大看", editor.exhibit(selectionStart) != null)
+            for ((id, name, isOn) in editor.model.aide.offers(editor, selection)) put(id, name, isOn)
             return isNew
         }
 
         override fun onActionItemClicked(mode: ActionMode, item: MenuItem): Boolean {
             if (item.itemId == TITLE) return true.also { mode.finish(); editor.model.ask = AppModel.Ask.Retitle }
             if (item.itemId == LARGE) return true.also { mode.finish(); editor.exhibit(selectionStart)?.let { editor.enlarge(it, selectionStart) } }
+            // 收起菜单，选中的就没了，先拿走。
+            if (editor.model.aide.pick(item.itemId, editor, selection)) return true.also { mode.finish() }
             if (item.itemId != OPEN) return false
             goal(selectionStart)?.let(editor.follow)
             mode.finish()
@@ -648,6 +644,29 @@ class PageView(context: Context, val editor: Editor) : EditText(context), Surfac
         const val OPEN = 0x6d6b01
         const val TITLE = 0x6d6b03
         const val LARGE = 0x6d6b04
+    }
+}
+
+/** 排字的规矩。 */
+internal fun TextView.setType() {
+    includeFontPadding = false
+    breakStrategy = LineBreaker.BREAK_STRATEGY_SIMPLE
+    hyphenationFrequency = Layout.HYPHENATION_FREQUENCY_NONE
+    // 句号、逗号、后引号不许跑到行首。
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) lineBreakStyle = LineBreakConfig.LINE_BREAK_STYLE_STRICT
+}
+
+/** 字体、字号、颜色换成这个版面的。 */
+internal fun TextView.dress(page: PageStyle) {
+    // 篇末空着的那一行没有字可以挂样子，系统照这个字号给它高度，所以字号要大到正好是一行。
+    paint.typeface = page.text()
+    val natural = paint.apply { textSize = page.size }.fontMetricsInt.let { it.descent - it.ascent }
+    setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, page.size * page.lineHeight / max(1, natural))
+    typeface = page.text()
+    setTextColor(page.color(Use.Ink))
+    highlightColor = page.color(Use.Sel)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        for (handle in listOfNotNull(textSelectHandle, textSelectHandleLeft, textSelectHandleRight)) handle.mutate().setTint(page.color(Use.Accent))
     }
 }
 

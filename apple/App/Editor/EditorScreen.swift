@@ -128,6 +128,8 @@ private struct EditorBody: View {
             }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { room = $0 }
+        // 大纲和说话的那一栏换着用，正文不能挤得太窄。
+        .onChange(of: editor.showsSide) { if editor.showsSide, !isNarrow { model.talk.close() } }
         // 手机上从底下升起来。
         .sheet(isPresented: .init { isNarrow && editor.showsSide } set: { editor.showsSide = $0 }) { EditorSide(editor: editor, isShown: $editor.showsSide) }
         .onChange(of: ObjectIdentifier(editor), initial: true) { connect() }
@@ -188,6 +190,9 @@ private struct EditorBody: View {
                 Page(editor: editor, skin: skin, fonts: fonts, covered: room.safeAreaInsets, zoom: zoom, isFocusing: isFocusing, isLocked: editor.isLocked)
             }
                 .overlay(alignment: .topLeading) {
+                    if !isNarrow { GeometryReader { JobLayer(editor: editor, covered: room.safeAreaInsets, room: $0.size).id(editor.doc) } }
+                }
+                .overlay(alignment: .topLeading) {
                     if !isNarrow, editor.isWriting { GeometryReader { ChoiceList(editor: editor, room: $0.size).id(editor.doc) } }
                 }
                 .ignoresSafeArea(.all, edges: .vertical)
@@ -197,6 +202,7 @@ private struct EditorBody: View {
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 VStack(spacing: 0) {
+                    if isNarrow, let run = editor.job { JobCard(run: run, most: 240).id(ObjectIdentifier(run)).padding(.horizontal, 10).padding(.vertical, 8).transition(.move(edge: .bottom).combined(with: .opacity)) }
                     if let offer = editor.offer { TitleOffer(editor: editor, offer: offer).transition(.move(edge: .bottom).combined(with: .opacity)) }
                     #if os(iOS)
                     if isNarrow, editor.isWriting { ChoiceStrip(editor: editor) }
@@ -234,6 +240,7 @@ private struct EditorBody: View {
             }
         }
         ToolbarItemGroup(placement: .primaryAction) {
+            if !model.isDesk { Button("助手", systemImage: Talk.symbol) { model.talk.toggle() } }
             Button("大纲和链接", systemImage: "sidebar.trailing") { editor.showsSide.toggle() }
             Menu("更多", systemImage: "ellipsis") {
                 if !editor.isLocked {

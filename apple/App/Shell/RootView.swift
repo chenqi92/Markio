@@ -19,7 +19,7 @@ struct RootView: View {
         Group {
             #if os(iOS)
             if width == .compact {
-                PhoneTabs().onAppear { model.isDesk = false }.task(id: model.isLoaded) { if model.isLoaded { await model.restore() } }
+                PhoneTabs().modifier(Over(talk: model.talk)).onAppear { model.isDesk = false }.task(id: model.isLoaded) { if model.isLoaded { await model.restore() } }
             } else { DeskView() }
             #else
             DeskView().frame(minWidth: 720, minHeight: 480)

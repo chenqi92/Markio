@@ -48,6 +48,30 @@ public enum Edits {
         return try LinkWriter.edits(text.units, links, [link.targetRange: target])
     }
 
+    /// 原来那一段现在在哪里。先比前后没动过的，都不是的，两份里都正好只有一处一样的才算。说不清就是空的。
+    public static func place(of range: Range<Int>, in was: String, now: String) -> Range<Int>? {
+        let (old, new) = (was.units, now.units)
+        guard range.lowerBound >= 0, range.upperBound <= old.count, !range.isEmpty else { return nil }
+        var (head, tail) = (0, 0)
+        while head < min(old.count, new.count), old[head] == new[head] { head += 1 }
+        if range.upperBound <= head { return range }
+        while tail < min(old.count, new.count) - head, old[old.count - 1 - tail] == new[new.count - 1 - tail] { tail += 1 }
+        if range.lowerBound >= old.count - tail { return range.lowerBound + new.count - old.count..<range.upperBound + new.count - old.count }
+        let own = Array(old[range])
+        func only(_ all: [UInt16]) -> Range<Int>? {
+            var (found, at) = (Range<Int>?.none, 0)
+            while at + own.count <= all.count {
+                if all[at] == own[0], all[at..<at + own.count].elementsEqual(own) {
+                    if found != nil { return nil }
+                    found = at..<at + own.count
+                }
+                at += 1
+            }
+            return found
+        }
+        return only(old) == nil ? nil : only(new)
+    }
+
     /// 几处一起改完。顺序不限，位置都按改之前的算；出界、切在字中间、互相重叠的一处也不改，报 `invalid`。
     /// 同一处的几个插入按给出的顺序排。
     public static func apply(_ edits: [TextEdit], to text: String) throws(Failure) -> String {

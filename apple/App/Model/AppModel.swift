@@ -130,6 +130,8 @@ final class AppModel {
     var docs: [DocCard] { store.docs }
     var books: [Book] { store.books }
     var tags: [TagCount] { store.tags }
+    /// 这个窗口里和它说的话。
+    @ObservationIgnored private(set) lazy var talk = Talk(self)
     var isLoaded: Bool { store.isLoaded }
 
     func refresh() async throws { try await store.refresh() }

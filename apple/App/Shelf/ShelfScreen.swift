@@ -28,6 +28,7 @@ struct ShelfScreen: View {
                     Menu("更多", systemImage: "ellipsis") {
                         Button("今日笔记", systemImage: "calendar") { Task { await model.today() } }
                         Button("新建文集", systemImage: "books.vertical") { model.nameBook() }
+                        Button("助手", systemImage: Talk.symbol) { model.talk.open() }
                         Button("打开文件", systemImage: "folder") { model.isPicking = true }
                         AddPlaceMenu { Label("添加来源", systemImage: "externaldrive.badge.plus") }
                         Button("回收站", systemImage: "trash") { model.section = .bin }

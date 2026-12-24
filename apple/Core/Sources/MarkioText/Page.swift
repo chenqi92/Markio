@@ -9,7 +9,7 @@ struct Page {
     let newline: String
     private let screen: Screen
     /// 每一块的第一行是全篇第几行，最后多一个总数。
-    private let firsts: [Int]
+    let firsts: [Int]
 
     /// 一次按键要改的地方。
     struct Typed {
@@ -132,6 +132,7 @@ struct Page {
         case .body, .heading, .dots, .numbers, .tasks, .quote: return setBlock(key, select)
         case .check: return check(select.lowerBound)
         case .insert(let block): return insert(block, select)
+        case .place(let block): return place(block, after: select)
         case .open(let block, let caret): return insert(block, select, caret: caret)
         }
     }

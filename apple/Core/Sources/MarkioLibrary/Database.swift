@@ -183,6 +183,10 @@ final class Database: @unchecked Sendable {
             guard let bytes = sqlite3_column_blob(statement, at) else { return Data() }
             return Data(bytes: bytes, count: Int(sqlite3_column_bytes(statement, at)))
         }
+        /// 不抄出来，就地看一眼。
+        func bytes<T>(_ at: Int32, _ look: (UnsafeRawBufferPointer) -> T) -> T {
+            look(UnsafeRawBufferPointer(start: sqlite3_column_blob(statement, at), count: Int(sqlite3_column_bytes(statement, at))))
+        }
     }
 }
 

@@ -362,6 +362,7 @@ final class PageView: NSTextView, EditorSurface {
             open.representedObject = goal
             menu?.insertItem(open, at: 0)
         }
+        if let help = editor.helpMenu { menu?.insertItem(help, at: 0) }
         return menu
     }
 

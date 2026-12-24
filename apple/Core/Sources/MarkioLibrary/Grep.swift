@@ -2,7 +2,7 @@ import Foundation
 import MarkioText
 
 /// 在哪些文件里找。
-public enum Scope: Hashable, Sendable {
+public enum Scope: Hashable, Sendable, Codable {
     case all
     case place(Place.ID)
     /// 一个文件夹，连里面几层。

@@ -276,6 +276,17 @@ extension CodeView: CodeSurface {
 
     func flash(_ range: Range<Int>) { if range.upperBound <= own.length { marks.flash(boxes(range), style.skin) } }
 
+    func box(of range: Range<Int>) -> CGRect? {
+        guard let head = caretBox(at: shown(range.lowerBound)), let tail = caretBox(at: shown(max(range.lowerBound, range.upperBound - 1))) else { return nil }
+        #if os(macOS)
+        let seen = enclosingScrollView?.contentView.bounds.minY ?? 0, side = enclosingScrollView?.frame.minX ?? 0
+        #else
+        let seen = contentOffset.y, side: CGFloat = 0
+        #endif
+        // 从正文那一栏的左边量起，从一行中间选起的也一样。
+        return CGRect(x: origin.x + side, y: head.minY + origin.y - seen, width: max(head.maxX, tail.maxX), height: tail.maxY - head.minY)
+    }
+
     func scrolled() {
         gutter?.redraw()
         layMarks()

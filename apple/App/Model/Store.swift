@@ -7,6 +7,14 @@ import Observation
 @MainActor @Observable
 final class Store {
     let library: Library
+    /// 接的是哪个模型。
+    let mind: Mind
+    /// 意思相近的也找得到。
+    let near: Near
+    #if os(macOS)
+    /// 本机别的软件来查笔记的口子。
+    let hall: Hall
+    #endif
     private(set) var places: [Place] = []
     private(set) var status: [Place.ID: PlaceStatus] = [:]
     /// 所有来源的文档，最近改的在前。
@@ -83,8 +91,13 @@ final class Store {
     @ObservationIgnored private var listeners: [DocID: [UUID: () -> Void]] = [:]
     @ObservationIgnored private var hearing: Task<Void, Never>?
 
-    init(home: URL, files: URL, device: String) throws {
-        library = try Library(home: home, files: files, device: device, secrets: Keychain())
+    init(home: URL, files: URL, device: String, secrets: any SecretStore = Keychain()) throws {
+        library = try Library(home: home, files: files, device: device, secrets: secrets)
+        mind = Mind(home: home, secrets: secrets)
+        near = Near(home: home, library, mind)
+        #if os(macOS)
+        hall = Hall(library, mind)
+        #endif
         let events = library.events()
         hearing = Task { [weak self] in
             for await event in events { await self?.hear(event) }
@@ -123,6 +136,10 @@ final class Store {
             } catch { trouble = error.localizedDescription }
             isLoaded = true
             await library.start()
+            near.follow()
+            #if os(macOS)
+            await hall.resume()
+            #endif
         }
         beginning = work
         await work.value
@@ -174,7 +191,9 @@ final class Store {
         switch event {
         case let .status(place): status[place] = await library.status(of: place)
         case let .incoming(doc): listeners[doc]?.values.forEach { $0() }
-        case .docs: do { try await refresh() } catch is CancellationError {} catch { trouble = error.localizedDescription }
+        case .docs:
+            near.follow()
+            do { try await refresh() } catch is CancellationError {} catch { trouble = error.localizedDescription }
         }
     }
 

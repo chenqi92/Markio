@@ -44,6 +44,7 @@ struct AppCommands: Commands {
             group(Act.format(FormatItem.menu))
             Divider()
             Menu("插入") { group(Act.format(FormatItem.inserts)) }
+            if store?.mind.isReady == true { Menu("助手") { group(Act.help) } }
         }
         CommandMenu("行") {
             group(Act.moves)

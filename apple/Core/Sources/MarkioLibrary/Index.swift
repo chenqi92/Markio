@@ -15,8 +15,8 @@ final class Index: @unchecked Sendable {
         let reading: Database
 
         init(_ url: URL) throws {
-            writing = try .disposable(url, layout: 1, schema: Index.schema)
-            reading = try Database(url, layout: 1, schema: Index.schema)
+            writing = try .disposable(url, layout: Index.layout, schema: Index.schema)
+            reading = try Database(url, layout: Index.layout, schema: Index.schema)
         }
 
         func close() {
@@ -25,12 +25,18 @@ final class Index: @unchecked Sendable {
         }
     }
 
+    /// 切词、分段的规则变了就加一，旧的扔掉重来。
+    private static let layout = 3
+
     /// 全文索引不另存一份原文，删的时候要交回当初写进去的字，所以 `docs.names` 和 `blocks.text` 要留着。
+    /// `blocks.clean` 是洗过的那一份，和原文一样的是空的。
     private static let schema = """
     CREATE TABLE docs (key INTEGER PRIMARY KEY, doc TEXT UNIQUE, place TEXT, state TEXT, names TEXT);
     CREATE INDEX docs_place ON docs (place);
-    CREATE TABLE blocks (doc INTEGER, seq INTEGER, kind TEXT, start INTEGER, end INTEGER, text TEXT);
+    CREATE TABLE blocks (doc INTEGER, seq INTEGER, kind TEXT, start INTEGER, end INTEGER, text TEXT, clean TEXT);
     CREATE INDEX blocks_doc ON blocks (doc, seq);
+    CREATE TABLE passages (doc INTEGER, title TEXT, section TEXT, first INTEGER, last INTEGER, start INTEGER, end INTEGER, size INTEGER);
+    CREATE INDEX passages_doc ON passages (doc);
     CREATE TABLE links (doc INTEGER, tail TEXT, target TEXT, label TEXT, start INTEGER, end INTEGER);
     CREATE INDEX links_doc ON links (doc);
     CREATE INDEX links_tail ON links (tail);
@@ -108,7 +114,10 @@ final class Index: @unchecked Sendable {
         let key = old ?? db.lastID
         try db.run("INSERT INTO words (rowid, names, body) VALUES (?, ?, ?)", key, names, Self.body(reading.blocks.map(\.text)))
         for (seq, block) in reading.blocks.enumerated() {
-            try db.run("INSERT INTO blocks VALUES (?, ?, ?, ?, ?, ?)", key, seq, block.kind.rawValue, block.range.lowerBound, block.range.upperBound, block.text)
+            try db.run("INSERT INTO blocks VALUES (?, ?, ?, ?, ?, ?, ?)", key, seq, block.kind.rawValue, block.range.lowerBound, block.range.upperBound, block.text, reading.cleans[seq])
+        }
+        for one in reading.passages(title: row.title ?? Paths.stem(row.path)) {
+            try db.run("INSERT INTO passages VALUES (?, ?, ?, ?, ?, ?, ?, ?)", key, one.about.title, one.about.section, one.blocks.lowerBound, one.blocks.upperBound, one.range.lowerBound, one.range.upperBound, one.about.length)
         }
         for link in reading.links {
             try db.run("INSERT INTO links VALUES (?, ?, ?, ?, ?, ?)", key, Self.tail(link.target), link.target, link.label, link.range.lowerBound, link.range.upperBound)
@@ -136,7 +145,7 @@ final class Index: @unchecked Sendable {
         let texts = try db.rows("SELECT text FROM blocks WHERE doc = ? ORDER BY seq", key) { $0.text(0) }
         try db.run("INSERT INTO words (words, rowid, names, body) VALUES ('delete', ?, ?, ?)", key, names, Self.body(texts))
         try db.run("DELETE FROM docs WHERE key = ?", key)
-        for table in ["blocks", "links", "tags", "todos"] { try db.run("DELETE FROM \(table) WHERE doc = ?", key) }
+        for table in ["blocks", "passages", "links", "tags", "todos"] { try db.run("DELETE FROM \(table) WHERE doc = ?", key) }
         return key
     }
 
@@ -202,6 +211,109 @@ final class Index: @unchecked Sendable {
 
     private func passages(of key: Int, _ db: Database) throws -> [Passage] {
         try db.rows("SELECT text, start, end FROM blocks WHERE doc = ? ORDER BY seq", key) { Passage(text: $0.text(0), range: $0.int(1)..<$0.int(2)) }
+    }
+
+    /// 问一句话，几段里有答案。
+    struct Answer: Sendable {
+        var doc: DocID
+        var about: MarkioText.Passage
+        /// 能发出去的那一份。
+        var clean: String
+        /// 在原文的哪里。
+        var range: Range<Int>
+        var score: Double
+        /// 问到的词盖住几成。
+        var cover: Double
+    }
+
+    /// 最合适的几段。每个词几段里有、一共几段，都照整个库算；`within` 是只要这几篇里的。
+    func answers(_ question: String, within scope: ((DocID) -> Bool)?, most: Int, isOver: () -> Bool = { false }) throws -> [Answer] {
+        let asked = Terms.of(question), wanted = Terms.Wanted(asked)
+        guard !asked.isEmpty, most > 0 else { return [] }
+        return try use(\.reading) { db in
+            var keys = Set<Int>()
+            for stub in Set(asked.map(Terms.stub)) {
+                let fold = Fold(stub)
+                if !fold.isEmpty { keys.formUnion(try db.rows("SELECT rowid FROM words WHERE words MATCH ?", fold.phrase) { $0.int(0) }) }
+            }
+            guard !keys.isEmpty, let (count, length) = try db.rows("SELECT COUNT(*), SUM(size) FROM passages", map: { ($0.int(0), $0.int(1)) }).first else { return [] }
+            var (hits, places) = ([(doc: DocID, key: Int, first: Int, last: Int, range: Range<Int>, size: Int, weights: [String: Double])](), [String: Int]())
+            for key in keys.sorted() {
+                // 问的人已经走了，不接着翻。
+                if isOver() { throw CancellationError() }
+                guard let doc = try db.rows("SELECT doc FROM docs WHERE key = ?", key, map: { UUID(uuidString: $0.text(0)) }).first ?? nil else { continue }
+                let texts = try db.rows("SELECT text FROM blocks WHERE doc = ? ORDER BY seq", key) { $0.text(0) }
+                for (title, section, first, last, range, size) in try db.rows("SELECT title, section, first, last, start, end, size FROM passages WHERE doc = ? ORDER BY rowid", key, map: {
+                    ($0.text(0), $0.text(1), $0.int(2), $0.int(3), $0.int(4)..<$0.int(5), $0.int(6))
+                }) {
+                    let about = MarkioText.Passage(title: title, section: section, text: texts[min(first, texts.count)..<min(last, texts.count)].joined(separator: "\n"))
+                    let weights = about.weights(among: wanted)
+                    if weights.isEmpty { continue }
+                    for word in weights.keys { places[word, default: 0] += 1 }
+                    hits.append((doc, key, first, last, range, size, weights))
+                }
+            }
+            let scale = Scale(asked, places: places, count: count, length: length)
+            let best = hits.enumerated().compactMap { at, hit -> (at: Int, score: Double, cover: Double)? in
+                guard scope?(hit.doc) ?? true, let (score, cover) = scale.score(hit.weights, length: hit.size) else { return nil }
+                return (at, score, cover)
+            }.sorted { ($1.score, $0.at) < ($0.score, $1.at) }.prefix(most)
+            return try best.map { one in
+                let hit = hits[one.at]
+                let texts = try db.rows("SELECT text, COALESCE(clean, text) FROM blocks WHERE doc = ? AND seq >= ? AND seq < ? ORDER BY seq", hit.key, hit.first, hit.last) { ($0.text(0), $0.text(1)) }
+                let (title, section) = try db.rows("SELECT title, section FROM passages WHERE doc = ? AND first = ? AND last = ?", hit.key, hit.first, hit.last) { ($0.text(0), $0.text(1)) }.first ?? ("", "")
+                return Answer(doc: hit.doc, about: .init(title: title, section: section, text: texts.map(\.0).joined(separator: "\n")), clean: texts.map(\.1).joined(separator: "\n"), range: hit.range, score: one.score, cover: one.cover)
+            }
+        }
+    }
+
+    struct Piece: Sendable {
+        var about: MarkioText.Passage
+        /// 能发出去的那一份。
+        var clean: String
+        var range: Range<Int>
+    }
+
+    /// 这一篇切成的几段。
+    func pieces(of doc: DocID) throws -> [Piece] {
+        try use(\.reading) { db in
+            guard let key = try db.rows("SELECT key FROM docs WHERE doc = ?", doc, map: { $0.int(0) }).first else { return [] }
+            let texts = try db.rows("SELECT text, COALESCE(clean, text) FROM blocks WHERE doc = ? ORDER BY seq", key) { ($0.text(0), $0.text(1)) }
+            return try db.rows("SELECT title, section, first, last, start, end FROM passages WHERE doc = ? ORDER BY rowid", key) { row in
+                let own = texts[min(row.int(2), texts.count)..<min(row.int(3), texts.count)]
+                return Piece(about: .init(title: row.text(0), section: row.text(1), text: own.map(\.0).joined(separator: "\n")), clean: own.map(\.1).joined(separator: "\n"), range: row.int(4)..<row.int(5))
+            }
+        }
+    }
+
+    /// 从 `start` 起的那一块，洗过的。
+    func clean(of doc: DocID, at start: Int) throws -> String? {
+        try use(\.reading) { db in
+            try db.rows("SELECT COALESCE(clean, text) FROM blocks JOIN docs ON docs.key = blocks.doc WHERE docs.doc = ? AND start = ? ORDER BY seq LIMIT 1", doc, start) { $0.text(0) }.first
+        }
+    }
+
+    /// 开头是 `words` 的一段现在在哪里，原来在 `range`。不在了就是空的。
+    func place(of words: String, was range: Range<Int>, in doc: DocID) throws -> Range<Int>? {
+        let blocks = try use(\.reading) { db in
+            try db.rows("SELECT start, end, COALESCE(clean, text) FROM blocks JOIN docs ON docs.key = blocks.doc WHERE docs.doc = ? ORDER BY seq", doc) { ($0.int(0)..<$0.int(1), Array($0.text(2).utf16)) }
+        }
+        var (all, firsts) = ([UInt16](), [Int]())
+        for (_, text) in blocks {
+            if !all.isEmpty { all.append(10) }
+            firsts.append(all.count)
+            all += text
+        }
+        let words = Array(words.utf16)
+        guard !words.isEmpty, all.count >= words.count else { return nil }
+        var best: Range<Int>?
+        for at in 0...all.count - words.count where all[at] == words[0] && all[at..<at + words.count].elementsEqual(words) {
+            let from = firsts.lastIndex { $0 <= at }!, to = firsts.lastIndex { $0 < at + words.count }!, own = blocks[from].0.lowerBound..<blocks[to].0.upperBound
+            // 一个字没动的，照原来那么长。
+            if own.lowerBound == range.lowerBound, blocks.contains(where: { $0.0.upperBound == range.upperBound }) { return range }
+            if best.map({ abs(own.lowerBound - range.lowerBound) < abs($0.lowerBound - range.lowerBound) }) ?? true { best = own }
+        }
+        return best
     }
 
     struct Mention: Sendable {

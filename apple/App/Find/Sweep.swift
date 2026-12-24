@@ -199,7 +199,7 @@ final class Sweep {
         files = order
     }
 
-    private func scope(_ model: AppModel) -> Scope {
+    func scope(_ model: AppModel) -> Scope {
         switch reach {
         case .all: .all
         case let .place(place): .place(place)

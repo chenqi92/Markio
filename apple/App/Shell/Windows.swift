@@ -61,8 +61,19 @@ private struct DocBody: View {
     let name: String
     @Environment(AppModel.self) private var model
     @Environment(\.skin) private var skin
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var width
+    #endif
 
-    var body: some View { if let doc = model.doc { EditorScreen(doc: doc, name: name).id(doc) } else { skin.color(.page).ignoresSafeArea() } }
+    var body: some View {
+        if let doc = model.doc {
+            #if os(macOS)
+            EditorScreen(doc: doc, name: name).id(doc).modifier(Beside(talk: model.talk))
+            #else
+            if width == .compact { EditorScreen(doc: doc, name: name).id(doc).modifier(Over(talk: model.talk)) } else { EditorScreen(doc: doc, name: name).id(doc).modifier(Beside(talk: model.talk)) }
+            #endif
+        } else { skin.color(.page).ignoresSafeArea() }
+    }
 }
 
 extension DocWindow {
@@ -128,7 +139,7 @@ private struct Windowed: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .tellingTrouble(model, isOn: !model.isSetting)
+            .tellingTrouble(model, isOn: !model.isSetting && (model.isDesk || !model.talk.isOpen))
             .placing(model, isOn: !model.isSetting)
             .namingBook(model)
             .fileImporter(isPresented: $model.isPicking, allowedContentTypes: Self.types) { picked in

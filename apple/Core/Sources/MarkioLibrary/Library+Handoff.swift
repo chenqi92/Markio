@@ -109,7 +109,7 @@ extension Library {
         } onCancel: { isCancelled.turnOn() }
     }
 
-    private final class Flag: @unchecked Sendable {
+    final class Flag: @unchecked Sendable {
         private let lock = NSLock()
         private var value = false
         var isOn: Bool { lock.withLock { value } }

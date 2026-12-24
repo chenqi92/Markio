@@ -358,9 +358,9 @@ extension PageView: UITextViewDelegate, UIGestureRecognizerDelegate {
     }
 
     func textView(_ view: UITextView, editMenuForTextIn range: NSRange, suggestedActions: [UIMenuElement]) -> UIMenu? {
-        guard let goal = editor.goal(at: range.location) else { return UIMenu(children: suggestedActions) }
-        let open = UIAction(title: "打开链接") { [editor] _ in editor?.follow(goal) }
-        return UIMenu(children: [open] + suggestedActions)
+        let open = editor.goal(at: range.location).map { goal in UIAction(title: "打开链接") { [editor] _ in editor?.follow(goal) } }
+        // 剪切拷贝这几样还排在最前面。
+        return UIMenu(children: [open].compactMap(\.self) + suggestedActions.prefix(1) + [editor.helpMenu].compactMap(\.self) + suggestedActions.dropFirst())
     }
 
     func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { gesture === tap }

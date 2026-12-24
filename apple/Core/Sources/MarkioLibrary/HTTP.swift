@@ -3,18 +3,22 @@ import Foundation
 import FoundationNetworking
 #endif
 
-struct HTTPRequest: Sendable {
-    var method: String
-    var url: URL
-    var headers: [String: String] = [:]
-    var body: Data?
+package struct HTTPRequest: Sendable {
+    package var method: String
+    package var url: URL
+    package var headers: [String: String] = [:]
+    package var body: Data?
+
+    package init(method: String, url: URL, headers: [String: String] = [:], body: Data? = nil) { (self.method, self.url, self.headers, self.body) = (method, url, headers, body) }
 }
 
-struct HTTPReply: Sendable {
-    var status: Int
+package struct HTTPReply: Sendable {
+    package var status: Int
     /// 名字都是小写。
-    var headers: [String: String]
-    var body = Data()
+    package var headers: [String: String]
+    package var body = Data()
+
+    package init(status: Int, headers: [String: String], body: Data = Data()) { (self.status, self.headers, self.body) = (status, headers, body) }
 
     var isDone: Bool { 200..<300 ~= status }
 
@@ -23,9 +27,25 @@ struct HTTPReply: Sendable {
 }
 
 /// 把请求送出去，拿回应。测试时换成进程里的假服务器。
-protocol Transport: Sendable {
+package protocol Transport: Sendable {
     /// 不跟着跳转，不自己加账号。
     func send(_ request: HTTPRequest) async throws -> HTTPReply
+}
+
+/// 边来边收的回应。
+package struct HTTPStream: Sendable {
+    package var status: Int
+    /// 名字都是小写。
+    package var headers: [String: String]
+    /// 来一包给一包。不取了，连接就断开。
+    package var body: AsyncThrowingStream<Data, any Error>
+
+    package init(status: Int, headers: [String: String], body: AsyncThrowingStream<Data, any Error>) { (self.status, self.headers, self.body) = (status, headers, body) }
+}
+
+package protocol StreamTransport: Sendable {
+    /// 不跟着跳转。头一到就回来，后面的在 `body` 里慢慢来。
+    func stream(_ request: HTTPRequest) async throws -> HTTPStream
 }
 
 /// `Sun, 06 Nov 1994 08:49:37 GMT`。系统的格式化器不能几个线程一起用，这里又问得勤，就自己拆。
@@ -133,21 +153,29 @@ func encoded(_ path: String) -> String {
 
 // MARK: 真的走网络
 
-final class Web: NSObject, Transport, URLSessionDataDelegate, @unchecked Sendable {
+package final class Web: NSObject, Transport, StreamTransport, URLSessionDataDelegate, @unchecked Sendable {
     private struct Waiting {
         var done: CheckedContinuation<HTTPReply, any Error>
         var body = Data()
     }
 
+    /// 边来边给的。头还没到的时候 `begun` 在等。
+    private struct Flowing {
+        var begun: CheckedContinuation<HTTPStream, any Error>?
+        var tell: AsyncThrowingStream<Data, any Error>.Continuation
+        var body: AsyncThrowingStream<Data, any Error>
+    }
+
     private let lock = NSLock()
     private var waiting: [Int: Waiting] = [:]
+    private var flowing: [Int: Flowing] = [:]
     /// 还没登记上就已经取消了的。
     private var dropped: Set<Int> = []
     private var session: URLSession!
     /// 再大的不收，免得把内存撑满。
     private let most: Int
 
-    init(timeout: TimeInterval = 30, most: Int = 512 << 20) {
+    package init(timeout: TimeInterval = 30, most: Int = 512 << 20) {
         self.most = most
         super.init()
         let settings = URLSessionConfiguration.ephemeral
@@ -161,14 +189,46 @@ final class Web: NSObject, Transport, URLSessionDataDelegate, @unchecked Sendabl
     }
 
     /// 不关的话，会话会一直拿着自己不放。
-    func close() { session.finishTasksAndInvalidate() }
+    package func close() { session.finishTasksAndInvalidate() }
 
-    func send(_ request: HTTPRequest) async throws -> HTTPReply {
+    private func task(_ request: HTTPRequest) -> URLSessionDataTask {
         var out = URLRequest(url: request.url)
         out.httpMethod = request.method
         out.httpBody = request.body
         request.headers.forEach { out.setValue($1, forHTTPHeaderField: $0) }
-        let task = session.dataTask(with: out), id = task.taskIdentifier
+        return session.dataTask(with: out)
+    }
+
+    package func stream(_ request: HTTPRequest) async throws -> HTTPStream {
+        let task = task(request), id = task.taskIdentifier
+        let (body, tell) = AsyncThrowingStream.makeStream(of: Data.self, throwing: (any Error).self)
+        // 不取了，或者取完了，都不再占着连接。
+        tell.onTermination = { [weak self] _ in
+            task.cancel()
+            self?.lock.withLock { _ = self?.flowing.removeValue(forKey: id) }
+        }
+        defer { _ = lock.withLock { dropped.remove(id) } }
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { begun in
+                let isLate = lock.withLock {
+                    if dropped.contains(id) { return true }
+                    flowing[id] = Flowing(begun: begun, tell: tell, body: body)
+                    return false
+                }
+                if isLate { begun.resume(throwing: CancellationError()) } else { task.resume() }
+            }
+        } onCancel: {
+            let begun = lock.withLock {
+                dropped.insert(id)
+                return flowing.removeValue(forKey: id)?.begun
+            }
+            task.cancel()
+            begun?.resume(throwing: CancellationError())
+        }
+    }
+
+    package func send(_ request: HTTPRequest) async throws -> HTTPReply {
+        let task = task(request), id = task.taskIdentifier
         defer { _ = lock.withLock { dropped.remove(id) } }
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { done in
@@ -190,7 +250,7 @@ final class Web: NSObject, Transport, URLSessionDataDelegate, @unchecked Sendabl
         }
     }
 
-    func urlSession(
+    package func urlSession(
         _: URLSession, task: URLSessionTask, willPerformHTTPRedirection _: HTTPURLResponse, newRequest _: URLRequest,
         completionHandler: @escaping @Sendable (URLRequest?) -> Void
     ) {
@@ -198,15 +258,26 @@ final class Web: NSObject, Transport, URLSessionDataDelegate, @unchecked Sendabl
     }
 
     /// 一开头就说了太大的，一个字节都不用收。
-    func urlSession(
+    package func urlSession(
         _: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
         completionHandler: @escaping @Sendable (URLSession.ResponseDisposition) -> Void
     ) {
+        let ready = lock.withLock { () -> Flowing? in
+            guard let own = flowing[dataTask.taskIdentifier] else { return nil }
+            flowing[dataTask.taskIdentifier]?.begun = nil
+            return own
+        }
+        if let ready {
+            let answer = response as? HTTPURLResponse
+            ready.begun?.resume(returning: HTTPStream(status: answer?.statusCode ?? 0, headers: answer.map(Self.headers) ?? [:], body: ready.body))
+            return completionHandler(.allow)
+        }
         if response.expectedContentLength > most { refuse(dataTask) }
         completionHandler(response.expectedContentLength > most ? .cancel : .allow)
     }
 
-    func urlSession(_: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+    package func urlSession(_: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        if let tell = lock.withLock({ flowing[dataTask.taskIdentifier]?.tell }) { return _ = tell.yield(data) }
         let size = lock.withLock {
             waiting[dataTask.taskIdentifier]?.body.append(data)
             return waiting[dataTask.taskIdentifier]?.body.count ?? 0
@@ -221,15 +292,24 @@ final class Web: NSObject, Transport, URLSessionDataDelegate, @unchecked Sendabl
         ended?.done.resume(throwing: Trouble(.tooLarge, "对面的文件太大，这台设备放不下"))
     }
 
-    func urlSession(_: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
+    package func urlSession(_: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
+        if let ended = lock.withLock({ flowing.removeValue(forKey: task.taskIdentifier) }) {
+            let why = error.map(Self.explain)
+            ended.begun?.resume(throwing: why ?? Trouble(.badServer, "对面回的不是网页协议"))
+            return ended.tell.finish(throwing: why)
+        }
         guard let ended = lock.withLock({ waiting.removeValue(forKey: task.taskIdentifier) }) else { return }
         if let error { return ended.done.resume(throwing: Self.explain(error)) }
         guard let answer = task.response as? HTTPURLResponse else {
             return ended.done.resume(throwing: Trouble(.badServer, "对面回的不是网页协议"))
         }
+        ended.done.resume(returning: HTTPReply(status: answer.statusCode, headers: Self.headers(answer), body: ended.body))
+    }
+
+    private static func headers(_ answer: HTTPURLResponse) -> [String: String] {
         var headers = [String: String]()
         for (name, value) in answer.allHeaderFields { headers["\(name)".lowercased()] = "\(value)" }
-        ended.done.resume(returning: HTTPReply(status: answer.statusCode, headers: headers, body: ended.body))
+        return headers
     }
 
     private static func explain(_ error: any Error) -> any Error {

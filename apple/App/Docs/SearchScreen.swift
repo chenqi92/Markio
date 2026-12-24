@@ -7,10 +7,17 @@ struct SearchScreen: View {
     @State private var words = ""
     @State private var found: [Found]?
     @State private var isSearching = true
+    @State private var quotes = Quotes()
 
     var body: some View {
         List {
             if let found {
+                ForEach(quotes.found) { one in
+                    Button { model.show(one.card.id, at: one.range) } label: { QuoteRow(cited: one, question: quotes.asked, size: 15.5, lines: 4).padding(.vertical, 6) }
+                        .buttonStyle(.plain)
+                        .listRowBackground(skin.color(.page))
+                        .ruled(isFirst: one.id == quotes.found.first?.id)
+                }
                 ForEach(found) { hit in
                     Button { model.show(hit.card.id, at: hit.range) } label: { FoundRow(found: hit) }
                         .buttonStyle(.plain)
@@ -31,9 +38,10 @@ struct SearchScreen: View {
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .background(skin.color(.list).ignoresSafeArea())
-        .overlay { if found?.isEmpty == true { ContentUnavailableView.search(text: words) } }
+        .overlay { if found?.isEmpty == true, quotes.found.isEmpty { ContentUnavailableView.search(text: words) } }
         .screenTitle("搜索")
         .searchable(text: $words, isPresented: $isSearching, prompt: "搜索全部来源")
+        .task(id: words) { await quotes.look(words, in: .all, model) }
         .task(id: words) {
             let words = words.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !words.isEmpty else { return found = nil }

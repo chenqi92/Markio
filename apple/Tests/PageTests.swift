@@ -90,10 +90,11 @@ final class PageTests: XCTestCase {
     // MARK: 表格
 
     func testNarrowerTableComesBack() async throws {
-        let (editor, view) = try await open("| 甲 | 乙 |\n| --- | --- |\n| 短 | 短 |\n| \(Self.long)\(Self.long) | 短 |\n\n完")
+        // 平板上纸宽，要长一点才放不下。
+        let wide = String(repeating: Self.long, count: 4), (editor, view) = try await open("| 甲 | 乙 |\n| --- | --- |\n| 短 | 短 |\n| \(wide) | 短 |\n\n完")
         view.selectedRange = NSRange(location: view.textStorage.length, length: 0)
         XCTAssertEqual(editor.look(at: 0)?.isWrapped, true)
-        let long = (view.textStorage.string as NSString).range(of: Self.long + Self.long)
+        let long = (view.textStorage.string as NSString).range(of: wide)
         try put(view, long.location, NSMaxRange(long), "短")
         view.selectedRange = NSRange(location: view.textStorage.length, length: 0)
         XCTAssertEqual(editor.look(at: 0)?.isWrapped, false)

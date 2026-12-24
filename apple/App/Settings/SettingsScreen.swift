@@ -37,6 +37,10 @@ struct SettingsScreen: View {
                 }
                 AddPlaceMenu { Label("添加来源", systemImage: "plus").frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect) }
             } header: { Text("来源") }.listRowBackground(skin.color(.page))
+            MindSection(mind: model.store.mind, near: model.store.near)
+            #if os(macOS)
+            HallSection(hall: model.store.hall)
+            #endif
         }
         .formStyle(.grouped)
         .placing(model)

@@ -195,7 +195,7 @@ extension Page {
     }
 
     /// 把 `block` 单独放成一段：图片、手写、表格都这么放。光标停在它后面的新一段，说了 `inside` 就停在里面。
-    func insert(_ block: String, _ select: Range<Int>, caret inside: Int? = nil) -> Typed? {
+    func insert(_ block: String, _ select: Range<Int>, caret inside: Int? = nil, isDone: Bool = false) -> Typed? {
         let at = line(at: select.upperBound), line = self[at]
         var (range, above) = (line.start..<line.tail, "")
         if line.isBlank, line.quote == 0 {
@@ -207,10 +207,33 @@ extension Page {
         }
         // 光标自己占一段，前后都隔开：挨着图片写，图片就不再单独成段了。
         let below = self.line(at: range.upperBound) + 1
-        let text = above + block + newline + newline
+        let text = above + block + (isDone ? "" : newline + newline)
         let caret = range.lowerBound + (inside.map { above.utf16.count + $0 } ?? text.utf16.count)
         let isApart = below >= count || self[below].isBlank
         return Typed(edits: [TextEdit(range: range, text: isApart ? text : text + newline)], select: caret..<caret)
+    }
+
+    /// 写好的一段放在选中的后面：不插进表格、代码、文件头中间，也不盖掉选中的。
+    func place(_ block: String, after select: Range<Int>) -> Typed? {
+        let own = line(at: select.upperBound)
+        // 光标停在空着的一行上，就用这一行。
+        if select.isEmpty, self[own].isBlank { return insert(block, select, caret: block.utf16.count, isDone: true) }
+        let last = line(after: select), end = self[last].tail, lead = newline + newline
+        let isApart = last + 1 >= count || self[last + 1].isBlank, caret = end + lead.utf16.count + block.utf16.count
+        return Typed(edits: [TextEdit(range: end..<end, text: lead + block + (isApart ? "" : newline))], select: caret..<caret)
+    }
+
+    /// 放在第几行的后面。列表里的放在最外面那一条后面，别的放在那一整块后面。
+    func line(after select: Range<Int>) -> Int {
+        var at = line(at: select.upperBound)
+        let first = line(at: select.lowerBound)
+        // 选到了下一行的开头，算的是上一行。末尾带着的空行也不算。
+        if at > first, self[at].start == select.upperBound { at -= 1 }
+        while at > first, self[at].isBlank { at -= 1 }
+        var last = (firsts.first { $0 > at } ?? count) - 1
+        if self[at].level > 0, let item = (0...at).reversed().first(where: { self[$0].level == 1 && self[$0].bullet != nil }) { last = itemEnd(item) - 1 }
+        while last > at, self[last].isBlank { last -= 1 }
+        return last
     }
 
     /// 光标所在的一段、一张表、一个代码块、整个列表，到哪里结束。

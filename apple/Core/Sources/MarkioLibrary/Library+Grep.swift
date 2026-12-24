@@ -21,6 +21,10 @@ public struct ReplaceReport: Sendable {
     public var skipped: [Skipped] = []
     /// 怎么改回去。
     var undo: [Undo] = []
+    /// 没改成的是第几件。
+    var missed: [Int] = []
+    /// 撤销的时候，没撤成的那几步。
+    var stuck: [Undo] = []
 
     public init() {}
 
@@ -34,6 +38,8 @@ public struct ReplaceReport: Sendable {
         /// 改完是哪一版，现在还是它才改回去。
         var version: String
         var edits: [TextEdit]
+        /// 那时新建的，改回去就是收走。
+        var isNew = false
     }
 }
 
@@ -122,10 +128,14 @@ extension Library {
 
     /// 刚才那一次全部改回去。后来又改过的跳过，说出来。给出来的也能再撤销，就是重做。
     public func undo(_ report: ReplaceReport) async -> ReplaceReport {
-        await rewrite(report.undo.map { step in
+        let steps = report.undo.filter { !$0.isNew }
+        var done = await rewrite(steps.map { step in
             let path = records.catalog.known(step.doc)?.path ?? report.changed.first { $0.doc == step.doc }?.path ?? ""
             return Rewrite(place: step.place, path: path, doc: step.doc, version: step.version) { _ in step.edits }
         })
+        done.stuck = done.missed.map { steps[$0] }
+        done.add(await unmake(report.undo.filter(\.isNew)))
+        return done
     }
 
     private static let changed = Trouble(.other, "后来又改过")
@@ -143,13 +153,16 @@ extension Library {
     /// 一个个改。停下来了，没改到的也说出来。
     func rewrite(_ jobs: [Rewrite]) async -> ReplaceReport {
         var report = ReplaceReport()
-        for job in jobs {
+        for (at, job) in jobs.enumerated() {
             do {
                 if Task.isCancelled { throw Trouble(.other, "停下了，还没改到") }
                 guard let (changed, undo) = try await rewrite(job) else { continue }
                 report.changed.append(changed)
                 report.undo.append(undo)
-            } catch { report.skipped.append(.init(place: job.place, path: job.path, why: Trouble.of(error, "“\(Paths.name(job.path))”").message)) }
+            } catch {
+                report.missed.append(at)
+                report.skipped.append(.init(place: job.place, path: job.path, why: Trouble.of(error, "“\(Paths.name(job.path))”").message))
+            }
         }
         for place in Set(report.changed.map(\.place)) where sites[place] != nil { wrote(in: place) }
         return report

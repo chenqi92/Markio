@@ -75,4 +75,34 @@ import Testing
         #expect(back.changed.count == linked + 1)
         #expect(desk.folder.text("0/第0篇.md")?.hasSuffix("见 [[手册#水温]]\n") == true)
     }
+
+    /// 一万篇都说着差不多的事，问一句话。助手和搜索框里都要用。
+    @Test func 一万篇里问一句话() async throws {
+        let count = 10_000 / Self.scale, desk = try await Desk(), body = String(repeating: "泡茶的水温要看是什么茶，太烫了会苦，放凉一点再冲。\n\n", count: 20)
+        for at in 0..<count { try desk.folder.put("# 第 \(at) 篇茶\n\n## 水温\n\n\(body)## 存放\n\n\(body)", "\(at % 50)/第\(at)篇.md") }
+        try desk.folder.put("# 岩茶\n\n## 冲泡\n\n岩茶用一百度的水冲，出汤要快。\n", "岩茶.md")
+        // 认密钥照的是整篇，也算在里面。
+        try await timed("\(count) 篇第一次建好索引", .seconds(90)) {
+            try await desk.library.refresh(desk.place)
+            _ = try await desk.library.answers("第几篇")
+        }
+        let found = try await timed("在 \(count) 篇里问一句", .seconds(3)) { try await desk.library.answers("岩茶要用多少度的水冲？").found }
+        #expect(found.first?.card.path == "岩茶.md")
+        // 每一篇里都有的词，每一段都要打分。
+        let all = try await timed("在 \(count) 篇里问到处都有的", .seconds(3)) { try await desk.library.answers("水温太烫了会怎么样？").found }
+        #expect(!all.isEmpty)
+    }
+
+    /// 四万段，每段一千个数，挑最像的几段。
+    @Test func 四万段里挑最像的() async throws {
+        let count = 40_000 / Self.scale, home = Scratch(), store = try Vectors(home.url.appending(path: "vectors.db")), doc = DocID()
+        var dice = SystemRandomNumberGenerator()
+        func value() -> [Float] { (0..<1024).map { _ in Float(dice.next() & 0xffff) / 65535 - 0.5 } }
+        let own = value()
+        try store.keep((0..<count).map { ("\($0)", $0 == 77 ? own : value()) })
+        try store.put(doc, "1", (0..<count).map { .init(range: $0..<$0 + 1, mark: "\($0)") })
+        let best = try await timed("在 \(count) 段里挑", .seconds(2)) { try store.near(own, within: { _ in true }, most: 12) }
+        #expect(best.first?.range == 77..<78)
+        #expect(best.first.map { abs($0.score - 1) < 0.02 } == true)
+    }
 }

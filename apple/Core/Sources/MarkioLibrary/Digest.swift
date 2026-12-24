@@ -4,8 +4,8 @@ import CryptoKit
 #endif
 
 /// SHA-256，认内容和给请求签名用。
-enum Digest {
-    static func hex(_ data: Data) -> String { hex(sha256(data)) }
+package enum Digest {
+    package static func hex(_ data: Data) -> String { hex(sha256(data)) }
 
     static func hex(_ bytes: [UInt8]) -> String {
         let digits = Array("0123456789abcdef".utf8)

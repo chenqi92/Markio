@@ -258,6 +258,10 @@ final class CodeView: UITextView {
 }
 
 extension CodeView: UITextViewDelegate, @preconcurrency NSTextStorageDelegate, @preconcurrency NSLayoutManagerDelegate {
+    func textView(_ view: UITextView, editMenuForTextIn range: NSRange, suggestedActions: [UIMenuElement]) -> UIMenu? {
+        UIMenu(children: suggestedActions.prefix(1) + [editor.helpMenu].compactMap(\.self) + suggestedActions.dropFirst())
+    }
+
     func textViewDidChange(_ view: UITextView) { wrote() }
     func textView(_ view: UITextView, writingToolsIgnoredRangesInEnclosingRange range: NSRange) -> [NSValue] { editor.secrets.map { NSValue(range: NSRange($0)) } }
 

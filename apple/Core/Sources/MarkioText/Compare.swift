@@ -13,6 +13,51 @@ public enum Compare {
         return out
     }
 
+    /// 旧字新字混在一起的一段。
+    public struct Piece: Hashable, Sendable {
+        public enum Sort: Sendable { case kept, gone, new }
+
+        public var text: String
+        public var sort: Sort
+
+        public init(_ text: String, _ sort: Sort) { (self.text, self.sort) = (text, sort) }
+    }
+
+    /// 旧的和新的放在一篇里看：删掉的在前，添上的跟在后面。改动小的只拆到词，改掉一大半的整段换。
+    public static func mixed(from old: String, to new: String) -> [Piece] {
+        let (was, now) = (old.isEmpty ? [] : Merge.lines(old), new.isEmpty ? [] : Merge.lines(new))
+        var (out, at) = ([Piece](), 0)
+        func add(_ text: some StringProtocol, _ sort: Piece.Sort) {
+            guard !text.isEmpty else { return }
+            if out.last?.sort == sort { out[out.count - 1].text += text } else { out.append(Piece(String(text), sort)) }
+        }
+        // 每行都带着换行比，末行多出来的那个最后再去掉。
+        func block(_ lines: ArraySlice<Substring>) -> String { lines.map { $0 + "\n" }.joined() }
+        for change in Merge.changes(was, now) {
+            add(block(was[at..<change.old.lowerBound]), .kept)
+            at = change.old.upperBound
+            let (before, after) = (block(was[change.old]), block(now[change.new]))
+            let (olds, news) = (Merge.words(before), Merge.words(after)), changes = Merge.changes(olds, news)
+            let same = news.count - changes.reduce(0) { $0 + $1.new.count }
+            guard same * 2 >= max(olds.count, news.count) else {
+                add(before, .gone)
+                add(after, .new)
+                continue
+            }
+            var word = 0
+            for change in changes {
+                add(olds[word..<change.old.lowerBound].joined(), .kept)
+                add(olds[change.old].joined(), .gone)
+                add(news[change.new].joined(), .new)
+                word = change.old.upperBound
+            }
+            add(olds[word...].joined(), .kept)
+        }
+        add(block(was[at...]), .kept)
+        if let last = out.indices.last, out[last].text.hasSuffix("\n") { out[last].text.removeLast() }
+        return out.filter { !$0.text.isEmpty }
+    }
+
     /// 这几行里改过的，位置从这几行开头算起。
     private static func parts(_ old: String, _ new: String) -> [Range<Int>] {
         let (was, now) = (Merge.words(old), Merge.words(new))

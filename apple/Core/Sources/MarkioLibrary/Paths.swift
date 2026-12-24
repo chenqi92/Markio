@@ -1,14 +1,14 @@
 import Foundation
 
 /// 来源里的相对路径：`/` 隔开，开头没有斜杠。两种拼法的重音字母按同一个算，`String` 本来就这么比。
-enum Paths {
-    static func isDoc(_ path: String) -> Bool { docs.contains(ext(path).lowercased()) }
+package enum Paths {
+    package static func isDoc(_ path: String) -> Bool { docs.contains(ext(path).lowercased()) }
 
     static let docs: Set<String> = ["md", "markdown", "mkd", "mdown"]
 
-    static func name(_ path: String) -> String { path.utf8.lastIndex(of: slash).map { String(path[path.utf8.index(after: $0)...]) } ?? path }
+    package static func name(_ path: String) -> String { path.utf8.lastIndex(of: slash).map { String(path[path.utf8.index(after: $0)...]) } ?? path }
 
-    static func folder(_ path: String) -> String { path.utf8.lastIndex(of: slash).map { String(path[..<$0]) } ?? "" }
+    package static func folder(_ path: String) -> String { path.utf8.lastIndex(of: slash).map { String(path[..<$0]) } ?? "" }
 
     private static let slash = UInt8(ascii: "/")
 
@@ -21,13 +21,13 @@ enum Paths {
         return String(name[name.index(after: dot)...]) ?? ""
     }
 
-    static func stem(_ path: String) -> String {
+    package static func stem(_ path: String) -> String {
         let (name, ext) = (name(path), ext(path))
         return ext.isEmpty ? name : String(name.dropLast(ext.count + 1))
     }
 
     /// 是不是正经的相对路径。点开头的归系统和同步用，不许碰。
-    static func check(_ path: String) throws(Trouble) -> String {
+    package static func check(_ path: String) throws(Trouble) -> String {
         let parts = path.split(separator: "/", omittingEmptySubsequences: false)
         let isSound = parts.allSatisfy { part in
             !part.isEmpty && !part.hasPrefix(".") && part.utf8.count <= 255 && !part.unicodeScalars.contains { $0.value < 32 || $0.value == 127 }

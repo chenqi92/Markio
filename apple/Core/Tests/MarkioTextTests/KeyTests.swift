@@ -148,10 +148,35 @@ private func table(_ marked: String, _ key: TextKey) -> String { on(marked, care
         #expect(on("# 题|\n茶", ink) == "# 题\n茶\n\n![](a.svg)\n\n|")
     }
 
+    @Test func 写好的一段放在后面() {
+        let done = TextKey.place(block: "新的")
+        #expect(on("茶|水\n还是这段\n\n下一段", done) == "茶水\n还是这段\n\n新的|\n\n下一段")
+        #expect(on("茶\n\n|\n\n下", done) == "茶\n\n新的|\n\n下")
+        #expect(on("- 甲|\n  - 子\n- 乙\n\n下", done) == "- 甲\n  - 子\n\n新的|\n\n- 乙\n\n下")
+        #expect(on("```\n茶|\n\n水\n```\n后", done) == "```\n茶\n\n水\n```\n\n新的|\n\n后")
+        #expect(on("---\ntitle: 茶|\n---\n正文", done) == "---\ntitle: 茶\n---\n\n新的|\n\n正文")
+        #expect(on("茶|", done) == "茶\n\n新的|")
+        #expect(on("茶|\n", done) == "茶\n\n新的|\n")
+        #expect(on("|\n茶", done) == "新的|\n\n茶")
+        #expect(on("|", done) == "新的|")
+        // 选中的不盖掉，选到下一行开头的算上一行。
+        #expect(on("‹茶\n›\n水", done) == "茶\n\n新的|\n\n水")
+        #expect(on("喝‹茶›吧", done) == "喝茶吧\n\n新的|")
+    }
+
+    /// 代码文件里没有段落，另起一行就行。
+    @Test func 一串字里也放得进去() throws {
+        for (text, select, out) in [("a\nb", 0..<1, "a\n新\nb"), ("a\nb", 0..<2, "a\n新\nb"), ("a\r\nb", 0..<3, "a\r\n新\r\nb"), ("ab", 1..<1, "ab\n新"), ("", 0..<0, "新")] {
+            let draft = Draft(text, isPlain: true), change = try #require(draft.press(.place(block: "新"), select: select))
+            #expect(draft.text == out)
+            #expect(try Edits.apply(change.edits, to: text) == out)
+        }
+    }
+
     /// 不出界、不切开字、改动不重叠，光标还在文字里，内容里的字一个不少。
     @Test func 随便按键都不会改坏() {
         let keys: [TextKey] = [
-            .enter, .backspace, .tab, .backTab, .strong, .code, .link, .heading(level: 2), .numbers, .tasks, .quote, .body, .insert(block: "![](a.svg)"),
+            .enter, .backspace, .tab, .backTab, .strong, .code, .link, .heading(level: 2), .numbers, .tasks, .quote, .body, .insert(block: "![](a.svg)"), .place(block: "![](a.svg)"),
         ]
         // 只有全角空格的一行算空行，可以整行让给新的一块。
         func words(_ units: [UInt16]) -> [UInt16] { units.filter { $0 > 0xFF && $0 != 0x3000 } }

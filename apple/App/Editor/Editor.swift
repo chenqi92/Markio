@@ -26,6 +26,8 @@ protocol EditorSurface: AnyObject {
     func center(_ place: Int)
     /// 光标在看得见的这一片里的哪里。
     var caretBox: CGRect? { get }
+    /// 从这一段的头一行到末一行，在看得见的这一片里占着哪里。
+    func box(of range: Range<Int>) -> CGRect?
     /// 最上面露着的那一行从哪个字开始，停在开头就没有。
     var topPlace: Int? { get }
     /// 停在哪里，翻到那里。两面对照的时候用。
@@ -52,6 +54,7 @@ protocol CodeSurface: AnyObject {
     func sit(at perch: Perch)
     func mark(_ ranges: [Range<Int>], now: Int?)
     func flash(_ range: Range<Int>)
+    func box(of range: Range<Int>) -> CGRect?
     func grab()
     /// 屏幕上改过、还没说的，现在说。
     func settle()
@@ -111,6 +114,9 @@ final class Editor: NSObject, Unfinished {
     private(set) var chosen = 0
     /// 列出来的放在哪里：光标的位置。
     private(set) var spot: CGRect?
+    /// 正替人做着的一件事，和它说的那一段在哪里。
+    var job: JobRun? { didSet { placeJob() } }
+    private(set) var jobSpot: CGRect?
     private(set) var count = 0
     private(set) var mode = ViewMode.page
     /// 有字还没写进文件。
@@ -263,6 +269,7 @@ final class Editor: NSObject, Unfinished {
         filling?.cancel()
         for task in [catching, outlining, counting, redrawing, wanted, working, askingTitles] { task?.cancel() }
         finding.stop()
+        job?.close()
         if saved.text == draft.text { await model.tidy(doc) }
         if let ear { model.store.unlisten(doc, ear) }
         ear = nil
@@ -502,6 +509,18 @@ final class Editor: NSObject, Unfinished {
 
     func scrolled(_ side: Side) {
         if side == leader { align() }
+        placeJob()
+    }
+
+    /// 对照的时候源码在左边，排版那一面往右让了多少。
+    private var inset: CGFloat { mode == .both && codeSheet?.window != nil ? codeSheet?.frame.width ?? 0 : 0 }
+
+    /// 那一段在哪里，卡片跟着它。整篇的就跟着光标。
+    func placeJob() {
+        guard let job else { return jobSpot = nil }
+        let place = job.job.on == .selection ? job.range : (selection.map { NSMaxRange($0)..<NSMaxRange($0) } ?? job.range.upperBound..<job.range.upperBound)
+        let now = isCoding ? code?.box(of: place) : surface?.box(of: place)?.offsetBy(dx: inset, dy: 0)
+        if let now, now != jobSpot { jobSpot = now }
     }
 
     func align() {
@@ -533,6 +552,7 @@ final class Editor: NSObject, Unfinished {
         if let last = goal { goal = (moves.range(last.range), last.atTop) }
         code?.take([edit], carets: [], moves)
         finding.edited(moves)
+        job?.follow(moves)
     }
 
     // MARK: 让屏幕改什么
@@ -621,7 +641,7 @@ final class Editor: NSObject, Unfinished {
             (asking, chosen) = (now, 0)
             choices = now.map(list) ?? []
         }
-        if !choices.isEmpty { spot = surface.caretBox }
+        if !choices.isEmpty { spot = surface.caretBox?.offsetBy(dx: inset, dy: 0) }
     }
 
     /// 一行的开头打的 `/`，中文输入法里也可能是 `、`。
@@ -644,13 +664,17 @@ final class Editor: NSObject, Unfinished {
         case .command:
             let found = FormatItem.commands.filter { $0.matches(asking.words) }
             // 说得正好的排在前面。
-            return (found.filter { $0.isExactly(asking.words) } + found.filter { !$0.isExactly(asking.words) }).map { item in Choice(name: item.name, symbol: item.symbol) { [weak self] in self?.put(item) } }
+            return (found.filter { $0.isExactly(asking.words) } + found.filter { !$0.isExactly(asking.words) }).map { item in Choice(name: item.name, symbol: item.symbol) { [weak self] in self?.put(item) } } + helps(asking)
         }
     }
 
     /// 列着东西的时候，上下键、回车、esc 归它用。
     func choose(_ step: ChoiceStep) -> Bool {
-        guard !choices.isEmpty else { return false }
+        guard !choices.isEmpty else {
+            guard step == .cancel, let job else { return false }
+            job.close()
+            return true
+        }
         switch step {
         case .up: chosen = (chosen + choices.count - 1) % choices.count
         case .down: chosen = (chosen + 1) % choices.count
@@ -691,9 +715,22 @@ final class Editor: NSObject, Unfinished {
 
     /// 打的 `/…` 去掉，换成挑中的。
     private func put(_ item: FormatItem) {
-        guard let surface, let asking else { return }
+        if dropCommand() { use(item) }
+    }
+
+    private func dropCommand() -> Bool {
+        guard let surface, let asking else { return false }
         apply(TextChange(edits: [TextEdit(range: asking.at..<surface.selection.location, text: "")], select: asking.at..<asking.at), isFresh: true)
-        use(item)
+        return true
+    }
+
+    /// 能替人做的几件事，排在后面。这一行没有字的，说这一段的那几样就不列。
+    private func helps(_ asking: Asking) -> [Choice] {
+        let words = draft.text as NSString, line = words.substring(with: words.lineRange(for: NSRange(location: min(asking.at, words.length), length: 0)))
+        let isBare = line.trimmingCharacters(in: .whitespacesAndNewlines).dropFirst() == asking.words
+        return jobs.filter { $0.matches(asking.words) && !(isBare && $0.on == .selection) }.map { job in
+            Choice(name: job.name, symbol: job.symbol) { [weak self] in if self?.dropCommand() == true { self?.start(job) } }
+        }
     }
 
     /// 格式条上点的。行首正打着 `/…`，就当是从里面挑了这一样。
@@ -776,6 +813,7 @@ final class Editor: NSObject, Unfinished {
         if let last = goal { goal = (moves.range(last.range), last.atTop) }
         if source == nil { code?.take(edits, carets: isCoding ? change.carets : [], moves) }
         finding.edited(moves)
+        job?.follow(moves)
         guard let surface else { return refreshState() }
         // 没说选中哪里，光标就跟着原来的字走。
         let select = change.select.map { NSRange($0) } ?? moves.range(surface.selection)
@@ -903,8 +941,8 @@ final class Editor: NSObject, Unfinished {
     }
 
     /// 光标在的那一段：上下到空行为止，代码块整个算一段。
-    private func paragraph(at place: Int) -> NSRange {
-        guard let words = surface?.words.string as NSString? else { return NSRange() }
+    func paragraph(at place: Int) -> NSRange {
+        let words = (surface?.words.string ?? draft.text) as NSString
         let own = words.lineRange(for: NSRange(location: min(place, words.length), length: 0)), block = look(at: own.location)?.block
         func belongs(_ line: NSRange) -> Bool {
             if block == .code, look(at: line.location)?.block == .code { return true }
@@ -1091,6 +1129,9 @@ final class Editor: NSObject, Unfinished {
     }
 
     // MARK: 编码
+
+    /// 换进来的几行，换行照这一篇的。混着的就照给的样子。
+    func even(_ words: String) -> String { coding.newline == .crlf ? fitted(words) : words }
 
     /// 从外面贴进来的，换行照这一篇的来。
     func fitted(_ words: String) -> String { Coding(.utf8, coding.newline == .crlf ? .crlf : .lf).unify(words) }

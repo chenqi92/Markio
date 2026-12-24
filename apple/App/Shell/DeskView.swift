@@ -20,7 +20,7 @@ struct DeskView: View {
             NavigationStack {
                 VStack(spacing: 0) {
                     TabStrip()
-                    DeskBody().frame(maxWidth: .infinity, maxHeight: .infinity)
+                    DeskBody().frame(maxWidth: .infinity, maxHeight: .infinity).modifier(Beside(talk: model.talk))
                     StatusBar()
                 }
                 .background(skin.color(.bar).ignoresSafeArea())
@@ -29,6 +29,7 @@ struct DeskView: View {
                     if !model.side.isOut {
                         ToolbarItem(placement: Self.lead) { Button("新建文档", systemImage: "square.and.pencil") { Task { await model.newDoc() } }.help("新建文档") }
                     }
+                    ToolbarItem(placement: .primaryAction) { Button("助手", systemImage: Talk.symbol) { model.talk.toggle() }.help("助手 ⌘J") }
                 }
                 #if os(iOS)
                 .navigationBarTitleDisplayMode(.inline)

@@ -154,6 +154,8 @@ public enum TextKey: Equatable, Sendable {
     case check
     /// 另起一段放进去：一张图、一张手写、一个表格。
     case insert(block: String)
+    /// 写好了的一段放在后面，不像上面那个还留一行接着写。
+    case place(block: String)
     /// 放进去以后光标停在里面，`caret` 从 `block` 的开头数起。
     case open(block: String, caret: Int)
 }

@@ -15,6 +15,8 @@ struct Act: Identifiable {
         case editor, writing, page, mode(ViewMode)
         /// 看得到源码；看得到，还能写。
         case coding, lines
+        /// 选好了模型，开着一篇。
+        case help
     }
 
     /// 做的时候手边有什么。
@@ -41,6 +43,7 @@ struct Act: Identifiable {
             case let .mode(mode): editor?.modes.contains(mode) == true
             case .coding: editor.map { $0.mode != .page && $0.code != nil } ?? false
             case .lines: can(.coding) && can(.writing)
+            case .help: editor != nil && window?.store.mind.isReady == true
             }
         }
 
@@ -150,6 +153,7 @@ struct Act: Identifiable {
     ]
 
     @MainActor static let show: [Act] = [
+        Act("助手", .init("j"), isOn: { $0.window?.talk.isOpen == true }) { $0.window?.talk.toggle() },
         Act("侧栏", .init("l", modifiers: [.command, .shift]), need: .desk, isOn: { $0.window?.side.isOut == true }) { $0.window?.side.toggle() },
         Act("大纲和链接", .init("r", modifiers: [.command, .shift]), need: .editor, isOn: { $0.editor?.showsSide == true }) { $0.editor?.showsSide.toggle() },
         Act("专注", .init("."), need: .editor, isOn: { _ in UserDefaults.standard.bool(forKey: "isFocusing") }) { _ in
@@ -257,6 +261,9 @@ struct Act: Identifiable {
 
     @MainActor static let find: [Act] = FindStep.allCases.map { step in Act(step.name, step.shortcut, need: .editor) { $0.editor?.finding.take(step) } }
 
+    /// 替人做的几件事。选中的、整篇的，做完了问要不要换上。
+    @MainActor static let help: [Act] = Mind.catalogue.jobs.map { job in Act(job.name, need: .help) { $0.editor?.start(job) } }
+
     @MainActor static func format(_ items: [FormatItem]) -> [Act] {
         items.map { item in Act(item.name, item.shortcut, need: .page) { $0.editor?.press(item.key) } }
     }
@@ -266,7 +273,7 @@ struct Act: Identifiable {
         // 一长串加号编译器要猜很久，一组一组放进来。
         let groups: [[Act]] = [
             make, pick, doc, find, Array(go.dropFirst(2)), views, show, places, tabs, steps, carets, moves, sorts, tidies, cases, folds, flags, sizes, copies,
-            format(FormatItem.menu), format(FormatItem.inserts),
+            format(FormatItem.menu), format(FormatItem.inserts), help,
         ]
         return groups.flatMap { $0 }
     }()

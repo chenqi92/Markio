@@ -196,8 +196,8 @@ struct Styler {
             heading.color = color(.heading)
             heading.height = (own * (level == 1 ? 1.28 : 1.45)).rounded()
             heading.tracking = skin.type.tracking * own
-            if skin.slots.title == "center", level == 1 { heading.alignment = .center }
-            if skin.slots.title == "band", level == 1, line.range.lowerBound == 0 {
+            if skin.slots.title == "center", !page.isBare, level == 1 { heading.alignment = .center }
+            if page.hasBand, level == 1, line.range.lowerBound == 0 {
                 look.isBand = true
                 heading.color = color(.barInk)
                 look.below = 24

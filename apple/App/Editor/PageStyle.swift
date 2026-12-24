@@ -15,28 +15,33 @@ struct PageStyle {
     let margin: CGFloat
     /// 字又放大了多少倍，跟着系统设置走。
     let scale: CGFloat
+    /// 不是一张纸，是夹在别处的一段：不留边，不画横线、色带，标题也小。
+    let isBare: Bool
 
-    init(skin: Skin, room: CGFloat, isCompact: Bool, scale: CGFloat = 1) {
+    init(skin: Skin, room: CGFloat, isCompact: Bool, scale: CGFloat = 1, isBare: Bool = false) {
         self.skin = skin
         self.isCompact = isCompact
         self.scale = scale
         self.room = room
+        self.isBare = isBare
         size = (skin.type.size * scale * 2).rounded() / 2
-        width = max(size * 8, min(room - 2 * (isCompact ? 22 : 32), (skin.type.measure * size).rounded())).rounded(.down)
-        margin = max(0, ((room - width) / 2).rounded(.down))
+        width = isBare ? max(40, room.rounded(.down)) : max(size * 8, min(room - 2 * (isCompact ? 22 : 32), (skin.type.measure * size).rounded())).rounded(.down)
+        margin = isBare ? 0 : max(0, ((room - width) / 2).rounded(.down))
     }
 
     private let room: CGFloat
 
     /// 换一套主题，别的照旧。
-    func with(_ skin: Skin) -> PageStyle { PageStyle(skin: skin, room: room, isCompact: isCompact, scale: scale) }
+    func with(_ skin: Skin) -> PageStyle { PageStyle(skin: skin, room: room, isCompact: isCompact, scale: scale, isBare: isBare) }
 
     /// 第一行离纸边多远。
     var top: CGFloat { isCompact ? 18 : 34 }
     var lineHeight: CGFloat { (size * skin.type.leading).rounded() }
     /// 段和段之间。印着横线的纸上空一整行，字才落得在线上。
     var gap: CGFloat { isRuled ? lineHeight : (size * 0.95).rounded() }
-    var isRuled: Bool { skin.slots.surface == "ruled" }
+    var isRuled: Bool { !isBare && skin.slots.surface == "ruled" }
+    /// 大标题印在通栏的色带上。
+    var hasBand: Bool { !isBare && skin.slots.title == "band" }
     /// 每进一层列表、引用，往里缩多少。
     var step: CGFloat { (size * 1.55).rounded() }
     /// 引用从左边缩进多少。
@@ -46,7 +51,8 @@ struct PageStyle {
     var codeSize: CGFloat { (size * 0.83 * 2).rounded() / 2 }
 
     func headingSize(_ level: Int) -> CGFloat {
-        switch level {
+        if isBare { return size * [1.32, 1.18, 1.08][min(level, 3) - 1] }
+        return switch level {
         case 1: isCompact ? size * 1.72 : skin.type.titleSize * size / skin.type.size
         case 2: size * 1.3
         case 3: size * 1.13

@@ -18,6 +18,10 @@ struct Reading: Sendable {
     var words = 0
     var aliases: [String] = []
     var blocks: [Block] = []
+    /// 里面有密钥的那几块，洗过是什么样。发出去只用这一份。照整篇认的：光看一段，认不出是密钥。
+    var cleans: [Int: String] = [:]
+    /// 每一节的标题，`Block.section` 是第几个。
+    var sections: [String] = []
     var links: [Mention] = []
     var tags: [String] = []
     var todos: [(text: String, mark: Int)] = []
@@ -34,10 +38,28 @@ struct Reading: Sendable {
         words = text.count { !$0.isWhitespace }
         aliases = about.front?.aliases ?? []
         blocks = about.blocks.filter { $0.kind != .credential && !$0.text.isEmpty }
+        clean(text, about)
+        sections = about.headings.map(\.text)
         links = about.links.filter { !$0.isExternal && !$0.target.isEmpty }.map { Mention(target: $0.target, label: $0.label, range: $0.range) }
         tags = about.tags.map(\.name)
         todos = about.tasks.filter { !$0.isDone }.map { ($0.text, $0.mark.lowerBound) }
         excerpt = opening()
+    }
+
+    private mutating func clean(_ text: String, _ about: Analysis) {
+        let units = Array(text.utf16), holes = Withheld.holes(in: text, units, about)
+        if holes.isEmpty { return }
+        for (at, block) in blocks.enumerated() {
+            var (out, from, isHit) = ([UInt16](), block.range.lowerBound, false)
+            for hole in holes where hole.range.overlaps(block.range) {
+                let own = hole.range.clamped(to: block.range)
+                (out, from, isHit) = (out + units[from..<own.lowerBound] + Withheld.mark(hole.isAccount).utf16, own.upperBound, true)
+            }
+            guard isHit else { continue }
+            let part = String(decoding: out + units[from..<block.range.upperBound], as: UTF16.self), plain = analyze(part).blocks.map(\.text).joined(separator: "\n")
+            let words = plain.isEmpty ? part : plain
+            if words != block.text { cleans[at] = words }
+        }
     }
 
     /// 没起名字时拿什么当名字：标题，没有就是第一行的头一句。
@@ -64,5 +86,25 @@ struct Reading: Sendable {
             if out.count >= 160 { break }
         }
         return String(out.prefix(160))
+    }
+
+    /// 切成能拿来回答的段落：一小节里挨着的几块凑到差不多长。和服务端一样切。
+    func passages(title: String) -> [(about: Passage, blocks: Range<Int>, range: Range<Int>)] {
+        var (out, from, size) = ([(about: Passage, blocks: Range<Int>, range: Range<Int>)](), 0, 0)
+        func flush(_ end: Int) {
+            defer { (from, size) = (end, 0) }
+            guard from < end, size > 0 else { return }
+            let own = blocks[from..<end], name = own.first!.section.flatMap { sections.indices.contains($0) ? sections[$0].trimmingCharacters(in: .whitespacesAndNewlines) : nil } ?? ""
+            out.append((Passage(title: title, section: name == title ? "" : name, text: own.map(\.text).joined(separator: "\n")), from..<end, own.first!.range.lowerBound..<own.last!.range.upperBound))
+        }
+        for (at, block) in blocks.enumerated() {
+            let long = block.text.unicodeScalars.count
+            if at > from, block.section != blocks[from].section || size + long > 260 { flush(at) }
+            size += long
+        }
+        flush(blocks.count)
+        // 只有题目没有正文的也要找得到。
+        if blocks.isEmpty { out.append((Passage(title: title, section: "", text: ""), 0..<0, 0..<0)) }
+        return out
     }
 }

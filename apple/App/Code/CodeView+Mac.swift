@@ -208,6 +208,11 @@ final class CodeView: NSTextView {
 }
 
 extension CodeView: NSTextViewDelegate, @preconcurrency NSTextStorageDelegate, @preconcurrency NSLayoutManagerDelegate {
+    func textView(_ view: NSTextView, menu: NSMenu, for event: NSEvent, at place: Int) -> NSMenu? {
+        if let help = editor.helpMenu { menu.insertItem(help, at: 0) }
+        return menu
+    }
+
     func textDidChange(_ notification: Notification) { wrote() }
 
     func textViewDidChangeSelection(_ notification: Notification) {

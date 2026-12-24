@@ -20,6 +20,16 @@ extension PageView {
         return manager.offset(from: manager.documentRange.location, to: piece.rangeInElement.location) + (line?.characterRange.location ?? 0)
     }
 
+    func box(of range: Range<Int>) -> CGRect? {
+        guard let head = line(at: range.lowerBound), let tail = line(at: max(range.lowerBound, range.upperBound - 1)) else { return nil }
+        #if os(macOS)
+        let seen = enclosingScrollView?.contentView.bounds.origin ?? .zero
+        #else
+        let seen = contentOffset
+        #endif
+        return head.union(tail).offsetBy(dx: origin.x - seen.x, dy: origin.y - seen.y)
+    }
+
     var perch: Perch {
         let sight = sight
         guard sight.lowerBound > 1, let manager = textLayoutManager, let piece = manager.textLayoutFragment(for: CGPoint(x: 0, y: sight.lowerBound)) else { return Perch() }

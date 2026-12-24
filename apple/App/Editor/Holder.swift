@@ -27,7 +27,10 @@ final class Holder<Sheet: PlatformView>: PlatformView {
     }
 
     /// 旧的一层收得晚，纸也许已经搬走了。
-    private func fill() { if sheet.superview === self, sheet.frame != bounds { sheet.frame = bounds } }
+    private func fill() {
+        let own = (sheet as? any Framing)?.window(in: bounds) ?? bounds
+        if sheet.superview === self, sheet.frame != own { sheet.frame = own }
+    }
 
     #if os(macOS)
     override func viewDidMoveToWindow() {
@@ -50,4 +53,9 @@ final class Holder<Sheet: PlatformView>: PlatformView {
         fill()
     }
     #endif
+}
+
+/// 很高的一张纸只摆露出来的那一截。
+@MainActor protocol Framing: PlatformView {
+    func window(in room: CGRect) -> CGRect
 }

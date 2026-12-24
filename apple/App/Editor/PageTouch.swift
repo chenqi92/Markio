@@ -16,6 +16,22 @@ enum PageTarget {
     case ink(String)
 }
 
+extension NSTextLayoutManager {
+    /// 这一点上的链接。`point` 从正文左上角算起。
+    func goal(at point: CGPoint) -> Goal? {
+        guard let fragment = textLayoutFragment(for: point) else { return nil }
+        let frame = fragment.layoutFragmentFrame
+        for line in fragment.textLineFragments {
+            let box = line.typographicBounds.offsetBy(dx: frame.minX, dy: frame.minY)
+            guard box.contains(point) else { continue }
+            let at = line.characterIndex(for: CGPoint(x: point.x - box.minX, y: point.y - box.minY))
+            guard NSLocationInRange(at, line.characterRange) else { return nil }
+            return line.attributedString.attribute(.goal, at: at, effectiveRange: nil) as? Goal
+        }
+        return nil
+    }
+}
+
 extension Editor {
     /// `point` 从正文左上角算起。
     func target(at point: CGPoint, in manager: NSTextLayoutManager) -> PageTarget? {
@@ -31,15 +47,7 @@ extension Editor {
         if let picture = look.picture, picture.isInk, point.y < frame.minY + picture.size.height, point.x < look.indent + picture.size.width {
             return .ink(picture.target)
         }
-        guard !look.isFolded else { return nil }
-        for line in fragment.textLineFragments {
-            let box = line.typographicBounds.offsetBy(dx: frame.minX, dy: frame.minY)
-            guard box.contains(point) else { continue }
-            let at = line.characterIndex(for: CGPoint(x: point.x - box.minX, y: point.y - box.minY))
-            guard NSLocationInRange(at, line.characterRange) else { return nil }
-            return (line.attributedString.attribute(.goal, at: at, effectiveRange: nil) as? Goal).map(PageTarget.link)
-        }
-        return nil
+        return look.isFolded ? nil : manager.goal(at: point).map(PageTarget.link)
     }
 
     private func offset(of fragment: NSTextLayoutFragment, in manager: NSTextLayoutManager) -> Int? {

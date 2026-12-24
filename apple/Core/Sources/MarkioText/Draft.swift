@@ -133,12 +133,32 @@ public final class Draft {
         return commit(typed.edits, from: [select], to: [typed.select])
     }
 
+    /// 续写的能不能直接接在光标那里。代码、公式、图表里头的接着写；围栏那一行、表格、文件头、账号块、网页片段里的不行，要放到整块后面。
+    public func joins(at place: Int) -> Bool {
+        isPlain || document.read { text in
+            let page = Page(document, text), line = page[page.line(at: place)]
+            return switch line.kind {
+            case .fence, .tableHead, .tableRule, .table, .front, .html, .credential: false
+            case let .drawing(own): !own.isFence && !(line.inner + 1 < line.tail && text[line.inner] == 36 && text[line.inner + 1] == 36)
+            default: true
+            }
+        }
+    }
+
     /// 一串字里只有回车接缩进、退格删掉空的一对特别。
     private func pressPlain(_ key: TextKey, _ select: Range<Int>) -> TextChange? {
         var carets = Carets([select])
         switch key {
         case .enter: return act(.enter, &carets)
         case .backspace where select.isEmpty && document.read({ Source.isPair(around: select.lowerBound, in: $0) }): return act(.delete(.left), &carets)
+        case .place(let block):
+            // 放在选中的那几行后面，自己另起一行。
+            let units = document.units
+            var end = select.upperBound
+            if !select.isEmpty, units[end - 1] == 10 { end -= end > select.lowerBound + 1 && units[end - 2] == 13 ? 2 : 1 }
+            while end < units.count, units[end] != 10, units[end] != 13 { end += 1 }
+            let text = (units.isEmpty ? "" : document.read { $0.newline }) + block
+            return commit([TextEdit(range: end..<end, text: text)], from: [select], to: [end + text.utf16.count..<end + text.utf16.count])
         default: return nil
         }
     }

@@ -7,6 +7,7 @@ struct SearchPane: View {
     @Environment(AppModel.self) private var model
     @Environment(\.skin) private var skin
     @FocusState private var focus: Field?
+    @State private var quotes = Quotes()
 
     private enum Field { case words, filler, glob }
 
@@ -36,10 +37,12 @@ struct SearchPane: View {
             }
             .padding(.horizontal, 10).padding(.bottom, 8)
             if let report = sweep.report { ReportBox(report: report) } else if !sweep.query.words.isEmpty { summary }
+            if !sweep.isReplacing, !quotes.found.isEmpty { spoken }
             Rows(items: sweep.rows, height: Self.height, goal: sweep.lead.map { RowGoal(id: $0) }) { row($0) }
         }
         .onChange(of: model.side.searching, initial: true) { focus = .words }
         .onChange(of: sweep.ask, initial: true) { sweep.look(model) }
+        .task(id: sweep.ask) { await quotes.look(sweep.query.isRegex ? "" : sweep.query.words, in: sweep.scope(model), model) }
         .onChange(of: sweep.isFiltering) { if sweep.isFiltering { focus = .glob } }
         .onChange(of: sweep.isReplacing) { if sweep.isReplacing { focus = .filler } }
     }
@@ -104,6 +107,19 @@ struct SearchPane: View {
     }
 
     // MARK: 找到了什么
+
+    /// 像在问一句话，原文摆在上面。
+    private var spoken: some View {
+        VStack(spacing: 0) {
+            ForEach(quotes.found) { one in
+                Button { model.show(one.card.id, at: one.range, isPassing: true) } label: { QuoteRow(cited: one, question: quotes.asked, size: 13.5).padding(.horizontal, 10).padding(.vertical, 8) }.buttonStyle(.plain)
+                if one.id != quotes.found.last?.id { Rectangle().fill(skin.color(.line)).frame(height: 1) }
+            }
+        }
+        .background(skin.color(.page), in: .rect(cornerRadius: min(skin.shape.radius, 8)))
+        .overlay { RoundedRectangle(cornerRadius: min(skin.shape.radius, 8)).strokeBorder(skin.color(.sideLine)) }
+        .padding(.horizontal, 10).padding(.bottom, 8)
+    }
 
     private var summary: some View {
         HStack(spacing: 8) {

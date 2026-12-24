@@ -69,8 +69,8 @@ extension Library {
 
     public func backlinks(to id: DocID) async throws -> [Found] {
         if file(id) != nil { return [] }
-        guard let row = records.catalog.row(id) else { throw Self.gone }
-        let tails = Set(([row.path] + row.aliases).map(Index.tail))
+        guard let row = records.catalog.known(id), !row.isGone else { throw Self.gone }
+        let tails = Set(([row.path] + (records.catalog.row(id)?.aliases ?? [])).map(Index.tail))
         let mentions = try await ask { try $0.mentions(of: tails, in: row.place) }
         let names = records.catalog.links(in: row.place)
         var known = [String: Bool]()

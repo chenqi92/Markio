@@ -71,7 +71,20 @@ struct Screen {
         chunks[chunk].look(in: Units(text.base + min(starts[chunk], text.count), count: chunks[chunk].length))
     }
 
-    private func isSame(_ row: Row, _ old: Row, _ then: Screen) -> Bool {
+    /// 以前那一次的一行。那时没轮到画的，原文已经不在了，算不出来，就是空的。
+    private func past(_ chunk: Int, _ index: Int, in text: Units) -> Row? {
+        guard chunks[chunk].isPainted else { return nil }
+        let rows = look(chunk, text).rows
+        if rows[index].isBlank {
+            // 是不是间隔，还要看旁边的那一块。
+            if index == 0, chunk > 0, !chunks[chunk - 1].isPainted { return nil }
+            if index + 1 == rows.count, chunk + 1 < chunks.count, !chunks[chunk + 1].isPainted { return nil }
+        }
+        return row(chunk, index, in: text)
+    }
+
+    private func isSame(_ row: Row, _ old: Row?, _ then: Screen) -> Bool {
+        guard let old else { return false }
         guard row.isGap == old.isGap, row.row.line == old.row.line, row.row.marks.count == old.row.marks.count else { return false }
         return zip(row.row.marks, old.row.marks).allSatisfy {
             $0.start == $1.start && $0.end == $1.end && row.shows($0, select) == old.shows($1, then.select)
@@ -144,7 +157,7 @@ struct Screen {
             let twin = index < head ? index : index - count + before
             for place in look(index, text).rows.indices {
                 let now = row(index, place, in: text)
-                if old.isTouched(now, self) || !isSame(now, old.row(twin, place, in: text), old) { out.append(draw(now)) }
+                if old.isTouched(now, self) || !isSame(now, old.past(twin, place, in: text), old) { out.append(draw(now)) }
             }
         }
         for index in Set(near).filter({ $0 >= 0 && $0 < head }).sorted() { compare(index) }
@@ -156,7 +169,8 @@ struct Screen {
     /// 换过的几块。改动前面的行从头数，后面的从尾数，和原来的对着比。
     private func changed(_ middle: Range<Int>, _ old: Screen, _ gone: Range<Int>, _ text: Units) -> [PaintLine] {
         let rows = middle.flatMap { chunk in look(chunk, text).rows.indices.map { (chunk, $0) } }
-        let olds = gone.flatMap { chunk in old.chunks[chunk].look(in: text).rows.indices.map { (chunk, $0) } }
+        // 有一块那时没画过，就数不出原来有几行，对不上号，整个重画。
+        let olds = gone.allSatisfy { old.chunks[$0].isPainted } ? gone.flatMap { chunk in old.look(chunk, text).rows.indices.map { (chunk, $0) } } : []
         var out: [PaintLine] = []
         for (index, place) in rows.enumerated() {
             let now = row(place.0, place.1, in: text)
@@ -166,7 +180,7 @@ struct Screen {
             }
             let isPast = old.touched.map { now.start + now.row.start > $0.upperBound } ?? false
             let twin = isPast ? index - rows.count + olds.count : index
-            if olds.indices.contains(twin), isSame(now, old.row(olds[twin].0, olds[twin].1, in: text), old) { continue }
+            if olds.indices.contains(twin), isSame(now, old.past(olds[twin].0, olds[twin].1, in: text), old) { continue }
             out.append(draw(now))
         }
         return out

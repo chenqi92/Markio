@@ -59,6 +59,17 @@ struct HeadingIndex {
         return at
     }
 
+    /// 一层层写的，每一层写的什么、是哪个标题。本来就是一整个的只有一层，找不到就是空的。
+    func chain(_ wanted: String) -> [(part: String, at: Int)] {
+        if let whole = after(0, wanted) { return [(wanted, whole)] }
+        var out: [(part: String, at: Int)] = []
+        for part in wanted.split(separator: "#") where !part.allSatisfy(\.isWhitespace) {
+            guard let next = after(out.last.map { $0.at + 1 } ?? 0, String(part)) else { return [] }
+            out.append((String(part), next))
+        }
+        return out
+    }
+
     /// 从第 `from` 个标题往后找。
     private func after(_ from: Int, _ wanted: String) -> Int? {
         let wanted = wanted.trimmed

@@ -9,6 +9,10 @@ package enum Diff {
     }
 
     package static func changes<T: Hashable>(_ old: [T], _ new: [T]) -> [Change] {
+        // 前后一样的先放一边，几十万行里只改了一行的，不用每一行都编号。
+        var (head, tail) = (0, 0)
+        while head < min(old.count, new.count), old[head] == new[head] { head += 1 }
+        while tail < min(old.count, new.count) - head, old[old.count - 1 - tail] == new[new.count - 1 - tail] { tail += 1 }
         // 换成编号再比，长行只比一次。
         var numbers = [T: Int]()
         func number(_ item: T) -> Int {
@@ -16,13 +20,13 @@ package enum Diff {
             numbers[item] = numbers.count
             return numbers.count - 1
         }
-        let (a, b) = (old.map(number), new.map(number))
+        let (a, b) = (old[head..<old.count - tail].map(number), new[head..<new.count - tail].map(number))
         var pairs = [(Int, Int)]()
         match(a, b, 0..<a.count, 0..<b.count, &pairs)
         pairs.append((a.count, b.count))
         var (out, i, j) = ([Change](), 0, 0)
         for (x, y) in pairs {
-            if x > i || y > j { out.append(Change(old: i..<x, new: j..<y)) }
+            if x > i || y > j { out.append(Change(old: head + i..<head + x, new: head + j..<head + y)) }
             (i, j) = (x + 1, y + 1)
         }
         return out

@@ -78,6 +78,9 @@ public struct DocCard: Identifiable, Hashable, Sendable {
         (self.modified, self.opened, self.words, self.original) = (modified, opened, words, original)
     }
 
+    /// 是 Markdown。别的文字文件只有源码可看。
+    public var isDoc: Bool { Paths.isDoc(path) }
+
     /// 直接打开的一个文件，不在哪个来源里。
     public var isLoose: Bool { place == id }
 
@@ -166,9 +169,11 @@ public struct OpenedDoc: Sendable {
     public var version: String
     /// 上次没存进去的，要接着它写。
     public var rescue: Rescue?
+    /// 磁盘上是什么编码、怎么换行。
+    public var coding: Coding
 
-    public init(card: DocCard, text: String, version: String, rescue: Rescue? = nil) {
-        (self.card, self.text, self.version, self.rescue) = (card, text, version, rescue)
+    public init(card: DocCard, text: String, version: String, rescue: Rescue? = nil, coding: Coding = Coding()) {
+        (self.card, self.text, self.version, self.rescue, self.coding) = (card, text, version, rescue, coding)
     }
 }
 
@@ -190,6 +195,8 @@ public enum LibraryEvent: Sendable, Equatable {
 public struct Trouble: LocalizedError, Hashable, Sendable {
     public enum Code: String, Hashable, Sendable {
         case notFound, exists, invalidName, noPermission, readOnly, offline, slow, badCredentials, badServer, tooLarge, unreadable, other
+        /// 有字存不进这种编码。
+        case unencodable
     }
 
     public var code: Code

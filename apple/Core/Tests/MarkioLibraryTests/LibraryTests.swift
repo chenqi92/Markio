@@ -501,7 +501,8 @@ struct Desk {
         let place = try await library.addFolder(folder.url, name: nil)
         let (first, second) = (library.events(), library.events())
         await library.start()
-        for await event in first where event == .docs(place: place.id) { break }
+        // 看完名字先说一次，读完内容再说一次。
+        for await event in first where event == .docs(place: place.id) { if try await !library.docs().isEmpty { break } }
         let id = try #require(try await library.docs().first?.id)
         try folder.put("春茶一两", "茶.md")
         for await event in second where event == .incoming(doc: id) { break }

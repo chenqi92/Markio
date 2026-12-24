@@ -19,8 +19,10 @@ final class Folder: Sendable {
         var isAway = false
     }
 
-    struct Listing: Sendable {
+    struct Listing: Equatable, Sendable {
         var items: [Item] = []
+        /// 看过的文件夹，空的也在里面。
+        var folders: [String] = []
         /// 没列成的文件夹。里面的文件不能当成没有了。
         var unseen: [String] = []
 
@@ -31,6 +33,8 @@ final class Folder: Sendable {
         case absent
         /// 内容还是这一版。
         case version(String)
+        /// 内容还是刚读到的这一份。大文件一个字节一个字节地比，比再算一遍快。
+        case same(Data)
     }
 
     /// 要写的位置已经不是说好的样子。
@@ -69,15 +73,17 @@ final class Folder: Sendable {
 
     // MARK: 看
 
-    func list() throws -> Listing {
-        var (out, folders) = (Listing(), [""])
+    /// `start` 下面的全部，不写就是整个。
+    func list(_ start: String = "") throws -> Listing {
+        var (out, folders) = (Listing(), [start])
         while let folder = folders.popLast() {
+            if !folder.isEmpty { out.folders.append(folder) }
             let names: [String]
             do {
                 names = try FileManager.default.contentsOfDirectory(atPath: file(folder))
             } catch {
                 // 最外面都看不到，说明整个文件夹这会儿够不着。
-                if folder.isEmpty { throw Trouble.of(error, "这个文件夹") }
+                if folder == start { throw Trouble.of(error, "这个文件夹") }
                 out.unseen.append(folder)
                 continue
             }
@@ -86,9 +92,9 @@ final class Folder: Sendable {
                 if Skipped.hides(name) {
                     if name.hasPrefix(Self.draftPrefix) { sweep(path) }
                     // 旧系统里没下载的叫 `.名字.md.icloud`。
-                    guard name.hasSuffix(".icloud"), name.utf8.count > 8 else { continue }
+                    guard name.hasSuffix(".icloud"), name.utf8.count > 8, let about = Self.look(file(path)) else { continue }
                     let real = Paths.join(folder, String(name.dropFirst().dropLast(7)))
-                    out.items.append(Item(path: real, size: 0, stamp: "", modified: .now, isAway: true))
+                    out.items.append(Item(path: real, size: 0, stamp: "", modified: Self.item(path, about).modified, isAway: true))
                     continue
                 }
                 guard let about = Self.look(file(path)) else { continue }
@@ -159,10 +165,36 @@ final class Folder: Sendable {
         return Item(path: path, size: Int(about.st_size), stamp: stamp, modified: modified, isAway: isAway)
     }
 
+    /// 标记里改了名也不变的那一半：大小、写的时间和文件编号。
+    static func lasting(_ stamp: String) -> String {
+        let parts = stamp.split(separator: "-")
+        return parts.count == 4 ? "\(parts[0])-\(parts[1])-\(parts[3])" : stamp
+    }
+
     func read(_ path: String) throws -> Data {
         try guardLinks(path)
         return try coordinate(reading: url(path)) { url in
             do { return try Data(contentsOf: url) } catch { throw Trouble.of(error, "“\(Paths.name(path))”") }
+        }
+    }
+
+    /// 抄一份到外面去。大的也不整个读进来，指到别处去的链接不跟。
+    func copy(_ path: String, to goal: URL) throws {
+        try guardLinks(path)
+        try coordinate(reading: url(path)) { url in
+            do { try FileManager.default.copyItem(at: url, to: goal) } catch { throw Trouble.of(error, "“\(Paths.name(path))”") }
+        }
+    }
+
+    /// 找东西时用，几万个文件一个接一个，不去和别的应用打招呼。`most` 是只要开头这么多。
+    func glance(_ path: String, most: Int? = nil) throws -> Data {
+        try reaching {
+            do {
+                guard let most else { return try Data(contentsOf: url(path)) }
+                let handle = try FileHandle(forReadingFrom: url(path))
+                defer { try? handle.close() }
+                return try handle.read(upToCount: most) ?? Data()
+            } catch { throw Trouble.of(error, "“\(Paths.name(path))”") }
         }
     }
 
@@ -191,6 +223,7 @@ final class Folder: Sendable {
             switch (expect, now) {
             case (.absent, nil): break
             case let (.version(version), now?) where Self.version(now) == version: break
+            case let (.same(old), now?) where now == old: break
             default: throw Changed(now: now)
             }
             try put(data, at: url, over: now)
@@ -257,10 +290,34 @@ final class Folder: Sendable {
         }
     }
 
-    /// 整个文件夹换个名字，那里已经有东西就不动。
+    /// 建一个文件夹，上面几层没有的一起建。那里已经有东西就不动。
+    func makeFolder(_ path: String) throws {
+        try change(path) { url in
+            if isTaken(path) { throw Changed(now: nil) }
+            try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        }
+    }
+
+    /// 整个文件夹挪过去，那里已经有东西就不动。只改大小写的不算。
     func moveFolder(_ from: String, to: String) throws {
-        // 那里要是有个空文件夹，正好换掉；不空的系统不让换。
-        try change(to, from: from) { _ in try check(rename(file(from), file(to))) }
+        try guardLinks(from)
+        try change(to, from: from) { url in
+            guard isFolder(from) else { throw Trouble(.notFound, "“\(Paths.name(from))”不在了") }
+            // 那里要是有个空文件夹，正好换掉。
+            if isTaken(to, by: from), !isFolder(to) || !names(in: to).isEmpty { throw Changed(now: nil) }
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try check(rename(file(from), file(to)))
+        }
+    }
+
+    /// 这个名字有没有人用了，只差大小写的也算：换台电脑也许就放不下。`own` 是正要挪过来的那个，它不算。
+    func isTaken(_ path: String, by own: String? = nil) -> Bool {
+        let (folder, name) = (Paths.folder(path), Paths.name(path).lowercased()), mine = own.flatMap { Self.look(file($0)) }
+        return names(in: folder).contains { other in
+            guard other.lowercased() == name else { return false }
+            let there = Self.look(file(Paths.join(folder, other)))
+            return mine == nil || there?.st_ino != mine?.st_ino || there?.st_dev != mine?.st_dev
+        }
     }
 
     /// 真的删掉。只给内容别处已经有了的用，对不上就不删。

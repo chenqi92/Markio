@@ -26,11 +26,13 @@ enum Skipped {
     /// 代码工程里的依赖和产物：照样同步，只是不进书架和搜索。`paths` 要是一处来源里的全部文件，旁边有没有工程文件才看得出来。
     static func aside(_ paths: [String]) -> Set<String> {
         let folders = Dictionary(grouping: paths, by: Paths.folder)
+        let above = folders.keys.map(steps)
+        // 多数资料里没有叫这些名字的文件夹，那就不用一个个看是不是工程文件。
         var homes = Set<String>()
-        for (folder, files) in folders {
-            if files.contains(where: { isProject(Paths.name($0)) }) { homes.insert(folder) }
-            for (parent, name) in steps(folder) where name.lowercased().hasSuffix(".xcodeproj") { homes.insert(parent) }
+        for parent in Set(above.joined().filter { products.contains($0.name.lowercased()) }.map(\.parent)) {
+            if folders[parent]?.contains(where: { isProject(Paths.name($0)) }) == true { homes.insert(parent) }
         }
+        for (parent, name) in above.joined() where name.lowercased().hasSuffix(".xcodeproj") { homes.insert(parent) }
         return Set(folders.filter { folder, _ in
             steps(folder).contains { parent, name in
                 let name = name.lowercased()

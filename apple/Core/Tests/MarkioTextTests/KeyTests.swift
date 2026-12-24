@@ -35,6 +35,7 @@ private func table(_ marked: String, _ key: TextKey) -> String { on(marked, care
         #expect(on("- 绿茶|", .enter) == "- 绿茶\n- |")
         #expect(on("  * 绿|茶", .enter) == "  * 绿\n  * |茶")
         #expect(on("- [x] 买茶|", .enter) == "- [x] 买茶\n- [ ] |")
+        #expect(on("1. [x] 买茶|\n2. [ ] 烧水\n3. 坐下", .enter) == "1. [x] 买茶\n2. [ ] |\n3. [ ] 烧水\n4. 坐下")
         #expect(on("1. 温杯|\n2. 投茶\n3. 冲水\n", .enter) == "1. 温杯\n2. |\n3. 投茶\n4. 冲水\n")
         #expect(on("1. 温杯|\n   - 用沸水\n2. 投茶", .enter) == "1. 温杯\n2. |\n   - 用沸水\n3. 投茶")
         #expect(on("> 山水上|", .enter) == "> 山水上\n>\n> |")

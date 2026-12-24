@@ -80,8 +80,12 @@ extension Library {
         if moving.contains(place) { throw CancellationError() }
         let wasDirty = sites[place]?.isDirty == true
         sites[place]?.isDirty = false
+        sites[place]?.isSending = wasDirty
         update(place) { $0.isSyncing = true }
-        defer { update(place) { ($0.isSyncing, $0.work) = (false, nil) } }
+        defer {
+            sites[place]?.isSending = false
+            update(place) { ($0.isSyncing, $0.work) = (false, nil) }
+        }
         do {
             let report = try await engine(place).run()
             if report.didWork || !report.pulled.isEmpty || !report.clashes.isEmpty { try await survey(place) }

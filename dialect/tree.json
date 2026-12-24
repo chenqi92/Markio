@@ -1,0 +1,28 @@
+{
+  "about": "文件树里显示什么、怎么排。`files` 是一处来源里的全部文件（系统和 NAS 自己留下的已经去掉，见 skipped.json），`folders` 是里面什么都没有的文件夹，`modified` 是文件的修改时间，越大越新。`order` 有 name（不写就是它）、name_down、modified；`extras` 是打开了“显示附件”。`tree` 的键是文件夹，最外层是空的；值是它下面依次显示的名字，文件夹后面带一个 `/`，没写的文件夹不检查。`kinds` 是看文件名分出来的种类：doc、text、picture、other。汉字和字母谁在前、汉字之间的先后各个系统不一样，用例里不混着排。",
+  "cases": [
+    { "name": "文件夹在前，.md 不带扩展名，别的带", "files": ["b.md", "config.yaml", "x/计划.md", "d/a.txt"], "tree": { "": ["d/", "x/", "b", "config.yaml"], "x": ["计划"], "d": ["a.txt"] } },
+    { "name": "数字按大小排", "files": ["第10节.md", "第2节.md", "第1节.md", "第2节/1.md", "第10节/1.md"], "tree": { "": ["第2节/", "第10节/", "第1节", "第2节", "第10节"] } },
+    { "name": "不分大小写", "files": ["b.md", "A.md", "c 10.txt", "C 9.txt"], "tree": { "": ["A", "b", "C 9.txt", "c 10.txt"] } },
+    { "name": "按显示的名字排，不看藏起来的扩展名", "files": ["a 2.md", "a.md", "a 10.md"], "tree": { "": ["a", "a 2", "a 10"] } },
+    { "name": "名字分不出先后的看路径，每次都一样", "files": ["a.MD", "A.md"], "tree": { "": ["A", "a"] } },
+    { "name": "倒过来排，文件夹还在前", "files": ["1.md", "2.md", "10.md", "a1/a.md", "a2/a.md"], "order": "name_down", "tree": { "": ["a2/", "a1/", "10", "2", "1"] } },
+    { "name": "按修改时间排，新的在前，文件夹照名字", "files": ["旧.md", "新.txt", "中.md", "b/x.md", "a/x.md"], "modified": { "旧.md": 1, "中.md": 2, "新.txt": 3, "b/x.md": 9, "a/x.md": 1 }, "order": "modified", "tree": { "": ["a/", "b/", "新.txt", "中", "旧"] } },
+    { "name": "时间一样的照名字", "files": ["2.md", "10.md", "1.md"], "modified": { "2.md": 5, "10.md": 5, "1.md": 5 }, "order": "modified", "tree": { "": ["1", "2", "10"] } },
+    { "name": "图片和别的文件平时不显示", "files": ["b.md", "图.png", "书.pdf", "a.log"], "tree": { "": ["a.log", "b"] } },
+    { "name": "打开“显示附件”就都有", "files": ["b.md", "c.png", "a.pdf"], "extras": true, "tree": { "": ["a.pdf", "b", "c.png"] } },
+    { "name": "只装着附件的文件夹跟着不显示，一层套一层也是", "files": ["b.md", "图/1.png", "d/一/书.pdf", "d/二/图.jpg", "c/附件/图.png", "c/a.md"], "tree": { "": ["c/", "b"], "c": ["a"] } },
+    { "name": "打开以后它们都在", "files": ["b.md", "a/图.png", "d/一/书.pdf"], "extras": true, "tree": { "": ["a/", "d/", "b"], "a": ["图.png"], "d": ["一/"], "d/一": ["书.pdf"] } },
+    { "name": "空文件夹显示", "files": ["b.md"], "folders": ["刚建的", "刚建的/里面"], "tree": { "": ["刚建的/", "b"], "刚建的": ["里面/"], "刚建的/里面": [] } },
+    { "name": "附件旁边有个空文件夹，外面这层也要显示，不然走不进去", "files": ["素材/图.png"], "folders": ["素材/新的"], "tree": { "": ["素材/"], "素材": ["新的/"] } },
+    { "name": "代码工程里的依赖和产物照样在树里", "files": ["站点/package.json", "站点/node_modules/b/README.md", "站点/build/a.js"], "tree": { "站点": ["build/", "node_modules/", "package.json"], "站点/node_modules/b": ["README"], "站点/build": ["a.js"] } },
+    { "name": "名字里有点的文件夹还是文件夹", "files": ["v1.0/a.md", "x.md/a.md"], "tree": { "": ["v1.0/", "x.md/"], "x.md": ["a"] } },
+    { "name": "什么都没有", "files": [], "tree": { "": [] } },
+
+    { "name": "文档", "kinds": { "茶.md": "doc", "茶.MD": "doc", "茶.markdown": "doc", "茶.mkd": "doc", "茶.mdown": "doc", "图.png.md": "doc", "md": "other" } },
+    { "name": "能当文字打开的", "kinds": { "a.txt": "text", "a.log": "text", "a.json": "text", "a.yaml": "text", "a.yml": "text", "a.toml": "text", "a.ini": "text", "a.csv": "text", "a.xml": "text", "a.html": "text", "a.css": "text", "a.js": "text", "a.ts": "text", "a.py": "text", "a.go": "text", "a.swift": "text", "a.kt": "text", "a.cs": "text", "a.java": "text", "a.c": "text", "a.h": "text", "a.cpp": "text", "a.rs": "text", "a.sh": "text", "a.sql": "text", "A.YAML": "text", "a.md.txt": "text", "config.yaml.example": "text", "字幕.srt": "text", "a.conf": "text", "a.patch": "text" } },
+    { "name": "没有扩展名、一看名字就知道是文字的", "kinds": { "Makefile": "text", "dockerfile": "text", "LICENSE": "text", "README": "text", "CHANGELOG": "text", "说明": "other" } },
+    { "name": "图片", "kinds": { "a.png": "picture", "a.jpg": "picture", "a.JPEG": "picture", "a.gif": "picture", "a.webp": "picture", "a.heic": "picture", "a.svg": "picture", "a.bmp": "picture", "a.tiff": "picture", "a.avif": "picture" } },
+    { "name": "别的", "kinds": { "a.pdf": "other", "a.docx": "other", "a.zip": "other", "a.mp4": "other", "a.exe": "other", "a": "other", "a.": "other" } }
+  ]
+}

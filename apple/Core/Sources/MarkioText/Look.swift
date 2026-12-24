@@ -131,10 +131,18 @@ public struct TextEdit: Equatable, Sendable {
 public struct TextChange: Equatable, Sendable {
     /// 从后往前，互不重叠，挨个改过去位置不会错。
     public var edits: [TextEdit]
-    /// 改完以后选中哪里。空的就让光标跟着原来的字走。
-    public var select: Range<Int>?
+    /// 改完以后光标都在哪里，从前往后排。空的就让光标跟着原来的字走。
+    public var carets: [Range<Int>]
 
-    public init(edits: [TextEdit], select: Range<Int>? = nil) { (self.edits, self.select) = (edits, select) }
+    public init(edits: [TextEdit], carets: [Range<Int>]) { (self.edits, self.carets) = (edits, carets) }
+
+    public init(edits: [TextEdit], select: Range<Int>? = nil) { self.init(edits: edits, carets: select.map { [$0] } ?? []) }
+
+    /// 只要一个的地方用。
+    public var select: Range<Int>? {
+        get { carets.first }
+        set { carets = newValue.map { [$0] } ?? [] }
+    }
 }
 
 /// 有特别意思的按键和按钮。

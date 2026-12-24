@@ -5,6 +5,8 @@ import Foundation
 /// 没有特别的就返回空的，照系统平常的来。回车是另起一段，不是换行：Markdown 里只换一行，前后还是同一段。
 struct Page {
     let text: Units
+    /// 换行符照这一篇原来的写法。
+    let newline: String
     private let screen: Screen
     /// 每一块的第一行是全篇第几行，最后多一个总数。
     private let firsts: [Int]
@@ -42,8 +44,9 @@ struct Page {
         var isBlank: Bool { kind == .gap || kind == .blank }
     }
 
-    init(_ document: Document, _ text: Units) {
-        self.text = text
+    /// 只拿一篇里的几行来看的，要说整篇用的是哪种换行。
+    init(_ document: Document, _ text: Units, newline: String? = nil) {
+        (self.text, self.newline) = (text, newline ?? text.newline)
         screen = Screen(document, ticket: 0, select: nil)
         var count = 0
         firsts = document.chunks.indices.map { chunk in
@@ -74,12 +77,6 @@ struct Page {
 
     /// 引用、列表记号和缩进过去以后，什么都没写。
     func isEmpty(_ line: Line) -> Bool { text.trim(line.inner, line.tail).0 >= line.tail }
-
-    /// 换行符照这一篇原来的写法。
-    var newline: String {
-        guard let first = text.first(10, from: 0, to: text.count), first > 0, text.base[first - 1] == 13 else { return "\n" }
-        return "\r\n"
-    }
 
     /// 从行首到 `to`，引用的记号照抄，别的都换成空格：下一行用它开头，还在同一层里。
     func margin(_ line: Line, to: Int) -> String {
@@ -144,8 +141,8 @@ extension Page.Typed {
     /// 光标跟着文字走。
     static func keeping(_ edits: [TextEdit], _ select: Range<Int>) -> Self {
         let sorted = edits.sorted { ($0.range.lowerBound, $0.range.upperBound) < ($1.range.lowerBound, $1.range.upperBound) }
-        let start = follow(sorted, select.lowerBound)
-        return Self(edits: sorted, select: start..<max(start, follow(sorted, select.upperBound)))
+        let trail = Trail(sorted), start = trail.place(select.lowerBound)
+        return Self(edits: sorted, select: start..<max(start, trail.place(select.upperBound)))
     }
 
     /// 只挪光标。
@@ -155,18 +152,5 @@ extension Page.Typed {
     static func put(_ text: String, _ range: Range<Int>) -> Self {
         let caret = range.lowerBound + text.utf16.count
         return Self(edits: [TextEdit(range: range, text: text)], select: caret..<caret)
-    }
-
-    /// 改完以后，原来在 `at` 的光标到了哪里。正好插在光标上的，光标在新字后面。
-    private static func follow(_ edits: [TextEdit], _ at: Int) -> Int {
-        var shift = 0
-        for edit in edits {
-            if edit.range.upperBound <= at {
-                shift += edit.text.utf16.count - edit.range.count
-            } else if edit.range.lowerBound < at {
-                return edit.range.lowerBound + shift + edit.text.utf16.count
-            }
-        }
-        return at + shift
     }
 }

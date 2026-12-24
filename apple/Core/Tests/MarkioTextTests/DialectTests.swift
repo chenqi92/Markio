@@ -45,6 +45,56 @@ private let markdown = [
         }
     }
 
+    @Test func 带走几篇怎么抄() throws {
+        for item in try Cases("handoff.json", ["files", "aliases", "docs", "linked", "without", "out", "left", "secrets"]).all {
+            guard case .fields(let texts)? = item["files"], case .fields(let out)? = item["out"], let docs = item["docs"]?.strings else { throw Problem(text: "“\(item.name)”写得不全") }
+            var files = Links.Catalog(texts.keys.sorted())
+            if case .fields(let aliases)? = item["aliases"] { for (path, names) in aliases { for alias in names.strings ?? [] { files.add(alias: alias, for: path) } } }
+            func text(_ value: JSON?) -> String? { if case .text(let text)? = value { text } else { nil } }
+            let job = Handoff(docs, withLinked: item["linked"] == .bool(true), in: files) { text(texts[$0]) }, without = Set(item["without"]?.strings ?? [])
+            var found: [String: String] = [:]
+            for copy in job.copies where !without.contains(copy.from) { found[copy.to] = copy.isDoc ? job.text(of: copy.from, without: without) : copy.from }
+            for (path, want) in out { #expect(found[path] == text(want), "\(item.name)：\(path)") }
+            #expect(found.keys.sorted() == out.keys.sorted(), "\(item.name)")
+            var left: [[String]] = []
+            if case .list(let all)? = item["left"] { left = all.map { $0.strings ?? [] } }
+            #expect(job.left.map { [$0.path, $0.link, $0.why.rawValue] } == left, "\(item.name)")
+            #expect(JSON.number(Double(job.secrets)) == item["secrets"] ?? .number(0), "\(item.name)")
+            // 只看抄出去的这些，每个链接都找得到。
+            for copy in job.copies where copy.isDoc {
+                for link in analyze(found[copy.to]!).links where !link.isExternal && !link.target.isEmpty {
+                    guard let goal = Links.join(Links.folder(of: copy.to), Target.decode(link.target)), found[goal] == nil else { continue }
+                    let units = Array(found[copy.to]!.utf16), written = String(decoding: units[link.range], as: UTF16.self)
+                    #expect(left.contains { $0[1] == written } || !without.isEmpty, "\(item.name)：\(copy.to) 里的 \(written)")
+                }
+            }
+        }
+    }
+
+    @Test func 标题换了说法链接怎么跟() throws {
+        for item in try Cases("heading.json", ["path", "files", "aliases", "heading", "to", "documents", "left", "error"]).all {
+            let files = try item.catalog(), (path, to) = (try item.text("path"), try item.text("to"))
+            guard case .fields(let documents)? = item["documents"], let own = documents[path]?.strings, own.count == 2, case .number(let at)? = item["heading"] else {
+                throw Problem(text: "“\(item.name)”写得不全")
+            }
+            if item["error"] != nil {
+                #expect(throws: Edits.Failure.invalid, "\(item.name)") { try Edits.setHeading(Int(at), to: to, in: own[0]) }
+                continue
+            }
+            let edited = try Edits.apply(Edits.setHeading(Int(at), to: to, in: own[0]), to: own[0])
+            let job = try #require(Reheading(path, from: analyze(own[0]).headings, to: analyze(edited).headings, in: files), "\(item.name)")
+            for (place, texts) in documents {
+                let pair = texts.strings ?? []
+                try #require(pair.count == 2)
+                let text = place == path ? edited : pair[0], change = job.change(text, at: place), units = Array(text.utf16)
+                #expect(try Edits.apply(change.edits, to: text) == pair[1], "\(item.name)：\(place)")
+                var want: [String] = []
+                if case .fields(let left)? = item["left"] { want = left[place]?.strings ?? [] }
+                #expect(change.left.map { String(decoding: units[$0], as: UTF16.self) } == want, "\(item.name)：\(place)")
+            }
+        }
+    }
+
     @Test func 改名以后链接怎么写() throws {
         for item in try Cases("rename.json", ["files", "aliases", "from", "to", "documents"]).all {
             let files = try item.catalog(), (from, to) = (try item.text("from"), try item.text("to"))

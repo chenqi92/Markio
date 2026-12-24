@@ -3,6 +3,8 @@ import Foundation
 /// 一篇文字和它的语法树。改了哪里就只重算碰到的那几块，其余的原样接着用。
 struct Document {
     private(set) var units: [UInt16]
+    /// 不是 Markdown，或者太大了，只当一串字：没有语法树，下面几样都是空的。
+    let isPlain: Bool
     /// 每一块从哪里开始，和 `chunks` 一一对应。
     private(set) var starts: [Int] = []
     private(set) var chunks: [Chunk] = []
@@ -12,9 +14,11 @@ struct Document {
     private var plain: [Chunk] = []
     private var hidden: [Range<Int>] = []
 
-    init(_ text: String) {
-        units = text.units
-        parseAll()
+    init(_ text: String, isPlain: Bool = false) {
+        self.isPlain = isPlain
+        // 大文件多留一点地方，头一次打字不用把整篇搬走。
+        units = text.units(spare: isPlain ? 1 << 16 : 0)
+        if !isPlain { parseAll() }
     }
 
     var front: Front? { chunks.first?.front }
@@ -53,7 +57,7 @@ struct Document {
             }
             return sketches
         }
-        settle([], fresh, [])
+        settle([.fresh(fresh)])
     }
 
     private static func sketch(of front: Front) -> Sketch {
@@ -62,88 +66,125 @@ struct Document {
         return sketch
     }
 
-    // MARK: 改一处
+    // MARK: 改几处
+
+    mutating func edit(_ range: Range<Int>, with new: [UInt16]) {
+        edit([Step.Patch(at: range.lowerBound, old: Array(units[range]), new: new)])
+    }
 
     /// 几处从前往后排，位置都按改之前的算。
     mutating func edit(_ patches: [Step.Patch]) {
-        // 改的地方多了，不如从头来。
-        guard patches.count > 8 else {
-            for patch in patches.reversed() { edit(patch.at..<patch.end, with: patch.new) }
-            return
-        }
-        for patch in patches.reversed() { units.replaceSubrange(patch.at..<patch.end, with: patch.new) }
-        parseAll()
-    }
+        guard let head = patches.first else { return }
+        // 每一处从哪一块开始重算，要看改之前那一行到哪里为止。
+        var firsts = isPlain ? [] : firstChunks(touching: patches)
+        units.splice(patches.map { ($0.at..<$0.end, $0.new) })
+        guard !isPlain else { return }
 
-    mutating func edit(_ range: Range<Int>, with new: [UInt16]) {
-        let before = units
-        units.replaceSubrange(range, with: new)
-        let delta = new.count - range.count, changed = range.lowerBound..<range.lowerBound + new.count
         // 属性整块有没有、到哪里为止变了，正文的起点就变了，不如从头来。
         // 开头是 `---` 的，后面哪里补上了结尾，前面一整段就成了属性。
+        var pieces: [Piece] = [], done = 0, shift = 0
         let old = front, mayBegin = units.starts(with: [45, 45, 45]) || units.first == 0xFEFF
-        if old.map({ range.lowerBound <= $0.body }) ?? (range.lowerBound < 5 || mayBegin) {
+        if old.map({ head.at <= $0.body }) ?? (head.at < 5 || mayBegin) {
             let front = read { Front($0) }
             guard (front == nil) == (old == nil) else { return parseAll() }
             if let old, let front {
-                guard range.upperBound < old.body, front.body == old.body + delta else { return parseAll() }
-                return settle([], [Self.sketch(of: front)], Array(plain[1...]))
+                while done < patches.count, patches[done].at <= old.body {
+                    guard patches[done].end < old.body else { return parseAll() }
+                    shift += patches[done].new.count - patches[done].old.count
+                    done += 1
+                }
+                guard front.body == old.body + shift else { return parseAll() }
+                pieces.append(.fresh([Self.sketch(of: front)]))
             }
         }
-        var first = firstChunk(touching: range, in: before, changed)
-        if old != nil { first = max(first, 1) }
-        var next = first
-        let fresh = read { text -> [Sketch] in
-            var parser = BlockParser(text), sketches: [Sketch] = []
-            var at = first < starts.count ? starts[first] : 0
-            while at < text.count {
-                sketches.append(parser.parse(from: at))
-                at += sketches[sketches.count - 1].chunk.length
-                guard at >= changed.upperBound else { continue }
-                // 后面的开头和原来对上了，剩下的照旧。
-                while next < starts.count, starts[next] + delta < at { next += 1 }
-                if next < starts.count, starts[next] >= range.upperBound, starts[next] + delta == at { return sketches }
+        // 前面有没写完的 `$$`，后面哪一处补上了结尾，就从那里重算。
+        if let open = plain.firstIndex(where: \.hasOpenMath) { reopen(open, patches, &firsts) }
+
+        // 前几块照旧，碰到的重算，算到开头和原来对上了，又照旧，直到下一处。
+        var next = pieces.isEmpty ? 0 : 1
+        let floor = old == nil ? 0 : 1
+        read { text in
+            while done < patches.count {
+                let first = max(firsts[done], next, floor)
+                if first > next { pieces.append(.kept(next..<first)) }
+                next = first
+                var parser = BlockParser(text), sketches: [Sketch] = []
+                var at = first < starts.count ? starts[first] + shift : text.count, isMet = false
+                while at < text.count, !isMet {
+                    sketches.append(parser.parse(from: at))
+                    at += sketches[sketches.count - 1].chunk.length
+                    while done < patches.count, patches[done].at + shift + patches[done].new.count <= at {
+                        shift += patches[done].new.count - patches[done].old.count
+                        done += 1
+                    }
+                    if done < patches.count, patches[done].at + shift < at { continue }
+                    while next < starts.count, starts[next] + shift < at { next += 1 }
+                    isMet = next < starts.count && starts[next] + shift == at && (done == 0 || starts[next] >= patches[done - 1].end)
+                }
+                pieces.append(.fresh(sketches))
+                if !isMet { (done, next) = (patches.count, starts.count) }
             }
-            next = starts.count
-            return sketches
         }
-        settle(Array(plain[..<first]), fresh, Array(plain[min(next, plain.count)...]))
+        if next < plain.count { pieces.append(.kept(next..<plain.count)) }
+        settle(pieces)
     }
 
-    /// 从哪一块开始重算。
-    private func firstChunk(touching range: Range<Int>, in old: [UInt16], _ changed: Range<Int>) -> Int {
-        guard !starts.isEmpty else { return 0 }
-        var first = starts.last(at: range.lowerBound)
-        // 一块的第一行变了，可能就并到前一块里去了；公式少了结尾，也会变回普通文字并过去。
-        let start = starts[first]
-        let line = Self.read(old) { text -> Int in
-            var line = LineCursor(text)
-            line.next = start
-            line.read()
-            return line.next
-        }
-        if range.lowerBound < line || line == old.count || plain[first].nodes.first?.kind == .math { first = max(0, first - 1) }
-        // 前面有没写完的 `$$`，这里补上了结尾。
-        guard let open = plain[..<first].firstIndex(where: \.hasOpenMath) else { return first }
-        return read { text in
-            var line = LineCursor(text)
-            line.next = changed.lowerBound
-            while line.next > 0, !isNewline(text.base[line.next - 1]) { line.next -= 1 }
-            while line.next < text.count, line.next <= changed.upperBound {
-                line.read()
-                if line.start <= changed.upperBound, line.isMathFence { return open }
+    /// 每一处从哪一块开始重算。
+    private func firstChunks(touching patches: [Step.Patch]) -> [Int] {
+        read { text in
+            var line = LineCursor(text), chunk = -1
+            return patches.map { patch in
+                let first = starts.last(at: patch.at)
+                if first != chunk {
+                    chunk = first
+                    line.next = starts[first]
+                    line.read()
+                }
+                // 一块的第一行变了，可能就并到前一块里去了；公式少了结尾，也会变回普通文字并过去。
+                let isNear = patch.at < line.next || line.next == text.count || plain[first].nodes.first?.kind == .math
+                return isNear ? max(0, first - 1) : first
             }
-            return first
         }
     }
+
+    /// 改过的几行里有 `$$` 的，从 `open` 那一块重算。
+    private func reopen(_ open: Int, _ patches: [Step.Patch], _ firsts: inout [Int]) {
+        read { text in
+            var shift = 0
+            for (index, patch) in patches.enumerated() {
+                let start = patch.at + shift, end = start + patch.new.count
+                shift += patch.new.count - patch.old.count
+                guard firsts[index] > open else { continue }
+                var line = LineCursor(text)
+                line.next = start
+                while line.next > 0, !isNewline(text.base[line.next - 1]) { line.next -= 1 }
+                while line.next < text.count, line.next <= end {
+                    line.read()
+                    if line.start <= end, line.isMathFence { firsts[index] = open }
+                }
+            }
+        }
+        // 前面几处也要跟着从那里算起。
+        for index in firsts.indices.dropLast().reversed() { firsts[index] = min(firsts[index], firsts[index + 1]) }
+    }
+
+    /// 照旧的几块，或者重算出来的几块。
+    private enum Piece { case kept(Range<Int>), fresh([Sketch]) }
 
     // MARK: 拼起来
 
-    /// 前后的照旧，中间换成新的。引用的名字变了的，用到它的也要重算。
-    private mutating func settle(_ before: [Chunk], _ fresh: [Sketch], _ after: [Chunk]) {
-        var all = before
-        all.append(contentsOf: fresh.map(\.chunk))
-        all.append(contentsOf: after)
+    /// 照旧的和新的接在一起。引用的名字变了的，用到它的也要重算。
+    private mutating func settle(_ pieces: [Piece]) {
+        var all: [Chunk] = [], isFresh: [Range<Int>] = [], fresh: [Sketch] = []
+        for piece in pieces {
+            switch piece {
+            case .kept(let range): all += plain[range]
+            case .fresh(let sketches):
+                isFresh.append(all.count..<all.count + sketches.count)
+                all += sketches.map(\.chunk)
+                fresh += sketches
+            }
+        }
         if let last = all.last, last.length == 0 { all.removeLast() }
         starts.removeAll(keepingCapacity: true)
         var at = 0
@@ -166,8 +207,7 @@ struct Document {
                 _ = builder.build()
             }
             guard !changed.isEmpty else { return }
-            let isFresh = before.count..<before.count + fresh.count
-            for index in all.indices where !isFresh.contains(index) && !all[index].asked.isDisjoint(with: changed) {
+            for index in all.indices where !all[index].asked.isDisjoint(with: changed) && !isFresh.contains(where: { $0.contains(index) }) {
                 all[index] = rebuild(starts[index], in: text, hidden: [])
             }
         }

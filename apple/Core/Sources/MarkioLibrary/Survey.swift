@@ -17,17 +17,19 @@ struct Survey: Sendable {
     func run() async throws -> [DocID] {
         // 先记下目录的样子再去看磁盘。这中间应用自己写过的会和它对不上，就不拿看到的去盖。
         let known = catalog.rows(in: place)
+        catalog.look(at: place)
         let listing = try await folder.run { try $0.list() }
         // 索引开不了的时候只管目录，不能每一遍都把全部文件重读一次。
         let states = try? index.states(in: place)
 
-        let aside = Skipped.aside(listing.items.map(\.path))
-        var (docs, others) = ([String: Folder.Item](), Set<String>())
-        for item in listing.items where !aside.contains(item.path) {
+        // 一看完名字就说一声，树先出来，内容慢慢读。
+        let (aside, isNew) = catalog.settle(listing, in: place)
+        if isNew { changed() }
+        var docs = [String: Folder.Item]()
+        for item in listing.items where Paths.isDoc(item.path) && !aside.contains(item.path) {
             // 两个名字只差重音字母拼法的，只认前一个。
-            if Paths.isDoc(item.path) { if docs[item.path] == nil { docs[item.path] = item } } else { others.insert(item.path) }
+            if docs[item.path] == nil { docs[item.path] = item }
         }
-        catalog.setOthers(others, in: place)
 
         let lost = known.values.filter { docs[$0.path] == nil && !listing.hides($0.path) }
         // 文件还在、只是不归我们管了的，也从目录里拿掉。
@@ -62,7 +64,25 @@ struct Survey: Sendable {
         let stale = states?.keys.filter { !live.contains($0) } ?? []
         try? index.remove(stale)
         if !gone.isEmpty || !stale.isEmpty { changed() }
-        return incoming
+        return try await incoming + papers(listing)
+    }
+
+    /// 打开过的文字文件里，内容在别处变过的。
+    private func papers(_ listing: Folder.Listing) async throws -> [DocID] {
+        let known = Dictionary(catalog.papers(in: place).filter { !$0.hash.isEmpty }.map { ($0.path, $0) }) { a, _ in a }
+        if known.isEmpty { return [] }
+        let work = listing.items.filter { item in known[item.path].map { !item.isAway && $0.stamp != item.stamp } ?? false }
+        if work.isEmpty { return [] }
+        return try await folder.run { folder in
+            work.compactMap { item in
+                guard let paper = known[item.path], let data = try? folder.read(item.path) else { return nil }
+                let hash = Folder.version(data)
+                // 看的这会儿应用自己又存过，那不算别处改的。
+                guard catalog.paper(paper.id) == paper else { return nil }
+                catalog.note(item, hash: hash, of: paper.id)
+                return hash == paper.hash ? nil : paper.id
+            }
+        }
     }
 
     private func read(_ items: [Folder.Item], _ folder: Folder) -> [Catalog.Seen] {

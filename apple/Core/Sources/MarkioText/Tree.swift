@@ -99,6 +99,8 @@ final class Chunk {
     var front: Front?
 
     private var painted: Look?
+    /// 算过样子没有。
+    var isPainted: Bool { painted != nil }
 
     /// 这一块画出来的样子，用到时才算。`source` 是这一块自己的原文。
     func look(in source: Units) -> Look {

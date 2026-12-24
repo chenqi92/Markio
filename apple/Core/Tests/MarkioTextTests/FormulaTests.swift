@@ -72,6 +72,74 @@ import Testing
         #expect(try #require(Formula(#"x \tag{3}"#)).tag == "3")
     }
 
+    /// 一层套一层的各种写法：开头、最里面、结尾。
+    static let nests: [(open: String, inside: String, close: String)] = [
+        (#"\left("#, "x", #"\right)"#), (#"\left( a + "#, "x", #" - b \right)"#), (#"\left\{ a + \left["#, "x", #"\right] \middle| b \right\}"#), ("{", "x", "}"), ("x^{", "2", "}"), ("x_{", "1", "}"),
+        (#"\frac{1}{"#, "x", "}"), (#"\sqrt{"#, "x", "}"), (#"\sqrt["#, "3", "]{x}"), (#"\hat"#, " x", ""), (#"\displaystyle "#, "x", ""), (#"{\bf "#, "x", "}"),
+        (#"\begin{pmatrix} 1 & "#, "x", #"\end{pmatrix}"#), (#"\substack{"#, "x", "}"), (#"\overset{"#, "x", "}{y}"), (#"\xrightarrow["#, "x", "]{y}"),
+        (#"\underbrace{"#, "x", "}_{n}"), (#"{a \over "#, "x", "}"), (#"\boxed{"#, "x", "}"), (#"\mathbf{"#, "x", "}"), (#"\mathop{"#, "x", "}"),
+    ]
+
+    private static func nested(_ one: (open: String, inside: String, close: String), _ count: Int) -> String {
+        String(repeating: one.open, count: count) + one.inside + String(repeating: one.close, count: count)
+    }
+
+    /// 平常写得到的深浅都排得出来，再深就照原文放着，不能把线程的栈用完。
+    @Test func 一层套一层() {
+        for one in Self.nests {
+            #expect(Formula(Self.nested(one, 12)) != nil, "十二层 \(one.open)")
+            #expect(Formula(Self.nested(one, 500)) == nil, "五百层 \(one.open)")
+            #expect(Formula(String(repeating: one.open, count: 500)) == nil, "没收尾 \(one.open)")
+        }
+        // 只收了一半的、写到一半的。
+        #expect(Formula(#"\left( \left( x \right)"#) == nil)
+        #expect(Formula(#"\left( x \right"#) == nil)
+        #expect(Formula(#"\left"#) == nil)
+        #expect(Formula(#"\left( x \right) + \left( y"#) == nil)
+        #expect(Formula(#"\left( x \middle"#) == nil)
+        // 一个挨一个的不算套着。
+        #expect(Formula(String(repeating: #"\left( x \right) + "#, count: 200) + "y") != nil)
+    }
+
+    /// 别的线程只有 512 KB 的栈，没优化过的也要够用，还得给调用它的留一半。写成网页在主线程，宽一些。
+    @Test func 再深也用不了多少栈() {
+        for one in Self.nests {
+            for count in [MathParser.deepest / 4, MathParser.deepest / 2 - 1, MathParser.deepest - 1, 500] {
+                for source in [Self.nested(one, count), String(repeating: one.open, count: count)] {
+                    let reading = Self.stack { _ = Formula(source) }
+                    #expect(reading < 256 << 10, "\(one.open) 套 \(count) 层，读用了 \(reading >> 10) KB")
+                    guard let formula = Formula(source) else { continue }
+                    let writing = Self.stack { _ = formula.web(source, isDisplay: true) }
+                    #expect(writing < 512 << 10, "\(one.open) 套 \(count) 层，写用了 \(writing >> 10) KB")
+                }
+            }
+        }
+    }
+
+    /// 在一条自己备好栈的线程里做，数一数用到了多深。
+    private static func stack(_ work: @escaping () -> Void) -> Int {
+        let size = 8 << 20, room = UnsafeMutableRawPointer.allocate(byteCount: size, alignment: 1 << 16)
+        defer { room.deallocate() }
+        room.initializeMemory(as: UInt8.self, repeating: 0xA5, count: size)
+        var settings = pthread_attr_t()
+        pthread_attr_init(&settings)
+        pthread_attr_setstack(&settings, room, size)
+        defer { pthread_attr_destroy(&settings) }
+        final class Job { let work: () -> Void; init(_ work: @escaping () -> Void) { self.work = work } }
+        let job = Unmanaged.passRetained(Job(work)).toOpaque()
+        #if canImport(Darwin)
+        var thread: pthread_t?
+        guard pthread_create(&thread, &settings, { Unmanaged<Job>.fromOpaque($0).takeRetainedValue().work(); return nil }, job) == 0, let thread else { return .max }
+        #else
+        var thread = pthread_t()
+        guard pthread_create(&thread, &settings, { Unmanaged<Job>.fromOpaque($0!).takeRetainedValue().work(); return nil }, job) == 0 else { return .max }
+        #endif
+        pthread_join(thread, nil)
+        var clean = 0
+        while clean < size, room.load(fromByteOffset: clean, as: UInt8.self) == 0xA5 { clean += 1 }
+        return size - clean
+    }
+
     /// 嵌得再深、写得再乱，也要很快有个结果。
     @Test func 重复很多遍也不慢() {
         for one in [#"\frac{a}{"#, "x^{", #"\left("#, #"\sqrt{"#, "a_b ", "& ", #"\\ "#, "'", #"\text{a}"#, #"\hat "#, #"{a \over "#, #"\text{$"#, #"\begin{matrix}"#] {

@@ -155,7 +155,10 @@ import Testing
 
     @Test(.timeLimit(.minutes(1))) func 切走之前传完() async throws {
         let set = try await Kit(["茶.md": "春茶\n"], pace: Self.sleepy)
+        set.server.forgetRequests()
         await set.library.start()
+        // 打开时自己先同步一趟，等它做完再写。
+        while await set.library.status(of: set.place).isSyncing || set.server.requests.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
         try await set.edit("茶.md", "春茶一两\n")
         #expect(await set.library.isDirty)
         #expect(set.server.all == ["茶.md": "春茶\n"])

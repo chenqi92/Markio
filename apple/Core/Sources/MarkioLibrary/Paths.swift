@@ -2,19 +2,23 @@ import Foundation
 
 /// 来源里的相对路径：`/` 隔开，开头没有斜杠。两种拼法的重音字母按同一个算，`String` 本来就这么比。
 enum Paths {
-    static func isDoc(_ path: String) -> Bool { ["md", "markdown", "mkd", "mdown"].contains(ext(path).lowercased()) }
+    static func isDoc(_ path: String) -> Bool { docs.contains(ext(path).lowercased()) }
 
-    static func name(_ path: String) -> String { path.split(separator: "/").last.map(String.init) ?? "" }
+    static let docs: Set<String> = ["md", "markdown", "mkd", "mdown"]
 
-    static func folder(_ path: String) -> String { path.split(separator: "/").dropLast().joined(separator: "/") }
+    static func name(_ path: String) -> String { path.utf8.lastIndex(of: slash).map { String(path[path.utf8.index(after: $0)...]) } ?? path }
+
+    static func folder(_ path: String) -> String { path.utf8.lastIndex(of: slash).map { String(path[..<$0]) } ?? "" }
+
+    private static let slash = UInt8(ascii: "/")
 
     static func join(_ folder: String, _ name: String) -> String { folder.isEmpty ? name : folder + "/" + name }
 
     /// 不带点。
     static func ext(_ path: String) -> String {
-        let name = name(path)
-        guard let dot = name.lastIndex(of: "."), dot > name.startIndex else { return "" }
-        return String(name[name.index(after: dot)...])
+        let name = path.utf8.lastIndex(of: slash).map { path.utf8[path.utf8.index(after: $0)...] } ?? path.utf8[...]
+        guard let dot = name.lastIndex(of: UInt8(ascii: ".")), dot > name.startIndex else { return "" }
+        return String(name[name.index(after: dot)...]) ?? ""
     }
 
     static func stem(_ path: String) -> String {
@@ -82,7 +86,8 @@ extension Library {
     /// 冲突副本是从哪一篇分出来的。不是副本就是空的。只看名字，这样别的设备同步过去也认得。
     static func clashOriginal(of path: String) -> String? {
         let stem = Paths.stem(path)
-        guard let mark = stem.range(of: "（冲突 ", options: .backwards), mark.lowerBound > stem.startIndex,
+        // 几万个名字都要问一遍，先看最后一个字，多数到这里就知道不是了。
+        guard stem.last(where: { $0 != " " && !$0.isNumber }) == "）", let mark = stem.range(of: "（冲突 ", options: .backwards), mark.lowerBound > stem.startIndex,
               let end = stem.range(of: "）", options: .backwards), mark.upperBound <= end.lowerBound,
               stem[end.upperBound...].allSatisfy({ $0 == " " || $0.isNumber })
         else { return nil }

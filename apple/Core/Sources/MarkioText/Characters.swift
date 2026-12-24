@@ -77,13 +77,66 @@ struct Units {
         while at < end { if base[at] == unit { return at }; at += 1 }
         return nil
     }
+
+    /// 换行符照这一篇原来的写法。
+    var newline: String {
+        guard let first = first(10, from: 0, to: count) else { return first(13, from: 0, to: count) == nil ? "\n" : "\r" }
+        return first > 0 && base[first - 1] == 13 ? "\r\n" : "\n"
+    }
 }
 
 extension String {
-    /// 数组版的 UTF-16，解析都在它上面做。
-    var units: [UInt16] { Array(utf16) }
+    /// 数组版的 UTF-16，解析、查找都在它上面做。
+    package var units: [UInt16] { units(spare: 0) }
+
+    /// 自己拆比 `Array(utf16)` 快好几倍，几十兆的文件差得出来。`spare` 是后面多留多少地方。
+    func units(spare: Int) -> [UInt16] {
+        let units = utf8.withContiguousStorageIfAvailable { bytes in
+            [UInt16](unsafeUninitializedCapacity: bytes.count + spare) { out, count in
+                if let from = bytes.baseAddress, let to = out.baseAddress { count = Self.widen(from, bytes.count, to) }
+            }
+        }
+        guard units == nil else { return units! }
+        var slow = Array(utf16)
+        slow.reserveCapacity(slow.count + spare)
+        return slow
+    }
+
+    /// 字节一定是对的：`String` 里存不进坏的 UTF-8。
+    private static func widen(_ from: UnsafePointer<UInt8>, _ count: Int, _ to: UnsafeMutablePointer<UInt16>) -> Int {
+        var (at, end) = (0, 0)
+        func rest(_ step: Int) -> UInt32 { UInt32(from[at + step] & 0x3F) }
+        while at < count {
+            // 连着八个都是 ASCII 的一次放进去。
+            while at + 8 <= count, UnsafeRawPointer(from + at).loadUnaligned(as: UInt64.self) & 0x8080_8080_8080_8080 == 0 {
+                for step in 0..<8 { to[end + step] = UInt16(from[at + step]) }
+                (at, end) = (at + 8, end + 8)
+            }
+            guard at < count else { break }
+            let byte = UInt32(from[at])
+            if byte < 0x80 {
+                to[end] = UInt16(byte)
+                at += 1
+            } else if byte < 0xE0 {
+                to[end] = UInt16(byte & 0x1F) << 6 | UInt16(rest(1))
+                at += 2
+            } else if byte < 0xF0 {
+                to[end] = UInt16(truncatingIfNeeded: (byte & 0x0F) << 12 | rest(1) << 6 | rest(2))
+                at += 3
+            } else {
+                let value = (byte & 0x07) << 18 | rest(1) << 12 | rest(2) << 6 | rest(3) - 0x10000
+                (to[end], to[end + 1]) = (0xD800 | UInt16(value >> 10), 0xDC00 | UInt16(value & 0x3FF))
+                (at, end) = (at + 4, end + 1)
+            }
+            end += 1
+        }
+        return end
+    }
 
     init(units: some Collection<UInt16>) { self.init(decoding: units, as: UTF16.self) }
+
+    /// 不管是哪种换行，都写成 `\n`。
+    var evenLines: String { replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n") }
 }
 
 extension StringProtocol {

@@ -46,7 +46,13 @@ import Testing
             #expect(best < .milliseconds(500), "\(query)")
         }
         #expect(try await timed("标签") { try await library.tags() }.0.first?.count == count)
-        #expect(try await timed("待办") { try await library.todos() }.0.count == min(200, (count + 2) / 3))
+        let todos = try await timed("待办") { try await library.todos() }.0
+        #expect(todos.count == (count + 2) / 3 && Set(todos.map(\.id)).count == todos.count)
+        // 最后一条也到得了，勾掉它，只少它一条。
+        let last = try #require(todos.last), page = try await library.open(last.card.id), words = NSMutableString(string: page.text)
+        words.replaceCharacters(in: NSRange(location: last.mark, length: 1), with: "x")
+        _ = try await library.save(last.card.id, text: words as String, from: page.version)
+        #expect(Set(try await library.todos().map(\.id)) == Set(todos.map(\.id)).subtracting([last.id]))
         let one = try #require(try await library.docs().first { $0.path == "1/第1篇.md" })
         #expect(try await timed("反向链接") { try await library.backlinks(to: one.id) }.0.count == 2)
         let opened = try await timed("打开") { try await library.open(one.id) }.0

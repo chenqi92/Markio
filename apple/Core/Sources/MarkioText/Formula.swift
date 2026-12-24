@@ -54,7 +54,8 @@ struct MathParser {
     struct Unknown: Error {}
 
     static let most = 20_000
-    private static let deepest = 64
+    /// 一层套一层最多这么深。别的线程只有 512 KB 的栈，所以一层层往里读的几个函数都写得小，不往里读的另放。
+    static let deepest = 48
     private static let stops: Set<String> = ["&", "\\\\", "\\cr", "\\newline", "\\end", "\\right", "\\middle"]
 
     private let source: [Unicode.Scalar]
@@ -239,16 +240,21 @@ struct MathParser {
     /// 空的是换字体这种自己不占地方的。
     private mutating func atom() throws(Unknown) -> MathNode? {
         let it = next()
-        guard let first = it.unicodeScalars.first else { throw Unknown() }
-        if first == "\\" {
-            guard it.unicodeScalars.count > 1 else { throw Unknown() }
-            return try command(String(it.dropFirst()))
-        }
-        let isNumber = { (scalar: Unicode.Scalar) in ("0"..."9").contains(scalar) }
-        switch first {
-        case "{":
+        if it == "{" {
             at -= 1
             return try argument()
+        }
+        guard it.hasPrefix("\\") else { return try plain(it) }
+        guard it.unicodeScalars.count > 1 else { throw Unknown() }
+        return try command(String(it.dropFirst()))
+    }
+
+    /// 字母、数字、标点、汉字。
+    @inline(never)
+    private mutating func plain(_ it: String) throws(Unknown) -> MathNode {
+        guard let first = it.unicodeScalars.first else { throw Unknown() }
+        let isNumber = { (scalar: Unicode.Scalar) in ("0"..."9").contains(scalar) }
+        switch first {
         case _ where isNumber(first) || first == "." && at < source.count && isNumber(source[at]):
             var digits = it
             while at < source.count, isNumber(source[at]) || source[at] == "." && at + 1 < source.count && isNumber(source[at + 1]) {
@@ -295,6 +301,16 @@ struct MathParser {
     }
 
     private mutating func command(_ name: String) throws(Unknown) -> MathNode? {
+        if let it = symbol(name) { return it }
+        if let read = Self.readers[name] { return try read(&self) }
+        if let own = MathSigns.styled[name] { return try dressed(name, own) }
+        if let cover = Self.cover(name) { return .accent(try argument(), cover.mark, isWide: cover.isWide, isBelow: cover.isBelow) }
+        return try alone(name)
+    }
+
+    /// 一个命令就是一个字，或者一段空。
+    @inline(never)
+    private func symbol(_ name: String) -> MathNode? {
         if let it = MathSigns.letters[name] { return letter(it.unicodeScalars.first!) }
         if let it = MathSigns.signs[name] {
             return it.hasPrefix("…") || it == "⋯" || it == "⋱" ? .sign(it, .inner) : letter(it.unicodeScalars.first!, isUpright: true)
@@ -305,26 +321,23 @@ struct MathParser {
         if let hasLimits = MathSigns.functions[name] { return .name(MathSigns.spaced[name] ?? name, hasLimits: hasLimits) }
         if let it = MathSigns.opens[name] { return .sign(it, .opening) }
         if let it = MathSigns.closes[name] { return .sign(it, .closing) }
-        if let width = MathSigns.spaces[name] { return .space(width) }
-        if let mark = MathSigns.accents[name] { return .accent(try argument(), mark, isWide: false, isBelow: false) }
-        if let mark = MathSigns.wides[name] { return .accent(try argument(), mark, isWide: true, isBelow: false) }
-        if let mark = MathSigns.unders[name] { return .accent(try argument(), mark, isWide: true, isBelow: true) }
-        if let mark = MathSigns.arrows[name] {
-            let below = try optional()
-            return .arrow(mark, above: try argument(), below: below)
-        }
-        if let own = MathSigns.styled[name] {
-            let was = font
-            font = own
-            // \bf 这种管到这一组结束，\mathbf 只管后面一样。
-            if !name.hasPrefix("math"), !["boldsymbol", "bm", "symbf", "pmb"].contains(name) { return nil }
-            defer { font = was }
-            return try argument()
-        }
-        for (end, role) in [("l", MathNode.Role.opening), ("r", .closing), ("m", .relation), ("", .ordinary)] where name.hasSuffix(end) {
-            if let size = MathSigns.sizes[String(name.dropLast(end.count))] { return .sized(try delimiter(), size, role) }
-        }
-        return try structure(name)
+        return MathSigns.spaces[name].map(MathNode.space)
+    }
+
+    @inline(never)
+    private static func cover(_ name: String) -> (mark: String, isWide: Bool, isBelow: Bool)? {
+        if let mark = MathSigns.accents[name] { return (mark, false, false) }
+        if let mark = MathSigns.wides[name] { return (mark, true, false) }
+        return MathSigns.unders[name].map { ($0, true, true) }
+    }
+
+    private mutating func dressed(_ name: String, _ own: String) throws(Unknown) -> MathNode? {
+        let was = font
+        font = own
+        // \bf 这种管到这一组结束，\mathbf 只管后面一样。
+        if !name.hasPrefix("math"), !["boldsymbol", "bm", "symbf", "pmb"].contains(name) { return nil }
+        defer { font = was }
+        return try argument()
     }
 
     private mutating func delimiter() throws(Unknown) -> String {
@@ -335,16 +348,80 @@ struct MathParser {
         return found
     }
 
-    private mutating func structure(_ name: String) throws(Unknown) -> MathNode? {
+    /// 里面还要再读一层的命令，各自怎么读。
+    private typealias Reader = @Sendable (inout MathParser) throws(Unknown) -> MathNode
+
+    private static let readers: [String: Reader] = {
+        var out: [String: Reader] = [:]
+        func add(_ names: String, _ read: @escaping Reader) { for name in names.split(separator: " ") { out[String(name)] = read } }
+        func add(_ names: String, _ wrap: @escaping @Sendable (MathNode) -> MathNode) {
+            add(names) { (parser: inout MathParser) throws(Unknown) -> MathNode in wrap(try parser.argument()) }
+        }
+        for (names, style) in [("frac binom", MathNode.Style?.none), ("dfrac cfrac dbinom", .display), ("tfrac tbinom", .text)] {
+            for name in names.split(separator: " ") {
+                let hasLine = name.hasSuffix("frac")
+                add(String(name)) { (parser: inout MathParser) throws(Unknown) -> MathNode in try parser.fraction(hasLine: hasLine, style) }
+            }
+        }
+        add("sqrt") { (parser: inout MathParser) throws(Unknown) -> MathNode in
+            let index = try parser.optional()
+            return .root(try parser.argument(), index: index)
+        }
+        for (name, mark) in MathSigns.arrows {
+            add(name) { (parser: inout MathParser) throws(Unknown) -> MathNode in
+                let below = try parser.optional()
+                return .arrow(mark, above: try parser.argument(), below: below)
+            }
+        }
+        add("left") { (parser: inout MathParser) throws(Unknown) -> MathNode in try parser.fenced() }
+        add("begin") { (parser: inout MathParser) throws(Unknown) -> MathNode in try parser.environment() }
+        add("substack") { (parser: inout MathParser) throws(Unknown) -> MathNode in try parser.stack() }
+        for (name, isBelow, role) in [("overset", false, MathNode.Role?.none), ("stackrel", false, .relation), ("underset", true, nil)] {
+            add(name) { (parser: inout MathParser) throws(Unknown) -> MathNode in
+                let note = try parser.argument(), base = try parser.argument()
+                let body = MathNode.scripts(base, below: isBelow ? note : nil, above: isBelow ? nil : note, isLimits: true)
+                return role.map { .roled(body, $0) } ?? body
+            }
+        }
+        // 管到这一组结束。
+        for (name, style) in [("displaystyle", MathNode.Style.display), ("textstyle", .text), ("scriptstyle", .script), ("scriptscriptstyle", .tiny)] {
+            add(name) { (parser: inout MathParser) throws(Unknown) -> MathNode in .styled(style, try parser.rest()) }
+        }
+        add("textcolor") { (parser: inout MathParser) throws(Unknown) -> MathNode in
+            _ = try parser.raw()
+            return try parser.argument()
+        }
+        add("pmod") { .row([.space(0.6), .sign("(", .opening), .name("mod", hasLimits: false), .space(0.33), $0, .sign(")", .closing)]) }
+        add("pod") { .row([.space(0.6), .sign("(", .opening), $0, .sign(")", .closing)]) }
+        add("phantom hphantom vphantom") { .phantom($0) }
+        add("boxed fbox") { .boxed($0) }
+        add("cancel bcancel xcancel") { .cancelled($0) }
+        for (names, role) in [("mathop", MathNode.Role.large), ("mathbin", .binary), ("mathrel", .relation), ("mathopen", .opening), ("mathclose", .closing), ("mathpunct", .punctuation), ("mathord mathinner smash ensuremath", .ordinary)] {
+            add(names) { .roled($0, role) }
+        }
+        return out
+    }()
+
+    private mutating func fraction(hasLine: Bool, _ style: MathNode.Style?) throws(Unknown) -> MathNode {
+        let top = try argument(), bottom = try argument()
+        let body = MathNode.fraction(top, bottom, hasLine: hasLine, style: style)
+        return hasLine ? body : .fenced([body], left: "(", middles: [], right: ")")
+    }
+
+    private mutating func stack() throws(Unknown) -> MathNode {
+        guard take("{") else { throw Unknown() }
+        let rows = try rows(until: "}")
+        guard take("}") else { throw Unknown() }
+        return .grid(rows, sides: [.center], isTight: true, isDisplay: false)
+    }
+
+    /// 里面不会再套着别的。空的是不占地方的。
+    @inline(never)
+    private mutating func alone(_ name: String) throws(Unknown) -> MathNode? {
+        for (end, role) in [("l", MathNode.Role.opening), ("r", .closing), ("m", .relation), ("", .ordinary)] where name.hasSuffix(end) {
+            if let size = MathSigns.sizes[String(name.dropLast(end.count))] { return .sized(try delimiter(), size, role) }
+        }
         switch name {
-        case "frac", "dfrac", "tfrac", "cfrac", "binom", "dbinom", "tbinom":
-            let (top, bottom) = (try argument(), try argument())
-            let style: MathNode.Style? = "dc".contains(name.first!) ? .display : name.first == "t" ? .text : nil
-            let body = MathNode.fraction(top, bottom, hasLine: name.hasSuffix("frac"), style: style)
-            return name.hasSuffix("binom") ? .fenced([body], left: "(", middles: [], right: ")") : body
-        case "sqrt":
-            let index = try optional()
-            return .root(try argument(), index: index)
         case "text", "textrm", "textbf", "textit", "textsf", "texttt", "mbox", "hbox", "textnormal":
             let voice: MathNode.Voice = switch name {
             case "textbf": .bold
@@ -360,58 +437,22 @@ struct MathParser {
             for (from, to) in [("\\,", " "), ("\\ ", " "), ("\\-", "-"), ("{", ""), ("}", "")] { words = words.replacingOccurrences(of: from, with: to) }
             if words.contains("\\") { throw Unknown() }
             return .name(words, hasLimits: isOver)
-        case "left": return try fenced()
-        case "begin": return try environment()
         case "|", "Vert": return .sign("‖", .ordinary)
         case "vert": return .sign("|", .ordinary)
         case "backslash": return .sign("\\", .ordinary)
         case "%", "$", "#", "&", "_": return .sign(name, .ordinary)
-        case "overset", "stackrel", "underset":
-            let (note, base) = (try argument(), try argument())
-            let body = MathNode.scripts(base, below: name == "underset" ? note : nil, above: name == "underset" ? nil : note, isLimits: true)
-            return name == "stackrel" ? .roled(body, .relation) : body
         case "not":
             let it = next(), plain = it.hasPrefix("\\") ? MathSigns.relations[String(it.dropFirst())] : "=<>".contains(it) ? it : nil
             guard let plain, !plain.isEmpty else { throw Unknown() }
             return .sign(MathSigns.crossed[plain] ?? plain + "\u{338}", .relation)
-        case "pmod", "pod":
-            let inside = try argument()
-            let word: [MathNode] = name == "pmod" ? [.name("mod", hasLimits: false), .space(0.33)] : []
-            return .row([.space(0.6), .sign("(", .opening)] + word + [inside, .sign(")", .closing)])
         case "bmod", "mod": return .roled(.name("mod", hasLimits: false), .binary)
-        // 管到这一组结束。
-        case "displaystyle": return .styled(.display, try rest())
-        case "textstyle": return .styled(.text, try rest())
-        case "scriptstyle": return .styled(.script, try rest())
-        case "scriptscriptstyle": return .styled(.tiny, try rest())
-        case "phantom", "hphantom", "vphantom": return .phantom(try argument())
-        case "boxed", "fbox": return .boxed(try argument())
-        case "cancel", "bcancel", "xcancel": return .cancelled(try argument())
-        case "color":
-            _ = try raw()
-            return nil
-        case "textcolor":
-            _ = try raw()
-            return try argument()
-        case "mathop": return .roled(try argument(), .large)
-        case "mathbin": return .roled(try argument(), .binary)
-        case "mathrel": return .roled(try argument(), .relation)
-        case "mathopen": return .roled(try argument(), .opening)
-        case "mathclose": return .roled(try argument(), .closing)
-        case "mathpunct": return .roled(try argument(), .punctuation)
-        case "mathord", "mathinner", "smash", "ensuremath": return .roled(try argument(), .ordinary)
-        case "substack":
-            guard take("{") else { throw Unknown() }
-            let rows = try rows(until: "}")
-            guard take("}") else { throw Unknown() }
-            return .grid(rows, sides: [.center], isTight: true, isDisplay: false)
         case "tag":
             _ = take("*")
             let words = try raw()
             if words.contains("\\") { throw Unknown() }
             tag = words
             return nil
-        case "label", "hspace", "vspace", "mspace", "hskip", "kern", "mkern":
+        case "color", "label", "hspace", "vspace", "mspace", "hskip", "kern", "mkern":
             _ = try raw()
             return nil
         case "nonumber", "notag", "allowbreak", "nobreak", "hline", "/", "-", "relax", "bigskip": return nil
@@ -421,6 +462,9 @@ struct MathParser {
 
     /// 读完这一组剩下的。
     private mutating func rest() throws(Unknown) -> MathNode {
+        depth += 1
+        defer { depth -= 1 }
+        if depth > Self.deepest { throw Unknown() }
         var out: [MathNode] = []
         while true {
             let next = token()

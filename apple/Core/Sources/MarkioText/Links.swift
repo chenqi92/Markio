@@ -122,7 +122,7 @@ public enum Links {
     private static func oneLine(_ text: String) -> String { text.split(whereSeparator: \.isWhitespace).joined(separator: " ") }
 
     /// 说明里的记号照样显示，不当成写法。
-    private static func caption(_ label: String) -> String {
+    static func caption(_ label: String) -> String {
         // 一个码位一个码位地看：记号后面紧跟组合重音时，合起来是另一个字，记号却还是记号。
         label.trimmed.reduce(into: "") { out, letter in
             if letter.isNewline { return out += " " }

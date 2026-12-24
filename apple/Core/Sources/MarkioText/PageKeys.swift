@@ -15,7 +15,7 @@ extension Page {
         if let bullet = line.bullet {
             let sign = string(bullet.range.lowerBound, bullet.range.upperBound)
             var typed = Typed.put(newline + string(line.start, bullet.range.lowerBound) + Self.next(sign, bullet.kind), select)
-            if bullet.kind == .number { typed.edits += renumbered(after: at) }
+            typed.edits += renumbered(after: at)
             return typed
         }
         // 另起一段要空一行。还在引用、列表里，新的一段也留在里面。
@@ -25,19 +25,14 @@ extension Page {
 
     /// 下一项的记号。勾过的任务，下一项是没勾的。
     private static func next(_ sign: String, _ kind: PaintBullet.Kind) -> String {
-        switch kind {
-        case .dot: return sign
-        case .task: return sign.prefix { $0 != "[" } + "[ ] "
-        case .number:
-            let digits = sign.prefix(while: \.isNumber)
-            return "\((Int(digits) ?? 0) + 1)" + sign.dropFirst(digits.count)
-        }
+        let digits = sign.prefix { $0.isASCII && $0.isNumber }, lead = if case .task = kind { String(sign.prefix { $0 != "[" }) + "[ ] " } else { sign }
+        return Int(digits).map { "\($0 + 1)" + lead.dropFirst(digits.count) } ?? lead
     }
 
     /// 中间多了一项，后面原来接着数的跟着加一。
     private func renumbered(after at: Int) -> [TextEdit] {
         func number(_ line: Line) -> (range: Range<Int>, value: Int)? {
-            guard let bullet = line.bullet, bullet.kind == .number else { return nil }
+            guard let bullet = line.bullet else { return nil }
             let start = bullet.range.lowerBound
             var end = start
             while end < bullet.range.upperBound, isDigit(text.base[end]) { end += 1 }

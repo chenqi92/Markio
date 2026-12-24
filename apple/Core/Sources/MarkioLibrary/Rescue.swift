@@ -34,26 +34,45 @@ extension Library {
         rescued.values.sorted { ($1.date.timeIntervalSinceReferenceDate, $0.path) < ($0.date.timeIntervalSinceReferenceDate, $1.path) }
     }
 
-    public func rescue(_ one: Rescue) throws {
-        if let last = rescued[one.id], last.text == one.text, last.version == one.version { return }
-        do {
-            try FileManager.default.createDirectory(at: Rescue.folder(home), withIntermediateDirectories: true)
-            try JSONEncoder().encode(one).write(to: one.url(home), options: .atomic)
-        } catch { throw Trouble.of(error, "这台设备") }
+    /// 几十兆的写一次要好一会儿，不占着资料库。先后不乱：都在一条队上写。
+    public func rescue(_ one: Rescue) async throws {
+        let last = rescued[one.id]
+        if let last, last.text == one.text, last.version == one.version { return }
         rescued[one.id] = one
+        do {
+            try await withCheckedThrowingContinuation { done in
+                rescuing.async { [home] in
+                    done.resume(with: Result {
+                        try FileManager.default.createDirectory(at: Rescue.folder(home), withIntermediateDirectories: true)
+                        try JSONEncoder().encode(one).write(to: one.url(home), options: .atomic)
+                    })
+                }
+            }
+        } catch {
+            // 盘上还是上次的，记着的也退回去。这会儿又写过、存进去了的不动。
+            if rescued[one.id] == one { rescued[one.id] = last }
+            throw Trouble.of(error, "这台设备")
+        }
         hub.docsChanged(one.place)
     }
 
     /// 存进去了，或者不要了。
     public func forgetRescue(_ id: DocID) {
         guard let old = rescued.removeValue(forKey: id) else { return }
-        try? FileManager.default.removeItem(at: Rescue.url(id, home))
+        rescuing.sync { try? FileManager.default.removeItem(at: Rescue.url(id, home)) }
         hub.docsChanged(old.place)
     }
 
     /// 原来那一篇已经打不开了：照原来的名字另写一篇，字不能丢。
     public func rebuild(_ one: Rescue, in place: Place.ID) async throws -> DocCard {
-        let card = try await create(in: place, folder: "", name: Paths.stem(one.path), text: one.text)
+        let card: DocCard
+        if Paths.isDoc(one.path) || one.place == one.id {
+            card = try await create(in: place, folder: "", name: Paths.stem(one.path), text: one.text)
+        } else {
+            // 配置、日志这些还是原来那种文件。
+            let path = try await attach(Data(one.text.utf8), name: Paths.name(one.path), folder: "", in: place)
+            card = try await self.card(id(of: path, in: place))
+        }
         forgetRescue(one.id)
         return card
     }

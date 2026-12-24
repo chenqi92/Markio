@@ -1,0 +1,23 @@
+{
+  "about": "快速打开：打的几个字和名字像不像。match 里 marks 是名字里对上的几段，按 UTF-16 算；null 是对不上。order 是同样的字，names 应该排成这个先后。",
+  "match": [
+    { "name": "什么都没打，都对得上", "words": "", "file": "会议纪要", "marks": [] },
+    { "name": "开头", "words": "会议", "file": "会议纪要", "marks": [[0, 2]] },
+    { "name": "中间", "words": "纪要", "file": "会议纪要", "marks": [[2, 4]] },
+    { "name": "隔着字", "words": "会要", "file": "会议纪要", "marks": [[0, 1], [3, 4]] },
+    { "name": "先后不对就不算", "words": "要会", "file": "会议纪要", "marks": null },
+    { "name": "空格分开的几个词先后不论", "words": "纪要 会议", "file": "会议纪要", "marks": [[0, 4]] },
+    { "name": "有一个词对不上就不算", "words": "会议 预算", "file": "会议纪要", "marks": null },
+    { "name": "不分大小写", "words": "readme", "file": "README", "marks": [[0, 6]] },
+    { "name": "全角半角一样", "words": "ａｂ", "file": "abc", "marks": [[0, 2]] },
+    { "name": "名字里没有，路径里有", "words": "部署 手册", "file": "手册", "path": "部署/手册.md", "marks": [[0, 2]] },
+    { "name": "词头优先标", "words": "note", "file": "keynote-note", "marks": [[8, 12]] },
+    { "name": "几段挨着的合成一段", "words": "ab bc", "file": "abcd", "marks": [[0, 3]] },
+    { "name": "带表情的名字位置不错", "words": "计划", "file": "🌱计划", "marks": [[2, 4]] }
+  ],
+  "order": [
+    { "name": "一样的、开头的、词头的、中间的、隔开的", "words": "note", "names": ["note", "notes", "my-note", "keynote", "new outline text e"] },
+    { "name": "一样像的短的在前", "words": "会议", "names": ["会议纪要", "会议纪要（二）"] },
+    { "name": "名字里有的比路径里有的好", "words": "设计", "names": ["一次设计", "甲"], "paths": ["一次设计.md", "设计/甲.md"] }
+  ]
+}

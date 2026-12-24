@@ -2,7 +2,7 @@ import Foundation
 @testable import MarkioText
 
 /// 用例里的一个值。
-enum JSON: Equatable, Decodable, CustomStringConvertible {
+enum JSON: Equatable, Decodable, Sendable, CustomStringConvertible {
     case null, bool(Bool), number(Double), text(String), list([JSON]), fields([String: JSON])
 
     init(from decoder: any Decoder) throws {

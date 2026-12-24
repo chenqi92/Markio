@@ -9,7 +9,8 @@ extension Library {
     public func docs(in place: Place.ID? = nil) async throws -> [DocCard] { records.catalog.cards(in: place) }
 
     public func card(_ id: DocID) async throws -> DocCard {
-        if let file = file(id) { return try open(file).card }
+        if let file = file(id) { return try open(file) { data, path throws(Trouble) in try Coding.read(data, hint: nil, path) }.card }
+        if let paper = records.catalog.paper(id) { return card(paper) }
         guard let card = records.catalog.card(id) else { throw Self.gone }
         return card
     }
@@ -30,160 +31,148 @@ extension Library {
             let data = Data(text.utf8)
             return try records.note(files.add(data, at: goal), data, in: place, id: nil, files).id
         }
+        guard let id else { throw Self.gone }
         binned.remove(id)
         wrote(in: place)
         return try await card(id)
     }
 
-    public func open(_ id: DocID) async throws -> OpenedDoc {
-        var opened = try await fetch(id)
+    /// `quietly` 是不算“最近打开过”，换掉正开着的那一份时用。
+    public func open(_ id: DocID, quietly: Bool = false) async throws -> OpenedDoc {
+        let hint = codings[id]
+        var opened = try await fetch(id) { data, path throws(Trouble) in try Coding.read(data, hint: hint, path) }
         opened.rescue = rescued[id]
+        if !quietly { visit(opened.card) }
         return opened
     }
 
-    private func fetch(_ id: DocID) async throws -> OpenedDoc {
-        if let file = file(id) { return try open(file) }
-        guard let row = records.catalog.last(id) else { throw Self.gone }
+    /// 用别的编码重新读。这次打开应用期间都照它读。
+    public func reopen(_ id: DocID, as encoding: TextCodec.Encoding) async throws -> OpenedDoc {
+        var opened = try await fetch(id) { data, path throws(Trouble) in try Coding.read(data, as: encoding, path) }
+        opened.rescue = rescued[id]
+        codings[id] = encoding
+        return opened
+    }
+
+    typealias Decoder = @Sendable (Data, String) throws(Trouble) -> (text: String, coding: Coding)
+
+    private func fetch(_ id: DocID, _ decode: @escaping Decoder) async throws -> OpenedDoc {
+        if let file = file(id) { return try open(file, decode) }
+        guard let known = records.catalog.known(id) else { throw Self.gone }
         do {
-            return try await open(row)
+            return try await open(known, decode)
         } catch let trouble as Trouble where trouble.code == .notFound {
             // 也许刚在别处改了名，也许整个文件夹改了名。
-            let root = folder(of: row.place)
-            try await survey(row.place)
-            guard let now = records.catalog.row(id), now.path != row.path || folder(of: row.place) != root else { throw Self.gone }
-            return try await open(now)
+            let root = folder(of: known.place)
+            try await survey(known.place)
+            guard let now = records.catalog.known(id), !now.isGone, now.path != known.path || folder(of: known.place) != root else { throw Self.gone }
+            return try await open(now, decode)
         }
     }
 
-    private func open(_ row: Catalog.Row) async throws -> OpenedDoc {
-        let (text, version) = try await folder(row.place).run { [records, hub] folder in
-            let data = try folder.read(row.path), version = Folder.version(data)
-            let text = try Self.text(data, row.path)
-            if version != row.hash {
-                try records.note(row.path, data, in: row.place, id: row.id, folder)
-                hub.docsChanged(row.place)
+    private func open(_ known: Catalog.Known, _ decode: @escaping Decoder) async throws -> OpenedDoc {
+        let (text, coding, version) = try await folder(known.place).run { [records, hub] folder in
+            try Self.checkSize(folder.item(known.path)?.size ?? 0)
+            let data = try folder.read(known.path), version = Folder.version(data)
+            let (text, coding) = try decode(data, known.path)
+            if version != known.hash {
+                try records.note(known.path, data, in: known.place, id: known.id, folder)
                 // 别的窗口也许正开着它。
-                if !row.hash.isEmpty { hub.tell(.incoming(doc: row.id)) }
+                if !known.hash.isEmpty { hub.tell(.incoming(doc: known.id)) }
+                if Paths.isDoc(known.path) { hub.docsChanged(known.place) }
             }
-            return (text, version)
+            return (text, coding, version)
         }
-        records.catalog.open(row.id)
-        return OpenedDoc(card: try await card(row.id), text: text, version: version)
+        return OpenedDoc(card: try await card(known.id), text: text, version: version, coding: coding)
     }
 
-    static func text(_ data: Data, _ path: String) throws -> String {
-        do {
-            return try TextCodec.decode(data).text
-        } catch {
-            let why = error == .binary ? "不是文字文件" : "认不出是什么编码，硬打开会写坏"
-            throw Trouble(.unreadable, "“\(Paths.name(path))”\(why)")
-        }
+    static func checkSize(_ size: Int) throws {
+        if size > History.most { throw Trouble(.tooLarge, "这个文件太大，用别的软件打开") }
     }
 
     /// `version` 是打开或上次存完时的那一版，磁盘上已经不是它就不写。
-    public func save(_ id: DocID, text: String, from version: String) async throws -> SaveResult {
-        let result = try await put(id, text, over: version)
-        if case .written = result { forgetRescue(id) }
+    ///
+    /// `coding` 平常不用给，原来是什么编码还是什么编码；人选了别的才给，换行也照它统一。有字存不进去就报 `unencodable`。
+    public func save(_ id: DocID, text: String, from version: String, coding: Coding? = nil) async throws -> SaveResult {
+        let result = try await put(id, Saving(text: text, version: version, coding: coding, reading: codings[id]))
+        if case .written = result {
+            if let coding { codings[id] = coding.encoding }
+            forgetRescue(id)
+        }
         return result
     }
 
-    private func put(_ id: DocID, _ text: String, over version: String) async throws -> SaveResult {
-        if let file = file(id) { return try save(file, text: text, from: version) }
-        guard var row = records.catalog.last(id) else { throw Self.gone }
-        var folder = try writable(row.place)
+    /// 要存的一份。
+    struct Saving: Sendable {
+        var text: String
+        /// 从哪一版改来的。
+        var version: String
+        var coding: Coding?
+        /// 人指定过照什么编码读。
+        var reading: TextCodec.Encoding?
+        /// 盖掉的那份不管多大、隔了多久都要留。
+        var always = false
+
+        /// 原来那份已经没有了的时候写成什么。
+        func fresh() throws -> Data { try coding?.data(text) ?? Data(text.utf8) }
+
+        /// 原来是什么编码还写成什么编码。没有指定、又有字写不进去的，改用 UTF-8。
+        func data(over old: Data, _ path: String) throws -> Data {
+            if let coding { return try coding.data(text) }
+            guard let encoding = try? Coding.read(old, hint: reading, path).coding.encoding, let data = try? TextCodec.encode(text, as: encoding) else { return Data(text.utf8) }
+            return data
+        }
+    }
+
+    private func put(_ id: DocID, _ job: Saving) async throws -> SaveResult {
+        if let file = file(id) { return try save(file, job) }
+        guard var known = records.catalog.known(id) else { throw Self.gone }
+        var folder = try writable(known.place)
         if binned.contains(id) {
             // 刚被扔掉，手上还有几个字没存：跟着放进回收站。
-            let data = Data(text.utf8)
-            try await folder.run { [row] in try $0.trash(copy: data, of: row.path) }
-            return .written(version: Folder.version(data))
+            return try await folder.run { [known] folder in
+                let fresh = try job.fresh()
+                try folder.trash(copy: fresh, of: known.path)
+                return .written(version: Folder.version(fresh))
+            }
         }
-        var result = try await write(text, over: version, row, folder)
+        var result = try await write(job, known, folder)
         if result == nil {
             // 文件不见了。看看是不是改了名，真没了就照原来的位置重新写一份，字不能丢。
-            try await survey(row.place)
-            row = records.catalog.last(id) ?? row
-            folder = try writable(row.place)
-            result = row.gone == nil ? try await write(text, over: version, row, folder) : nil
+            try await survey(known.place)
+            known = records.catalog.known(id) ?? known
+            folder = try writable(known.place)
+            result = known.isGone ? nil : try await write(job, known, folder)
         }
         let done: SaveResult
         if let result { done = result } else {
-            done = try await folder.run { [records, row] folder in
-                let data = Data(text.utf8)
-                try records.note(folder.add(data, at: row.path), data, in: row.place, id: id, folder)
-                return .written(version: Folder.version(data))
+            done = try await folder.run { [records, known] folder in
+                let fresh = try job.fresh(), path = try folder.add(fresh, at: known.path)
+                try records.note(path, fresh, in: known.place, id: id, folder)
+                return .written(version: Folder.version(fresh))
             }
         }
-        if case .written = done { wrote(in: row.place) }
+        if case .written = done { wrote(in: known.place) }
         return done
     }
 
     /// 文件不见了时返回空的。
-    private func write(_ text: String, over version: String, _ row: Catalog.Row, _ folder: Folder) async throws -> SaveResult? {
+    private func write(_ job: Saving, _ known: Catalog.Known, _ folder: Folder) async throws -> SaveResult? {
         try await folder.run { [records] folder in
-            guard folder.item(row.path) != nil else { return nil }
-            let old = try folder.read(row.path)
-            func changed(_ now: Data) throws -> SaveResult { .changedOnDisk(text: try Self.text(now, row.path), version: Folder.version(now)) }
-            if Folder.version(old) != version { return try changed(old) }
-            // 原来是什么编码还写成什么编码。有字写不进去的，改用 UTF-8。
-            let coding = (try? TextCodec.decode(old))?.encoding ?? .utf8
-            let data = (try? TextCodec.encode(text, as: coding)) ?? Data(text.utf8)
-            if data == old { return .written(version: version) }
-            records.keep(old, of: row.id)
+            guard folder.item(known.path) != nil else { return nil }
+            let old = try folder.read(known.path)
+            func changed(_ now: Data) throws -> SaveResult { .changedOnDisk(text: try Coding.read(now, hint: job.reading, known.path).text, version: Folder.version(now)) }
+            if Folder.version(old) != job.version { return try changed(old) }
+            let data = try job.data(over: old, known.path)
+            if data == old { return .written(version: job.version) }
+            records.keep(old, of: known.id)
             do {
-                try folder.write(data, to: row.path, expect: .version(version))
+                try folder.write(data, to: known.path, expect: .same(old))
             } catch let error as Folder.Changed {
                 return try error.now.map(changed)
             }
-            try records.note(row.path, data, in: row.place, id: row.id, folder)
-            return .written(version: Folder.version(data))
+            return .written(version: try records.note(known.path, data, in: known.place, id: known.id, folder).version)
         }
-    }
-
-    /// 改名或挪地方，别处指过来的链接一起改。返回改了几篇。
-    public func move(_ id: DocID, to path: String) async throws -> Int {
-        guard let place = records.catalog.row(id)?.place else { throw Self.gone }
-        let folder = try writable(place)
-        // 名单不全，会把有歧义的链接当成没有歧义。
-        try await surveyed(place)
-        guard let row = records.catalog.row(id) else { throw Self.gone }
-        let goal = try Self.goal(path, from: row.path)
-        if goal.utf8.elementsEqual(row.path.utf8) { return 0 }
-
-        let names = records.catalog.links(in: place)
-        // 新名字也要查：原来指着别的同名文档的，可能会被它抢过来。
-        let tails = Set([row.path, goal].map(Index.tail) + row.aliases.map(Index.tail))
-        let others = Set(try await ask(waiting: true) { try $0.mentions(of: tails, in: place) }.map(\.doc)).subtracting([id])
-        // 应用里改的名，旧名字不见了不用再问。
-        try ledger(place)?.allow([row.path])
-        try await folder.run { [records] folder in
-            do { try folder.move(row.path, to: goal) } catch is Folder.Changed {
-                throw Trouble(.exists, "已经有一篇叫“\(Paths.stem(goal))”的了")
-            }
-            if let item = folder.item(goal) { records.catalog.rename(id, to: item) }
-        }
-
-        let paths = Dictionary(uniqueKeysWithValues: others.compactMap { id in records.catalog.row(id).map { (id, $0.path) } })
-        let (count, failed) = try await folder.run { [records, hub] folder in
-            // 自己写的相对路径也要跟着变。它的名字变了，索引总要重新记。
-            _ = try? Self.relink(id, at: row.path, now: goal, moving: row.path, to: goal, names, place, folder, records)
-            if let data = try? folder.read(goal) { _ = try? records.note(goal, data, in: place, id: id, folder) }
-            var (count, failed) = (0, [String]())
-            for (other, path) in paths.sorted(by: { $0.value < $1.value }) {
-                do {
-                    guard try Self.relink(other, at: path, now: path, moving: row.path, to: goal, names, place, folder, records) else { continue }
-                    count += 1
-                    // 也许正在哪个窗口里开着。
-                    hub.tell(.incoming(doc: other))
-                } catch { failed.append(Paths.stem(path)) }
-            }
-            return (count, failed)
-        }
-        hub.tell(.incoming(doc: id))
-        wrote(in: place)
-        if let first = failed.first {
-            throw Trouble(.other, "名字改好了，但“\(first)”\(failed.count > 1 ? "等 \(failed.count) 篇" : "")里的链接没改成，还指着旧名字")
-        }
-        return count
     }
 
     /// 写完离开时收拾一下还叫“未命名”的：一个字都没写过就不留，写了的拿开头那句当名字。
@@ -198,7 +187,7 @@ extension Library {
             try ledger(row.place)?.allow([row.path])
             try await folder.run { [records] folder in
                 do { try folder.remove(row.path, version: Folder.version(data)) } catch is Folder.Changed { return }
-                records.forget(id)
+                records.forget([id])
             }
             return wrote(in: row.place)
         }
@@ -211,53 +200,34 @@ extension Library {
         }
     }
 
-    /// 新名字按哪里都放得下的写，扩展名没写就用原来的。
-    private static func goal(_ path: String, from old: String) throws -> String {
-        let name = Paths.name(path), folder = Paths.folder(path)
-        if name == Paths.name(old) { return try Paths.check(path) }
-        let whole = Paths.isDoc(name) ? name : "\(name).\(Paths.ext(old))"
-        let stem = Paths.clean(Paths.stem(whole))
-        if stem.isEmpty { throw Trouble(.invalidName, "要有个名字") }
-        return try Paths.check(Paths.join(folder, "\(stem).\(Paths.ext(whole))"))
-    }
-
-    /// 改一篇里的链接。`at` 是改名以前它在哪里，`now` 是现在在哪里。写之前又被别人改过，就按新的再算一遍。
-    static func relink(
-        _ id: DocID, at path: String, now: String, moving old: String, to new: String, _ names: Links.Catalog, _ place: Place.ID, _ folder: Folder,
-        _ records: Records
-    ) throws -> Bool {
-        for _ in 0..<4 {
-            let data = try folder.read(now)
-            guard let before = try? TextCodec.decode(data), let text = Links.retarget(before.text, at: path, moving: old, to: new, in: names) else { return false }
-            let next = try TextCodec.encode(text, as: before.encoding)
-            records.keep(data, of: id)
-            do {
-                try folder.write(next, to: now, expect: .version(Folder.version(data)))
-            } catch is Folder.Changed { continue }
-            try records.note(now, next, in: place, id: id, folder)
-            return true
-        }
-        throw Trouble(.other, "“\(Paths.stem(now))”一直有人在改")
-    }
-
     // MARK: 回收站和历史
 
     /// 进这个来源的回收站，能还原。
     public func trash(_ id: DocID) async throws {
-        guard let row = records.catalog.row(id) else { throw Self.gone }
-        let folder = try writable(row.place)
-        try ledger(row.place)?.allow([row.path])
-        binned.insert(id)
+        guard let known = records.catalog.known(id), !known.isGone else { throw Self.gone }
+        try await trash(known.path, id, in: known.place)
+    }
+
+    /// 任何一个文件都行，不只文档。
+    public func trash(path: String, in place: Place.ID) async throws {
+        try await trash(try Paths.check(path), records.catalog.id(at: path, in: place), in: place)
+    }
+
+    private func trash(_ path: String, _ id: DocID?, in place: Place.ID) async throws {
+        let folder = try writable(place)
+        try ledger(place)?.allow([path])
+        if let id { binned.insert(id) }
         do {
             try await folder.run { [records] folder in
-                try folder.trash(row.path)
-                records.forget(id)
+                if id == nil, folder.item(path) == nil { throw Trouble(.notFound, "“\(Paths.name(path))”不在了") }
+                try folder.trash(path)
+                records.forget(path, in: place)
             }
         } catch {
-            binned.remove(id)
+            if let id { binned.remove(id) }
             throw error
         }
-        wrote(in: row.place)
+        wrote(in: place)
     }
 
     /// 各处的回收站里有什么，最近扔的在前。设成只看不改的来源放不回去，不列。
@@ -283,14 +253,10 @@ extension Library {
 
     func restore(_ path: String, in place: Place.ID, date: Date? = nil) async throws {
         let ledger = try ledger(place)
-        let id = try await writable(place).run { [records] folder -> DocID? in
+        let id = try await writable(place).run { [records] folder in
             let goal = try folder.restore(path, date: date)
             try? ledger?.disallow(goal)
-            guard Paths.isDoc(goal) else {
-                records.catalog.addOther(goal, in: place)
-                return nil
-            }
-            return try records.note(goal, folder.read(goal), in: place, id: nil, folder).id
+            return try records.note(goal, Paths.isDoc(goal) ? folder.read(goal) : Data(), in: place, id: nil, folder).id ?? records.catalog.id(at: goal, in: place)
         }
         if let id { binned.remove(id) }
         wrote(in: place)
@@ -322,7 +288,7 @@ extension Library {
                 }
                 try folder.remove(row.path, version: Folder.version(new))
             } catch is Folder.Changed { throw Trouble(.other, "刚刚又被改过，请再看一眼") }
-            records.forget(copy)
+            records.forget([copy])
             try records.note(original.path, new, in: row.place, id: original.id, folder)
         }
         hub.tell(.incoming(doc: original.id))
@@ -339,22 +305,23 @@ extension Library {
         let goal = try Paths.check(Paths.join(folder, name.isEmpty ? "附件" : name))
         let path = try await files.run { [records] files in
             let path = try files.add(data, at: goal)
-            if Paths.isDoc(path) { try records.note(path, data, in: place, id: nil, files) } else { records.catalog.addOther(path, in: place) }
+            try records.note(path, data, in: place, id: nil, files)
             return path
         }
-        if Paths.isDoc(path) { wrote(in: place) } else { syncSoon(place) }
+        wrote(in: place)
         return path
     }
 
     public func write(_ data: Data, to path: String, in place: Place.ID) async throws {
         let path = try Paths.check(path)
-        try await writable(place).run { [records] files in
+        let isNew = try await writable(place).run { [records] files in
             let old = try files.overwrite(data, at: path)
-            guard Paths.isDoc(path) else { return records.catalog.addOther(path, in: place) }
             if let old { records.keep(old, at: path, in: place) }
-            try records.note(path, data, in: place, id: nil, files)
+            try records.note(path, data, in: place, id: records.catalog.id(at: path, in: place), files)
+            return old == nil
         }
-        if Paths.isDoc(path) { wrote(in: place) } else { syncSoon(place) }
+        // 一笔一笔地重画同一张图，列表没有变。
+        if isNew || Paths.isDoc(path) { wrote(in: place) } else { syncSoon(place) }
     }
 
     public func read(_ path: String, in place: Place.ID) async throws -> Data {

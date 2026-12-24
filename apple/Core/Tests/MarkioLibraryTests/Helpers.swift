@@ -1,5 +1,15 @@
 import Foundation
+import Testing
 @testable import MarkioLibrary
+
+/// `dialect/` 里的一份用例。有不认识的字段就报错，免得名字写错了、其实没检查。
+func cases<T: Decodable>(_ file: String, _ fields: String, as type: T.Type) throws -> [T] {
+    let url = URL(filePath: #filePath).appending(path: "../../../../../dialect/\(file)").standardizedFileURL, data = try Data(contentsOf: url)
+    let all = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any]), raw = try #require(all["cases"] as? [[String: Any]])
+    let known = Set(fields.split(separator: " ").map(String.init) + ["name"])
+    for one in raw { #expect(Set(one.keys).isSubset(of: known), "\(file)：\(one["name"] ?? "")") }
+    return try JSONDecoder().decode([T].self, from: JSONSerialization.data(withJSONObject: raw))
+}
 
 /// 用完就删的文件夹。
 final class Scratch: Sendable {

@@ -37,6 +37,8 @@ public actor Library {
         var recheck: Task<Void, Never>?
         /// 应用里写过、还没传出去。
         var isDirty = false
+        /// 写过的正在传。传完之前也不能当成没事了。
+        var isSending = false
         #if canImport(Darwin)
         var watch: FolderWatch?
         #endif
@@ -59,6 +61,13 @@ public actor Library {
     var loose: [DocID: Loose] = [:]
     /// 没存进去、先留在应用自己这里的。
     var rescued: [DocID: Rescue]
+    /// 写它们的那条队。
+    let rescuing = DispatchQueue(label: "drafts")
+    /// 人指定过照什么编码读的，存过一次就不用再记。
+    var codings: [DocID: TextCodec.Encoding] = [:]
+    var marks: Marks
+    /// 等着写的标签和侧栏。
+    var session: (last: Session, writing: Task<Void, Never>?)?
     /// 上次把等着的都叫起来是什么时候。
     var woken: ContinuousClock.Instant?
     /// 应用在后台，文件夹先不看着了。
@@ -82,6 +91,7 @@ public actor Library {
             catalog: try Catalog(home.appending(path: "catalog.sqlite")), index: Index(home.appending(path: "index.sqlite")),
             history: try History(home.appending(path: "history.sqlite")))
         rescued = Rescue.load(home)
+        marks = Marks.load(home)
         for entry in roster.entries { sites[entry.place.id] = Site() }
     }
 
@@ -267,6 +277,7 @@ public actor Library {
 
     public func stop() async {
         isStarted = false
+        writeSession()
         let all = sites
         for id in all.keys {
             sites[id]?.minding = []
@@ -282,6 +293,7 @@ public actor Library {
     /// 应用到后台去了：放开文件夹，别的应用要动同一个文件时不用等我们。手上的同步照样做完。
     public func pause() {
         isAway = true
+        writeSession()
         for place in sites.keys { release(place) }
     }
 
@@ -298,7 +310,7 @@ public actor Library {
 
     /// 写过还没传的，现在就传。最多等 `limit` 这么久，没传完的下次接着来。
     public func flush(within limit: Duration) async {
-        let dirty = places.map(\.id).filter { sites[$0]?.isDirty == true }
+        let dirty = places.map(\.id).filter { sites[$0].map { $0.isDirty || $0.isSending } == true }
         if dirty.isEmpty { return }
         let (done, over) = AsyncStream.makeStream(of: Never.self)
         let work = Task {
@@ -317,7 +329,7 @@ public actor Library {
     }
 
     /// 应用里写过、还没传出去的来源有没有。
-    public var isDirty: Bool { sites.values.contains(where: \.isDirty) }
+    public var isDirty: Bool { sites.values.contains { $0.isDirty || $0.isSending } }
 
     // MARK: 里面
 

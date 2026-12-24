@@ -1,0 +1,169 @@
+{
+  "about": "推送被拒、目录列得不寻常、被转到别处时怎么算。refusals：say 是 ng 后面那一句，aside 是服务器顺带说的，out 是 race（别人先写了，马上重看一趟）、policy（不让写，来源改成只收）、later（这一趟不算，下一趟再来）。refs：bytes 是 ls-refs 的回答，branch 是要看的分支，out 是 {head} 分支头、empty 空仓库、missing 没有这个分支、cut 没说完要报错。hops：连 from 时被转到 to，out 是 follow 跟过去、stop 不跟；key 是跟过去以后密码能不能带，只看有没有离开这台主机、是不是 https。",
+  "refusals": [
+    {
+      "say": "fetch first",
+      "aside": "",
+      "out": "race"
+    },
+    {
+      "say": "non-fast-forward",
+      "aside": "",
+      "out": "race"
+    },
+    {
+      "say": "failed to update ref",
+      "aside": "",
+      "out": "race"
+    },
+    {
+      "say": "cannot lock ref",
+      "aside": "",
+      "out": "race"
+    },
+    {
+      "say": "stale info",
+      "aside": "",
+      "out": "race"
+    },
+    {
+      "say": "protected branch hook declined",
+      "aside": "error: GH006: Protected branch update failed for refs/heads/main.",
+      "out": "policy"
+    },
+    {
+      "say": "pre-receive hook declined",
+      "aside": "GitLab: You are not allowed to push code to protected branches on this project.",
+      "out": "policy"
+    },
+    {
+      "say": "push declined due to repository rule violations",
+      "aside": "error: GH013: Repository rule violations found",
+      "out": "policy"
+    },
+    {
+      "say": "branch is currently checked out",
+      "aside": "",
+      "out": "policy"
+    },
+    {
+      "say": "pre-receive hook declined",
+      "aside": "Internal API unreachable",
+      "out": "later"
+    },
+    {
+      "say": "pre-receive hook declined",
+      "aside": "GitLab: Internal error, please try again later",
+      "out": "later"
+    },
+    {
+      "say": "unpacker error",
+      "aside": "error: file write error: No space left on device",
+      "out": "later"
+    },
+    {
+      "say": "Internal Server Error",
+      "aside": "",
+      "out": "later"
+    },
+    {
+      "say": "something nobody has seen",
+      "aside": "",
+      "out": "later"
+    }
+  ],
+  "refs": [
+    {
+      "name": "平常的",
+      "branch": "",
+      "bytes": "MDA1MGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWEgSEVBRCBzeW1yZWYtdGFyZ2V0OnJlZnMvaGVhZHMvbWFpbgowMDNkYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYSByZWZzL2hlYWRzL21haW4KMDAzY2JiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmIgcmVmcy9oZWFkcy9kZXYKMDAwMA==",
+      "out": {
+        "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "branch": "main"
+      }
+    },
+    {
+      "name": "指了分支",
+      "branch": "dev",
+      "bytes": "MDA1MGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWEgSEVBRCBzeW1yZWYtdGFyZ2V0OnJlZnMvaGVhZHMvbWFpbgowMDNkYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYSByZWZzL2hlYWRzL21haW4KMDAzY2JiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmIgcmVmcy9oZWFkcy9kZXYKMDAwMA==",
+      "out": {
+        "head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "branch": "dev"
+      }
+    },
+    {
+      "name": "空仓库",
+      "branch": "",
+      "bytes": "MDAyZXVuYm9ybiBIRUFEIHN5bXJlZi10YXJnZXQ6cmVmcy9oZWFkcy9tYWluCjAwMDA=",
+      "out": "empty"
+    },
+    {
+      "name": "空仓库，不会说 unborn 的",
+      "branch": "",
+      "bytes": "MDAwMA==",
+      "out": "empty"
+    },
+    {
+      "name": "有别的分支，HEAD 指着的没有：不是空仓库",
+      "branch": "",
+      "bytes": "MDAyZXVuYm9ybiBIRUFEIHN5bXJlZi10YXJnZXQ6cmVmcy9oZWFkcy9tYWluCjAwM2NiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiIHJlZnMvaGVhZHMvZGV2CjAwMDA=",
+      "out": "missing"
+    },
+    {
+      "name": "要的分支没有了",
+      "branch": "旧的",
+      "bytes": "MDA1MGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWEgSEVBRCBzeW1yZWYtdGFyZ2V0OnJlZnMvaGVhZHMvbWFpbgowMDNkYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYSByZWZzL2hlYWRzL21haW4KMDAwMA==",
+      "out": "missing"
+    },
+    {
+      "name": "没有收尾：没说完，不能当成没有分支",
+      "branch": "",
+      "bytes": "MDA1MGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWEgSEVBRCBzeW1yZWYtdGFyZ2V0OnJlZnMvaGVhZHMvbWFpbgo=",
+      "out": "cut"
+    },
+    {
+      "name": "什么都没说",
+      "branch": "",
+      "bytes": "",
+      "out": "cut"
+    }
+  ],
+  "hops": [
+    {
+      "from": "https://git.example/a/b.git/info/refs?service=git-upload-pack",
+      "to": "https://git.example/a/c.git/info/refs?service=git-upload-pack",
+      "out": "follow",
+      "key": true
+    },
+    {
+      "from": "http://git.example/a/b.git/info/refs?service=git-upload-pack",
+      "to": "https://git.example/a/b.git/info/refs?service=git-upload-pack",
+      "out": "follow",
+      "key": true
+    },
+    {
+      "from": "https://git.example/a/b.git/info/refs?service=git-upload-pack",
+      "to": "http://git.example/a/b.git/info/refs?service=git-upload-pack",
+      "out": "stop",
+      "key": false
+    },
+    {
+      "from": "https://git.example/a/b.git/info/refs?service=git-upload-pack",
+      "to": "https://other.example/a/b.git/info/refs?service=git-upload-pack",
+      "out": "follow",
+      "key": false
+    },
+    {
+      "from": "https://git.example/a/b.git/info/refs?service=git-upload-pack",
+      "to": "https://git.example:8443/a/b.git/info/refs?service=git-upload-pack",
+      "out": "follow",
+      "key": false
+    },
+    {
+      "from": "https://git.example/a/b.git/info/refs?service=git-upload-pack",
+      "to": "https://git.example/login",
+      "out": "stop",
+      "key": false
+    }
+  ]
+}

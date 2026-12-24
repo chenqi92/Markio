@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -98,6 +100,23 @@ func Test真的git能克隆能推(t *testing.T) {
 	git(true, "clone", "-q", at, "c")
 	if got, _ := os.ReadFile(filepath.Join(dir, "c", "茶.md")); string(got) != "新茶\n" {
 		t.Fatalf("没听见回音，但该是写进去了：%q", got)
+	}
+}
+
+// 话说到一半人走了：不能交给 git，不然它会一直空转下去。
+func Test推到一半断了不去叫git(t *testing.T) {
+	s := start(t, "git")
+	at, _ := url.Parse(s.base)
+	c, err := net.Dial("tcp", at.Host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fmt.Fprintf(c, "POST %s/notes.git/git-receive-pack HTTP/1.1\r\nHost: %s\r\nAuthorization: Basic bWU6VDE=\r\nContent-Type: application/x-git-receive-pack-request\r\nContent-Length: 584\r\n\r\n0000", at.Path, at.Host)
+	c.(*net.TCPConn).CloseWrite()
+	got, _ := io.ReadAll(c)
+	c.Close()
+	if !strings.HasPrefix(string(got), "HTTP/1.1 400") {
+		t.Fatalf("该回 400：%q", got)
 	}
 }
 

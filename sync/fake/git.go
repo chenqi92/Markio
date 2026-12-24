@@ -1,7 +1,9 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/cgi"
 	"os"
@@ -58,6 +60,13 @@ func newGit(root, name, format string) (http.Handler, error) {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
+		// 先收全再交给 git：git-http-backend 碰到半截的正文会一直空转，替身退了它还在。
+		body, err := io.ReadAll(q.Body)
+		if err != nil || q.ContentLength >= 0 && int64(len(body)) != q.ContentLength {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		q.Body, q.ContentLength, q.TransferEncoding = io.NopCloser(bytes.NewReader(body)), int64(len(body)), nil
 		h := *back
 		h.Env = append(h.Env[:len(h.Env):len(h.Env)], "GIT_PROTOCOL="+q.Header.Get("Git-Protocol"), "REMOTE_USER=fake")
 		h.ServeHTTP(w, q)

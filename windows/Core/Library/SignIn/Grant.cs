@@ -8,7 +8,8 @@ public sealed class Grant
 {
     /// <summary>存进密钥库的样子。</summary>
     /// <param name="Until">到什么时候，1970 年以来的秒数。没说的是空的。</param>
-    internal sealed record Shape(string Service, string App, string Access, string? Refresh = null, long? Until = null)
+    /// <param name="Account">是谁登录的，对面给的编号。没说的是空的。</param>
+    internal sealed record Shape(string Service, string App, string Access, string? Refresh = null, long? Until = null, string? Account = null)
     {
         /// <summary>打印出来也看不见里面。</summary>
         public override string ToString() => "令牌";

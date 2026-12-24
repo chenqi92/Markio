@@ -58,7 +58,8 @@ internal static class Tokens
     public static string Exchange(string app, string code, string redirect, string verifier) => Form(
         ("client_id", app), ("grant_type", "authorization_code"), ("code", code), ("redirect_uri", redirect), ("code_verifier", verifier));
 
-    public static string Refresh(string app, string refresh) => Form(("client_id", app), ("grant_type", "refresh_token"), ("refresh_token", refresh));
+    /// <param name="scope">微软要说清楚续哪些权限，别家的不写。</param>
+    public static string Refresh(string app, string refresh, string? scope = null) => Form([("client_id", app), ("grant_type", "refresh_token"), ("refresh_token", refresh), .. scope is null ? [] : ((string, string)[])[("scope", scope)]]);
 
     /// <summary>换回来的令牌。</summary>
     /// <param name="at">这会儿，1970 年以来的秒数。</param>
@@ -68,7 +69,7 @@ internal static class Tokens
         var answer = Answer(body);
         if (answer.GetValueOrDefault("access_token") is not { Length: > 0 } access) throw Expired(answer.GetValueOrDefault("error"));
         var refresh = answer.GetValueOrDefault("refresh_token") is { Length: > 0 } fresh ? fresh : before?.Inside.Refresh;
-        return new Grant(new Grant.Shape(service.Id, app, access, refresh, Number(answer, "expires_in") is { } left ? at + left : null));
+        return new Grant(new Grant.Shape(service.Id, app, access, refresh, Number(answer, "expires_in") is { } left ? at + left : null, answer.GetValueOrDefault("account_id") ?? before?.Inside.Account));
     }
 
     private static long? Number(Dictionary<string, string> answer, string name) =>
@@ -122,6 +123,9 @@ internal static class Tokens
     }
 
     public static Trouble Cancelled() => new(TroubleCode.Cancelled, "没有同意登录");
+
+    /// <summary>令牌、密码只给原来那一家，换了地方不跟过去。</summary>
+    public static Trouble Elsewhere() => new(TroubleCode.BadCredentials, "换了地方，要重新登录");
 
     /// <summary>要重新登录。服务器自己出了错的不算。</summary>
     public static Trouble Expired(string? error = null) => error switch

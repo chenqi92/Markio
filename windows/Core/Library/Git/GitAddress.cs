@@ -49,6 +49,19 @@ public sealed record GitAddress(string Address, string Branch = "", string Folde
         return rest.Count == 0 ? ("", "") : (rest[0], string.Join('/', rest.Skip(1)));
     }
 
+    /// <summary>打招呼的地址末尾这一段。</summary>
+    internal const string Tail = "/info/refs";
+
+    /// <summary>连 <paramref name="from"/> 的时候让转到 <paramref name="to"/>。</summary>
+    /// <returns>跟不跟过去；跟过去以后密码能不能带：换了主机、换了端口的都不带，从不加密的升到加密的能带。</returns>
+    internal static (bool Follows, bool KeepsKey) Hop(Uri from, Uri to)
+    {
+        if (to.Scheme is not ("http" or "https") || from.Scheme == "https" && to.Scheme != "https") return (false, false);
+        var isSame = to.Host.Equals(from.Host, StringComparison.OrdinalIgnoreCase) && (to.Scheme == from.Scheme ? to.Port == from.Port : to.IsDefaultPort);
+        // 去的不是一个仓库，多半是登录页。
+        return to.AbsolutePath.EndsWith(Tail, StringComparison.Ordinal) ? (true, isSame) : (false, isSame);
+    }
+
     /// <summary>这个仓库在哪里新建令牌。认不出是哪一家就是空的。</summary>
     public Uri? TokenPage => new Uri(Address).Host.ToLowerInvariant() switch
     {

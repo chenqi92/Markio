@@ -10,6 +10,9 @@ internal sealed record HttpAsk(string Method, Uri Url, IReadOnlyDictionary<strin
         return table;
     }
 
+    /// <summary>说好了要挂着等的，等这么久没有动静才算断了。平常的不写。</summary>
+    public TimeSpan? Patience { get; init; }
+
     public string? Header(string name) => Headers.GetValueOrDefault(name);
 }
 
@@ -38,7 +41,7 @@ internal sealed record HttpReply(int Status, IReadOnlyDictionary<string, string>
             413 => (TroubleCode.TooLarge, $"{doing}：文件太大，服务器不收"),
             423 => (TroubleCode.Other, $"{doing}：正被别的程序占着，过一会儿再试"),
             429 => (TroubleCode.Offline, $"{doing}：问得太勤，服务器让歇一会儿"),
-            507 => (TroubleCode.Other, $"{doing}：服务器上没有空间了"),
+            507 => (TroubleCode.Full, $"{doing}：服务器上没有空间了"),
             >= 500 => (TroubleCode.BadServer, $"{doing}：服务器出错了（{Status}）"),
             _ => (TroubleCode.BadServer, $"{doing}：服务器的回应看不懂（{Status}）"),
         };
@@ -98,6 +101,8 @@ internal sealed class Server(Uri home, ITransport transport, Func<HttpAsk, HttpA
         {
             // 跳到别的主机就不带账号密码。
             var reply = await transport.Send(IsHome(ask.Url) ? authorize(ask) : ask, cancel);
+            // 转到别处去取的，那里不认，和这边的账号没有关系：不能叫人重新登录，也不用换令牌。
+            if (reply.Status == 401 && !IsHome(ask.Url)) throw Refused.No(TroubleCode.BadServer, $"{ask.Url.Host} 不让取，下次再试");
             if (reply.Status is not (301 or 302 or 303 or 307 or 308) || reply.Header("Location") is not { } to || Next(ask.Url, to) is not { } next) return reply;
             // 只有下载可以转到别处，很多网盘这么给下载地址。写的内容不能送到没说好的地方。
             if (!IsHome(next) && ask.Method != "GET" || next.Scheme != "https" && home.Scheme != "http")

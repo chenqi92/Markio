@@ -106,6 +106,15 @@ public class CaseTests : Bench
             server.Put("秋茶", "tea.md");
         }
         else server.Put("黄酒", "Tea.md");
+        var first = await Sync(rig);
+        if (isKnown)
+        {
+            // 说好的只有这一篇，它在本地没了就是全没了：多写了一篇不算答过，人答了才往下走。
+            Assert.Equal(["tea.md"], first.Held);
+            Assert.Equal(["tea.md"], (await Sync(rig)).Held);
+            using var ledger = rig.Ledger();
+            new Engine(Blind.Over(rig.Disk.Root), server.Over(server), ledger, "书房").Approve(first.Held);
+        }
         await Sync(rig);
         var before = server.Requests.Count;
         var report = await Sync(rig);

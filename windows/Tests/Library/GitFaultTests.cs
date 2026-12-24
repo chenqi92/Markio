@@ -391,15 +391,63 @@ public class GitFaultTests : GitBench
         Assert.ThrowsAsync<Trouble>(() => new Origin.Git("https://git.example.com/chen/notes").Remote("秘密的令牌", line)!.Probe(true, CancellationToken.None));
 
     [Theory]
-    [InlineData("https://other.example.com/chen/notes.git/info/refs?service=git-upload-pack", "other.example.com")]
-    [InlineData("http://git.example.com/chen/notes.git/info/refs?service=git-upload-pack", "http://git.example.com")]
-    [InlineData("https://git.example.com:8443/chen/notes.git/info/refs?service=git-upload-pack", "https://git.example.com:8443")]
-    [InlineData("/users/sign_in", "权限")]
-    public async Task 让转到别处的不跟过去令牌也不给(string to, string say)
+    [InlineData("http://git.example.com/chen/notes.git/info/refs?service=git-upload-pack", "http://git.example.com", TroubleCode.BadServer)]
+    [InlineData("/users/sign_in", "权限", TroubleCode.NotFound)]
+    [InlineData("https://other.example.com/users/sign_in", "权限", TroubleCode.NotFound)]
+    public async Task 退到不加密的转去登录页的都不跟(string to, string say, TroubleCode code)
     {
         var line = new Plain(_ => new HttpReply(302, HttpAsk.Table(("Location", to)), []));
-        Assert.Contains(say, (await Probe(line)).Message);
-        Assert.Equal(["git.example.com"], line.Seen.Select(ask => ask.Url.Host).Distinct());
+        var trouble = await Probe(line);
+        Assert.Contains(say, trouble.Message);
+        Assert.Equal(code, trouble.Code);
+        Assert.All(line.Seen, ask => Assert.Equal("https://git.example.com", ask.Url.GetLeftPart(UriPartial.Authority)));
+    }
+
+    /// <summary>搬到了别的主机、别的端口：跟过去看一眼，密码一次都不带；那边要密码的，说清楚搬到了哪里。</summary>
+    [Theory]
+    [InlineData("https://other.example.com", 401)]
+    [InlineData("https://other.example.com", 404)]
+    [InlineData("https://git.example.com:8443", 401)]
+    public async Task 搬到别处的跟过去不带密码(string there, int status)
+    {
+        var line = new Plain(ask => ask.Url.AbsoluteUri.StartsWith("https://git.example.com/", StringComparison.Ordinal)
+            ? new HttpReply(301, HttpAsk.Table(("Location", there + ask.Url.PathAndQuery)), []) : new HttpReply(status, HttpAsk.Table(("WWW-Authenticate", "Basic realm=\"git\"")), []));
+        var trouble = await Probe(line);
+        Assert.Equal((TroubleCode.BadCredentials, $"这个仓库搬到了 {there}，密码没有带过去。请直接填那个地址"), (trouble.Code, trouble.Message));
+        Assert.Equal([true, false], line.Seen.Select(ask => ask.Header("Authorization") is not null));
+    }
+
+    /// <summary>公开的仓库搬了家，照样看得到，以后直接去那边，密码还是不带。</summary>
+    [GitFact]
+    public async Task 公开的仓库搬到别处照样看得到()
+    {
+        var server = Git();
+        server.Commit(("一.md", "春茶", GitEntry.Plain));
+        const string old = "https://git.example.com/chen/notes.git", there = "https://other.example.com/notes.git";
+        var seen = new List<(string Host, bool HasKey)>();
+        var line = new Meddler(new Away(async (ask, cancel) =>
+        {
+            seen.Add((ask.Url.Host, ask.Header("Authorization") is not null));
+            if (ask.Url.AbsoluteUri.StartsWith(old, StringComparison.Ordinal)) return new HttpReply(302, HttpAsk.Table(("Location", ask.Url.AbsoluteUri.Replace(old, there))), []);
+            // 假的那边都要密码，这里替它放行，装成公开的。
+            var headers = new Dictionary<string, string>(ask.Headers) { ["Authorization"] = "Basic " + Convert.ToBase64String($"chen:{FakeGit.Token}".Bytes()) };
+            return await server.Send(ask with { Url = new Uri(ask.Url.AbsoluteUri.Replace(there, server.Address)), Headers = headers }, cancel);
+        }));
+        var device = Device(server);
+        for (var turn = 0; turn < 2; turn++)
+        {
+            using var ledger = device.Ledger();
+            await new Engine(device.Folder, new Origin.Git(old, "main").Remote("秘密的令牌", line)!, ledger, "书房") { IsWriting = false }.Run();
+        }
+        Assert.Equal("春茶", device.Disk.Text("一.md"));
+        Assert.All(seen, one => Assert.Equal(one.Host == "git.example.com", one.HasKey));
+        Assert.Equal("other.example.com", seen[^1].Host);
+        Assert.Single(seen, one => one.Host == "git.example.com");
+    }
+
+    private sealed class Away(Func<HttpAsk, CancellationToken, Task<HttpReply>> answer) : ITransport
+    {
+        public Task<HttpReply> Send(HttpAsk ask, CancellationToken cancel) => answer(ask, cancel);
     }
 
     [Theory]

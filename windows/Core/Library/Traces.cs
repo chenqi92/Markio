@@ -53,6 +53,9 @@ internal static class Traces
         return missing;
     }
 
+    /// <summary>有没有一模一样的一行。</summary>
+    public static bool Holds(string text, string line) => Lines(text).Contains(line, Paths.It);
+
     /// <summary>
     /// 哪些行是在另一行的后面或者前面接着写出来的。按头尾几个字分好组，几千行对几千行也不慢。
     /// </summary>

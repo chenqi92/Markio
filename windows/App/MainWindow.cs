@@ -22,6 +22,9 @@ internal sealed partial class MainWindow : Window
     private Desk? desk;
     private bool isAsking, isLeft;
 
+    /// <summary>没有缩到任务栏里。</summary>
+    private bool isSeen = true;
+
     /// <summary>字都存好了，正在传最后几个文件。这时候再开一次的，等着自己开。</summary>
     public bool IsLeaving { get; private set; }
 
@@ -78,6 +81,14 @@ internal sealed partial class MainWindow : Window
             library.Wake();
             // 单独打开的文件没有来源盯着，自己看一眼。
             if (model.IsLoaded) _ = model.Attempt(library.LookAgain);
+        };
+        VisibilityChanged += (sender, args) =>
+        {
+            // 几个窗口都看不见了，才不再挂着等对面。只是没在最前面的，还看得见，照样等。
+            isSeen = args.Visible;
+            var own = this.first ?? this;
+            if (isSeen || !own.isSeen && !own.others.Exists(it => it.isSeen)) library.Front(isSeen);
+            if (isSeen) library.Wake();
         };
         if (first is not null) return;
         NetworkChange.NetworkAddressChanged += Connected;

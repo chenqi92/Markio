@@ -37,6 +37,7 @@ internal sealed class Ledger(string file) : IDisposable
         CREATE TABLE IF NOT EXISTS strays (path TEXT PRIMARY KEY, hash TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS moves (path TEXT PRIMARY KEY, now TEXT);
         CREATE TABLE IF NOT EXISTS heavy (path TEXT PRIMARY KEY, hash TEXT);
+        CREATE TABLE IF NOT EXISTS things (id TEXT PRIMARY KEY, up TEXT, name TEXT, kind INTEGER, etag TEXT, ctag TEXT, hash TEXT, size INTEGER, modified INTEGER, why TEXT);
         """;
         var db = Database.Precious(file, layout: 1, $"""
         CREATE TABLE bases (path TEXT PRIMARY KEY, there TEXT, hash TEXT, tag TEXT, weak INTEGER, size INTEGER, modified INTEGER, settled INTEGER);
@@ -71,7 +72,7 @@ internal sealed class Ledger(string file) : IDisposable
         if (Fact("identity") == identity) return;
         db.Transaction(() =>
         {
-            foreach (var table in (string[])["bases", "sent", "texts", "allowed", "leaving", "facts", "trees", "strays", "moves", "heavy"]) db.Run($"DELETE FROM {table}");
+            foreach (var table in (string[])["bases", "sent", "texts", "allowed", "leaving", "facts", "trees", "strays", "moves", "heavy", "things"]) db.Run($"DELETE FROM {table}");
             SetFact("identity", identity);
         });
     }
@@ -129,6 +130,16 @@ internal sealed class Ledger(string file) : IDisposable
         foreach (var path in paths)
         {
             foreach (var table in (string[])["bases", "sent", "allowed", "leaving", "moves"]) db.Run($"DELETE FROM {table} WHERE path = ?1", Key(path));
+        }
+    });
+
+    /// <summary>名字只改了大小写写法的，记录还是原来那一份。</summary>
+    public void Respell(IEnumerable<(string Old, string Now, string There)> all) => db.Transaction(() =>
+    {
+        foreach (var (old, now, there) in all)
+        {
+            db.Run("UPDATE OR REPLACE bases SET path = ?2, there = ?3 WHERE path = ?1", Key(old), Key(now), there);
+            foreach (var table in (string[])["sent", "allowed", "leaving", "moves"]) db.Run($"UPDATE OR REPLACE {table} SET path = ?2 WHERE path = ?1", Key(old), Key(now));
         }
     });
 
@@ -272,6 +283,27 @@ internal sealed class Ledger(string file) : IDisposable
         var known = db.Rows("SELECT id FROM trees", row => row.Text(0)).ToHashSet();
         foreach (var id in known) if (!all.ContainsKey(id)) db.Run("DELETE FROM trees WHERE id = ?1", id);
         foreach (var (id, data) in all) if (!known.Contains(id)) db.Run("INSERT INTO trees VALUES (?1, ?2)", id, data);
+    });
+
+    /// <summary>问到了哪里的标记，和下面那张表总是一起换。</summary>
+    public const string MarkerFact = "marker";
+
+    /// <summary>网盘上那个文件夹里有什么，照编号放。</summary>
+    public Dictionary<string, Thing> Things() => db.Rows("SELECT id, up, name, kind, etag, ctag, hash, size, modified, why FROM things", row =>
+        new Thing(row.Text(0), row.Maybe(1), row.Text(2), (Thing.Sort)row.Int(3))
+        {
+            ETag = row.Maybe(4), CTag = row.Maybe(5), Hash = row.Maybe(6), Size = row.Long(7), Modified = row.Date(8), Why = row.Maybe(9),
+        }).ToDictionary(thing => thing.Id);
+
+    public void SetThings(IEnumerable<Thing> changed, IEnumerable<string> gone, string marker) => db.Transaction(() =>
+    {
+        foreach (var id in gone) db.Run("DELETE FROM things WHERE id = ?1", id);
+        foreach (var one in changed)
+        {
+            db.Run("INSERT OR REPLACE INTO things VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                one.Id, one.Up, one.Name, (long)one.Kind, one.ETag, one.CTag, one.Hash, one.Size, one.Modified, one.Why);
+        }
+        SetFact(MarkerFact, marker);
     });
 
     // 本地内容

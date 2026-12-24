@@ -22,6 +22,9 @@ internal sealed partial class Engine
         /// <summary>有一边没看清楚，这一趟不管它。</summary>
         public bool IsUnclear { get; set; }
 
+        /// <summary>云盘里还没下载到这台电脑上的，一读就会去取，别碰。</summary>
+        public bool IsAway { get; set; }
+
         public bool IsRemoval => Base is not null && (Local is null || Remote is null);
 
         /// <summary>只是把对面的取进来，本地没有要传的。</summary>
@@ -47,7 +50,7 @@ internal sealed partial class Engine
         ledger.Forget(hidden);
         foreach (var path in hidden) bases.Remove(path);
         foreach (var (path, agreed) in bases) At(path).Base = agreed;
-        var aliases = Aliases(local, bases.Keys.Concat(there.Files.Select(file => file.Path)));
+        var aliases = Aliases(local, bases, there);
         foreach (var file in local.Items.OrderBy(file => file.Path, StringComparer.Ordinal))
         {
             var item = At(aliases?.GetValueOrDefault(file.Path) ?? file.Path);
@@ -56,7 +59,7 @@ internal sealed partial class Engine
                 report.Troubles[item.Path] = "这台设备上有两个名字看起来一样的文件，只同步了一个";
                 continue;
             }
-            (item.Local, item.Hash, item.Written, item.Size) = (file.Path, pass.Hashes.GetValueOrDefault(file.Path), file.Modified, file.Size);
+            (item.Local, item.Hash, item.Written, item.Size, item.IsAway) = (file.Path, pass.Hashes.GetValueOrDefault(file.Path), file.Modified, file.Size, file.IsAway);
             // 没下载的、读不出来的，内容不知道，先不动它。
             if (item.Hash is null) item.IsUnclear = true;
         }
@@ -84,6 +87,9 @@ internal sealed partial class Engine
             // 两边都没有，也没说好过：那一次没写成，或者写完又删了。
             if (!items.ContainsKey(path) && there.Why(path) is null && !local.Hides(path)) ledger.Forget(path);
         }
+        // 攒着的那一种，去了收不了的地方另有办法认。
+        pass.Unread.AddRange(items.Values.Where(item => item is { Base: null, Remote: null, Local: not null } && (item.Hash is null || batch is null && item.IsUnclear)));
+        pass.Unsure.UnionWith(items.Values.Where(item => item is { Base: not null, IsUnclear: true }).Select(item => item.Path));
         pass.Strays.AddRange(items.Values.Where(IsStray).OrderBy(item => item.Path, Paths.Sorting));
         return [.. items.Values.Where(item => !item.IsUnclear).OrderBy(item => item.Path, Paths.Sorting)];
 
@@ -98,44 +104,76 @@ internal sealed partial class Engine
     /// 磁盘不分大小写时，对面的 <c>笔记/Tea/a.md</c> 和 <c>笔记/tea/b.md</c> 会落进同一个文件夹，列出来的和对面写的就差着大小写。
     /// 按对面的认，不然两台电脑会轮流把对方的文件夹改名，没完没了。文件自己的名字改了大小写，还算改名。
     /// </summary>
-    private Dictionary<string, string>? Aliases(Folder.Listing local, IEnumerable<string> known)
+    /// <remarks>对面也不分大小写的，这边的名字全照它的写：<c>Notes/新.md</c> 传上去会落进它的 <c>notes</c> 里；各写了一篇只差大小写的，就是同一篇。</remarks>
+    private Dictionary<string, string>? Aliases(Folder.Listing local, Dictionary<string, Ledger.Base> bases, RemoteListing there)
     {
-        if (!folder.IsCaseBlind) return null;
-        var (here, all) = (Paths.Set(local.Items.Select(item => item.Path)), Paths.Set(known));
+        if (!folder.IsCaseBlind && !remote.IsCaseBlind) return null;
+        var (here, all) = (Paths.Set(local.Items.Select(item => item.Path)), Paths.Set(bases.Keys.Concat(there.Files.Select(file => file.Path))));
         var aliases = Paths.Table<string>();
         var lost = all.Where(path => !here.Contains(path) && path.Contains('/')).ToLookup(Key);
-        foreach (var path in here)
+        var strangers = there.Files.Select(file => file.Path).Where(path => remote.IsCaseBlind && !here.Contains(path) && !bases.ContainsKey(path)).ToLookup(Blind);
+        foreach (var path in here.Where(path => !all.Contains(path)))
         {
-            if (!all.Contains(path) && path.Contains('/') && lost[Key(path)].FirstOrDefault() is { } there) aliases[path] = there;
+            var known = (path.Contains('/') ? lost[Key(path)].FirstOrDefault() : null) ?? strangers[Blind(path)].FirstOrDefault() ?? remote.Spell(path);
+            if (!Paths.Same(known, path)) aliases[path] = known;
         }
         return aliases;
 
         static string Key(string path) => Paths.Composed(Paths.Join(Paths.Folder(path).ToUpperInvariant(), Paths.Name(path)));
     }
 
+    /// <summary>不看大小写的时候是哪一个。</summary>
+    private static string Blind(string path) => Paths.Composed(path).ToUpperInvariant();
+
+    /// <summary>对面改了大小写：说好的那些还是原来的，跟着它写，不能当成少了一篇、多了一篇。</summary>
+    private Dictionary<string, Ledger.Base> Respelled(Dictionary<string, Ledger.Base> bases, Folder.Listing local, RemoteListing there)
+    {
+        if (!remote.IsCaseBlind) return bases;
+        var changed = bases.Values.Select(old => (Old: old, Now: remote.Spell(old.Path))).Where(one => !Paths.Same(one.Now, one.Old.Path) && !bases.ContainsKey(one.Now)).ToList();
+        if (changed.Count > 0)
+        {
+            ledger.Respell(changed.Select(one => (one.Old.Path, one.Now, remote.Spell(one.Old.There))));
+            bases = ledger.Bases();
+        }
+        // 文件自己的名字两边都已经是新的，只有账本还没跟上：上次改名没等到回音，或者别的设备接着改完了。
+        var far = Paths.Set(there.Files.Select(file => file.Path));
+        var late = bases.Values.Where(old => !far.Contains(old.Path)).ToList();
+        if (late.Count == 0) return bases;
+        var here = Paths.Set(local.Items.Select(item => remote.Spell(item.Path)));
+        var both = far.Where(path => here.Contains(path) && !bases.ContainsKey(path)).ToLookup(Blind);
+        var found = late.Where(old => !here.Contains(old.Path)).Select(old => (Old: old.Path, Now: both[Blind(old.Path)].FirstOrDefault())).Where(one => one.Now is not null).ToList();
+        if (found.Count == 0) return bases;
+        ledger.Respell(found.Select(one => (one.Old, one.Now!, one.Now!)));
+        return ledger.Bases();
+    }
+
     /// <summary>问了还没答的，一行一个。</summary>
     private const string HeldFact = "held";
 
     /// <summary>一下子少了一大批，或者全没了：先不删，等人确认。</summary>
-    /// <remarks>攒着推的一直问到人答了为止：仓库清空以后，中间改过一篇、别人补回来一篇，少的看着不多了，也不算答过。</remarks>
+    /// <remarks>一直问到人答了为止：全没了以后，中间改过一篇、别人补回来一篇，少的看着不多了，也不算答过。</remarks>
     private List<string> HoldBack(List<Item> items, Pass pass)
     {
-        var (allowed, asked) = (ledger.Allowed(), batch is null ? null : ledger.Fact(HeldFact));
-        var open = Paths.Set(asked?.Split('\n') ?? []);
+        var (allowed, asked) = (ledger.Allowed(), ledger.Fact(HeldFact));
+        // 问着的时候对面给文件夹改了大小写，问的还是那几篇。
+        string Mark(string path) => remote.IsCaseBlind ? Blind(path) : path;
+        var open = Paths.Set((asked?.Split('\n') ?? []).Select(Mark));
         var known = items.FindAll(item => item.Base is not null && (item.Local is not null || item.Remote is not null));
         var held = new List<string>();
         Look(known.Where(item => item.Remote is null));
         if (IsWriting) Look(known.Where(item => item.Local is null));
+        // 这一趟没看清楚的，不算答过。
+        held.AddRange(pass.Unsure.Where(path => open.Contains(Mark(path)) && !allowed.Contains(path)));
         held.Sort(Paths.Order);
         var asking = held.Count == 0 ? null : string.Join('\n', held);
-        if (batch is not null && asking != asked) ledger.SetFact(HeldFact, asking);
+        if (asking != asked) ledger.SetFact(HeldFact, asking);
         return held;
 
         void Look(IEnumerable<Item> missing)
         {
             var paths = missing.Select(item => item.Path).Where(path => !allowed.Contains(path) && !pass.Renamed.Contains(path)).ToList();
             if (paths.Count == 0) return;
-            held.AddRange(paths.Count == known.Count || paths.Count >= 5 && paths.Count * 10 > known.Count ? paths : paths.Where(open.Contains));
+            held.AddRange(paths.Count == known.Count || paths.Count >= 5 && paths.Count * 10 > known.Count ? paths : paths.Where(path => open.Contains(Mark(path))));
         }
     }
 }

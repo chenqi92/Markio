@@ -26,6 +26,9 @@ internal abstract record Fault
 
     public sealed record Status(int Code) : Fault;
 
+    /// <summary>太快了，让歇几秒。</summary>
+    public sealed record Slow(int Seconds, int Code = 429) : Fault;
+
     public static Trouble Broken() => new(TroubleCode.Offline, "断了");
 
     public static Trouble Late() => new(TroubleCode.Slow, "等了很久，服务器没有回应");
@@ -49,6 +52,9 @@ internal interface IFakeServer : ITransport
 
     /// <summary>这一个是不是在列目录。</summary>
     bool IsList(HttpAsk ask);
+
+    /// <summary>算哪一种请求：列目录的是 LIST，取的是 GET，写的是 PUT。</summary>
+    string Verb(HttpAsk ask) => IsList(ask) ? "LIST" : ask.Method;
 }
 
 /// <summary>进程里的，能绕过请求直接动里面的东西。</summary>

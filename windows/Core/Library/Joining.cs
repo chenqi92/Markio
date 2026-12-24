@@ -147,6 +147,8 @@ internal sealed class Joining(Sites sites, Keeper keeper)
     {
         var about = sites.Place(place);
         if (!sites.IsRemote(place)) throw new Trouble(TroubleCode.Other, $"“{about.Name}”不是连着服务器的");
+        // 换成另一种来源的，原来的密码、令牌都不是给它的。
+        if (secret is not { Length: > 0 } && origin.GetType() != about.Origin.GetType()) throw Tokens.Elsewhere();
         // 没换密码的接着用正用着的那一个：令牌同时只能有一个人在换。
         var key = (secret is { Length: > 0 } ? sites.KeyFor(secret) : sites.KeyOf(place)) ?? throw new Trouble(TroubleCode.BadCredentials, "要填密码");
         var (remote, traits) = await Probed(origin, key, isWriting: !about.IsReadOnly);

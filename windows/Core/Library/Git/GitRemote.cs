@@ -94,12 +94,21 @@ internal sealed partial class GitRemote : IBatching
 
     // 说话
 
+    /// <summary>是不是说好的那一处。端口不同的可能是别人的；从不加密的升到加密的，还算是它。</summary>
+    private bool IsOwn(Uri url) => GitAddress.Hop(new Uri(origin.Address), url).KeepsKey;
+
     /// <summary>带上凭据送出去。不认就换一次令牌再问一次。跳转不跟，由叫的人看。</summary>
     private async Task<HttpReply> Speak(HttpAsk ask, CancellationToken cancel)
     {
+        if (!IsOwn(ask.Url))
+        {
+            // 搬到别处去了：公开的照样看得到，密码一次都不带。
+            var there = await transport.Send(Signed(""), cancel);
+            return there.Status is 401 or 403 or 404 ? throw new Trouble(TroubleCode.BadCredentials, $"这个仓库搬到了 {ask.Url.Scheme}://{ask.Url.Authority}，密码没有带过去。请直接填那个地址") : there;
+        }
         var isSecret = ask.Url.Scheme == "https";
         // 登录换来的只给它自己那一家，也只走加密的门。
-        if (key.ServiceId is { } service && (!isSecret || Services.For(origin)?.Id != service)) throw new Trouble(TroubleCode.BadCredentials, "换了地方，要重新登录");
+        if (key.ServiceId is { } service && (!isSecret || Services.For(origin)?.Id != service)) throw Tokens.Elsewhere();
         var secret = await key.Ready(cancel);
         var reply = await transport.Send(Signed(secret), cancel);
         if (reply.Status != 401) return reply;
@@ -115,8 +124,7 @@ internal sealed partial class GitRemote : IBatching
         HttpAsk Signed(string secret)
         {
             var headers = new Dictionary<string, string>(ask.Headers, StringComparer.OrdinalIgnoreCase) { ["Accept-Encoding"] = "identity" };
-            // 密码只给说好的那台主机。
-            if ((isSecret || asksKey) && secret.Length > 0 && ask.Url.Host.Equals(host, StringComparison.OrdinalIgnoreCase))
+            if (secret.Length > 0 && (ask.Url.Scheme == "https" || asksKey))
             {
                 headers["Authorization"] = "Basic " + Convert.ToBase64String(Encoding.UTF8.GetBytes($"{GitAddress.UserFor(host, origin.User, key.IsGrant)}:{secret}"));
             }
@@ -136,24 +144,21 @@ internal sealed partial class GitRemote : IBatching
     private static string Said(HttpReply reply) =>
         reply.Header("Content-Type")?.StartsWith("text/plain", StringComparison.OrdinalIgnoreCase) == true && reply.Body.Length < 2_000 ? GitWire.Plain(Encoding.UTF8.GetString(reply.Body)) : "";
 
-    /// <summary>打招呼。只在这一步跟着跳转，而且只在同一台主机里：令牌不能送到没说好的地方。</summary>
+    /// <summary>打招呼。只在这一步跟着跳转，离开了说好的那一处就不带密码。</summary>
     private async Task<(string Address, byte[] Body)> Greet(string service, string address, CancellationToken cancel)
     {
-        const string tail = "/info/refs";
-        var url = new Uri($"{address}{tail}?service={service}");
+        var url = new Uri($"{address}{GitAddress.Tail}?service={service}");
         for (var turn = 0; turn < 5; turn++)
         {
             var reply = await Speak(new HttpAsk("GET", url, HttpAsk.Table(("Git-Protocol", "version=2"))), cancel);
-            if (reply.IsDone) return (url.OriginalString[..url.OriginalString.IndexOf(tail, StringComparison.Ordinal)], reply.Body);
+            if (reply.IsDone) return (url.OriginalString[..url.OriginalString.IndexOf(GitAddress.Tail, StringComparison.Ordinal)], reply.Body);
             if (reply.Status is not (301 or 302 or 303 or 307 or 308) || reply.Header("Location") is not { } to || !Uri.TryCreate(url, to, out var next)) throw Failed(reply, "连接仓库");
-            // 端口也不能换，同一台主机的另一个端口可能是别人的。只有从不加密的升到加密的例外。
-            var isSame = next.Host.Equals(host, StringComparison.OrdinalIgnoreCase) && (next.Scheme == url.Scheme ? next.Port == url.Port : next is { Scheme: "https", IsDefaultPort: true });
-            if (!isSame)
+            if (!GitAddress.Hop(url, next).Follows)
             {
-                throw new Trouble(TroubleCode.BadServer, $"这个仓库搬到了 {next.Scheme}://{next.Authority}，没有跟过去。请直接填那个地址");
+                // 没登录就被带去登录页的。
+                throw next.AbsolutePath.EndsWith(GitAddress.Tail, StringComparison.Ordinal)
+                    ? new Trouble(TroubleCode.BadServer, $"这个仓库搬到了 {next.Scheme}://{next.Authority}，没有跟过去。请直接填那个地址") : new Trouble(TroubleCode.NotFound, "找不到这个仓库，也可能是没有权限看");
             }
-            // 没登录就被带去登录页的。
-            if (!next.AbsolutePath.EndsWith(tail, StringComparison.Ordinal)) throw new Trouble(TroubleCode.NotFound, "找不到这个仓库，也可能是没有权限看");
             url = next;
         }
         throw new Trouble(TroubleCode.BadServer, "服务器让来回转个不停");
@@ -180,12 +185,15 @@ internal sealed partial class GitRemote : IBatching
                 throw trouble;
             }
         }
-        isSafe |= found.Address.StartsWith("https:", StringComparison.Ordinal);
+        isSafe |= IsSafe(found.Address);
         // 还没连上的，名单里直接记加密的那个。
         if (isSafe && ledger is null) origin = origin with { Address = Safe(origin.Address) };
         var talents = GitWire.Greeting(found.Body);
         return Settle(new Home(found.Address, talents.Format.Name, talents.CanFilter, talents.TellsUnborn, asksKey && !isSafe));
     }
+
+    /// <summary>说好的那一处有加密的门。搬到别处去了的不算。</summary>
+    private bool IsSafe(string address) => new Uri(address) is { Scheme: "https" } url && IsOwn(url);
 
     private Home Settle(Home found)
     {
@@ -226,7 +234,9 @@ internal sealed partial class GitRemote : IBatching
     public async Task<RemoteTraits> Probe(bool isWriting, CancellationToken cancel)
     {
         home = null;
-        Settle(await Refs(null, cancel));
+        var refs = await Refs(null, cancel);
+        Settle(refs);
+        refs.Tip(origin.Branch);
         // 看一眼让不让写。真写要多出一个提交，不试。
         if (isWriting) await Greet(Send, home!.Address, cancel);
         return new RemoteTraits { GuardsWrites = true, GuardsRemoval = true, CanMove = true, GuardsNewMove = true, GuardsMove = true, TellsTag = true, IsBatched = true };
@@ -235,14 +245,12 @@ internal sealed partial class GitRemote : IBatching
     /// <summary>定下是哪条分支、哪个文件夹。</summary>
     private void Settle(GitRefs refs)
     {
-        bool Has(string name) => refs.Branches.ContainsKey(GitWire.Branches + name);
         if (origin.Branch.Length == 0)
         {
-            var known = refs.Head?.StartsWith(GitWire.Branches, StringComparison.Ordinal) == true ? refs.Head[GitWire.Branches.Length..] : null;
-            var first = refs.Branches.Keys.Order(StringComparer.Ordinal).FirstOrDefault()?[GitWire.Branches.Length..];
-            origin = origin with { Branch = known ?? (Has("main") ? "main" : Has("master") ? "master" : first ?? "main") };
+            origin = origin with { Branch = refs.Default };
             return;
         }
+        bool Has(string name) => refs.Branches.ContainsKey(GitWire.Branches + name);
         if (Has(origin.Branch) || refs.Branches.Count == 0) return;
         // 从网址里抄来的，分支名字里可能也有斜杠。
         var (name, rest) = (origin.Branch, origin.Path.Split('/', StringSplitOptions.RemoveEmptyEntries));
@@ -253,10 +261,8 @@ internal sealed partial class GitRemote : IBatching
             origin = origin with { Branch = name, Path = string.Join('/', rest.Skip(count + 1)) };
             return;
         }
-        throw Missing();
+        throw GitRefs.Missing(origin.Branch);
     }
-
-    private Trouble Missing() => new(TroubleCode.NotFound, $"对面没有“{origin.Branch}”这条分支");
 
     /// <summary>有哪些分支、哪些文件夹可以挑。</summary>
     public async Task<GitRepo> Survey(CancellationToken cancel)
@@ -290,7 +296,7 @@ internal sealed partial class GitRemote : IBatching
 
     // 目录
 
-    public void Use(Ledger ledger)
+    public void Use(Ledger ledger, bool isWriting)
     {
         if (this.ledger == ledger) return;
         this.ledger = ledger;
@@ -302,7 +308,7 @@ internal sealed partial class GitRemote : IBatching
         {
             home = null;
         }
-        isSafe |= home?.Address.StartsWith("https:", StringComparison.Ordinal) == true;
+        isSafe |= home is not null && IsSafe(home.Address);
         asksKey |= home is { AsksKey: true } && !isSafe;
         pointers = [.. ledger.Fact(PointersFact)?.Split('\n') ?? []];
         if (home is null || GitFormat.Named(home.Format) is not { } format) return;
@@ -347,8 +353,8 @@ internal sealed partial class GitRemote : IBatching
     {
         var refs = await Refs(origin.Branch, cancel);
         if (refs.Branches.TryGetValue(Branch, out var tip)) return tip;
-        // 是整个仓库都空着，还是只有这条分支没了？后一种绝不能当成文件都删了。HEAD 还指着它也不算数。
-        return (await Refs(null, cancel)).Branches.Count == 0 ? null : throw Missing();
+        // 只问这一条的没有，再问全部：是整个仓库都空着，还是只有这条分支没了？
+        return (await Refs(null, cancel)).Tip(origin.Branch);
     }
 
     private async Task<GitSight> See(string? commit, CancellationToken cancel)
@@ -442,7 +448,7 @@ internal sealed partial class GitRemote : IBatching
 
     private RemoteListing Listed(CancellationToken cancel)
     {
-        var listing = new RemoteListing();
+        var listing = new RemoteListing { IsWhole = true };
         var start = origin.Path.Length == 0 ? sight.Root : sight.Find(origin.Path) switch
         {
             null => null,
@@ -454,7 +460,7 @@ internal sealed partial class GitRemote : IBatching
             why ??= entry.IsFolder ? null : entry.Mode == GitEntry.Link ? "对面是一个链接，没有动它" : !entry.IsFile ? "对面是另一个仓库，没有动它"
                 : pointers.Contains(entry.Id) ? "对面放在 Git LFS 里，没有动它" : null;
             if (why is not null) Aside(path, why);
-            else if (entry.IsFile) listing.Files.Add(new RemoteFile(path, new RemoteVersion(entry.Id, IsSettled: true)));
+            else if (entry.IsFile) listing.Files.Add(new RemoteFile(path, new RemoteVersion(entry.Id, IsSettled: true, Hash: entry.Id)));
         }, cancel);
         return listing;
 
@@ -465,7 +471,11 @@ internal sealed partial class GitRemote : IBatching
         }
     }
 
-    public string TagOf(byte[] data) => sight.Format.Id("blob", data);
+    public string HashOf(byte[] data) => sight.Format.Id("blob", data);
+
+    public bool IsExact => true;
+
+    public bool HasOwnTags => true;
 
     // 要写进仓库里的位置。
 

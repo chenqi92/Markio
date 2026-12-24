@@ -5,7 +5,8 @@ namespace Markio;
 /// <summary>对面某个文件的一版。</summary>
 /// <param name="Tag">去掉引号外面 <c>W/</c> 的 ETag。</param>
 /// <param name="IsSettled">内容再变，标记一定跟着变。只有时间和大小、又是十秒内写的，不敢这么说。</param>
-internal sealed record RemoteVersion(string? Tag = null, bool IsWeak = false, long Size = -1, DateTimeOffset? Modified = null, bool IsSettled = false)
+/// <param name="Hash">对面算好的内容散列，信得过的才给：和 <see cref="IRemote.HashOf"/> 算的一样就不用取。只在这一趟里用，不进账本。</param>
+internal sealed record RemoteVersion(string? Tag = null, bool IsWeak = false, long Size = -1, DateTimeOffset? Modified = null, bool IsSettled = false, string? Hash = null)
 {
     /// <summary>说不清是哪一版，下次一定要读出来比。</summary>
     public static readonly RemoteVersion Unknown = new();
@@ -29,11 +30,17 @@ internal sealed class RemoteListing
     /// <summary>没列成的文件夹、说不清的文件，和原因。那里面的不能当成没有了。</summary>
     public Dictionary<string, string> Unseen { get; } = Paths.Table<string>();
 
+    /// <summary>该看的都看到了，<see cref="Unseen"/> 里只有说好不碰的：链接、快捷方式、名字放不下的。</summary>
+    public bool IsWhole { get; init; }
+
+    /// <summary>名字只差大小写的是同一个。</summary>
+    public bool IsCaseBlind { get; init; }
+
     public string? Why(string path)
     {
         foreach (var (hidden, why) in Unseen)
         {
-            if (hidden.Length == 0 || Paths.IsInside(path, hidden)) return why;
+            if (hidden.Length == 0 || (IsCaseBlind ? Paths.IsInside(path.ToUpperInvariant(), hidden.ToUpperInvariant()) : Paths.IsInside(path, hidden))) return why;
         }
         return null;
     }
@@ -87,6 +94,28 @@ internal interface IRemote
     /// <summary>以前试出来的，这次直接用。</summary>
     void Recall(RemoteTraits traits) { }
 
+    /// <summary>目录、问到了哪里这些记在账本里，下次不用从头问。</summary>
+    /// <param name="isWriting">这一处往不往里写。</param>
+    void Use(Ledger ledger, bool isWriting) { }
+
+    /// <summary>文件要么整个在，要么不在，取来的也核对过：不会有只传了一半的。</summary>
+    bool IsExact => false;
+
+    /// <summary>两个位置上的标记一样，就是同一份内容：挪过地方的不用取也认得出。</summary>
+    bool HasOwnTags => false;
+
+    /// <summary>名字只差大小写的，放不下两个。</summary>
+    bool IsCaseBlind => false;
+
+    /// <summary>文件夹那一段照对面已经有的大小写写。</summary>
+    string Spell(string path) => path;
+
+    /// <summary>这个文件不能传的原因，不用读内容就知道。</summary>
+    Trouble? Objection(string path, long size) => null;
+
+    /// <summary>照对面的办法算出来的散列。不会算的是空的。</summary>
+    string? HashOf(byte[] data) => null;
+
     /// <summary>连上以后才知道的补全了的来源，名单里记这一份。</summary>
     Origin? Settled => null;
 
@@ -106,7 +135,8 @@ internal interface IRemote
 
     Task Remove(string path, RemoteVersion version, RemoteTraits traits, CancellationToken cancel);
 
-    Task Move(string from, string to, RemoteVersion version, RemoteTraits traits, CancellationToken cancel);
+    /// <summary>返回换了名字以后是哪一版，问不准的是 <see cref="RemoteVersion.Unknown"/>。</summary>
+    Task<RemoteVersion> Move(string from, string to, RemoteVersion version, RemoteTraits traits, CancellationToken cancel);
 }
 
 /// <summary>
@@ -116,19 +146,11 @@ internal interface IRemote
 /// <remarks>版本的标记是照内容算的：内容一样，标记就一样。</remarks>
 internal interface IBatching : IRemote
 {
-    /// <summary>目录、规矩这些记在账本里，下次不用再问。</summary>
-    void Use(Ledger ledger);
-
     /// <summary>这一趟看到的是哪一次写完以后的样子。</summary>
     string? Head { get; }
 
-    string TagOf(byte[] data);
-
     /// <summary>对面写明了不要的。已经在对面的照常同步。</summary>
     bool Ignores(string path);
-
-    /// <summary>这个文件不能推的原因，不用读内容就知道。</summary>
-    Trouble? Objection(string path, long size);
 
     /// <summary>接下来要取哪些、照什么先后，好合在一起要。</summary>
     void Expect(IEnumerable<RemoteFile> files);
@@ -155,6 +177,10 @@ internal static class Remotes
     public static IRemote? Remote(this Origin origin, string secret, ITransport transport, Key? key = null) => origin switch
     {
         Origin.Git git => new GitRemote(git, key ?? new Key(secret, new SignIn(transport)), transport),
+        Origin.OneDrive one => new OneDrive(one, key ?? new Key(secret, new SignIn(transport)), transport),
+        Origin.Dropbox box => new Dropbox(box, key ?? new Key(secret, new SignIn(transport)), transport),
+        // 登录来的那一整份里有能一直换新的令牌，绝不能当成密码送给别的服务器。
+        Origin.WebDav or Origin.S3 when Grant.Of(secret) is not null => throw Tokens.Elsewhere(),
         Origin.WebDav dav => new WebDav(Address(dav.Address), dav.User, secret, transport),
         Origin.S3 s3 => new S3(Address(s3.Endpoint), s3.Region, s3.Bucket, s3.Prefix, s3.KeyId, secret, transport),
         _ => null,

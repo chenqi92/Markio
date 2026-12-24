@@ -102,7 +102,7 @@ internal sealed class SignIn(ITransport transport)
     {
         var inside = old.Inside;
         if (Services.Find(inside.Service) is not { } service || inside.Refresh is not { } refresh) throw Tokens.Expired();
-        var body = await Ask(service.Token, Tokens.Refresh(inside.App, refresh), cancel);
+        var body = await Ask(service.Token, Tokens.Refresh(inside.App, refresh, service.Id is "onedrive" or "onedrive-cn" ? service.Scope : null), cancel);
         return Tokens.Read(body, Now().ToUnixTimeSeconds(), service, inside.App, old);
     }
 

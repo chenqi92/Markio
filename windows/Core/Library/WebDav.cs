@@ -197,12 +197,14 @@ internal sealed partial class WebDav : IRemote
         if (!reply.IsDone || reply.Status == 207) throw reply.Refusal($"删“{path}”");
     }
 
-    public async Task Move(string from, string to, RemoteVersion version, RemoteTraits traits, CancellationToken cancel)
+    public async Task<RemoteVersion> Move(string from, string to, RemoteVersion version, RemoteTraits traits, CancellationToken cancel)
     {
         await MakeFolder(Paths.Folder(to), cancel);
         await Check(from, version, cancel);
         if (!traits.GuardsNewMove) await Check(to, null, cancel);
         var reply = await Send("MOVE", Url(from), HttpAsk.Table(("Destination", Url(to).AbsoluteUri), ("Overwrite", "F")), null, cancel);
         if (!reply.IsDone || reply.Status == 207) throw reply.Refusal($"给“{from}”换名字");
+        // 换名字以后的版本不好问准，下一趟读出来比过再记。
+        return RemoteVersion.Unknown;
     }
 }

@@ -167,7 +167,7 @@ internal sealed class S3 : IRemote
     }
 
     /// <summary>S3 没有换名字这回事，引擎会先写新的再删旧的。</summary>
-    public Task Move(string from, string to, RemoteVersion version, RemoteTraits traits, CancellationToken cancel) =>
+    public Task<RemoteVersion> Move(string from, string to, RemoteVersion version, RemoteTraits traits, CancellationToken cancel) =>
         throw Refused.No(TroubleCode.Other, "S3 不能直接换名字");
 
     // 试

@@ -24,6 +24,9 @@ internal sealed record Pace
     /// <summary>两次推送至少隔这么久。</summary>
     public TimeSpan Gap { get; init; } = TimeSpan.FromSeconds(15);
 
+    /// <summary>挂着等的，挂了这么久才说变了，是真的有人在改。</summary>
+    public TimeSpan Steady { get; init; } = TimeSpan.FromSeconds(10);
+
     /// <summary>刚叫醒过，这么久之内不再从头来。</summary>
     public TimeSpan Doze { get; init; } = TimeSpan.FromSeconds(10);
 }
@@ -69,6 +72,15 @@ internal sealed class Site
     public List<Chore> Minding { get; } = [];
     public Chore? Waiting { get; set; }
     public Chore? Recheck { get; set; }
+
+    /// <summary>对面让歇一会儿，到点了再试的那一次。</summary>
+    public Chore? Resume { get; set; }
+
+    /// <summary>挂着等对面说变了的那一条。</summary>
+    public Chore? Listening { get; set; }
+
+    /// <summary>它自己说过歇一会儿再挂的，到什么时候。</summary>
+    public long ListenAgain { get; set; }
     public FolderWatch? Watch { get; set; }
 
     /// <summary>不再隔一会儿看一眼。正看着、传着的不打断。</summary>
@@ -81,9 +93,9 @@ internal sealed class Site
     /// <summary>全停下来，等手上的收好尾。</summary>
     public async Task Rest()
     {
-        List<Chore> all = [.. Minding, .. new[] { Waiting, Recheck }.OfType<Chore>()];
+        List<Chore> all = [.. Minding, .. new[] { Waiting, Recheck, Resume, Listening }.OfType<Chore>()];
         Doze();
-        (Waiting, Recheck) = (null, null);
+        (Waiting, Recheck, Resume, Listening) = (null, null, null, null);
         foreach (var chore in all) chore.Cancel();
         await Task.WhenAll(Syncs.Stop(), Surveys.Stop());
         foreach (var chore in all) await chore.Ended();
@@ -243,7 +255,7 @@ internal sealed class Sites(string home, string files, string device, ISecretSto
 
     // 同步要用的
 
-    public bool IsRemote(PlaceId place) => Place(place).Origin is Origin.WebDav or Origin.S3 or Origin.Git;
+    public bool IsRemote(PlaceId place) => Place(place).Origin.IsRemote;
 
     /// <summary>写的先攒着，停笔一会儿再一起推的。</summary>
     public bool IsBatched(PlaceId place) => Place(place).Origin is Origin.Git;
@@ -271,16 +283,22 @@ internal sealed class Sites(string home, string files, string device, ISecretSto
     /// <summary>应用里删的、改的名，不见了不用再问。</summary>
     public void Allow(IEnumerable<string> paths, PlaceId place) => LedgerOf(place)?.Allow(paths);
 
-    /// <summary>应用里挪的：不用再问，攒着推的还要记下挪到了哪里，挪的时候改过链接也认得出是同一篇。</summary>
+    /// <summary>应用里挪的：不用再问，还要记下挪到了哪里，挪的时候改过链接也认得出是同一篇。</summary>
     public void Move(IReadOnlyList<(string Old, string Now)> all, PlaceId place)
     {
         Allow(all.Select(one => one.Old), place);
-        if (IsBatched(place)) LedgerOf(place)?.Move(all);
+        LedgerOf(place)?.Move(all);
     }
 
     public IRemote? Remote(Origin origin, string secret) => origin.Remote(secret, transport);
 
     public IRemote? Remote(Origin origin, Key key) => origin.Remote(key.Secret, transport, key);
+
+    /// <summary>一层一层点着挑文件夹用的。</summary>
+    public IBrowsing Browse(Origin origin, Key key) => Remote(origin, key) as IBrowsing ?? throw new Trouble(TroubleCode.Other, "这种来源不能点着挑文件夹");
+
+    /// <summary>这一处正用着的凭据，没有就说清楚。</summary>
+    public Key KeyFor(PlaceId place) => KeyOf(place) ?? throw new Trouble(TroubleCode.BadCredentials, $"这台电脑上没有“{Place(place).Name}”的密码，重新填一次就好");
 
     public Engine EngineOf(PlaceId place)
     {
@@ -288,8 +306,7 @@ internal sealed class Sites(string home, string files, string device, ISecretSto
         if (site.Engine is { } ready) return ready;
         var about = Place(place);
         var ledger = LedgerOf(place) ?? throw Unknown();
-        var key = KeyOf(place) ?? throw new Trouble(TroubleCode.BadCredentials, $"这台电脑上没有“{about.Name}”的密码，重新填一次就好");
-        var remote = Remote(about.Origin, key) ?? throw Unknown();
+        var remote = Remote(about.Origin, KeyFor(place)) ?? throw Unknown();
         var records = Records;
         return site.Engine = new Engine(FolderOf(place), remote, ledger, device)
         {

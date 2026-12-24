@@ -49,7 +49,7 @@ internal sealed partial class Engine
                 var now = moves.TryGetValue(old.Path, out var there) && waiting.TryGetValue(there, out var one) ? one
                     : hashes[old.Base!.Hash].FirstOrDefault(item => waiting.ContainsKey(item.Path) && item.Hash != Empty)
                     // 推得上去的地方有一篇更像是它的，就是挪到那里去了。光名字一样的不算。
-                    ?? (others[Paths.Name(old.Path)].Any(item => IsLike(old, item)) ? null : names[Paths.Name(old.Path)].FirstOrDefault(item => waiting.ContainsKey(item.Path) && IsLike(old, item)));
+                    ?? (others[Paths.Name(old.Path)].Any(item => IsLike(old, item, pass)) ? null : names[Paths.Name(old.Path)].FirstOrDefault(item => waiting.ContainsKey(item.Path) && IsLike(old, item, pass)));
                 if (now is not null) Leave(old, now);
             }
         }
@@ -96,41 +96,67 @@ internal sealed partial class Engine
     private static int Tail(string one, string other) => one.Split('/').Reverse().Zip(other.Split('/').Reverse()).TakeWhile(pair => Paths.Same(pair.First, pair.Second)).Count();
 
     /// <summary>名字一样，是不是就是那一篇改过的。看得到原文的，要有三分之一的话还在；看不到的，宁可当成是。</summary>
-    private bool IsLike(Item old, Item now)
-    {
-        if (Old(old.Base!.Hash) is not { } before) return true;
-        try
-        {
-            var (were, are) = (Lines(before), Lines(Words(folder.Read(now.Local!)) ?? ""));
-            return were.Count > 0 && were.Count(are.Contains) * 3 >= were.Count;
-        }
-        catch (Trouble)
-        {
-            return true;
-        }
+    private bool IsLike(Item old, Item now, Pass pass) => now.Hash is null || LinesOf(old, pass) is not { } were || LinesOf(now, pass) is not { } are || were.Count > 0 && were.Count(are.Contains) * 3 >= were.Count;
 
-        static HashSet<string> Lines(string text) => [.. text.Split('\n').Select(line => line.Trim()).Where(line => line.Length > 0)];
+    /// <summary>
+    /// 有哪些话：本地还在的看现在的，不在了的看说好的那一版。看不到的是空的。几百篇对几百篇的时候，不能比一次读一次。
+    /// </summary>
+    private HashSet<string>? LinesOf(Item item, Pass pass)
+    {
+        // 同一个名字在本地换过内容的，也不会记混。
+        var key = $"{item.Local ?? item.Base!.Hash}\n{item.Hash}";
+        if (pass.Lines.TryGetValue(key, out var ready)) return ready;
+        var text = item.Local is { } local ? Quietly(local) is { } data ? Words(data) ?? "" : null : Old(item.Base!.Hash);
+        return pass.Lines[key] = text is null ? null : [.. text.Split('\n').Select(line => line.Trim()).Where(line => line.Length > 0)];
     }
 
     /// <summary>新的那一份没推上去的，原来那份先不删。</summary>
     private void KeepUnsent(IEnumerable<Item> leaving, List<Item> items, Pass pass, Report report, HashSet<string> again)
     {
-        if (batch is null || report.Troubles.Count + again.Count == 0) return;
-        var stuck = items.FindAll(item => item is { Base: null, Local: not null, Remote: null } && (report.Troubles.ContainsKey(item.Path) || again.Contains(item.Path)));
-        if (stuck.Count == 0) return;
-        var moves = ledger.Moves();
+        // 挪过去盖掉了原来就有的一篇，也算新的那一份。
+        List<Item> stuck = [.. items.Where(item => item.Local is not null && item.Hash != item.Base?.Hash && (report.Troubles.ContainsKey(item.Path) || again.Contains(item.Path))), .. pass.Unread];
+        List<Item> fresh = [.. stuck.Where(item => item.Base is null)];
+        var (moves, known) = (ledger.Moves(), new List<(string, string)>());
+        if (stuck.Count == 0 && moves.Count == 0) return;
         foreach (var old in leaving.Where(item => item is { Base: not null, Local: null, Remote: not null }))
         {
-            var now = moves.TryGetValue(old.Path, out var there) && stuck.Find(item => Paths.Same(item.Path, there)) is { } moved ? moved
-                : stuck.Find(item => item.Hash == old.Base!.Hash) ?? stuck.Find(item => Paths.Same(Paths.Name(item.Path), Paths.Name(old.Path)) && IsLike(old, item));
-            if (now is not null) pass.Kept.TryAdd(old.Path, now.Path);
+            var there = moves.GetValueOrDefault(old.Path);
+            // 应用里挪过去的那一夹这会儿读不出来：新的那份在不在、传没传都不知道。
+            if (there is not null && pass.Hides(there))
+            {
+                pass.Kept.TryAdd(old.Path, there);
+                continue;
+            }
+            var now = there is not null && stuck.Find(item => Paths.Same(item.Path, there)) is { } moved ? moved
+                : stuck.Find(item => item.Hash == old.Base!.Hash) ?? fresh.Find(item => !item.IsAway && Paths.Same(Paths.Name(item.Path), Paths.Name(old.Path)) && IsLike(old, item, pass))
+                // 连名字也换了的，看得到两边的字才比。
+                ?? (Paths.IsDoc(old.Path) && LinesOf(old, pass) is not null ? fresh.Find(item => item.Hash is not null && Paths.IsDoc(item.Path) && IsLike(old, item, pass)) : null)
+                // 名字换了，这会儿又读不出来的，一样大就当成是。
+                ?? fresh.Find(item => item.Hash is null && item.Size > 0 && item.Size == old.Base!.Version.Size);
+            if (now is null) continue;
+            if (batch is null && !moves.ContainsKey(old.Path)) known.Add((old.Path, now.Path));
+            // 对面不分大小写，名字只差大小写的挡着新的那一份：先删才放得进去，删完马上再来一趟。说不清分不分的，看是不是因为那里已经有了才没收。
+            if (batch is null && now.Base is null && Blind(old.Path) == Blind(now.Path) && (remote.IsCaseBlind || again.Contains(now.Path)))
+            {
+                again.Add(now.Path);
+                continue;
+            }
+            pass.Kept.TryAdd(old.Path, now.Path);
         }
+        // 认出来了就记下，后来改得面目全非也还是它。
+        if (known.Count > 0) ledger.Move(known);
     }
 
     /// <summary>对面和本地都是说好的那一版的，内容就在手边：对面抄了一份、挪了一夹，不用再取。</summary>
     private void FindTwins(List<Item> items, Pass pass)
     {
-        if (batch is null) return;
-        foreach (var item in items) if (item is { Base: { Version.Tag: { } tag } agreed, Local: { } local } && item.Hash == agreed.Hash) pass.Twins.TryAdd(tag, local);
+        var sizes = items.Where(item => item is { Base: null, Local: null, Remote.Version.Hash: not null }).Select(item => item.Remote!.Version.Size).ToHashSet();
+        if (batch is null && sizes.Count == 0) return;
+        foreach (var item in items)
+        {
+            if (item is not { Base: { } agreed, Local: { } local } || item.Hash != agreed.Hash) continue;
+            var hash = batch is not null ? agreed.Version.Tag : !sizes.Contains(item.Size) ? null : item.Remote is { } file && agreed.IsAt(file) ? file.Version.Hash : Quietly(local) is { } data ? remote.HashOf(data) : null;
+            if (hash is not null) pass.Twins.TryAdd(hash, local);
+        }
     }
 }

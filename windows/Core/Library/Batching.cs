@@ -24,18 +24,22 @@ internal sealed partial class Engine
         };
     }
 
-    /// <summary>取来的攒够一批再记：真的磁盘上落一次盘要好几毫秒，几千篇不能一篇一次。断在中间也不要紧，下次一比内容就认得。</summary>
+    /// <summary>
+    /// 取来的攒够一批再记：真的磁盘上落一次盘要好几毫秒，几千篇不能一篇一次。断在中间，没再改过的下次一比内容就认得；
+    /// 改过的认不得，所以攒到这么久也记一次，去取大文件、往对面写以前也先记好。
+    /// </summary>
     private void Note(Pass pass, Action record)
     {
-        if (batch is null)
+        if (!remote.IsExact)
         {
             record();
             return;
         }
         lock (pass.Landed)
         {
+            if (pass.Landed.Count == 0) pass.Since = Ticks();
             pass.Landed.Add(record);
-            if (pass.Landed.Count >= 200) Record(pass);
+            if (pass.Landed.Count >= 200 || System.Diagnostics.Stopwatch.GetElapsedTime(pass.Since, Ticks()) > TimeSpan.FromSeconds(1)) Record(pass);
         }
     }
 
@@ -95,32 +99,42 @@ internal sealed partial class Engine
     private readonly IBatching? batch = remote as IBatching;
 
     /// <summary>对面那一版的内容。本地、账本里正好有一样的，就不用去取。</summary>
-    private async Task<(byte[] Data, RemoteVersion Version)> Fetch(Item item, RemoteFile file, Pass pass, CancellationToken cancel) =>
-        Ready(item, file, pass) is { } same ? (same, file.Version with { Size = same.Length }) : await remote.Read(file.Path, file.Version, cancel);
+    /// <remarks>
+    /// 以前说好过的，先问一句现在是不是真的还是这一版：目录可能慢半拍，说的是我刚传上去以前的那一版。人又正好撤了回来，内容就对得上；
+    /// 信了的话，说好的退回到更早，下次看到自己传的，撤掉的又回来。攒着的那一种，目录和内容是同一次提交里的，不用问。
+    /// </remarks>
+    private async Task<(byte[] Data, RemoteVersion Version)> Fetch(Item item, RemoteFile file, Pass pass, CancellationToken cancel)
+    {
+        if (Ready(item, file, pass) is { } same && (batch is not null || item.Base is null || (await remote.Look(file.Path, cancel))?.IsSame(file.Version) == true))
+        {
+            return (same, file.Version with { Size = same.Length });
+        }
+        return await remote.Read(file.Path, file.Version, cancel);
+    }
 
     private byte[]? Ready(Item item, RemoteFile file, Pass pass)
     {
-        if (batch is null) return null;
-        return Candidates().OfType<byte[]>().FirstOrDefault(data => batch.TagOf(data) == file.Version.Tag);
+        if (file.Version is not { Hash: { } wanted, Size: var size }) return null;
+        return Candidates().OfType<byte[]>().FirstOrDefault(data => (size < 0 || data.Length == size) && remote.HashOf(data) == wanted);
 
         IEnumerable<byte[]?> Candidates()
         {
             // 本地没动过的就是说好的那一版，对面既然不是它，不用再算。
             if (item is { Local: { } local, Hash: not null } && item.Hash != item.Base?.Hash) yield return Quietly(local);
             foreach (var one in pass.SentTo(item.Path)) yield return ledger.Text(one.Mine);
-            if (file.Version.Tag is { } tag && pass.Twins.TryGetValue(tag, out var twin)) yield return Quietly(twin);
+            if (pass.Twins.TryGetValue(wanted, out var twin)) yield return Quietly(twin);
         }
+    }
 
-        byte[]? Quietly(string local)
+    private byte[]? Quietly(string local)
+    {
+        try
         {
-            try
-            {
-                return folder.Read(local);
-            }
-            catch (Trouble)
-            {
-                return null;
-            }
+            return folder.Read(local);
+        }
+        catch (Trouble)
+        {
+            return null;
         }
     }
 
@@ -128,7 +142,7 @@ internal sealed partial class Engine
     private IEnumerable<RemoteFile> Wanted(IEnumerable<Item> items, Pass pass) =>
         from item in items
         where item.Remote is not null && item.Base?.IsAt(item.Remote) != true && !pass.Held.Contains(item.Path)
-        where (item.Local is not null || HasRoom(item.Remote!.Path)) && !pass.Twins.ContainsKey(item.Remote!.Version.Tag ?? "") && Ready(item, item.Remote!, pass) is null
+        where (item.Local is not null || HasRoom(item.Remote!.Path)) && !pass.Twins.ContainsKey(item.Remote!.Version.Hash ?? "") && Ready(item, item.Remote!, pass) is null
         select item.Remote;
 
     private bool HasRoom(string path)

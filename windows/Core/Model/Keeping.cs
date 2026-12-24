@@ -149,7 +149,7 @@ public sealed partial class AppModel
     /// <summary>哪个来源、出了什么事，一句话。话里已经有名字的不再说一遍。</summary>
     public string Complaint(Place place)
     {
-        var why = Status.TryGetValue(place.Id, out var status) ? status.Trouble ?? "" : "";
+        var why = Status.TryGetValue(place.Id, out var status) ? status.Why() ?? "" : "";
         return why.Contains($"“{place.Name}”", StringComparison.Ordinal) ? why : $"{place.Name}：{why}";
     }
 

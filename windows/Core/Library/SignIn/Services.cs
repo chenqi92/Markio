@@ -35,7 +35,16 @@ public static partial class Services
 
     public static IReadOnlyList<Service> All => all.Value;
 
-    public static Service? Find(string? id) => All.FirstOrDefault(one => one.Id == id);
+    public static Service? Find(string? id) => id == China.Id ? China : All.FirstOrDefault(one => one.Id == id);
+
+    /// <summary>世纪互联的 OneDrive：登录、接口的地址都是另外的，应用也要在那边另外登记，两边的令牌不通用。</summary>
+    public static Service China { get; } = All.First(one => one.Id == "onedrive") with
+    {
+        Id = "onedrive-cn", Name = "OneDrive（世纪互联）", App = "", Register = "https://portal.azure.cn",
+        Authorize = "https://login.chinacloudapi.cn/common/oauth2/v2.0/authorize", Token = "https://login.chinacloudapi.cn/common/oauth2/v2.0/token",
+        // 不写明是哪一边的接口，会当成全球版的。
+        Scope = "https://microsoftgraph.chinacloudapi.cn/Files.ReadWrite offline_access",
+    };
 
     /// <summary>这个仓库所在的那一家能不能直接登录。不能的让人填令牌。</summary>
     public static Service? For(Origin.Git origin) => Uri.TryCreate(origin.Address, UriKind.Absolute, out var url)

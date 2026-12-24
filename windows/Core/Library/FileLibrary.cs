@@ -96,6 +96,14 @@ public sealed class FileLibrary : ILibrary
         return Task.Run(() => remote.Survey(cancel), cancel);
     });
 
+    public Task<IReadOnlyList<CloudFolder>> Folders(Origin at, string secret, CancellationToken cancel = default) => Do(() => sites.Browse(at, sites.KeyFor(secret)).Folders(cancel));
+
+    public Task<CloudFolder> MakeFolder(string name, Origin at, string secret, CancellationToken cancel = default) => Do(() => sites.Browse(at, sites.KeyFor(secret)).MakeFolder(name.Trim(), cancel));
+
+    public Task<IReadOnlyList<CloudFolder>> Folders(Origin at, PlaceId place, CancellationToken cancel = default) => Do(() => sites.Browse(at, sites.KeyFor(place)).Folders(cancel));
+
+    public Task<CloudFolder> MakeFolder(string name, Origin at, PlaceId place, CancellationToken cancel = default) => Do(() => sites.Browse(at, sites.KeyFor(place)).MakeFolder(name.Trim(), cancel));
+
     public Task Retry(PlaceId place) => Do(() => joining.Retry(place));
 
     public Task<Place> AddRemote(string name, Origin origin, string secret) => Do(() => joining.Remote(name, origin, secret));
@@ -291,6 +299,8 @@ public sealed class FileLibrary : ILibrary
     public void Start() => Quietly(keeper.Start);
 
     public void Wake() => Quietly(keeper.Wake);
+
+    public void Front(bool isFront) => Quietly(() => keeper.Front(isFront));
 
     private async void Quietly(Action work)
     {

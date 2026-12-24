@@ -50,6 +50,9 @@ internal sealed partial class Engine(Folder folder, IRemote remote, Ledger ledge
 
     public Func<DateTimeOffset> Now { get; init; } = () => DateTimeOffset.UtcNow;
 
+    /// <summary>只往前走的钟，隔多久再试用它。</summary>
+    public Func<long> Ticks { get; init; } = System.Diagnostics.Stopwatch.GetTimestamp;
+
     /// <summary>覆盖、删除之前留一份底，给的是位置和原来的内容。</summary>
     public Action<string, byte[]> Keep { get; init; } = (_, _) => { };
 
@@ -62,7 +65,8 @@ internal sealed partial class Engine(Folder folder, IRemote remote, Ledger ledge
     public async Task<Report> Run(CancellationToken cancel = default, bool isHolding = false, TimeSpan pause = default)
     {
         ledger.Belong(remote.Identity);
-        batch?.Use(ledger);
+        remote.Use(ledger, IsWriting);
+        turn++;
         var (traits, report) = (await Connect(cancel), new Report { Refused = Refusal });
         const int most = 6;
         for (var round = 1; round <= most; round++)
@@ -81,14 +85,21 @@ internal sealed partial class Engine(Folder folder, IRemote remote, Ledger ledge
         return report;
     }
 
+    /// <summary>能挂着等它说变了的来源才有。</summary>
+    public IListening? Ear => remote as IListening;
+
     /// <summary>那一批确实不要了，下一趟照删。</summary>
     public void Approve(IEnumerable<string> paths) => ledger.Allow(paths);
 
     /// <summary>不是真删的：忘掉以前说好的，下一趟从还有的那一边补齐。</summary>
     public void PutBack(IEnumerable<string> paths) => ledger.Forget(paths);
 
+    /// <summary>只看不改的，这次打开以后看过一眼了。</summary>
+    private RemoteTraits? looked;
+
     private async Task<RemoteTraits> Connect(CancellationToken cancel)
     {
+        if (looked is not null) return looked;
         if (ledger.Traits is { } known)
         {
             remote.Recall(known);
@@ -97,6 +108,8 @@ internal sealed partial class Engine(Folder folder, IRemote remote, Ledger ledge
         var traits = await remote.Probe(IsWriting, cancel);
         // 只读时没试过写，以后能写了要重新试。Git 会什么是定好的，不用。
         if (IsWriting || batch is not null) ledger.Traits = traits;
+        // 列目录时一样看得出那个文件夹在不在，不用一趟多问一次。
+        else if (remote.IsExact) looked = traits;
         return traits;
     }
 
@@ -126,11 +139,26 @@ internal sealed partial class Engine(Folder folder, IRemote remote, Ledger ledge
         /// <summary>取来的、还没记进账本的。</summary>
         public List<Action> Landed { get; } = [];
 
+        /// <summary>其中最早的那一条是什么时候的。</summary>
+        public long Since { get; set; }
+
         /// <summary>换了名字的，旧名字不算丢了。</summary>
         public HashSet<string> Renamed { get; } = Paths.Set();
 
         /// <summary>本地新冒出来、照规矩不推的。</summary>
         public List<Item> Strays { get; } = [];
+
+        /// <summary>本地新冒出来、这会儿读不出来的，或者对面那里看不了的，也就还没传。</summary>
+        public List<Item> Unread { get; } = [];
+
+        /// <summary>说好过、这一趟没看清楚的。</summary>
+        public HashSet<string> Unsure { get; } = Paths.Set();
+
+        /// <summary>这个位置在本地的哪一夹里，那一夹这会儿读不出来。</summary>
+        public Func<string, bool> Hides { get; init; } = _ => false;
+
+        /// <summary>比过的那几篇都有哪些话，一趟里每一篇只读一次。</summary>
+        public Dictionary<string, HashSet<string>?> Lines { get; } = [];
 
         /// <summary>应用里挪过去的，那里照规矩不推，也还是原来那一篇。</summary>
         public HashSet<string> Moved { get; } = Paths.Set();
@@ -161,13 +189,14 @@ internal sealed partial class Engine(Folder folder, IRemote remote, Ledger ledge
     {
         var local = folder.List();
         var there = await remote.List(cancel);
-        var pass = new Pass(traits, ledger.AllSent(), ledger.Leaving(), batch is null ? [] : ledger.Heavy(), Hashes(folder, ledger, local.Items, Now(), cancel))
+        var bases = Respelled(ledger.Bases(), local, there);
+        var pass = new Pass(traits, ledger.AllSent(), ledger.Leaving(), ledger.Heavy(), Hashes(folder, ledger, local.Items, Now(), cancel))
         {
-            IsHolding = isHolding || report.Refused is not null, Pause = pause,
+            IsHolding = isHolding || report.Refused is not null, Pause = pause, Hides = local.Hides,
         };
         report.Untouched.Clear();
-        if (batch is not null) report.Untouched.AddRange(there.Unseen.OrderBy(one => one.Key, Paths.Sorting).Select(one => new Untouched(one.Key, one.Value)));
-        var items = Pair(ledger.Bases(), local, there, pass, report);
+        if (there.IsWhole) report.Untouched.AddRange(there.Unseen.OrderBy(one => one.Key, Paths.Sorting).Select(one => new Untouched(one.Key, one.Value)));
+        var items = Pair(bases, local, there, pass, report);
         try
         {
             return await Go(items, pass, report, isLast, cancel);
@@ -181,6 +210,8 @@ internal sealed partial class Engine(Folder folder, IRemote remote, Ledger ledge
     private async Task<HashSet<string>> Go(List<Item> items, Pass pass, Report report, bool isLast, CancellationToken cancel)
     {
         var again = await FollowRenames(items, pass, report, cancel);
+        // 本地已经挪了，账本马上跟上：后面传大文件要好几分钟，断在那里的话，改过的就没有原来的可比了。
+        Record(pass);
         // 仓库里写明了不要的，新的不传。早就在里面的、从里面挪过去的照常。
         items.RemoveAll(item => item is { Base: null, Remote: null } && IsIgnored(item, pass));
         FindTwins(items, pass);
@@ -200,6 +231,8 @@ internal sealed partial class Engine(Folder folder, IRemote remote, Ledger ledge
                 KeepUnsent(stage, items, pass, report, again);
                 pass.IsPausing = pass.Pause > TimeSpan.Zero && report.IsWaiting;
             }
+            // 取下来的字先记好，再去等大文件。
+            Record(pass);
             // 推不上去的，剩下的重看一趟再说。
             if (!await Work(stage, pass, report, again, Tell, cancel)) return again;
         }
@@ -275,10 +308,12 @@ internal sealed partial class Engine(Folder folder, IRemote remote, Ledger ledge
             {
                 var trouble = Trouble.Of(done.Error!, $"“{Paths.Name(path)}”");
                 report.Troubles[path] = trouble.Message;
+                // 对面让整处都歇一会儿，接着问只会歇得更久。
+                if (trouble.Code == TroubleCode.Busy) report.Stopped = trouble;
                 // 一个大文件取太久，不等于网断了。
                 if (trouble.Code == TroubleCode.Offline || trouble.IsAway && done.Item.Stage != Stage.Taking) offline++;
                 // 连着几次连不上，继续下去只会更糟。
-                if (trouble.Code == TroubleCode.BadCredentials || offline >= 3) report.Stopped = trouble;
+                if (trouble.Code == TroubleCode.BadCredentials || offline >= 3) report.Stopped ??= trouble;
             }
         }, cancel);
     }

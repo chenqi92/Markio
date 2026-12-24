@@ -17,7 +17,7 @@ public sealed record StatusLine(string Words, StatusLine.Tone Mood = StatusLine.
         if (all.Exists(one => one.Status!.IsSyncing)) return new StatusLine("正在同步");
         if (all.Find(one => one.Status!.Trouble is not null) is { Place: { } broken }) return new StatusLine(model.Complaint(broken), Tone.Need, broken);
         if (editor is { IsSaved: false }) return new StatusLine("还没存");
-        if (all.Exists(one => one.Place.Origin is Origin.WebDav or Origin.S3 or Origin.Git && one.Status!.LastSynced is not null)) return new StatusLine("已同步");
+        if (all.Exists(one => one.Place.Origin.IsRemote && one.Status!.LastSynced is not null)) return new StatusLine("已同步");
         return editor is null ? null : new StatusLine("已存好");
     }
 }

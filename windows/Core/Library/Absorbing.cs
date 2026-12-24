@@ -26,15 +26,15 @@ internal sealed partial class Engine
             outcome.DidWork = true;
         }
         List<Ledger.Sent> remaining = Remaining(sent, version, pass);
-        // 本地没有动过的，记晚一点也不要紧：断了再看一遍，还是一样。
+        // 本地没有换过内容的，可以攒一会儿再记。
         if (isMine) Note(pass, () => ledger.Agree(agreed, TextOf(theirs, item.Path), remaining));
         else ledger.Agree(agreed, TextOf(theirs, item.Path), remaining);
         return (agreed, hash);
     }
 
-    /// <summary>断在半路的那一次，对面留下了前半截。攒着推的不会有一半：短了就是真的有人删了。</summary>
+    /// <summary>断在半路的那一次，对面留下了前半截。有的来源不会有一半：短了就是真的有人删了。</summary>
     private bool IsHalf(Ledger.Sent sent, byte[] theirs) =>
-        batch is null && !sent.IsHeard && ledger.Text(sent.Mine) is { } mine && mine.Length > theirs.Length && mine.AsSpan().StartsWith(theirs);
+        !remote.IsExact && !sent.IsHeard && ledger.Text(sent.Mine) is { } mine && mine.Length > theirs.Length && mine.AsSpan().StartsWith(theirs);
 
     /// <summary>挡不住同时写的服务器上，还得继续盯着的那几次。</summary>
     private List<Ledger.Sent> Remaining(List<Ledger.Sent> sent, RemoteVersion version, Pass pass)
@@ -51,11 +51,13 @@ internal sealed partial class Engine
     private Traces.Start StartOf(Item item, byte[] theirs, List<Ledger.Sent> sent, Pass pass)
     {
         var now = Words(theirs);
-        foreach (var one in sent.Where(one => one.IsHeard))
+        var heard = sent.FindAll(one => one.IsHeard);
+        foreach (var (at, one) in heard.Index())
         {
             // 看不懂的没法逐字比，宁可多留一份。
             if (Old(one.Before) is not { } before || Old(one.Mine) is not { } mine || now is null) return new Traces.Start.Overrun(one.Before);
-            if (Traces.Missing(before, mine, now).Count > 0) return new Traces.Start.Overrun(one.Before);
+            // 后来我自己又写过去、已经没有那一行了的，是我换掉的，不是被盖掉的：当成盖掉，换掉的又会回来。
+            if (Traces.Missing(before, mine, now).Keys.Any(line => heard[(at + 1)..].TrueForAll(later => Old(later.Mine) is not { } next || Traces.Holds(next, line)))) return new Traces.Start.Overrun(one.Before);
         }
         var unheard = sent.FindAll(one => !one.IsHeard);
         foreach (var one in unheard.AsEnumerable().Reverse())
@@ -144,8 +146,7 @@ internal sealed partial class Engine
     /// </summary>
     private void WaitForRest(string path, byte[]? before, byte[] theirs, RemoteVersion version, Pass pass)
     {
-        // 攒着推的要么整个都在，要么都不在，不会只有一半。
-        if (batch is not null || !pass.Traits.MayTear && IsWriting || !Paths.IsDoc(path) || !Traces.LooksCut(before, theirs)) return;
+        if (remote.IsExact || !pass.Traits.MayTear && IsWriting || !Paths.IsDoc(path) || !Traces.LooksCut(before, theirs)) return;
         // 对面的钟可能快，那样永远显得刚写不久，所以也从第一次看见时算起。
         var now = Now();
         var first = suspects.GetOrAdd($"{path} {Digest.Version(theirs)}", now);

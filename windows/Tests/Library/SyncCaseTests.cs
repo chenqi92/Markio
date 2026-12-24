@@ -11,12 +11,13 @@ public class SyncCaseTests
     private static readonly string Folder = Path.GetFullPath(Path.Combine(Case.Folder, "../sync"));
 
     /// <summary>哪个文件归谁跑。名单照磁盘上的来：多出来一个没有人跑的，这一条就不过。</summary>
-    private static readonly Dictionary<string, Action<JsonObject>> Runners = new() { ["git.json"] = Git, ["ignore.json"] = Ignore, ["login.json"] = Login };
+    private static readonly Dictionary<string, Action<JsonObject>> Runners = new()
+    {
+        ["git.json"] = Git, ["ignore.json"] = Ignore, ["login.json"] = Login, ["push.json"] = Push,
+        ["onedrive.json"] = file => DriveCases.Run(file, isOne: true), ["dropbox.json"] = file => DriveCases.Run(file, isOne: false),
+    };
 
-    /// <summary>步骤二才接的两家。写明在这里，不是悄悄漏掉的。</summary>
-    private static readonly string[] Later = ["dropbox.json", "onedrive.json"];
-
-    public static TheoryData<string> Files => [.. Directory.GetFiles(Path.Combine(Folder, "cases")).Select(file => Path.GetFileName(file)!).Union(Runners.Keys).Except(Later).Order()];
+    public static TheoryData<string> Files => [.. Directory.GetFiles(Path.Combine(Folder, "cases")).Select(file => Path.GetFileName(file)!).Union(Runners.Keys).Order()];
 
     [Theory, MemberData(nameof(Files))]
     public void 共用的用例(string file)
@@ -25,13 +26,9 @@ public class SyncCaseTests
         Runners[file](Read($"cases/{file}"));
     }
 
-    [Theory(Skip = "步骤二：接 OneDrive、Dropbox 的时候跑"), InlineData("dropbox.json"), InlineData("onedrive.json")]
-    public void 步骤二才跑的(string file) => Assert.Fail(file);
-
     [Fact]
     public void 名单和共用的那一份一字不差()
     {
-        Assert.All(Later, file => Assert.True(File.Exists(Path.Combine(Folder, "cases", file)), $"{file} 不在了，名单要改"));
         var all = Read("services.json")["services"]!.AsArray();
         Assert.Equal(all.Select(one => one!["id"]!.GetValue<string>()), Services.All.Select(one => one.Id));
         foreach (var (one, node) in Services.All.Zip(all))
@@ -56,14 +53,14 @@ public class SyncCaseTests
 
     private static JsonObject Read(string file) => (JsonObject)JsonNode.Parse(File.ReadAllText(Path.Combine(Folder, file)))!;
 
-    private static JsonObject Known(JsonNode? node, params ReadOnlySpan<string> known)
+    internal static JsonObject Known(JsonNode? node, params ReadOnlySpan<string> known)
     {
         var one = Assert.IsType<JsonObject>(node);
         foreach (var (key, _) in one) Assert.True(known.Contains(key), $"不认识的字段 {key}：{one.ToJsonString()}");
         return one;
     }
 
-    private static IEnumerable<JsonObject> Each(JsonNode? list, params string[] known)
+    internal static IEnumerable<JsonObject> Each(JsonNode? list, params string[] known)
     {
         var all = Assert.IsType<JsonArray>(list);
         Assert.NotEmpty(all);
@@ -203,6 +200,38 @@ public class SyncCaseTests
             Repo(repo);
         }
         Assert.Equal(["sha1", "sha256"], formats.Order());
+    }
+
+    private static void Push(JsonObject file)
+    {
+        Known(file, "about", "refusals", "refs", "hops");
+        foreach (var one in Each(file["refusals"], "say", "aside", "out"))
+        {
+            var verdict = new GitVerdict(false, Text(one, "say"), Text(one, "aside"));
+            Same(one, Text(one, "out"), verdict.IsRace ? "race" : verdict.IsPolicy ? "policy" : "later");
+        }
+        foreach (var one in Each(file["refs"], "name", "branch", "bytes", "out"))
+        {
+            object Got()
+            {
+                try
+                {
+                    var refs = GitWire.ReadRefs(Bytes(one, "bytes"), GitFormat.Sha1);
+                    var branch = Text(one, "branch") is { Length: > 0 } wanted ? wanted : refs.Default;
+                    return refs.Tip(branch) is { } head ? new JsonObject { ["head"] = head, ["branch"] = branch }.ToJsonString() : "empty";
+                }
+                catch (Trouble trouble)
+                {
+                    return trouble.Code switch { TroubleCode.NotFound => "missing", TroubleCode.BadServer => "cut", _ => trouble.Message };
+                }
+            }
+            Same(one, one["out"] is JsonObject at ? Known(at, "head", "branch").ToJsonString() : Text(one, "out"), Got());
+        }
+        foreach (var one in Each(file["hops"], "from", "to", "out", "key"))
+        {
+            var (follows, keepsKey) = GitAddress.Hop(new Uri(Text(one, "from")), new Uri(Text(one, "to")));
+            Same(one, (Text(one, "out"), one["key"]!.GetValue<bool>()), (follows ? "follow" : "stop", follows && keepsKey));
+        }
     }
 
     private static void Repo(JsonObject repo)

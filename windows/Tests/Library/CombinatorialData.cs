@@ -3,10 +3,10 @@ using Xunit.Sdk;
 
 namespace Markio.Tests.Library;
 
-/// <summary>两样东西两两搭配，给的是各有几种。</summary>
+/// <summary>几样东西各种搭配都来一遍，给的是各有几种。</summary>
 [AttributeUsage(AttributeTargets.Method)]
-internal sealed class CombinatorialDataAttribute(int first, int second) : DataAttribute
+internal sealed class CombinatorialDataAttribute(params int[] counts) : DataAttribute
 {
     public override IEnumerable<object[]> GetData(MethodInfo test) =>
-        from one in Enumerable.Range(0, first) from other in Enumerable.Range(0, second) select (object[])[one, other];
+        counts.Aggregate((IEnumerable<object[]>)[[]], (all, count) => from one in all from next in Enumerable.Range(0, count) select (object[])[.. one, next]);
 }

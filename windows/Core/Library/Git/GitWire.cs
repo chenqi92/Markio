@@ -10,7 +10,26 @@ internal sealed record GitTalents(GitFormat Format, bool CanFilter, bool TellsUn
 /// <summary>仓库里有哪些分支，各在哪个提交上。</summary>
 /// <param name="Head">默认的那一条，<c>refs/heads/</c> 开头。对面没说是空的。</param>
 /// <param name="IsUnborn">默认的那一条还没有提交。</param>
-internal sealed record GitRefs(string? Head, bool IsUnborn, IReadOnlyDictionary<string, string> Branches);
+internal sealed record GitRefs(string? Head, bool IsUnborn, IReadOnlyDictionary<string, string> Branches)
+{
+    /// <summary>没说要哪一条的时候看哪一条。</summary>
+    public string Default
+    {
+        get
+        {
+            if (Head?.StartsWith(GitWire.Branches, StringComparison.Ordinal) == true) return Head[GitWire.Branches.Length..];
+            string[] all = [.. Branches.Keys.Select(name => name[GitWire.Branches.Length..]).Order(StringComparer.Ordinal)];
+            return ((string[])["main", "master"]).FirstOrDefault(all.Contains) ?? all.FirstOrDefault() ?? "main";
+        }
+    }
+
+    /// <summary>
+    /// 这条分支在哪个提交上，一个提交都没有的仓库是空的。别的分支还在、只有它没了的要报错：绝不能当成文件都删了，HEAD 还指着它也不算数。
+    /// </summary>
+    public string? Tip(string branch) => Branches.TryGetValue(GitWire.Branches + branch, out var tip) ? tip : Branches.Count == 0 ? null : throw Missing(branch);
+
+    public static Trouble Missing(string branch) => new(TroubleCode.NotFound, $"对面没有“{branch}”这条分支");
+}
 
 /// <summary>推过去以后对面怎么说。</summary>
 /// <param name="IsTaken">收了没有，空的是没说完，成没成都有可能。</param>

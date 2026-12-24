@@ -13,8 +13,13 @@ public sealed record Place(PlaceId Id, string Name, Origin Origin, bool IsReadOn
 [JsonDerivedType(typeof(WebDav), "webdav")]
 [JsonDerivedType(typeof(S3), "s3")]
 [JsonDerivedType(typeof(Git), "git")]
+[JsonDerivedType(typeof(OneDrive), "onedrive")]
+[JsonDerivedType(typeof(Dropbox), "dropbox")]
 public abstract record Origin
 {
+    /// <summary>和别处同步着的，不只是这台电脑上的一个文件夹。</summary>
+    public bool IsRemote => this is not (Own or Folder);
+
     /// <summary>应用自己建的文件夹，资源管理器里也看得见。</summary>
     public sealed record Own : Origin;
 
@@ -32,6 +37,17 @@ public abstract record Origin
     /// <param name="User">有的地方光有令牌不够，还要账号名。</param>
     /// <param name="Author">提交时写的名字，和 <paramref name="Mail"/> 一样，空着就照账号名写一个。</param>
     public sealed record Git(string Address, string Branch = "", string Path = "", string User = "", string Author = "", string Mail = "") : Origin;
+
+    /// <summary>OneDrive 里的一个文件夹。都空着的是整个盘，拿它去 <see cref="ILibrary.Folders(Origin, string, CancellationToken)"/> 往里挑。</summary>
+    /// <param name="Id">文件夹的编号，改了名、挪了地方也还是它。不给人看。</param>
+    /// <param name="Path">在盘里的位置，给人看的。</param>
+    /// <param name="IsChina">世纪互联的那一种，登录用 <see cref="Services.China"/>。</param>
+    public sealed record OneDrive(string Id = "", string Path = "", bool IsChina = false) : Origin;
+
+    /// <summary>Dropbox 里的一个文件夹。</summary>
+    /// <param name="Path">像 <c>/笔记</c>，空的是整个。</param>
+    /// <param name="Account">是谁的，连上以后补上。</param>
+    public sealed record Dropbox(string Path = "", string Account = "") : Origin;
 }
 
 /// <summary>一处来源这会儿怎么样。</summary>
@@ -50,6 +66,15 @@ public sealed record PlaceStatus
     /// <summary>对面不让写了（受保护的分支这类），它的原话。这时只收不发，人点了再试才接着发。</summary>
     public string? Refused { get; init; }
 
+    /// <summary>对面让歇一会儿（<see cref="TroubleCode.Busy"/>），到这个时候自己再试。</summary>
+    public DateTimeOffset? Until { get; init; }
+
+    /// <summary>还要歇几秒，不在歇着的是空的。到点了、还没开始试的那一下是零。</summary>
+    public int? Seconds(DateTimeOffset? now = null) => Until is { } end ? (int)Math.Clamp(Math.Ceiling((end - (now ?? DateTimeOffset.UtcNow)).TotalSeconds), 0, int.MaxValue) : null;
+
+    /// <summary>没同步成的原因，照这一刻说：还要歇几秒是一直在变的。</summary>
+    public string? Why(DateTimeOffset? now = null) => Seconds(now) switch { null => Trouble, 0 => "正要再试", { } left => $"过 {left} 秒再试" };
+
     /// <summary>这一趟要做的不少，做到第几件了。几件小事一眨眼就完，不说。</summary>
     public Progress? Progress { get; init; }
 
@@ -66,6 +91,7 @@ public sealed record PlaceStatus
     {
         TroubleCode.BadCredentials or TroubleCode.NotFound or TroubleCode.NoPermission => true,
         TroubleCode.Offline or TroubleCode.Slow or TroubleCode.BadServer => LastSynced is not { } last || last < (now ?? DateTimeOffset.UtcNow).AddDays(-1),
+        TroubleCode.Busy => LastSynced < (now ?? DateTimeOffset.UtcNow).AddDays(-1),
         _ => false,
     };
 }

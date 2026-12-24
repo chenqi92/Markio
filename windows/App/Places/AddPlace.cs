@@ -34,7 +34,7 @@ internal sealed class AddPlace(MainWindow window, AppModel model)
             case Origin.Folder:
                 await Relocate(place, root);
                 break;
-            case Origin.Own or Origin.Git:
+            case Origin.Own or Origin.Git or Origin.OneDrive or Origin.Dropbox:
                 await model.Library.Refresh(place.Id);
                 break;
             default:

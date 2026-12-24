@@ -35,7 +35,7 @@ internal sealed partial class World : IDisposable
     private readonly IFakeServer server;
     private readonly List<Device> devices;
 
-    /// <summary>两台的磁盘不分大小写，一台分。</summary>
+    /// <summary>名字只差大小写的混着用。两台的磁盘不分大小写，一台分；对面自己就不分的，三台都不分。</summary>
     private readonly bool isMixed;
 
     /// <summary>写过、没被人删掉的记号。</summary>
@@ -57,11 +57,16 @@ internal sealed partial class World : IDisposable
 
     public List<string> Log { get; } = [];
 
-    public World(ulong seed, Func<Func<DateTimeOffset>, IFakeServer> server, bool losesBooks = false, bool isMixed = false)
+    /// <summary>
+    /// 只在一开始就说好的几篇里添行、换行、删行，不新建、不改名、不整篇删。合并的起点要是用错了，哪怕一个字没丢，也会有一句写成两句、删掉的又回来：这样走才看得出来。
+    /// </summary>
+    private readonly bool isPlain;
+
+    public World(ulong seed, Func<Func<DateTimeOffset>, IFakeServer> server, bool losesBooks = false, bool isMixed = false, bool isPlain = false)
     {
-        (dice, this.server, this.losesBooks, this.isMixed) = (new Dice(seed), server(clock.Now), losesBooks, isMixed);
+        (dice, this.server, this.losesBooks, this.isMixed, this.isPlain) = (new Dice(seed), server(clock.Now), losesBooks, isMixed, isPlain);
         IsBatched = this.server is FakeGit;
-        devices = [new("手机", false), new("电脑", isMixed), new("平板", isMixed)];
+        devices = [new("手机", isMixed && this.server is FakeCloud), new("电脑", isMixed), new("平板", isMixed)];
     }
 
     public void Dispose() => devices.ForEach(device => device.Dispose());
@@ -94,6 +99,17 @@ internal sealed partial class World : IDisposable
         if (Watched is null) return;
         Log.Add($"    {devices[who].Name} {ask.Method} {ask.Url.AbsolutePath.Split('/')[^1]} {ask.Header("Destination")?.Split('/')[^1]} {result} {string.Join(',', Tokens(ask.Body?.Text() ?? "").Order())}");
         Watch($"{devices[who].Name} {ask.Method}");
+        foreach (var path in spots.Select(spot => spot[(spot.IndexOf(':') + 1)..]).Distinct()) Log.Add($"      {devices[who].Name} 的账本 {path} {Noted(who, path)}");
+    }
+
+    /// <summary>账本上说好的那一版里有没有盯着的记号，是哪一版，还有几笔没把握的。</summary>
+    private string Noted(int who, string path)
+    {
+        using var ledger = new Ledger(devices[who].Books.File("同步.sqlite"));
+        var sent = string.Join('、', ledger.SentTo(path).Select(one => $"{(one.IsHeard ? "写好了" : "没回音")} {Has(one.Before)}→{Has(one.Mine)}"));
+        return ledger.Bases().GetValueOrDefault(path) is { } agreed ? $"{Has(agreed.Hash)} @{agreed.Version.Tag} {sent}" : $"没说好 {sent}";
+
+        string Has(string? hash) => hash is null ? "空" : ledger.Text(hash)?.Text() is not { } text ? "原文没留" : text.Contains($"〔{Watched}〕") ? "有" : "无";
     }
 
     // 人在改
@@ -137,6 +153,11 @@ internal sealed partial class World : IDisposable
         var device = devices[who];
         var (names, files) = (isMixed ? Twins : Names, device.Disk.All());
         var (wanted, roll) = (names[dice.Roll(0, names.Length - 1)], dice.Roll(0, 99));
+        if (isPlain)
+        {
+            Tweak(who, dice.Roll(0, 2) + ".md");
+            return;
+        }
         // 磁盘上可能是另一种拼法。
         var name = files.Keys.FirstOrDefault(path => Paths.Same(path, wanted)) ?? files.Keys.FirstOrDefault(path => device.IsSame(path, wanted)) ?? wanted;
         if (name != wanted && Blind.IsSame(name, wanted) && !Paths.Same(name, wanted) && roll < 30)
@@ -183,6 +204,49 @@ internal sealed partial class World : IDisposable
         Write(text, name, old, who);
     }
 
+    /// <summary>一份副本都没留过，删掉的有没有回来才看得准。</summary>
+    public bool IsClean { get; private set; }
+
+    /// <summary>删掉过的记号，不许再回来。</summary>
+    private readonly HashSet<int> dead = [];
+
+    /// <summary>
+    /// 每一行是谁写的。只换、只删自己的那几行，也只在自己的一行后面添：两台不会把同一行改成两样，也不会添在别人正好删掉的一段中间。
+    /// 那两种照规矩宁可多留，删掉的会回来，分不清是不是合错了。
+    /// </summary>
+    private readonly Dictionary<int, int> owners = [];
+
+    private string Line(int who)
+    {
+        var line = $"第{Token()}段";
+        owners[count] = who;
+        return line;
+    }
+
+    /// <summary>添一行、换一行、删一行。每一行只有一个记号。</summary>
+    private void Tweak(int who, string name)
+    {
+        var device = devices[who];
+        if (device.Disk.Text(name) is not { } old) return;
+        var (lines, roll) = (old.Split('\n').Where(line => line.Length > 0).ToList(), dice.Roll(0, 99));
+        var own = Enumerable.Range(0, lines.Count).Where(at => Tokens(lines[at]).All(token => owners[token] == who)).ToList();
+        if (own.Count == 0) lines.Insert(dice.Roll(0, 1) * lines.Count, Line(who));
+        else if (roll < 45) lines.Insert(own[dice.Roll(0, own.Count - 1)] + 1, Line(who));
+        else if (own[dice.Roll(0, own.Count - 1)] is var at && roll < 75) lines[at] = Line(who);
+        else lines.RemoveAt(at);
+        var text = string.Concat(lines.Select(line => line + "\n"));
+        dead.UnionWith(Tokens(old).Except(Tokens(text)));
+        Log.Add($"{device.Name}：{name} +{string.Join(',', Tokens(text).Except(Tokens(old)))} -{string.Join(',', Tokens(old).Except(Tokens(text)))}");
+        Write(text, name, old, who);
+    }
+
+    /// <summary>几台都有一样的三篇，才开始各写各的。</summary>
+    private async Task Agree()
+    {
+        for (var at = 0; at < 3; at++) devices[0].Disk.Put(string.Concat(Enumerable.Range(0, 6).Select(line => Line(line % 3) + "\n")), $"{at}.md");
+        await Calm();
+    }
+
     // 同步
 
     private (Engine, Ledger) Open(int who, ITransport transport)
@@ -194,8 +258,12 @@ internal sealed partial class World : IDisposable
     private void BreakNetwork(int odds)
     {
         var fate = new Dice((ulong)dice.Roll(0, int.MaxValue - 1));
-        server.Plan = ask => fate.Roll(0, 99) >= odds ? null : (server.IsList(ask) ? "LIST" : ask.Method, fate.Roll(0, 5)) switch
+        // 网盘还会嫌太快；OneDrive 的标记没人动也会长。
+        var (cloud, kinds) = (server as FakeCloud, server is FakeCloud ? 7 : 5);
+        server.Plan = ask => fate.Roll(0, 99) >= odds ? null : (server.Verb(ask), fate.Roll(0, kinds)) switch
         {
+            (_, 6) => new Fault.Slow(1),
+            (_, 7) => Grow(),
             ("LIST", 0) => new Fault.HalfList(),
             ("LIST", 1) => new Fault.EmptyList(),
             ("LIST", 2) or ("GET", 0) => new Fault.Login(),
@@ -204,7 +272,29 @@ internal sealed partial class World : IDisposable
             (_, 4) => new Fault.Lost(),
             _ => new Fault.ReplyLost(),
         };
+
+        Fault? Grow()
+        {
+            if (cloud!.IsOne) cloud.Bump();
+            return null;
+        }
     }
+
+    /// <summary>有人在网页上给一整夹改名、挪地方，里面有什么都跟着走。</summary>
+    private void Shuffle()
+    {
+        if (server is not FakeCloud { IsOne: true } cloud || isMixed || !Percent(20)) return;
+        var folders = cloud.Folders.Where(path => !Skipped.HidesPath(path)).ToList();
+        if (folders.Count == 0) return;
+        var (from, to) = (folders[dice.Roll(0, folders.Count - 1)], new[] { "读书", "网络", "日记", "图", "归档", "归档/旧的" }[dice.Roll(0, 5)]);
+        // 挪到自己里面、名字有人占着的不算。
+        if (folders.Contains(to, Paths.It) || Paths.IsInside(to, from)) return;
+        Log.Add($"网页：整夹 {from} → {to}");
+        cloud.Move(from, to);
+        Shuffles++;
+    }
+
+    public int Shuffles { get; private set; }
 
     /// <summary>几台设备同时同步，有的半路被关掉，有的同步到一半人又在改。</summary>
     private async Task SyncSome()
@@ -230,7 +320,10 @@ internal sealed partial class World : IDisposable
         });
         await Task.WhenAll(going.Select((who, at) => Task.Run(async () =>
         {
-            var (engine, ledger) = Open(who, new Line(who, stage, server, limits[at], (ask, result) => Trace(who, ask, result)));
+            var books = devices[who].Books;
+            // 真的被关掉，是当场就没了：后面收尾的那几步一步都没走，同步记录停在那一刻。
+            List<(string File, byte[] Data)>? then = null;
+            var (engine, ledger) = Open(who, new Line(who, stage, server, limits[at], (ask, result) => Trace(who, ask, result), () => then = Shot(books)));
             try
             {
                 await engine.Run(isHolding: holds[at]);
@@ -243,10 +336,24 @@ internal sealed partial class World : IDisposable
             finally
             {
                 ledger.Dispose();
+                if (then is not null)
+                {
+                    foreach (var file in Directory.GetFiles(books.Root)) File.Delete(file);
+                    foreach (var (file, data) in then) File.WriteAllBytes(file, data);
+                }
                 stage.Leave();
             }
         })));
     }
+
+    /// <summary>同步记录这一刻在磁盘上的样子。还没并进去的那一份也要，共用的那一份打开时会重建。</summary>
+    private static List<(string, byte[])> Shot(Scratch books) => [.. Directory.GetFiles(books.Root).Where(file => !file.EndsWith("-shm", StringComparison.Ordinal)).Select(file =>
+    {
+        using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        var data = new byte[stream.Length];
+        stream.ReadExactly(data);
+        return (file, data);
+    })];
 
     /// <summary>网络好了，也没人再改，轮流同步到没事可做。</summary>
     private async Task Calm()
@@ -303,13 +410,26 @@ internal sealed partial class World : IDisposable
         }
         var lost = alive.Except(there.Values.SelectMany(Tokens)).Order().ToList();
         if (lost.Count > 0) throw new InvalidOperationException($"丢了 {string.Join('、', lost)}");
+        if (isPlain)
+        {
+            var twice = there.SelectMany(one => Tokens(one.Value).Where(token => Count(one.Value, token) > 1).Select(token => $"{one.Key} {token}")).ToList();
+            if (twice.Count > 0) throw new InvalidOperationException($"写了两遍 {string.Join('、', twice)}");
+            // 合不上、留了两份的，删掉的那一行在另一份里，不算。
+            IsClean = there.Count == 3;
+            var back = dead.Intersect(there.Values.SelectMany(Tokens)).Order().ToList();
+            // WebDAV 写完没核实成的那半分钟里，少了的一律当成被盖掉、宁可多留（Engine.Crossing），一百个种子里有四五个会这样；字没丢，也没有写两遍。
+            if (IsClean && server is not FakeDav && back.Count > 0) throw new InvalidOperationException($"删掉的又回来了 {string.Join('、', back)}");
+        }
+        if (server is FakeCloud { Wrong: { IsEmpty: false } wrong }) throw new InvalidOperationException(string.Join('\n', wrong));
     }
 
     public async Task Play(int days = 30)
     {
+        if (isPlain) await Agree();
         for (var day = 0; day < days; day++)
         {
             for (var times = dice.Roll(0, 3); times > 0; times--) Edit(dice.Roll(0, devices.Count - 1));
+            Shuffle();
             Watch("人改的");
             if (Percent(50)) BreakNetwork(20);
             else server.Plan = null;

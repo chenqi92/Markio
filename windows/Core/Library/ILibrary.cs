@@ -44,6 +44,20 @@ public interface ILibrary : IAsyncDisposable
     /// <summary>连接之前看看这个仓库：有哪些分支，这条分支上有哪些文件夹。地址先用 <see cref="GitAddress.Read"/> 认一遍。</summary>
     Task<GitRepo> Survey(Origin.Git origin, string secret, CancellationToken cancel = default);
 
+    /// <summary>
+    /// 连接 OneDrive、Dropbox 之前挑文件夹：<paramref name="at"/> 里面这一层有哪些。从 <c>new Origin.OneDrive()</c>、<c>new Origin.Dropbox()</c> 起，点进哪个就把它的
+    /// <see cref="CloudFolder.Origin"/> 再给过来；挑好了拿这个去 <see cref="AddRemote"/>。
+    /// </summary>
+    /// <param name="secret">登录换来的 <see cref="Grant.Secret"/>。</param>
+    Task<IReadOnlyList<CloudFolder>> Folders(Origin at, string secret, CancellationToken cancel = default);
+
+    /// <summary>在 <paramref name="at"/> 里面新建一个文件夹。</summary>
+    Task<CloudFolder> MakeFolder(string name, Origin at, string secret, CancellationToken cancel = default);
+
+    /// <summary>已经连着的来源换个文件夹，不用重新登录。挑好了去 <see cref="Reconnect"/>，密码空着。</summary>
+    Task<IReadOnlyList<CloudFolder>> Folders(Origin at, PlaceId place, CancellationToken cancel = default);
+    Task<CloudFolder> MakeFolder(string name, Origin at, PlaceId place, CancellationToken cancel = default);
+
     /// <summary>对面不让写、改成只收了的来源，再试一次能不能写。</summary>
     Task Retry(PlaceId place);
 
@@ -289,7 +303,10 @@ public interface ILibrary : IAsyncDisposable
     /// <param name="most">最多等这么久。等不及了走开，传着的也不会断在一半。</param>
     Task Flush(TimeSpan? most = null);
 
-    /// <summary>电脑睡醒了、网又通了、窗口回到前面：不管等到了哪里，马上看一遍、同步一趟。十秒内叫几次只算一次。</summary>
+    /// <summary>电脑睡醒了、网又通了、窗口回到前面：不管等到了哪里，马上看一遍、同步一趟。十秒内叫几次只算一次。窗口看不看得见，另外用 <see cref="Front"/> 说。</summary>
     void Wake();
+
+    /// <summary>有没有窗口看得见。有就挂着等对面说变了，一变马上取；都看不见了就不挂，隔一会儿看一次。没说过的当成看得见。</summary>
+    void Front(bool isFront);
     Task Stop();
 }

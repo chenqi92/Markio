@@ -39,14 +39,19 @@ internal sealed class Stage(int count, Func<int, int> choose)
 }
 
 /// <summary>一台设备连着服务器的那根线。走到第几个请求时整个应用被关掉。</summary>
-internal sealed class Line(int who, Stage stage, ITransport server, int left, Action<HttpAsk, string> trace) : ITransport
+/// <param name="cut">就是关掉的那一刻。</param>
+internal sealed class Line(int who, Stage stage, ITransport server, int left, Action<HttpAsk, string> trace, Action cut) : ITransport
 {
     private int left = left;
 
     public async Task<HttpReply> Send(HttpAsk ask, CancellationToken cancel)
     {
         await stage.Enter(who);
-        if (--left < 0) throw new OperationCanceledException();
+        if (--left < 0)
+        {
+            if (left == -1) cut();
+            throw new OperationCanceledException();
+        }
         try
         {
             var reply = await server.Send(ask, cancel);

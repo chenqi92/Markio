@@ -19,6 +19,9 @@ internal sealed class Key(string secret, SignIn signIn)
     /// <summary>登录的是哪一家。人自己填的是空的。</summary>
     public string? ServiceId => grant?.ServiceId;
 
+    /// <summary>登录的是谁，对面给的编号。人自己填的、对面没说的是空的。</summary>
+    public string? Account => grant?.Inside.Account;
+
     /// <summary>要存进密钥库的那一份。</summary>
     public string Secret
     {

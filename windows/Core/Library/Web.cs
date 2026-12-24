@@ -39,6 +39,7 @@ internal sealed class Web : ITransport, IStreams, IDisposable
 
     public async Task<HttpReply> Send(HttpAsk ask, CancellationToken cancel)
     {
+        var patience = ask.Patience ?? this.patience;
         using var idle = CancellationTokenSource.CreateLinkedTokenSource(cancel);
         idle.CancelAfter(patience);
         try

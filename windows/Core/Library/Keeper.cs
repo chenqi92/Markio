@@ -7,6 +7,9 @@ internal sealed class Keeper(Sites sites)
 {
     private bool isStarted;
 
+    /// <summary>有窗口看得见。都看不见以后不再挂着等。</summary>
+    private bool isFront = true;
+
     /// <summary>上次叫醒是什么时候。</summary>
     private long? woken;
 
@@ -23,12 +26,35 @@ internal sealed class Keeper(Sites sites)
         await sites.Rest();
     }
 
-    /// <summary>不管等到了哪里，马上看一遍，同步一趟。刚叫过的不算。</summary>
+    /// <summary>不管等到了哪里，马上看一遍，同步一趟。刚叫过的不算。看不看得见窗口是另一回事：网换了也会叫。</summary>
     public void Wake()
     {
         if (!isStarted || woken is { } last && Stopwatch.GetElapsedTime(last) < sites.Pace.Doze) return;
         woken = Stopwatch.GetTimestamp();
-        foreach (var place in sites.Places) Mind(place.Id);
+        foreach (var place in sites.Places)
+        {
+            // 断网时挂不住、正歇着的，睡以前挂着、其实早断了的，都重新挂一次。
+            Deafen(place.Id);
+            Mind(place.Id);
+        }
+    }
+
+    /// <summary>有窗口看得见，就挂着等对面说变了；都看不见了就不挂，隔一会儿看一次的照旧。</summary>
+    public void Front(bool isFront)
+    {
+        this.isFront = isFront;
+        foreach (var place in sites.Places)
+        {
+            if (isFront) Hark(place.Id);
+            else Deafen(place.Id);
+        }
+    }
+
+    private void Deafen(PlaceId place)
+    {
+        if (sites.Find(place) is not { } site) return;
+        site.Listening?.Cancel();
+        site.Listening = null;
     }
 
     /// <summary>写过还没传出去的，不等了，现在就传一趟。没传成的原因在状态里，下次接着来。</summary>
@@ -71,8 +97,9 @@ internal sealed class Keeper(Sites sites)
     {
         await Survey(place);
         if (!sites.IsRemote(place)) return;
-        // 太大、服务器没收的，人点了就再试一次。
-        if (sites.IsBatched(place)) sites.LedgerOf(place)?.Lighten();
+        // 太大、放不下没收的，人点了就再试一次。
+        if (sites.Site(place).Engine is { } engine) engine.Retry();
+        else sites.LedgerOf(place)?.Lighten();
         await Hurry(place, sites.Site(place));
     }
 
@@ -156,7 +183,8 @@ internal sealed class Keeper(Sites sites)
     private Trouble Noted(Exception error, string what, PlaceId place)
     {
         var trouble = Trouble.Of(error, what);
-        sites.Update(place, status => status with { Trouble = trouble.Message, Kind = trouble.Code });
+        DateTimeOffset? until = trouble.Wait is { } wait ? DateTimeOffset.UtcNow + wait : null;
+        sites.Update(place, status => status with { Trouble = trouble.Message, Kind = trouble.Code, Until = until });
         return trouble;
     }
 
@@ -184,7 +212,7 @@ internal sealed class Keeper(Sites sites)
             sites.Update(place, status => status with
             {
                 Held = [.. report.Held], Trouble = Words(report), Kind = report.Stopped?.Code ?? (report.Refused is null ? null : TroubleCode.NoPermission), Refused = report.Refused,
-                Untouched = [.. report.Untouched], LastSynced = report.Stopped is null ? now : status.LastSynced,
+                Until = null, Untouched = [.. report.Untouched], LastSynced = report.Stopped is null ? now : status.LastSynced,
             });
             if (report.Stopped is { } stopped) throw stopped;
             if (report.Troubles.Count == 0 && (report.Refused is not null || !report.IsWaiting)) site.Sent = written;
@@ -194,7 +222,8 @@ internal sealed class Keeper(Sites sites)
         catch (Exception error) when (error is not OperationCanceledException)
         {
             var trouble = Noted(error, "同步", place);
-            site.IsOverfull = trouble.Code == TroubleCode.TooLarge && sites.IsBatched(place);
+            site.IsOverfull = trouble.Code == TroubleCode.TooLarge;
+            if (trouble.Wait is { } wait) Resume(place, site, wait);
             throw trouble;
         }
         finally
@@ -234,6 +263,7 @@ internal sealed class Keeper(Sites sites)
             }
         }));
         if (!sites.IsRemote(place)) return;
+        Hark(place);
         site.Minding.Add(new Chore(sites.Lane, async cancel =>
         {
             var pause = sites.Pace.Sync;
@@ -241,7 +271,8 @@ internal sealed class Keeper(Sites sites)
             {
                 // 连不上就越等越久，别一直敲门。密码不对的，敲多了会被对面拉黑，等人来填。
                 var longest = sites.Pace.Sync * 15;
-                pause = site.IsOverfull || await IsDone(() => Sync(place)) ? sites.Pace.Sync : site.IsLockedOut ? longest : new[] { pause * 2, longest }.Min();
+                // 对面让歇一会儿的不算连不上，到点了自有人去试。
+                pause = site.IsOverfull || await IsDone(() => Sync(place)) || site.Status.Kind == TroubleCode.Busy ? sites.Pace.Sync : site.IsLockedOut ? longest : new[] { pause * 2, longest }.Min();
                 await Task.Delay(pause, cancel);
             }
         }));
@@ -304,6 +335,58 @@ internal sealed class Keeper(Sites sites)
             await IsDone(() => Sync(place));
         });
     }
+
+    /// <summary>歇够了接着来。</summary>
+    private void Resume(PlaceId place, Site site, TimeSpan wait)
+    {
+        if (!isStarted) return;
+        site.Resume?.Cancel();
+        site.Resume = new Chore(sites.Lane, async cancel =>
+        {
+            await Task.Delay(wait + TimeSpan.FromMilliseconds(50), cancel);
+            site.Resume = null;
+            await IsDone(() => Sync(place));
+        });
+    }
+
+    /// <summary>挂着等对面说变了，一变就同步，不用等到下一次去看。只有会这样说的来源才有。</summary>
+    private void Hark(PlaceId place)
+    {
+        if (!isStarted || !isFront || sites.Find(place) is not { Listening: null } site || sites.Place(place).Origin is not Origin.Dropbox) return;
+        site.Listening = new Chore(sites.Lane, async cancel =>
+        {
+            var pause = TimeSpan.Zero;
+            // 它说过歇一会儿再挂的，重新挂也要等到那时候。
+            if (Stopwatch.GetElapsedTime(Stopwatch.GetTimestamp(), site.ListenAgain) is { Ticks: > 0 } left) await Task.Delay(left, cancel);
+            while (!cancel.IsCancellationRequested)
+            {
+                var began = Stopwatch.GetTimestamp();
+                try
+                {
+                    // 还没列过、正等人来填密码的，过一会儿再看。
+                    if (site.IsStuck || site.Engine?.Ear is not { IsReady: true } ear) pause = new[] { sites.Pace.Settle, Shortest }.Max();
+                    else
+                    {
+                        var (hasChanged, rest) = await ear.Listen(cancel);
+                        site.ListenAgain = Stopwatch.GetTimestamp() + (long)(rest.TotalSeconds * Stopwatch.Frequency);
+                        // 只算挂着的时候：取目录等了很久才失败的，不是挂得稳。
+                        var isSteady = Stopwatch.GetElapsedTime(began) > sites.Pace.Steady;
+                        var isDone = !hasChanged || await IsDone(() => Sync(place));
+                        // 刚挂上就说变了，一次接一次的（自己传的也算），隔开一点，别转个不停。没取成的，标记还是旧的，一挂又会说变了。
+                        pause = isDone && (!hasChanged || isSteady) ? TimeSpan.Zero : new[] { pause * 2, Shortest }.Max();
+                        pause = new[] { new[] { pause, isDone ? sites.Pace.Sync : sites.Pace.Sync * 5 }.Min(), rest }.Max();
+                    }
+                }
+                catch (Trouble trouble)
+                {
+                    pause = trouble.Wait ?? new[] { new[] { pause * 2, sites.Pace.Settle, Shortest }.Max(), sites.Pace.Sync * 5 }.Min();
+                }
+                await Task.Delay(pause, cancel);
+            }
+        });
+    }
+
+    private static readonly TimeSpan Shortest = TimeSpan.FromMilliseconds(500);
 
     /// <summary>应用里刚写过，过一会儿同步出去。</summary>
     public void SyncSoon(PlaceId place)

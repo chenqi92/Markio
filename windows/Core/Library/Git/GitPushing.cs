@@ -67,7 +67,7 @@ internal sealed partial class GitRemote
             var (full, mode) = (Full(path), GitEntry.Plain);
             if (old is null) CheckRoom(full);
             else mode = Same(full, old).Mode;
-            var id = TagOf(data);
+            var id = HashOf(data);
             // 仓库里别处就有一样的，写上编号就行，不用再传一遍。
             var isThere = sight.HasFile(id);
             basket[full] = new Staged(id, mode, isThere ? null : data);
@@ -86,7 +86,7 @@ internal sealed partial class GitRemote
         }
     }
 
-    public Task Move(string from, string to, RemoteVersion version, RemoteTraits traits, CancellationToken cancel)
+    public Task<RemoteVersion> Move(string from, string to, RemoteVersion version, RemoteTraits traits, CancellationToken cancel)
     {
         lock (gate)
         {
@@ -95,7 +95,7 @@ internal sealed partial class GitRemote
             CheckRoom(fresh);
             basket[old] = new Staged(null, mode, null);
             basket[fresh] = new Staged(id, mode, null);
-            return Task.CompletedTask;
+            return Task.FromResult(version);
         }
     }
 

@@ -44,11 +44,18 @@ func Test长文不慢(t *testing.T) {
 		"[", "![", "[[", "*a ", "**a ", "_a", "`a``b```", "$a ", "<", "<a ", "<!--", "&", "[a](", "[a](<", "> ", "- a\n", "| a ", "|a|b|\n", "[^a]: ", "[a]: b\n",
 		"~~a", "==a", "(((", "a@b", "http://a", "# a\n", "\\", "a\n", "\n", "<b>", "</b>", "***a** ", "1. a\n\n", "```\na\n", "$$\n", "[^1]", "<details>\n",
 	} {
-		start := time.Now()
-		show(strings.Repeat(one, many/len(one)))
-		show("| a |\n| - |\n" + strings.Repeat(one, many/len(one)))
-		if spent := time.Since(start); spent > time.Second {
-			t.Errorf("%q 用了 %v", one, spent)
+		// 机器忙的时候偶尔会卡一下，连着三次都慢才算慢。
+		best := time.Hour
+		for range 3 {
+			start := time.Now()
+			show(strings.Repeat(one, many/len(one)))
+			show("| a |\n| - |\n" + strings.Repeat(one, many/len(one)))
+			if best = min(best, time.Since(start)); best <= time.Second {
+				break
+			}
+		}
+		if best > time.Second {
+			t.Errorf("%q 用了 %v", one, best)
 		}
 	}
 }

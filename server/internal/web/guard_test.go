@@ -31,12 +31,12 @@ func Test不让搜索引擎去的只有那几处(t *testing.T) {
 			return strings.HasPrefix(path, rule)
 		})
 	}
-	for _, path := range []string{"/ask", "/ask?q=1", "/q/abc", "/desk", "/desk/", "/desk/books", "/dav", "/dav/", "/dav/a.md"} {
+	for _, path := range []string{"/ask", "/ask?q=1", "/q/abc", "/desk", "/desk/", "/desk/books", "/dav", "/dav/", "/dav/a.md", "/in", "/in?to=x", "/in/abcd-efgh", "/api/v1/site"} {
 		if !isBlocked(path) {
 			t.Errorf("%s 不该收", path)
 		}
 	}
-	for _, path := range []string{"/", "/davinci/", "/desk-setup/", "/desktop/a", "/asking/", "/ask-me/", "/quotes/", "/files/a.png"} {
+	for _, path := range []string{"/", "/davinci/", "/desk-setup/", "/desktop/a", "/asking/", "/ask-me/", "/quotes/", "/files/a.png", "/ink/", "/in-depth/a", "/apiary/"} {
 		if isBlocked(path) {
 			t.Errorf("%s 被误伤了", path)
 		}

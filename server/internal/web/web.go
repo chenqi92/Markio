@@ -4,6 +4,7 @@ package web
 import (
 	"bytes"
 	"compress/gzip"
+	"context"
 	"crypto/sha256"
 	"embed"
 	"encoding/hex"
@@ -15,22 +16,25 @@ import (
 	"net/http"
 	"net/netip"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/chenqi92/Markio/server/internal/bell"
 	"github.com/chenqi92/Markio/server/internal/dav"
 	"github.com/chenqi92/Markio/server/internal/disk"
 	"github.com/chenqi92/Markio/server/internal/hue"
 	"github.com/chenqi92/Markio/server/internal/keys"
+	"github.com/chenqi92/Markio/server/internal/model"
 	"github.com/chenqi92/Markio/server/internal/shelf"
 	"github.com/chenqi92/Markio/server/internal/skin"
 	"github.com/chenqi92/Markio/server/internal/talk"
 	"github.com/chenqi92/Markio/server/internal/tex"
 )
 
-//go:embed static pages
+//go:embed static pages diagrams
 var files embed.FS
 
 // Settings 是站主定的几样。
@@ -43,6 +47,11 @@ type Settings struct {
 	Closed bool `json:"closed,omitempty"`
 	// Zone 是网页上的时间按哪里的算，空的跟服务器。
 	Zone string `json:"zone,omitempty"`
+	// Address 是从外面打开网站的地址，提醒和客户端里的链接用它。
+	Address string  `json:"address,omitempty"`
+	Answers Answers `json:"answers,omitzero"`
+	Alerts  Alerts  `json:"alerts,omitzero"`
+	Keeping Keeping `json:"backup,omitzero"`
 }
 
 // Server 是整个服务端。
@@ -53,20 +62,36 @@ type Server struct {
 	keys   *keys.Keys
 	sync   *dav.Handler
 	pages  *template.Template
+	docs   *shelf.Library
 
 	mu       sync.RWMutex
 	settings Settings
+	secrets  Secrets
 	// preview 是站主正在看的、还没公开的样子。
 	preview *preview
 
 	// building 让后建好的网站一定是新的那一版。
 	building sync.Mutex
-	site     atomic.Pointer[shelf.Site]
+	stage    atomic.Pointer[stage]
 	look     atomic.Pointer[look]
 	// stirred 在库里有东西变了以后有一个。
 	stirred chan struct{}
 
-	asks, logins, devices *keys.Limit
+	asks, logins, devices, doors *keys.Limit
+
+	// answers 是一个人、everyone 是整个网站问模型的次数，answering 是同时在写的几份。
+	answers, everyone *keys.Limit
+	answering         chan struct{}
+	model             *model.Client
+	meter             *meter
+	written           written
+
+	bell   *bell.Bell
+	ringer ringer
+	keeper keeper
+	notes  notes
+	// started 是什么时候起来的。
+	started time.Time
 }
 
 // Open 打开数据文件夹和文档库。
@@ -85,13 +110,21 @@ func Open(library *shelf.Library, folder string) (*Server, error) {
 	}
 	s := &Server{
 		folder: folder, shelf: books, talk: questions, keys: owner, settings: Settings{Name: "Markio", Skin: skin.All()[0].ID, Loose: "随手记"}, stirred: make(chan struct{}, 1),
-		asks: keys.NewLimit(12, 10*time.Minute), logins: keys.NewLimit(8, 5*time.Minute), devices: keys.NewLimit(20, 5*time.Minute),
+		asks: keys.NewLimit(12, 10*time.Minute), logins: keys.NewLimit(8, 5*time.Minute), devices: keys.NewLimit(20, 5*time.Minute), doors: keys.NewLimit(10, 10*time.Minute),
+		answers: keys.NewLimit(10, 10*time.Minute), everyone: keys.NewLimit(60, 10*time.Minute), answering: make(chan struct{}, 4), model: model.NewClient(), bell: bell.New(),
+		docs: library, started: time.Now(),
 	}
 	if err := disk.Rescue(s.settingsFile(), &s.settings); err != nil {
 		return nil, err
 	}
+	if err := disk.Rescue(s.secretsFile(), &s.secrets); err != nil {
+		return nil, err
+	}
+	if s.meter, err = openMeter(folder, func() *time.Location { return zoneOf(s.current().Zone) }); err != nil {
+		return nil, err
+	}
 	s.sync = &dav.Handler{Root: library.Root(), Prefix: "/dav", Changed: s.stir}
-	s.pages = template.Must(template.New("").Funcs(template.FuncMap{"icon": icon, "day": s.dayOf, "moment": s.momentOf, "ago": s.agoOf, "size": sizeOf, "stem": titleOf}).ParseFS(files, "pages/*.html"))
+	s.pages = template.Must(template.New("").Funcs(template.FuncMap{"icon": icon, "day": s.dayOf, "moment": s.momentOf, "ago": s.agoOf, "size": sizeOf, "stem": titleOf, "comma": comma, "sections": func() []choice { return sections }}).ParseFS(files, "pages/*.html"))
 	s.dress()
 	s.rebuild()
 	books.OnChange(s.rebuild)
@@ -109,16 +142,25 @@ func (s *Server) current() Settings {
 	return s.settings
 }
 
-func (s *Server) change(how func(*Settings)) error {
+// adjust 改几样和网页的样子没关系的。
+func (s *Server) adjust(how func(*Settings)) error {
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	next := s.settings
 	how(&next)
+	if next == s.settings {
+		return nil
+	}
 	err := disk.Save(s.settingsFile(), next)
 	if err == nil {
 		s.settings = next
 	}
-	s.mu.Unlock()
-	if err != nil {
+	return err
+}
+
+// change 改完把整个网站重新排一遍。
+func (s *Server) change(how func(*Settings)) error {
+	if err := s.adjust(how); err != nil {
 		return err
 	}
 	s.dress()
@@ -130,12 +172,6 @@ func (s *Server) options(base string) shelf.Options {
 	return shelf.Options{Base: base, Loose: s.current().Loose, Math: tex.MathML, Code: hue.Paint}
 }
 
-func (s *Server) rebuild() {
-	s.building.Lock()
-	defer s.building.Unlock()
-	s.site.Store(s.shelf.Build(s.shelf.Public(), nil, s.options("")))
-}
-
 func (s *Server) stir() {
 	select {
 	case s.stirred <- struct{}{}:
@@ -144,7 +180,12 @@ func (s *Server) stir() {
 }
 
 // Watch 盯着文档库，打开了自动公开的文集跟着更新。同步进来的几秒以后就更新，在别处改的隔一分钟看一次。回收站每天收拾一遍。
+// 该提醒的、该备份的，也在这时候各管各的。
 func (s *Server) Watch(stop <-chan struct{}) {
+	ctx, leave := context.WithCancel(context.Background())
+	defer leave()
+	go every(ctx, 30*time.Second, func() { s.ring(ctx, time.Now()) })
+	go every(ctx, time.Minute, func() { s.keepOnTime(ctx, time.Now()) })
 	tick := time.NewTicker(time.Minute)
 	defer tick.Stop()
 	var swept time.Time
@@ -152,7 +193,7 @@ func (s *Server) Watch(stop <-chan struct{}) {
 		if time.Since(swept) > 24*time.Hour {
 			swept = time.Now()
 			if err := s.sync.Sweep(); err != nil {
-				log.Print("回收站没收拾完：", err)
+				s.note("回收站", "回收站没收拾完", err)
 			}
 		}
 		select {
@@ -172,7 +213,21 @@ func (s *Server) Watch(stop <-chan struct{}) {
 			}
 		}
 		if err := s.shelf.Refresh(); err != nil {
-			log.Print("没能自动更新：", err)
+			s.note("公开", "没能自动更新", err)
+		}
+	}
+}
+
+// every 隔一会儿做一次，做完了才开始等下一次。
+func every(ctx context.Context, long time.Duration, how func()) {
+	tick := time.NewTicker(long)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+			how()
 		}
 	}
 }
@@ -186,6 +241,10 @@ type asset struct {
 	kind string
 	data []byte
 	etag string
+	// zip 是压好了的，大的只压一次。空的就是没压。
+	zip func() []byte
+	// rule 是自己单独的规矩，空的跟着整个网站。
+	rule string
 }
 
 // look 是眼下的样子。地址里带着内容的编号，浏览器可以一直留着。
@@ -194,7 +253,9 @@ type look struct {
 	zone                *time.Location
 	attributes          template.HTMLAttr
 	style, desk, script string
-	files               map[string]asset
+	// draw 是画图表的那一小页，有图表的网页才用。
+	draw  string
+	files map[string]asset
 }
 
 func read(name string) string {
@@ -215,7 +276,7 @@ func (s *Server) dress() {
 	add := func(extension, kind, content string) string {
 		sum := sha256.Sum256([]byte(content))
 		name := hex.EncodeToString(sum[:8]) + extension
-		it.files[name] = asset{kind, []byte(content), `"` + name + `"`}
+		it.files[name] = asset{kind: kind, data: []byte(content), etag: `"` + name + `"`}
 		return "/look/" + name
 	}
 	fonts, own := skin.FontFaces("/look/"), it.skin.Styles(":root")
@@ -226,15 +287,50 @@ func (s *Server) dress() {
 	}
 	it.desk = add(".css", "text/css; charset=utf-8", fonts+own+every.String()+read("base.css")+read("doc.css")+read("site.css")+read("desk.css"))
 	it.script = add(".js", "text/javascript; charset=utf-8", read("site.js"))
+	it.files[artist().name] = artist().asset
+	var page bytes.Buffer
+	if err := s.pages.ExecuteTemplate(&page, "draw", map[string]string{
+		"Program": "/look/" + artist().name,
+		"Script":  add(".js", "text/javascript; charset=utf-8", "const looks={light:"+it.skin.Diagram(false)+",dark:"+it.skin.Diagram(true)+"};\n"+read("draw.js")),
+	}); err != nil {
+		panic(err)
+	}
+	it.draw = add(".html", "text/html; charset=utf-8", page.String())
+	drawing := it.files[strings.TrimPrefix(it.draw, "/look/")]
+	// 画图的程序要自己写样式，只有这一小页放行。它关在沙盒里，什么都取不到，网页自己的规矩不用松。
+	drawing.rule = "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'; sandbox allow-scripts"
+	it.files[strings.TrimPrefix(it.draw, "/look/")] = drawing
 	s.look.Store(it)
 }
+
+type program struct {
+	name string
+	asset
+}
+
+// artist 是画图表的程序，几兆大，编号和压缩都只算一次。
+var artist = sync.OnceValue(func() program {
+	data, err := files.ReadFile("diagrams/mermaid.min.js")
+	if err != nil {
+		panic(err)
+	}
+	sum := sha256.Sum256(data)
+	name := hex.EncodeToString(sum[:8]) + ".js"
+	return program{name, asset{kind: "text/javascript; charset=utf-8", data: data, etag: `"` + name + `"`, zip: sync.OnceValue(func() []byte {
+		var out bytes.Buffer
+		zip := gzip.NewWriter(&out)
+		_, _ = zip.Write(data)
+		_ = zip.Close()
+		return out.Bytes()
+	})}}
+})
 
 func (s *Server) serveLook(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	it, found := s.look.Load().files[name]
 	if !found && strings.HasSuffix(name, ".woff2") {
 		data, err := skin.Font(name)
-		it, found = asset{"font/woff2", data, `"` + name + `"`}, err == nil
+		it, found = asset{kind: "font/woff2", data: data, etag: `"` + name + `"`}, err == nil
 	}
 	if !found {
 		http.NotFound(w, r)
@@ -243,7 +339,17 @@ func (s *Server) serveLook(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", it.kind)
 	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 	w.Header().Set("ETag", it.etag)
-	http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(it.data))
+	if it.rule != "" {
+		w.Header().Set("Content-Security-Policy", it.rule)
+	}
+	data := it.data
+	if it.zip != nil && strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") && r.Header.Get("Range") == "" {
+		data = it.zip()
+		w.Header().Set("Content-Encoding", "gzip")
+		w.Header().Set("Vary", "Accept-Encoding")
+		w.Header().Set("ETag", "W/"+it.etag)
+	}
+	http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(data))
 }
 
 // ---------- 总入口 ----------
@@ -259,14 +365,25 @@ func (s *Server) Handler() http.Handler {
 		w.Header().Set("Cache-Control", "public, max-age=604800")
 		_, _ = w.Write(skin.Icon())
 	})
+	// 接口自己一套地址，不和文集的地址混在一起认。
+	api := http.NewServeMux()
+	s.routeAPI(api)
+	both := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			api.ServeHTTP(w, r)
+			return
+		}
+		site.ServeHTTP(w, r)
+	})
 	// 别的网站上的表单不能替站主按按钮。
 	guard := http.NewCrossOriginProtection()
 	guard.SetDenyHandler(http.HandlerFunc(s.refuse))
-	browsing := squeeze(secure(guard.Handler(site)))
+	browsing := squeeze(secure(guard.Handler(both)))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		defer func() {
 			if problem := recover(); problem != nil && problem != http.ErrAbortHandler {
 				log.Printf("%s %s 出错了：%v", r.Method, r.URL.Path, problem)
+				s.notes.add("网页", "有一页写到一半出错了")
 				w.WriteHeader(http.StatusInternalServerError)
 			}
 		}()
@@ -281,23 +398,61 @@ func (s *Server) Handler() http.Handler {
 
 // serveSync 是同步的入口，每台设备用自己的密码。
 func (s *Server) serveSync(w http.ResponseWriter, r *http.Request) {
+	_, status := s.device(r)
+	switch status {
+	case http.StatusOK:
+	case http.StatusTooManyRequests:
+		w.Header().Set("Retry-After", "60")
+		w.WriteHeader(status)
+		return
+	default:
+		w.Header().Set("WWW-Authenticate", `Basic realm="Markio", charset="UTF-8"`)
+		w.WriteHeader(status)
+		return
+	}
+	watched := &watcher{ResponseWriter: w}
+	s.sync.ServeHTTP(watched, r)
+	if watched.status >= http.StatusInternalServerError {
+		s.notes.add("同步", "有一次 "+r.Method+" 没成，回的是 "+strconv.Itoa(watched.status))
+	}
+}
+
+// device 看是哪台设备来的，密码写在 Basic 或者 Bearer 里。猜错太多次的先停一停。
+func (s *Server) device(r *http.Request) (keys.Device, int) {
 	who := visitor(r)
 	_, password, given := r.BasicAuth()
+	if bearer, found := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); found {
+		password, given = bearer, true
+	}
 	if !s.devices.Allows(who) {
-		w.Header().Set("Retry-After", "60")
-		w.WriteHeader(http.StatusTooManyRequests)
-		return
+		return keys.Device{}, http.StatusTooManyRequests
 	}
-	if !given || !s.keys.IsDevice(password) {
-		if given {
-			s.devices.Take(who)
+	if given {
+		if it, ok := s.keys.DeviceOf(password); ok {
+			return it, http.StatusOK
 		}
-		w.Header().Set("WWW-Authenticate", `Basic realm="Markio", charset="UTF-8"`)
-		w.WriteHeader(http.StatusUnauthorized)
-		return
+		s.devices.Take(who)
 	}
-	s.sync.ServeHTTP(w, r)
+	return keys.Device{}, http.StatusUnauthorized
 }
+
+// watcher 记下回的是几。
+type watcher struct {
+	http.ResponseWriter
+	status int
+}
+
+func (w *watcher) WriteHeader(status int) {
+	if w.status == 0 {
+		w.status = status
+	}
+	w.ResponseWriter.WriteHeader(status)
+}
+
+// ReadFrom 让大文件照旧直接从硬盘送到网上。
+func (w *watcher) ReadFrom(from io.Reader) (int64, error) { return io.Copy(w.ResponseWriter, from) }
+
+func (w *watcher) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 // visitor 是从哪里来的。前面有反向代理时看它转来的地址，直接连上来的不能自己说。
 func visitor(r *http.Request) string {
@@ -331,10 +486,13 @@ func isSecure(r *http.Request) bool {
 	return r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https"
 }
 
+// houseRule 是整个网站的规矩：只用自己的样式和脚本，不许写在标签里。
+const houseRule = "default-src 'none'; img-src 'self' https: data:; style-src 'self'; script-src 'self'; font-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
+
 func secure(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
-		h.Set("Content-Security-Policy", "default-src 'none'; img-src 'self' https: data:; style-src 'self'; script-src 'self'; font-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
+		h.Set("Content-Security-Policy", houseRule)
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "strict-origin-when-cross-origin")
 		next.ServeHTTP(w, r)
@@ -366,7 +524,8 @@ func (z *squeezer) WriteHeader(status int) {
 	if !z.decided {
 		z.decided = true
 		h, kind := z.Header(), z.Header().Get("Content-Type")
-		isText := strings.HasPrefix(kind, "text/") || strings.HasPrefix(kind, "application/json") || strings.Contains(kind, "xml")
+		// 边写边送的不压，压了要攒够一批才出得去。
+		isText := strings.HasPrefix(kind, "text/") && !strings.HasPrefix(kind, "text/event-stream") || strings.HasPrefix(kind, "application/json") || strings.Contains(kind, "xml")
 		if isText {
 			h.Add("Vary", "Accept-Encoding")
 		}
@@ -395,6 +554,8 @@ func (z *squeezer) Write(data []byte) (int, error) {
 	}
 	return z.ResponseWriter.Write(data)
 }
+
+func (z *squeezer) Unwrap() http.ResponseWriter { return z.ResponseWriter }
 
 func (z *squeezer) close() {
 	if z.zip != nil {

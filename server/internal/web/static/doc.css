@@ -62,7 +62,10 @@ mtd{text-align:center;padding:.3em .5em}
 mtext.mk-b{font-weight:700}
 mtext.mk-tt{font-family:var(--f-mono)}
 .doc .mk-math[data-tex]{font:.92em var(--f-mono);white-space:pre-wrap}
-.doc .mk-diagram pre{color:var(--ink2);font:13.5px/1.7 var(--f-mono)}
+.doc .mk-diagram{margin:0 0 1.1em;overflow-x:auto;scrollbar-width:thin}
+.doc .mk-diagram:has(>img){margin-block:1.4em}
+.doc .mk-diagram pre{color:var(--ink2);font:13.5px/1.7 var(--f-mono);margin:0}
+.doc .mk-diagram>img{display:block;margin:0 auto;border-radius:0;object-fit:contain}
 .doc .mk-callout{--k:var(--k5);margin:0 0 1.2em;padding:.85em 1.15em;border-radius:var(--R);background:color-mix(in srgb,var(--k) 8%,var(--page));box-shadow:inset 0 0 0 var(--lw) color-mix(in srgb,var(--k) 32%,transparent)}
 .doc .mk-callout:is([data-callout=tip],[data-callout=success]){--k:var(--k2)}
 .doc .mk-callout:is([data-callout=note],[data-callout=info],[data-callout=todo],[data-callout=abstract]){--k:var(--k3)}
@@ -144,6 +147,6 @@ mtext.mk-tt{font-family:var(--f-mono)}
   [data-surface=gutter]{--g:32px}
 }
 @media print{
-  .top,.aside,.pager,.copy,.skip{display:none!important}
+  .top,.aside,.pager,.copy,.skip,.drawer{display:none!important}
   .doc{max-width:none;background:none!important;border:0!important}
 }

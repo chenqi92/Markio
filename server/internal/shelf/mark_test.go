@@ -30,7 +30,7 @@ func (d desk) refresh() {
 
 func (d desk) auto(folder string) {
 	d.t.Helper()
-	if err := d.SetAuto(folder, true); err != nil {
+	if err := d.Set(folder, true, false); err != nil {
 		d.t.Fatal(err)
 	}
 	d.refresh()

@@ -17,6 +17,22 @@ var asking = []string{
 // 到处都有的虚字，带着它的两字组没有意义。
 const empty = "的了是在和与就都也还又很把被让给到吗呢吧啊呀么之其而且或但则因所以于这那我你他她它们个会能要有没不"
 
+// solid 是带着虚字、却有实在意思的词。没有它们，“会议”“功能”一个都找不到。
+var solid = set(`
+	会议 开会 例会 周会 晨会 早会 晚会 年会 大会 聚会 会员 会计 会话 会诊 社会 协会 机会 约会 体会 领会
+	能力 功能 性能 智能 技能 节能 能源 能量 职能 产能 要求 要点 要素 重要 主要 摘要 纪要 提要 有限 有效
+	所有 拥有 有关 有氧 持有 个人 个性 个税 都市 成都 首都 在线 存在 所在 和平 总和 饱和 到期 到达 报到
+	签到 到账 还款 归还 还原 还贷 供给 给水 补给 不同 不足 不锈 不良 是非 因素 原因 基因 被子 被告 棉被
+	让步 转让 就业 成就 就诊 目的 的士 了解 没收 沉没 规则 原则 把手 把关 所得 场所 厕所`)
+
+func set(words string) map[string]bool {
+	out := map[string]bool{}
+	for _, word := range strings.Fields(words) {
+		out[word] = true
+	}
+	return out
+}
+
 // little 是英文里的虚词。
 var little = map[string]bool{
 	"a": true, "an": true, "the": true, "to": true, "of": true, "in": true, "on": true, "is": true, "are": true, "be": true, "it": true, "i": true, "my": true, "do": true,
@@ -74,8 +90,9 @@ func split(chars []rune) []term {
 		switch this {
 		case han:
 			for at := i; at+1 < end; at++ {
-				if !strings.ContainsRune(empty, chars[at]) && !strings.ContainsRune(empty, chars[at+1]) {
-					out = append(out, term{string(chars[at : at+2]), at, at + 2})
+				pair := string(chars[at : at+2])
+				if solid[pair] || !strings.ContainsRune(empty, chars[at]) && !strings.ContainsRune(empty, chars[at+1]) {
+					out = append(out, term{pair, at, at + 2})
 				}
 			}
 			if end-i == 1 && !strings.ContainsRune(empty, chars[i]) {

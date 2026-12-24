@@ -1,0 +1,749 @@
+{
+ "about": "服务端接口 /api/v1 的用例。按顺序做，做的事都算数。{id} 是 asked 里那个问题的编号，id 和时间在用例里写成固定的。auth 不写就是对的设备密码；ifNoneMatch、ifMatch 写 last 是同一样东西上一次给的编号（回一句对的是那个问题的），old 是一个过时的。reply 要和回来的一模一样，没有就是空的正文。",
+ "address": "https://docs.example.com",
+ "name": "茶馆",
+ "id": "0123456789abcdefghjkmnpq",
+ "time": "2026-12-24T03:04:05Z",
+ "docs": {
+  "茶/水.md": "# 泡茶的水\n\n## 绿茶\n\n绿茶水温八十五度正好。见 [[茶具]]。\n",
+  "茶/茶具.md": "# 茶具\n\n一只盖碗就够。\n",
+  "茶/草稿.md": "---\ndraft: true\n---\n# 还没想好\n",
+  "随笔.md": "# 随笔\n\n想到哪写到哪。\n"
+ },
+ "asked": "绿茶水温多少",
+ "missed": "怎么洗紫砂壶",
+ "steps": [
+  {
+   "name": "没带密码",
+   "method": "GET",
+   "path": "/api/v1/site",
+   "auth": "none",
+   "status": 401,
+   "reply": {
+    "error": {
+     "code": "unauthorized",
+     "message": "设备密码不对，或者已经收回了"
+    }
+   }
+  },
+  {
+   "name": "密码不对",
+   "method": "GET",
+   "path": "/api/v1/site",
+   "auth": "wrong",
+   "status": 401,
+   "reply": {
+    "error": {
+     "code": "unauthorized",
+     "message": "设备密码不对，或者已经收回了"
+    }
+   }
+  },
+  {
+   "name": "网站",
+   "method": "GET",
+   "path": "/api/v1/site",
+   "status": 200,
+   "reply": {
+    "api": 1,
+    "version": "2.0",
+    "name": "茶馆",
+    "address": "https://docs.example.com",
+    "takesQuestions": true,
+    "answers": false,
+    "waiting": 1
+   }
+  },
+  {
+   "name": "密码也能写在 Bearer 里",
+   "method": "GET",
+   "path": "/api/v1/site",
+   "auth": "bearer",
+   "status": 200,
+   "reply": {
+    "api": 1,
+    "version": "2.0",
+    "name": "茶馆",
+    "address": "https://docs.example.com",
+    "takesQuestions": true,
+    "answers": false,
+    "waiting": 1
+   }
+  },
+  {
+   "name": "全部文集，都还没公开",
+   "method": "GET",
+   "path": "/api/v1/books",
+   "status": 200,
+   "reply": {
+    "books": [
+     {
+      "folder": "",
+      "name": "随手记",
+      "color": 0,
+      "docs": 1,
+      "public": false,
+      "auto": false,
+      "few": false,
+      "articles": 0,
+      "changes": 0
+     },
+     {
+      "folder": "茶",
+      "name": "茶",
+      "color": 1,
+      "docs": 3,
+      "public": false,
+      "auto": false,
+      "few": false,
+      "articles": 0,
+      "changes": 0
+     }
+    ]
+   }
+  },
+  {
+   "name": "一本里有哪几篇",
+   "method": "GET",
+   "path": "/api/v1/book?folder=茶",
+   "status": 200,
+   "reply": {
+    "folder": "茶",
+    "name": "茶",
+    "color": 1,
+    "docs": 3,
+    "public": false,
+    "auto": false,
+    "few": false,
+    "articles": 0,
+    "changes": 0,
+    "notes": [
+     {
+      "path": "茶/草稿.md",
+      "title": "还没想好",
+      "state": "draft",
+      "public": false
+     },
+     {
+      "path": "茶/茶具.md",
+      "title": "茶具",
+      "state": "fresh",
+      "public": false
+     },
+     {
+      "path": "茶/水.md",
+      "title": "泡茶的水",
+      "state": "fresh",
+      "public": false
+     }
+    ],
+    "lost": [],
+    "pictures": 0,
+    "files": []
+   }
+  },
+  {
+   "name": "没有这一本",
+   "method": "GET",
+   "path": "/api/v1/book?folder=没有的",
+   "status": 404,
+   "reply": {
+    "error": {
+     "code": "no_book",
+     "message": "库里没有这一本"
+    }
+   }
+  },
+  {
+   "name": "还没公开的，要说公开哪几篇",
+   "method": "PUT",
+   "path": "/api/v1/book?folder=茶",
+   "body": {
+    "auto": true
+   },
+   "status": 400,
+   "reply": {
+    "error": {
+     "code": "no_docs",
+     "message": "还没公开的，要说公开哪几篇"
+    }
+   }
+  },
+  {
+   "name": "公开一本，只要其中一篇",
+   "method": "PUT",
+   "path": "/api/v1/book?folder=茶",
+   "body": {
+    "docs": [
+     "茶/水.md"
+    ]
+   },
+   "status": 200,
+   "reply": {
+    "folder": "茶",
+    "name": "茶",
+    "color": 1,
+    "docs": 3,
+    "public": true,
+    "url": "https://docs.example.com/%E8%8C%B6/",
+    "auto": false,
+    "few": false,
+    "articles": 1,
+    "changes": 0,
+    "notes": [
+     {
+      "path": "茶/草稿.md",
+      "title": "还没想好",
+      "state": "draft",
+      "public": false
+     },
+     {
+      "path": "茶/茶具.md",
+      "title": "茶具",
+      "state": "held",
+      "public": false
+     },
+     {
+      "path": "茶/水.md",
+      "title": "泡茶的水",
+      "state": "same",
+      "public": true,
+      "url": "https://docs.example.com/%E8%8C%B6/%E6%B0%B4"
+     }
+    ],
+    "lost": [
+     {
+      "title": "泡茶的水",
+      "count": 1
+     }
+    ],
+    "pictures": 0,
+    "files": []
+   }
+  },
+  {
+   "name": "编号没变就不用再给一遍",
+   "method": "GET",
+   "path": "/api/v1/book?folder=茶",
+   "ifNoneMatch": "last",
+   "status": 304
+  },
+  {
+   "name": "别的变过了就给新的",
+   "method": "GET",
+   "path": "/api/v1/books",
+   "ifNoneMatch": "old",
+   "status": 200,
+   "reply": {
+    "books": [
+     {
+      "folder": "",
+      "name": "随手记",
+      "color": 0,
+      "docs": 1,
+      "public": false,
+      "auto": false,
+      "few": false,
+      "articles": 0,
+      "changes": 0
+     },
+     {
+      "folder": "茶",
+      "name": "茶",
+      "color": 1,
+      "docs": 3,
+      "public": true,
+      "url": "https://docs.example.com/%E8%8C%B6/",
+      "auto": false,
+      "few": false,
+      "articles": 1,
+      "changes": 0
+     }
+    ]
+   }
+  },
+  {
+   "name": "别处刚改过，不能盖掉",
+   "method": "PUT",
+   "path": "/api/v1/book?folder=茶",
+   "ifMatch": "old",
+   "body": {
+    "docs": []
+   },
+   "status": 412,
+   "reply": {
+    "error": {
+     "code": "changed",
+     "message": "别处刚改过，先拿新的再改"
+    }
+   }
+  },
+  {
+   "name": "一篇的情形",
+   "method": "GET",
+   "path": "/api/v1/note?path=茶/茶具.md",
+   "status": 200,
+   "reply": {
+    "path": "茶/茶具.md",
+    "title": "茶具",
+    "state": "held",
+    "public": false,
+    "folder": "茶",
+    "few": false
+   }
+  },
+  {
+   "name": "公开一篇，别的不动",
+   "method": "PUT",
+   "path": "/api/v1/note?path=茶/茶具.md",
+   "ifMatch": "last",
+   "status": 200,
+   "reply": {
+    "path": "茶/茶具.md",
+    "title": "茶具",
+    "state": "same",
+    "public": true,
+    "url": "https://docs.example.com/%E8%8C%B6/%E8%8C%B6%E5%85%B7",
+    "folder": "茶",
+    "few": false
+   }
+  },
+  {
+   "name": "整本已经公开了，不能借一篇改给谁看",
+   "method": "PUT",
+   "path": "/api/v1/note?path=茶/茶具.md",
+   "body": {
+    "few": true
+   },
+   "status": 409,
+   "reply": {
+    "error": {
+     "code": "few_differs",
+     "message": "这一本已经公开了，给谁看要在整本上改"
+    }
+   }
+  },
+  {
+   "name": "收回一篇",
+   "method": "DELETE",
+   "path": "/api/v1/note?path=茶/茶具.md",
+   "status": 200,
+   "reply": {
+    "path": "茶/茶具.md",
+    "title": "茶具",
+    "state": "held",
+    "public": false,
+    "folder": "茶",
+    "few": false
+   }
+  },
+  {
+   "name": "写着不公开的",
+   "method": "GET",
+   "path": "/api/v1/note?path=茶/草稿.md",
+   "status": 200,
+   "reply": {
+    "path": "茶/草稿.md",
+    "title": "还没想好",
+    "state": "draft",
+    "public": false,
+    "folder": "茶",
+    "few": false
+   }
+  },
+  {
+   "name": "写着不公开的，公开不了",
+   "method": "PUT",
+   "path": "/api/v1/note?path=茶/草稿.md",
+   "status": 404,
+   "reply": {
+    "error": {
+     "code": "no_note",
+     "message": "库里没有这一篇，或者它自己写着不公开"
+    }
+   }
+  },
+  {
+   "name": "没有这一篇",
+   "method": "GET",
+   "path": "/api/v1/note?path=茶/没有的.md",
+   "status": 404,
+   "reply": {
+    "error": {
+     "code": "no_note",
+     "message": "库里没有这一篇，或者它自己写着不公开"
+    }
+   }
+  },
+  {
+   "name": "名单里有写着不公开的，整个不做",
+   "method": "PUT",
+   "path": "/api/v1/book?folder=茶",
+   "body": {
+    "docs": [
+     "茶/水.md",
+     "茶/草稿.md"
+    ]
+   },
+   "status": 404,
+   "reply": {
+    "error": {
+     "code": "no_note",
+     "message": "库里没有这一篇，或者它自己写着不公开"
+    }
+   }
+  },
+  {
+   "name": "只改自动公开和给谁看，内容不动",
+   "method": "PUT",
+   "path": "/api/v1/book?folder=茶",
+   "body": {
+    "auto": true,
+    "few": true
+   },
+   "status": 200,
+   "reply": {
+    "folder": "茶",
+    "name": "茶",
+    "color": 1,
+    "docs": 3,
+    "public": true,
+    "url": "https://docs.example.com/%E8%8C%B6/",
+    "auto": true,
+    "few": true,
+    "articles": 1,
+    "changes": 0,
+    "notes": [
+     {
+      "path": "茶/草稿.md",
+      "title": "还没想好",
+      "state": "draft",
+      "public": false
+     },
+     {
+      "path": "茶/茶具.md",
+      "title": "茶具",
+      "state": "held",
+      "public": false
+     },
+     {
+      "path": "茶/水.md",
+      "title": "泡茶的水",
+      "state": "same",
+      "public": true,
+      "url": "https://docs.example.com/%E8%8C%B6/%E6%B0%B4"
+     }
+    ],
+    "lost": [
+     {
+      "title": "泡茶的水",
+      "count": 1
+     }
+    ],
+    "pictures": 0,
+    "files": []
+   }
+  },
+  {
+   "name": "没放进文件夹的那一本，名字是空的",
+   "method": "PUT",
+   "path": "/api/v1/note?path=随笔.md",
+   "body": {
+    "few": false
+   },
+   "status": 200,
+   "reply": {
+    "path": "随笔.md",
+    "title": "随笔",
+    "state": "same",
+    "public": true,
+    "url": "https://docs.example.com/notes/%E9%9A%8F%E7%AC%94",
+    "folder": "",
+    "few": false
+   }
+  },
+  {
+   "name": "不认识的字段",
+   "method": "PUT",
+   "path": "/api/v1/book?folder=茶",
+   "body": {
+    "docz": []
+   },
+   "status": 400,
+   "reply": {
+    "error": {
+     "code": "bad_request",
+     "message": "看不懂送来的 JSON"
+    }
+   }
+  },
+  {
+   "name": "不是 JSON",
+   "method": "PUT",
+   "path": "/api/v1/book?folder=茶",
+   "contentType": "text/plain",
+   "body": {
+    "auto": false
+   },
+   "status": 415,
+   "reply": {
+    "error": {
+     "code": "not_json",
+     "message": "要用 application/json 送"
+    }
+   }
+  },
+  {
+   "name": "等着回的问题",
+   "method": "GET",
+   "path": "/api/v1/questions?state=waiting",
+   "status": 200,
+   "reply": {
+    "waiting": 1,
+    "questions": [
+     {
+      "id": "0123456789abcdefghjkmnpq",
+      "question": "绿茶水温多少",
+      "state": "waiting",
+      "updated": "2026-12-24T03:04:05Z",
+      "count": 1,
+      "last": {
+       "mine": false,
+       "text": "绿茶水温多少",
+       "time": "2026-12-24T03:04:05Z"
+      }
+     }
+    ],
+    "more": false
+   }
+  },
+  {
+   "name": "一个问题从头到尾",
+   "method": "GET",
+   "path": "/api/v1/questions/{id}",
+   "status": 200,
+   "reply": {
+    "id": "0123456789abcdefghjkmnpq",
+    "question": "绿茶水温多少",
+    "state": "waiting",
+    "updated": "2026-12-24T03:04:05Z",
+    "count": 1,
+    "messages": [
+     {
+      "mine": false,
+      "text": "绿茶水温多少",
+      "time": "2026-12-24T03:04:05Z"
+     }
+    ]
+   }
+  },
+  {
+   "name": "可能用得上的几段",
+   "method": "GET",
+   "path": "/api/v1/questions/{id}/refs",
+   "status": 200,
+   "reply": {
+    "refs": [
+     {
+      "title": "泡茶的水",
+      "section": "绿茶",
+      "url": "https://docs.example.com/%E8%8C%B6/%E6%B0%B4#%E7%BB%BF%E8%8C%B6",
+      "path": "茶/水.md",
+      "text": "绿茶水温八十五度正好。见 未公开的内容。",
+      "link": "[[泡茶的水]]"
+     }
+    ]
+   }
+  },
+  {
+   "name": "回一句，访客马上看得到",
+   "method": "POST",
+   "path": "/api/v1/questions/{id}/messages",
+   "ifMatch": "last",
+   "body": {
+    "text": "八十五度，见 [[泡茶的水]]。"
+   },
+   "status": 200,
+   "reply": {
+    "id": "0123456789abcdefghjkmnpq",
+    "question": "绿茶水温多少",
+    "state": "answered",
+    "updated": "2026-12-24T03:04:05Z",
+    "count": 2,
+    "messages": [
+     {
+      "mine": false,
+      "text": "绿茶水温多少",
+      "time": "2026-12-24T03:04:05Z"
+     },
+     {
+      "mine": true,
+      "text": "八十五度，见 [[泡茶的水]]。",
+      "time": "2026-12-24T03:04:05Z"
+     }
+    ]
+   }
+  },
+  {
+   "name": "没收到回音又送一遍，不会说两次",
+   "method": "POST",
+   "path": "/api/v1/questions/{id}/messages",
+   "body": {
+    "text": "八十五度，见 [[泡茶的水]]。"
+   },
+   "status": 200,
+   "reply": {
+    "id": "0123456789abcdefghjkmnpq",
+    "question": "绿茶水温多少",
+    "state": "answered",
+    "updated": "2026-12-24T03:04:05Z",
+    "count": 2,
+    "messages": [
+     {
+      "mine": false,
+      "text": "绿茶水温多少",
+      "time": "2026-12-24T03:04:05Z"
+     },
+     {
+      "mine": true,
+      "text": "八十五度，见 [[泡茶的水]]。",
+      "time": "2026-12-24T03:04:05Z"
+     }
+    ]
+   }
+  },
+  {
+   "name": "空的不收",
+   "method": "POST",
+   "path": "/api/v1/questions/{id}/messages",
+   "body": {
+    "text": "  "
+   },
+   "status": 400,
+   "reply": {
+    "error": {
+     "code": "bad_text",
+     "message": "还没有写字"
+    }
+   }
+  },
+  {
+   "name": "标成解决了",
+   "method": "PUT",
+   "path": "/api/v1/questions/{id}",
+   "body": {
+    "state": "solved"
+   },
+   "status": 200,
+   "reply": {
+    "id": "0123456789abcdefghjkmnpq",
+    "question": "绿茶水温多少",
+    "state": "solved",
+    "updated": "2026-12-24T03:04:05Z",
+    "count": 2,
+    "messages": [
+     {
+      "mine": false,
+      "text": "绿茶水温多少",
+      "time": "2026-12-24T03:04:05Z"
+     },
+     {
+      "mine": true,
+      "text": "八十五度，见 [[泡茶的水]]。",
+      "time": "2026-12-24T03:04:05Z"
+     }
+    ]
+   }
+  },
+  {
+   "name": "只能改成这几种",
+   "method": "PUT",
+   "path": "/api/v1/questions/{id}",
+   "body": {
+    "state": "done"
+   },
+   "status": 400,
+   "reply": {
+    "error": {
+     "code": "bad_state",
+     "message": "只能改成 waiting、solved 或 spam"
+    }
+   }
+  },
+  {
+   "name": "没有这个问题",
+   "method": "GET",
+   "path": "/api/v1/questions/000000000000000000000000",
+   "status": 404,
+   "reply": {
+    "error": {
+     "code": "not_found",
+     "message": "没有这一样"
+    }
+   }
+  },
+  {
+   "name": "没写到的",
+   "method": "GET",
+   "path": "/api/v1/gaps",
+   "status": 200,
+   "reply": {
+    "gaps": [
+     {
+      "question": "怎么洗紫砂壶",
+      "count": 1,
+      "last": "2026-12-24T03:04:05Z"
+     }
+    ]
+   }
+  },
+  {
+   "name": "没写到的，不用管了",
+   "method": "DELETE",
+   "path": "/api/v1/gaps?question=怎么洗紫砂壶",
+   "status": 204
+  },
+  {
+   "name": "已经没有了",
+   "method": "DELETE",
+   "path": "/api/v1/gaps?question=怎么洗紫砂壶",
+   "status": 404,
+   "reply": {
+    "error": {
+     "code": "not_found",
+     "message": "没有这一样"
+    }
+   }
+  },
+  {
+   "name": "取消公开",
+   "method": "DELETE",
+   "path": "/api/v1/book?folder=茶",
+   "status": 204
+  },
+  {
+   "name": "已经没公开了",
+   "method": "DELETE",
+   "path": "/api/v1/book?folder=茶",
+   "status": 404,
+   "reply": {
+    "error": {
+     "code": "no_book",
+     "message": "库里没有这一本"
+    }
+   }
+  },
+  {
+   "name": "没有这个地址",
+   "method": "GET",
+   "path": "/api/v1/nothing",
+   "status": 404,
+   "reply": {
+    "error": {
+     "code": "not_found",
+     "message": "没有这一样"
+    }
+   }
+  }
+ ]
+}

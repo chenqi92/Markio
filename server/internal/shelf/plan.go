@@ -117,7 +117,43 @@ func (s *Shelf) PlanWith(folder string, held []string) (*Plan, error) {
 	if err != nil {
 		return nil, err
 	}
-	return s.planWith(files, folder, held, nil)
+	return s.planWith(files, folder, held, nil, "")
+}
+
+// ErrNoDoc 是没有这一篇，或者它自己写着不公开。
+var ErrNoDoc = errors.New("没有能公开的这一篇")
+
+// PlanNote 只公开或者只收回一篇，别的照现在公开着的样子。文集还没公开时，别的都留着不公开。
+func (s *Shelf) PlanNote(path string, isPublic bool) (*Plan, error) {
+	files, err := s.library.Files()
+	if err != nil {
+		return nil, err
+	}
+	folder := topOf(path)
+	so := s.Book(folder)
+	var held []string
+	if so != nil {
+		held = so.Held
+	} else if isPublic {
+		for _, it := range files {
+			if topOf(it.Path) == folder && text.IsDoc(it.Path) {
+				held = append(held, it.Path)
+			}
+		}
+	}
+	held = slices.DeleteFunc(slices.Clone(held), func(it string) bool { return it == path })
+	if !isPublic {
+		held = append(held, path)
+	}
+	plan, err := s.planWith(files, folder, held, s.lostMarks(files), path)
+	if err != nil {
+		return nil, err
+	}
+	at := slices.IndexFunc(plan.Items, func(it Item) bool { return it.Path == path })
+	if at < 0 || isPublic && (plan.Items[at].State == Draft || plan.Items[at].State == Broken) || so == nil && !isPublic {
+		return nil, ErrNoDoc
+	}
+	return plan, nil
 }
 
 func (s *Shelf) plan(files []File, folder string) (*Plan, error) {
@@ -125,21 +161,21 @@ func (s *Shelf) plan(files []File, folder string) (*Plan, error) {
 	if so := s.Book(folder); so != nil {
 		held = so.Held
 	}
-	return s.planWith(files, folder, held, s.lostMarks(files))
+	return s.planWith(files, folder, held, s.lostMarks(files), "")
 }
 
 // maxAsset 是一个附件最大多大，再大的不跟着公开。
 const maxAsset = 100 << 20
 
-// planWith 里的 lost 是原来留着、现在找不到了的几篇，新冒出来的和它们像，就接着留。
-func (s *Shelf) planWith(files []File, folder string, held []string, lost map[string][]uint32) (*Plan, error) {
+// planWith 里的 lost 是原来留着、现在找不到了的几篇，新冒出来的和它们像，就接着留。only 不空时只看这一篇，别的照现在公开着的样子。
+func (s *Shelf) planWith(files []File, folder string, held []string, lost map[string][]uint32, only string) (*Plan, error) {
 	so := s.Book(folder)
 	// 留着的整张名单照抄，眼下不在的也记着：回来的时候少记了一篇，自动公开就把它放出去了。
 	plan := &Plan{Folder: folder, Next: &Book{Folder: folder, Held: slices.Clone(held), Marks: map[string][]uint32{}}, blobs: map[string][]byte{}}
 	former := map[string]*Article{}
 	var shown []Asset
 	if so != nil {
-		plan.Next.Slug, plan.Next.Auto = so.Slug, so.Auto
+		plan.Next.Slug, plan.Next.Auto, plan.Next.Few = so.Slug, so.Auto, so.Few
 		shown = so.Assets
 		for path, mark := range so.Marks {
 			if slices.Contains(held, path) {
@@ -162,6 +198,8 @@ func (s *Shelf) planWith(files []File, folder string, held []string, lost map[st
 		article Article
 		wanted  string
 		targets []string
+		// isKept 是照公开着的样子，图片也不换新的。
+		isKept bool
 	}
 	var drafts []draft
 	// found 是认出来了的，原来的名字不用再记。
@@ -172,6 +210,27 @@ func (s *Shelf) planWith(files []File, folder string, held []string, lost map[st
 		}
 		item := Item{Path: file.Path, Title: text.Stem(file.Path), Group: groupOf(file.Path)}
 		was, isHeld := former[file.Path], slices.Contains(held, file.Path)
+		if only != "" && file.Path != only {
+			switch {
+			case isHeld:
+				item.State = Held
+				// 没有指纹，改了名就认不出来是留着的。
+				if plan.Next.Marks[file.Path] == nil {
+					if data, err := s.library.read(file.Path); err == nil {
+						if source, err := text.Decode(data); err == nil {
+							plan.Next.Marks[file.Path] = markOf(source)
+						}
+					}
+				}
+			case was != nil:
+				item.Title, item.State = was.Title, Same
+				drafts = append(drafts, draft{article: *was, targets: slices.Sorted(maps.Values(was.Links)), isKept: true})
+			default:
+				item.State = Fresh
+			}
+			plan.Items = append(plan.Items, item)
+			continue
+		}
 		data, err := s.library.read(file.Path)
 		if err != nil {
 			// 刚被别处删了，或者硬盘一时不听使唤，下次再看。还在却读不出来的先照公开着的样子，不然地址也跟着丢。
@@ -265,10 +324,17 @@ func (s *Shelf) planWith(files []File, folder string, held []string, lost map[st
 		delete(plan.Next.Marks, path)
 	}
 	for path, was := range former {
-		if _, there := sizes[path]; !there && !slices.ContainsFunc(drafts, func(it draft) bool { return it.article.Slug == was.Slug }) {
-			plan.Items = append(plan.Items, Item{Path: path, Title: was.Title, Group: groupOf(path), State: Gone})
-			plan.dropped++
+		_, there := sizes[path]
+		if there || slices.ContainsFunc(drafts, func(it draft) bool { return it.article.Slug == was.Slug }) {
+			continue
 		}
+		if only != "" && path != only {
+			plan.Items = append(plan.Items, Item{Path: path, Title: was.Title, Group: groupOf(path), State: Gone})
+			drafts = append(drafts, draft{article: *was, targets: slices.Sorted(maps.Values(was.Links)), isKept: true})
+			continue
+		}
+		plan.Items = append(plan.Items, Item{Path: path, Title: was.Title, Group: groupOf(path), State: Gone})
+		plan.dropped++
 	}
 	for _, it := range drafts {
 		public[it.article.Path] = true
@@ -292,6 +358,10 @@ func (s *Shelf) planWith(files []File, folder string, held []string, lost map[st
 			case !slices.ContainsFunc(plan.Next.Assets, func(it Asset) bool { return it.Path == target }):
 				if sizes[target].Size > maxAsset {
 					lost++
+					continue
+				}
+				if at := slices.IndexFunc(shown, func(it Asset) bool { return it.Path == target }); it.isKept && at >= 0 {
+					plan.Next.Assets = append(plan.Next.Assets, shown[at])
 					continue
 				}
 				s.addAsset(plan, target, shown)
@@ -448,7 +518,7 @@ func giveSlug(it *Article, wanted string, taken map[string]bool) {
 }
 
 // reserved 是网站自己用的地址，文集不能叫这些。
-var reserved = []string{"ask", "q", "desk", "dav", "files", "look", "feed", "robots.txt", "sitemap.xml", "favicon.ico", "api"}
+var reserved = []string{"ask", "q", "desk", "dav", "files", "look", "feed", "robots.txt", "sitemap.xml", "favicon.ico", "api", "in"}
 
 func (s *Shelf) bookSlug(folder string) string {
 	base := Slug(folder)

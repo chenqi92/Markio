@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"io/fs"
+	"log"
 	"maps"
 	"os"
 	"path/filepath"
@@ -51,6 +52,8 @@ type Book struct {
 	Slug   string `json:"slug"`
 	// Auto 是改过的和新写的自动公开。
 	Auto bool `json:"auto,omitempty"`
+	// Few 是只给几个人看，别人不知道有这一本。
+	Few bool `json:"few,omitempty"`
 	// Held 是留着不公开的几篇。
 	Held []string `json:"held,omitempty"`
 	// Marks 是留着的几篇各自的指纹，改了名、挪了地方照样认得出来。
@@ -81,6 +84,18 @@ type Shelf struct {
 	torn map[string]bool
 	// seen 是上一趟自动更新时的文件名单，没变就整趟跳过。
 	seen []File
+	// version 在名单换过一次后加一，volumes 是算好的全部文集，两样都没变就不用再读一遍文件。
+	version int
+	volumes *counted
+	// pins 是有几处正在抄整个数据文件夹，这时候不能清没人用的内容。
+	pins int
+}
+
+// counted 是算好的一次文集。
+type counted struct {
+	files   []File
+	version int
+	out     []Volume
 }
 
 type state struct {
@@ -102,6 +117,12 @@ func Open(library *Library, folder string) (*Shelf, error) {
 		s.state.Books = map[string]*Book{}
 	}
 	maps.DeleteFunc(s.state.Books, func(_ string, it *Book) bool { return it == nil })
+	// 后来才留给网站自己用的地址，以前公开的可能正叫这个。
+	for folder, it := range s.state.Books {
+		if slices.Contains(reserved, it.Slug) {
+			it.Slug = s.bookSlug(folder)
+		}
+	}
 	return s, nil
 }
 
@@ -218,7 +239,14 @@ func (s *Shelf) Volumes() ([]Volume, error) {
 	if err := s.giveColors(docs); err != nil {
 		return nil, err
 	}
+	s.mu.RLock()
+	version, known := s.version, s.volumes
+	s.mu.RUnlock()
+	if known != nil && known.version == version && slices.EqualFunc(known.files, files, File.isSame) {
+		return slices.Clone(known.out), nil
+	}
 	var out []Volume
+	isWhole := true
 	for folder, count := range docs {
 		volume := Volume{Folder: folder, Docs: count, Color: s.Color(folder), Book: s.Book(folder)}
 		if volume.Book != nil {
@@ -227,11 +255,17 @@ func (s *Shelf) Volumes() ([]Volume, error) {
 				return nil, err
 			}
 			volume.Changes = plan.Changes()
+			isWhole = isWhole && !plan.isPartial
 		}
 		out = append(out, volume)
 	}
 	compare := byName()
 	slices.SortFunc(out, func(a, b Volume) int { return compare(a.Folder, b.Folder) })
+	if isWhole {
+		s.mu.Lock()
+		s.volumes = &counted{files, version, slices.Clone(out)}
+		s.mu.Unlock()
+	}
 	return out, nil
 }
 
@@ -269,7 +303,10 @@ func (s *Shelf) giveColors(docs map[string]int) error {
 }
 
 // save 要在拿着锁的时候叫。
-func (s *Shelf) save() error { return disk.Save(s.file(), &s.state) }
+func (s *Shelf) save() error {
+	s.version++
+	return disk.Save(s.file(), &s.state)
+}
 
 // put 换上一个文集公开的样子，空的是收回。没存成的话手上的也不变，不然看着没有改动，网页就一直停在旧的。
 func (s *Shelf) put(folder string, next *Book) error {
@@ -330,21 +367,45 @@ func (s *Shelf) Withdraw(folder string) error {
 	return s.sweep()
 }
 
-// SetAuto 改要不要自动公开。
-func (s *Shelf) SetAuto(folder string, auto bool) error {
+// Set 改要不要自动公开、给谁看，公开的内容不动。没公开的不用改。
+func (s *Shelf) Set(folder string, auto, few bool) error {
+	s.work.Lock()
+	defer s.work.Unlock()
+	next := s.Book(folder)
+	if next == nil || next.Auto == auto && next.Few == few {
+		return nil
+	}
+	next.Auto, next.Few = auto, few
+	s.forget()
+	if err := s.put(folder, next); err != nil {
+		return err
+	}
+	s.changed()
+	return nil
+}
+
+// Pin 让公开过的内容先都留着，好让人整个抄走。抄完了叫一声返回的那个。
+func (s *Shelf) Pin() (release func()) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.seen = nil
-	if it := s.state.Books[folder]; it != nil {
-		it.Auto = auto
-	}
-	return s.save()
+	s.pins++
+	return sync.OnceFunc(func() {
+		s.mu.Lock()
+		s.pins--
+		s.mu.Unlock()
+		if err := s.sweep(); err != nil {
+			log.Print("没人用的内容没清完：", err)
+		}
+	})
 }
 
 // sweep 删掉没有文集再用的内容。
 func (s *Shelf) sweep() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.pins > 0 {
+		return nil
+	}
 	used := map[string]bool{}
 	for _, book := range s.state.Books {
 		for _, it := range book.Articles {

@@ -19,6 +19,8 @@
 
 /* 开头那一块：大的搜索框，或者一个问题和找到的回答 */
 .hero{background:var(--sunk);color:var(--ink);padding-block:52px 48px;border-bottom:var(--lw) solid var(--edge)}
+/* 问答页下面没有别的时，底色铺到底，不留一截白 */
+.top+.hero:last-of-type:not(:has(~main)){min-height:calc(100vh - 64px);min-height:calc(100dvh - 64px);border-bottom:0}
 .hero>div{display:grid;grid-template-columns:minmax(0,1fr) 168px;gap:32px 72px;align-items:start}
 .hero>div:not(:has(>.cover)){grid-template-columns:minmax(0,1fr)}
 .hero h1{font:var(--hw) var(--title)/1.28 var(--f-heading);letter-spacing:var(--track);color:var(--heading);text-wrap:balance;overflow-wrap:anywhere}
@@ -75,6 +77,31 @@
 .pager [rel=next]{grid-column:2;justify-content:flex-end;text-align:right}
 .jump{display:none!important}
 
+/* 画图表的那一小页：要有大小才量得出字宽，只露一个点，人看不见 */
+.drawer{position:fixed;left:0;bottom:0;width:1px;height:1px;overflow:hidden;opacity:0;pointer-events:none}
+.drawer iframe{width:1200px;height:900px;border:0}
+
+/* 模型写的回答：带着出处，字边来边排 */
+.answer{margin-top:28px;max-width:44em;padding-bottom:26px;border-bottom:var(--lw) solid color-mix(in srgb,currentColor 24%,transparent)}
+.answer+.quote,.answer+.lead{margin-top:26px}
+.answer h2{font:600 var(--ui2)/1.6 var(--f-ui);opacity:.85;margin-bottom:4px}
+.answer .words{font:17.5px/1.85 var(--f-text);overflow-wrap:anywhere}
+.answer .words>*{margin:0 0 .6em}
+.answer .words>:last-child{margin-bottom:0}
+.answer .words :is(ul,ol){padding-left:1.4em}
+.answer .words ul{list-style:disc}
+.answer .words ol{list-style:decimal}
+.answer .words strong{font-weight:650}
+.answer .words code{font:.875em/1.5 var(--f-mono)}
+.answer .cite{display:inline-block;min-width:1.5em;margin:0 .12em;padding:0 .35em;border-radius:min(var(--r),5px);font:600 .7em/1.65 var(--f-ui);text-align:center;vertical-align:.18em;box-shadow:inset 0 0 0 var(--lw) currentColor;opacity:.8}
+.answer .cite:hover{opacity:1}
+.answer .from{margin-top:12px;font:15px/1.6 var(--f-text)}
+.answer .from li{display:flex;gap:9px;align-items:baseline;padding:3px 0}
+.answer .from a:hover{text-decoration:underline;text-underline-offset:.24em}
+.answer .from i{flex:none;font:600 var(--ui2)/1.6 var(--f-ui);font-style:normal;opacity:.8;min-width:1.2em}
+.answer[aria-busy=true] .words:empty::before{content:"正在写";opacity:.7}
+.answer .btn{margin-top:2px}
+
 /* 问和答 */
 .quote{margin-top:30px;max-width:44em}
 .hero h1+.quote{margin-top:26px}
@@ -96,6 +123,14 @@
 .recent time{font:var(--ui2)/1.6 var(--f-ui);color:var(--ink3);flex:none}
 .empty{font:17px/1.8 var(--f-text);color:var(--ink2)}
 .say{color:var(--bad);font-weight:550}
+
+/* 填访问码 */
+.door{display:grid;place-items:center;min-height:100vh;min-height:100dvh;padding:24px}
+.door main{width:min(340px,100%);text-align:center}
+.door img{border-radius:17px}
+.door h1{font:var(--hw) 24px/1.4 var(--f-heading);color:var(--heading);margin:16px 0 22px;overflow-wrap:anywhere}
+.door form{display:grid;gap:12px;text-align:left;margin-top:14px}
+.door .btn{min-height:44px;font-size:16px}
 
 /* 一来一回 */
 .main.talk{max-width:728px;margin-inline:auto;padding-inline:24px}
@@ -151,6 +186,7 @@
 @media(max-width:640px){
   .top,.hero,.main{padding-inline:20px}
   .top{min-height:56px;gap:12px}
+  .top+.hero:last-of-type:not(:has(~main)){min-height:calc(100vh - 56px);min-height:calc(100dvh - 56px)}
   .hero{padding-block:28px 32px}
   .hero h1{font-size:min(var(--title),29px)}
   .hero>div{grid-template-columns:minmax(0,1fr) 84px;gap:22px}

@@ -48,7 +48,7 @@ func Test没变就整趟跳过(t *testing.T) {
 	}
 	d.publish("书")
 	check(t, "没有自动公开的，一次都不读", refresh(), 0)
-	if err := d.SetAuto("书", true); err != nil {
+	if err := d.Set("书", true, false); err != nil {
 		t.Fatal(err)
 	}
 	check(t, "第一趟要看清楚", refresh() > 0, true)
@@ -121,7 +121,7 @@ func Test坏了少了也建得起来(t *testing.T) {
 	if err := os.Remove(d.blob(articles["书/甲.md"].Hash)); err != nil {
 		t.Fatal(err)
 	}
-	if err := d.SetAuto("书", true); err != nil {
+	if err := d.Set("书", true, false); err != nil {
 		t.Fatal(err)
 	}
 	check(t, "又坏了", len(d.site().Torn), 1)
@@ -222,7 +222,7 @@ func Test名单没存成就还是原来的(t *testing.T) {
 	d := open(t, map[string]string{"书/甲.md": "# 甲", "茶/水.md": "# 水"})
 	d.publish("书")
 	d.publish("茶")
-	if err := d.SetAuto("书", true); err != nil {
+	if err := d.Set("书", true, false); err != nil {
 		t.Fatal(err)
 	}
 	called := 0
@@ -265,7 +265,7 @@ func Test读不到的先照旧(t *testing.T) {
 		t.Fatal(err)
 	}
 	d.publish("书")
-	if err := d.SetAuto("书", true); err != nil {
+	if err := d.Set("书", true, false); err != nil {
 		t.Fatal(err)
 	}
 	was := map[string]Article{}
@@ -320,7 +320,7 @@ func Test读不到的先照旧(t *testing.T) {
 func Test留着的回来还是留着(t *testing.T) {
 	d := open(t, map[string]string{"书/甲.md": "# 甲", "书/私房话.md": "# 私房话", "书/日记.md": "# 日记"})
 	d.publish("书", "书/私房话.md", "书/日记.md")
-	if err := d.SetAuto("书", true); err != nil {
+	if err := d.Set("书", true, false); err != nil {
 		t.Fatal(err)
 	}
 	refresh := func() {

@@ -3,6 +3,7 @@ package shelf
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"image"
 	"image/jpeg"
 	"os"
@@ -177,7 +178,7 @@ func Test自动公开(t *testing.T) {
 	d := open(t, map[string]string{"书/甲.md": "# 甲", "别的/乙.md": "# 乙"})
 	d.publish("书")
 	d.publish("别的")
-	if err := d.SetAuto("书", true); err != nil {
+	if err := d.Set("书", true, false); err != nil {
 		t.Fatal(err)
 	}
 	d.write("书/丙.md", "# 丙")
@@ -278,5 +279,119 @@ func Test去掉的只有不公开的(t *testing.T) {
 				t.Errorf("%s：%s\n得到 %s\n应为 %s", filepath.Base(file), it.Name, got, want)
 			}
 		}
+	}
+}
+
+func Test只公开一篇别的不动(t *testing.T) {
+	d := open(t, map[string]string{"书/甲.md": "# 甲\n\n甲的第一版。\n", "书/乙.md": "# 乙\n\n乙的第一版。\n", "书/丙.md": "# 丙\n\n还没写完。\n"})
+	note := func(path string, isPublic bool) {
+		t.Helper()
+		plan, err := d.PlanNote(path, isPublic)
+		if err == nil {
+			err = d.Publish(plan)
+		}
+		if err != nil {
+			t.Fatal(path, err)
+		}
+	}
+	shown := func() string {
+		var out []string
+		for _, book := range d.Build(d.Public(), nil, Options{}).Volumes {
+			for _, page := range book.Pages {
+				out = append(out, string(page.HTML))
+			}
+		}
+		return strings.Join(out, "")
+	}
+	note("书/甲.md", true)
+	if got := d.Book("书"); len(got.Articles) != 1 || len(got.Held) != 2 || len(got.Marks) != 2 {
+		t.Fatalf("公开一篇以后是 %+v", got)
+	}
+	note("书/乙.md", true)
+	// 改了两篇，只更新一篇。
+	d.write("书/甲.md", "# 甲\n\n甲的第二版。\n")
+	d.write("书/乙.md", "# 乙\n\n乙的第二版。\n")
+	note("书/乙.md", true)
+	if got := shown(); !strings.Contains(got, "甲的第一版") || !strings.Contains(got, "乙的第二版") || strings.Contains(got, "还没写完") {
+		t.Errorf("公开的是 %s", got)
+	}
+	// 新写的不会被当成留着的，也不会跟着出去。
+	d.write("书/丁.md", "# 丁\n\n刚写的。\n")
+	note("书/甲.md", false)
+	if got := shown(); strings.Contains(got, "甲的") || strings.Contains(got, "刚写的") || !strings.Contains(got, "乙的第二版") {
+		t.Errorf("收回一篇以后是 %s", got)
+	}
+	if got := d.Book("书"); !slices.Equal(slices.Sorted(slices.Values(got.Held)), []string{"书/丙.md", "书/甲.md"}) {
+		t.Errorf("留着的是 %v", got.Held)
+	}
+	for _, path := range []string{"书/没有.md", "没有/甲.md"} {
+		if _, err := d.PlanNote(path, true); !errors.Is(err, ErrNoDoc) {
+			t.Errorf("%s：%v", path, err)
+		}
+	}
+	d.write("书/戊.md", "---\ndraft: true\n---\n# 戊\n")
+	if _, err := d.PlanNote("书/戊.md", true); !errors.Is(err, ErrNoDoc) {
+		t.Errorf("写着不公开的：%v", err)
+	}
+}
+
+func Test抄走的时候不清旧的(t *testing.T) {
+	d := open(t, map[string]string{"书/甲.md": "# 甲\n\n第一版。\n"})
+	publish := func() {
+		t.Helper()
+		plan, err := d.Plan("书")
+		if err == nil {
+			err = d.Publish(plan)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	publish()
+	old := d.Book("书").Articles[0].Hash
+	release := d.Pin()
+	d.write("书/甲.md", "# 甲\n\n第二版。\n")
+	publish()
+	if _, err := d.Text(old); err != nil {
+		t.Error("还在抄就清掉了：", err)
+	}
+	release()
+	release()
+	if _, err := d.Text(old); err == nil {
+		t.Error("抄完了没有清")
+	}
+}
+
+func Test没变的不重新读一遍(t *testing.T) {
+	d := open(t, map[string]string{"书/甲.md": "# 甲\n\n第一版。\n"})
+	plan, err := d.Plan("书")
+	if err == nil {
+		err = d.Publish(plan)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	changes := func() int {
+		t.Helper()
+		out, err := d.Volumes()
+		if err != nil || len(out) != 1 {
+			t.Fatal(out, err)
+		}
+		return out[0].Changes
+	}
+	changes()
+	before := d.Library().reads.Load()
+	if changes() != 0 || d.Library().reads.Load() != before {
+		t.Error("什么都没变，又读了一遍")
+	}
+	d.write("书/甲.md", "# 甲\n\n第二版，长一些。\n")
+	if changes() != 1 {
+		t.Error("改过了没看出来")
+	}
+	if err := d.Set("书", false, true); err != nil {
+		t.Fatal(err)
+	}
+	if out, _ := d.Volumes(); !out[0].Book.Few {
+		t.Error("给谁看改了，名单还是旧的")
 	}
 }

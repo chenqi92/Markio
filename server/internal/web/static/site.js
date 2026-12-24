@@ -88,6 +88,76 @@
     pre.replaceWith(box); box.append(pre, button);
   }
 
+  // 图表：关在沙盒里的一小页来画，画好的当图片放上来。没画成的，原文还在那里
+  const figures = $$(".mk-diagram[data-source]"), drawer = document.body.dataset.draw;
+  if (figures.length && drawer) {
+    const night = matchMedia("(prefers-color-scheme:dark)"), wanted = new Set();
+    let frame = null, isReady = false;
+    const send = (i) => frame.contentWindow.postMessage({ id: i, source: figures[i].dataset.source, dark: night.matches }, "*");
+    const want = (i) => {
+      wanted.add(i);
+      if (isReady) return send(i);
+      if (frame) return;
+      frame = make("iframe", { src: drawer, tabIndex: -1, title: "" });
+      frame.setAttribute("sandbox", "allow-scripts");
+      const box = make("div", { className: "drawer" }, frame);
+      box.setAttribute("aria-hidden", "true");
+      document.body.append(box);
+    };
+    addEventListener("message", ({ data, source }) => {
+      if (!frame || source !== frame.contentWindow) return;
+      if (data.ready) { isReady = true; wanted.forEach(send); return; }
+      const figure = figures[data.id];
+      if (!figure || !data.svg || data.dark !== night.matches) return;
+      const picture = $("img", figure) || make("img", { alt: figure.dataset.source });
+      picture.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(data.svg)}`;
+      picture.width = data.width; picture.height = data.height;
+      // 窄屏上先缩，缩到六成再小就看不清了，改成左右滚
+      picture.style.minWidth = `${Math.round(data.width * 0.6)}px`;
+      if (!picture.isConnected) { $("pre", figure).hidden = true; figure.append(picture); }
+      dispatchEvent(new Event("markio-drawn"));
+    });
+    // 快滚到了才去取画图的程序，它有好几兆
+    const near = new IntersectionObserver((seen) => seen.forEach((it) => { if (it.isIntersecting) { near.unobserve(it.target); want(figures.indexOf(it.target)); } }), { rootMargin: "900px" });
+    figures.forEach((it) => near.observe(it));
+    night.addEventListener("change", () => { if (isReady) wanted.forEach(send); });
+    addEventListener("beforeprint", () => figures.forEach((_, i) => { if (!wanted.has(i)) want(i); }));
+  }
+
+  // 让模型照着找到的几段答一答。字边来边换，人一走请求就断，那边也停
+  const answer = $("[data-answer]");
+  if (answer) {
+    const words = $(".words", answer), button = $("button", answer);
+    const fill = (it) => {
+      if (it.html !== undefined) words.innerHTML = it.html;
+      if (!it.from) return;
+      // 每次送来的都是到现在的全部，换掉上一次的
+      $(".from", answer)?.remove();
+      if (it.from.length) answer.append(make("ul", { className: "from" }, ...it.from.map((one) => make("li", {}, make("i", { textContent: one.n }), make("a", { href: one.url, textContent: one.title })))));
+    };
+    const start = async () => {
+      if (button) button.hidden = true;
+      answer.hidden = false;
+      answer.setAttribute("aria-busy", "true");
+      let isWhole = false;
+      try {
+        const got = await fetch(answer.dataset.answer, { method: "POST", body: new URLSearchParams({ q: answer.dataset.q }) });
+        if (!got.ok || !got.body) throw new Error(got.status);
+        const reader = got.body.pipeThrough(new TextDecoderStream()).getReader();
+        for (let rest = ""; ;) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          const lines = (rest + value).split("\n");
+          rest = lines.pop();
+          for (const line of lines) if (line.startsWith("data: ")) { const it = JSON.parse(line.slice(6)); isWhole ||= !!it.end; fill(it); }
+        }
+      } catch { /* 没写成就当没有这一块，下面找到的原文还在 */ }
+      answer.setAttribute("aria-busy", "false");
+      if (!isWhole) answer.hidden = true;
+    };
+    if (button) { button.hidden = false; answer.hidden = false; button.addEventListener("click", start); } else start();
+  }
+
   // 目录跟着读到哪里
   const here = new Map($$(".here a").map((it) => [decodeURIComponent(it.hash.slice(1)), it]));
   if (here.size) {
@@ -116,6 +186,7 @@
   };
   fit();
   addEventListener("load", fit);
+  addEventListener("markio-drawn", fit);
   let width = innerWidth;
   addEventListener("resize", () => { if (innerWidth !== width) { width = innerWidth; fit(); } });
 
@@ -162,6 +233,20 @@
       });
     }
     $("#reply")?.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); e.currentTarget.requestSubmit(); } });
+    // 换一家时，地址和去哪里拿密钥跟着换
+    const provider = $("[data-provider]");
+    if (provider) {
+      const base = $("[name=base]"), keys = $("[data-keys]");
+      const follow = (isFresh) => {
+        const { base: at, keys: where } = provider.selectedOptions[0].dataset;
+        if (isFresh) base.value = "";
+        base.placeholder = at;
+        keys.hidden = !where;
+        if (where) $("a", keys).href = where;
+      };
+      provider.addEventListener("change", () => follow(true));
+      follow(false);
+    }
     // 有新问题时标题和角标跟着变
     const badge = $("[data-waiting]"), title = document.title.replace(/^\(\d+\+?\) /, "");
     setInterval(async () => {

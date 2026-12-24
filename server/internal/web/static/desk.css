@@ -1,11 +1,4 @@
 /* 站主自己用的那几页 */
-.door{display:grid;place-items:center;min-height:100vh;min-height:100dvh;padding:24px}
-.door main{width:min(340px,100%);text-align:center}
-.door img{border-radius:17px}
-.door h1{font:var(--hw) 24px/1.4 var(--f-heading);color:var(--heading);margin:16px 0 22px}
-.door form{display:grid;gap:12px;text-align:left}
-.door .btn{min-height:44px;font-size:16px}
-
 .desk{display:grid;grid-template-columns:208px 300px minmax(0,1fr) 300px;height:100vh;height:100dvh;overflow:hidden;font-size:15px}
 .desk.wide{grid-template-columns:208px minmax(0,1fr)}
 .desk:has(.plan){grid-template-columns:208px minmax(0,1fr) 312px}
@@ -121,6 +114,45 @@ span.row{color:var(--ink3);cursor:default!important}
 .pass form{display:grid;gap:10px;max-width:340px;justify-items:start}
 .pass[open] summary{display:none}
 
+/* 设置 */
+.tabs{display:flex;gap:4px;padding:0 26px;overflow-x:auto;scrollbar-width:none;flex:none;border-bottom:var(--lw) solid var(--line)}
+.tabs a{padding:9px 6px 10px;margin:0 6px;white-space:nowrap;color:var(--ink2);border-bottom:2.500px solid transparent;margin-bottom:calc(var(--lw)*-1)}
+.tabs a:first-child{margin-left:0}
+.tabs a:hover{color:var(--ink)}
+.tabs a[aria-current]{color:var(--ink);font-weight:600;border-color:var(--accent)}
+.tabs+.body{padding-top:22px}
+.narrow>*{max-width:560px}
+.sheet{display:grid;gap:16px}
+.sheet label>span:first-child:not(:last-child){display:block;margin-bottom:6px;color:var(--ink2)}
+.sheet .pick select{max-width:100%;min-width:180px}
+.sheet .acts{display:flex;flex-wrap:wrap;gap:8px}
+.sheet p{line-height:1.7}
+.with{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:end}
+.with .btn,.sheet .with select{min-height:44px}
+.with .short{width:96px}
+.link{color:var(--link);display:inline-flex;gap:6px;align-items:center}
+.way{border-top:var(--lw) solid var(--line)}
+.way+.acts{border-top:var(--lw) solid var(--line);padding-top:18px}
+.way summary{display:flex;justify-content:space-between;align-items:center;gap:14px;min-height:50px}
+.way summary b{font:600 16px/1.5 var(--f-text)}
+.way summary b::after{content:"";display:inline-block;width:.4em;height:.4em;margin:0 0 .16em .6em;border:solid;border-width:0 1.500px 1.500px 0;rotate:-45deg;opacity:.7;transition:rotate .15s}
+.way[open] summary b::after{rotate:45deg}
+.way summary small{color:var(--ink2);font-size:var(--ui2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.way>.sheet{padding:4px 0 20px}
+.people li{align-items:center}
+.people .picks{flex-basis:100%}
+.picks{display:flex;flex-wrap:wrap;gap:4px 18px;align-items:center}
+.tick{display:inline-flex;align-items:center;gap:8px;min-height:40px;cursor:pointer}
+.sheet .tick>span:first-child,.sheet .tick>span{margin:0;color:inherit}
+.tick input{appearance:none;width:20px;height:20px;margin:0;border-radius:min(var(--r),6px);box-shadow:inset 0 0 0 max(1.500px,var(--lw)) var(--edge);flex:none;position:relative;cursor:pointer}
+.tick input:checked{background:var(--accent);box-shadow:none}
+.tick input:checked::after{content:"";position:absolute;left:7px;top:3px;width:5px;height:10px;border:solid var(--onAccent);border-width:0 2.200px 2.200px 0;rotate:42deg}
+.narrow h2{font:600 15.500px/1.6 var(--f-ui);margin-bottom:4px}
+.facts div{display:grid;grid-template-columns:104px minmax(0,1fr);gap:14px;padding:8px 0;border-bottom:var(--lw) solid var(--line);line-height:1.6}
+.facts dt{color:var(--ink2)}
+.facts dd{overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.narrow .files li{font-size:15px;padding:7px 0;border-bottom:var(--lw) solid var(--line)}
+
 @media(max-width:1180px){
   .desk:not(.wide){grid-template-columns:208px 280px minmax(0,1fr)}
   .desk.has-thread{grid-template-columns:208px minmax(0,1fr) 288px}
@@ -157,5 +189,6 @@ span.row{color:var(--ink3);cursor:default!important}
   .mini b{font-size:16px}
   .mini .p{padding-left:11px}
   .add{flex-wrap:wrap}
+  .tabs{padding:0 12px;position:sticky;top:54px;background:var(--page);z-index:2}
   .btn{min-height:42px}
 }

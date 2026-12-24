@@ -52,6 +52,8 @@ type Thread struct {
 	Seen time.Time `json:"seen,omitzero"`
 	// Doc 是把回答写成了库里的哪一篇。
 	Doc string `json:"doc,omitempty"`
+	// Told 是提醒过站主的那一句是什么时候说的，后来又说了的要再提醒。
+	Told time.Time `json:"told,omitzero"`
 }
 
 // Updated 是最后一句话的时间。
@@ -61,6 +63,24 @@ func (t *Thread) Updated() time.Time { return t.Messages[len(t.Messages)-1].Time
 func (t *Thread) HasNews() bool {
 	last := t.Messages[len(t.Messages)-1]
 	return last.Mine && last.Time.After(t.Seen)
+}
+
+// untold 是站主还没被提醒过的那几句。
+func (t *Thread) untold() (out []Message) {
+	for _, it := range t.Messages {
+		if !it.Mine && it.Time.After(t.Told) {
+			out = append(out, it)
+		}
+	}
+	return out
+}
+
+// Asked 是还没提醒过站主的一个问题。
+type Asked struct {
+	*Thread
+	// Last 是没提醒过的最后一句，HasContact 是里面留了联系方式。
+	Last       Message
+	HasContact bool
 }
 
 func (t *Thread) clone() *Thread {
@@ -338,6 +358,45 @@ func (d *Desk) Waiting() (count int) {
 		}
 	}
 	return count
+}
+
+// Due 看要不要提醒站主：有一个问题在 waited 之前就问了还没回，或者在 left 之前留了联系方式。
+// 要提醒时把等着的、没提醒过的一起给出来，一批只说一次；问得早的在前。
+func (d *Desk) Due(waited, left time.Time) []Asked {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	var out []Asked
+	isDue := false
+	for _, it := range d.threads {
+		fresh := it.untold()
+		if it.State != Waiting || len(fresh) == 0 {
+			continue
+		}
+		one := Asked{Thread: it.clone(), Last: fresh[len(fresh)-1]}
+		one.HasContact = slices.ContainsFunc(fresh, func(it Message) bool { return HasContact(it.Text) })
+		out = append(out, one)
+		isDue = isDue || !fresh[0].Time.After(waited) || one.HasContact && !one.Last.Time.After(left)
+	}
+	if !isDue {
+		return nil
+	}
+	slices.SortFunc(out, func(a, b Asked) int { return a.Last.Time.Compare(b.Last.Time) })
+	return out
+}
+
+// MarkTold 记下这几个提醒过了。
+func (d *Desk) MarkTold(asked []Asked) error {
+	var problem error
+	for _, it := range asked {
+		_, err := d.change(it.ID, func(one *Thread) error {
+			one.Told = it.Last.Time
+			return nil
+		})
+		if err != nil && !errors.Is(err, ErrMissing) {
+			problem = err
+		}
+	}
+	return problem
 }
 
 // Miss 记下一个文章里没写到的问题，说法差不多的并在一起。手机号、邮箱这些先遮掉。

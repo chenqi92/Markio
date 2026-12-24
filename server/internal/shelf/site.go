@@ -69,6 +69,9 @@ type Page struct {
 	redirection string
 }
 
+// HasDiagram 是里面有没有要画的图表。
+func HasDiagram(html template.HTML) bool { return strings.Contains(string(html), `class="mk-diagram"`) }
+
 type place struct {
 	page   *Page
 	anchor string
@@ -81,8 +84,10 @@ type Options struct {
 	Base string
 	// Loose 是没放进文件夹的那些合成的文集叫什么。
 	Loose string
-	Math  func(tex string, display bool) (string, bool)
-	Code  func(language, source string) (string, bool)
+	// IsPart 是只建其中几本，坏了的不拿来当准。
+	IsPart bool
+	Math   func(tex string, display bool) (string, bool)
+	Code   func(language, source string) (string, bool)
 }
 
 // Build 用公开的那几份内容建网站。extra 是还没存下来的内容，预览时用。坏了、少了的跳过，不连累别的。
@@ -150,7 +155,7 @@ func (s *Shelf) Build(books []*Book, extra *Plan, options Options) *Site {
 		}
 		site.Volumes = append(site.Volumes, public)
 	}
-	if extra == nil {
+	if extra == nil && !options.IsPart {
 		// 又坏了几份的，自动公开的要重新看一趟才补得上。
 		s.mu.Lock()
 		if !maps.Equal(s.torn, torn) {
@@ -440,6 +445,40 @@ func (site *Site) Ask(question string) Answer {
 			continue
 		}
 		seen[at.page] = true
+	}
+	return out
+}
+
+// Passage 是拿给模型看的一段，URL 指到那一小节。
+type Passage struct {
+	Page                *Page
+	Title, Section, URL string
+	Text                string
+}
+
+// longPassage 是一段最多给多少字。
+const longPassage = 1200
+
+// Passages 是和问题最有关的几段，一篇里可以有好几段。没找到像样的就是空的。
+func (site *Site) Passages(question string, most int) []Passage {
+	found := site.finder.Find(question, most)
+	if find.Judge(found) == find.Nothing {
+		return nil
+	}
+	var out []Passage
+	for _, it := range found {
+		at := site.passages[it.Passage]
+		if at.it.Text == "" || it.Score < found[0].Score*.25 {
+			continue
+		}
+		one := Passage{Page: at.page, Title: at.it.Title, Section: at.it.Section, URL: at.page.URL}
+		if at.anchor != "" && at.it.Section != "" {
+			one.URL += "#" + url.PathEscape(at.anchor)
+		}
+		for _, part := range find.Quote(at.it.Text, question, longPassage) {
+			one.Text += part.Text
+		}
+		out = append(out, one)
 	}
 	return out
 }

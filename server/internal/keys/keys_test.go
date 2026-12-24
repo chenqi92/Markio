@@ -1,6 +1,7 @@
 package keys
 
 import (
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -49,13 +50,14 @@ func Test设备(t *testing.T) {
 	}
 	_, other, _ := k.AddDevice("")
 	k, _ = Open(folder)
-	if !k.IsDevice(password) || !k.IsDevice(strings.ToUpper(password)) || !k.IsDevice(other) || k.IsDevice("") || k.IsDevice(phone.Hash) {
+	is := func(password string) bool { _, ok := k.DeviceOf(password); return ok }
+	if !is(password) || !is(strings.ToUpper(password)) || !is(other) || is("") || is(phone.Hash) {
 		t.Error("认错了")
 	}
 	if k.Devices()[0].Seen.IsZero() {
 		t.Error("没记下来过")
 	}
-	if err := k.RemoveDevice(phone.ID); err != nil || k.IsDevice(password) || !k.IsDevice(other) {
+	if err := k.RemoveDevice(phone.ID); err != nil || is(password) || !is(other) {
 		t.Error("收回的只有那一台")
 	}
 }
@@ -75,5 +77,78 @@ func Test次数(t *testing.T) {
 	clock = clock.Add(21 * time.Second)
 	if !l.Take("a") || l.Take("a") {
 		t.Error("二十秒恢复一次")
+	}
+}
+
+func Test请来的人(t *testing.T) {
+	folder := t.TempDir()
+	k, _ := Open(folder)
+	aunt, code, err := k.AddGuest(" 小姨 ", []string{"家里"})
+	if err != nil || aunt.Name != "小姨" || len(code) != 14 {
+		t.Fatal(aunt, code, err)
+	}
+	_, other, _ := k.AddGuest("同事", []string{"工作"})
+	if data, _ := os.ReadFile(k.file); strings.Contains(string(data), code) || strings.Contains(string(data), loose(code)) {
+		t.Error("访问码原样存下来了")
+	}
+	token, err := k.Enter(strings.ToUpper(strings.ReplaceAll(code, "-", " ")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	k, _ = Open(folder)
+	if got, isHost, ok := k.GuestOf(token); !ok || isHost || got.Name != "小姨" || len(got.Books) != 1 || got.Books[0] != "家里" {
+		t.Errorf("认出来的是 %+v", got)
+	}
+	for _, wrong := range []string{"", "aaaa-aaaa-aaaa", aunt.Hash, aunt.ID, code[:13]} {
+		if _, err := k.Enter(wrong); err != ErrWrong {
+			t.Errorf("%q 也进来了", wrong)
+		}
+	}
+	// 换了码，旧的和开着的都不行。
+	_, fresh, err := k.RenewGuest(aunt.ID)
+	if err != nil || fresh == code {
+		t.Fatal(fresh, err)
+	}
+	if _, _, ok := k.GuestOf(token); ok {
+		t.Error("换了码还开着")
+	}
+	if _, err := k.Enter(code); err != ErrWrong {
+		t.Error("旧的码还能用")
+	}
+	token, _ = k.Enter(fresh)
+	theirs, _ := k.Enter(other)
+	if err := k.RemoveGuest(aunt.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, ok := k.GuestOf(token); ok {
+		t.Error("收回了还看得到")
+	}
+	if _, _, ok := k.GuestOf(theirs); !ok {
+		t.Error("连累了别人")
+	}
+	// 一个人开得再多，也不会越存越多。
+	for range maxPasses + 5 {
+		if _, err := k.Enter(other); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(k.state.Passes) > maxPasses {
+		t.Errorf("存了 %d 张条子", len(k.state.Passes))
+	}
+	last, _ := k.Enter(other)
+	k.now = func() time.Time { return time.Now().Add(sessionLife + time.Hour) }
+	if _, _, ok := k.GuestOf(last); ok {
+		t.Error("太久没来要重新填")
+	}
+	k.now = time.Now
+	host, _ := k.EnterAsHost()
+	if _, isHost, ok := k.GuestOf(host); !ok || !isHost {
+		t.Error("站主自己进不来")
+	}
+	if err := k.Leave(host); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, ok := k.GuestOf(host); ok {
+		t.Error("走了还开着")
 	}
 }

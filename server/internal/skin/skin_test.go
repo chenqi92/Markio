@@ -1,6 +1,7 @@
 package skin
 
 import (
+	"encoding/json"
 	"encoding/xml"
 	"io"
 	"regexp"
@@ -51,6 +52,29 @@ func Test每套主题的颜色和字都齐(t *testing.T) {
 		}
 		if len(it.Attributes()) < 14 {
 			t.Errorf("%s 只挑了 %d 处画法", it.ID, len(it.Attributes()))
+		}
+	}
+}
+
+func Test图表的颜色看得清(t *testing.T) {
+	for _, one := range All() {
+		for _, isDark := range []bool{false, true} {
+			var look struct {
+				Security string         `json:"securityLevel"`
+				Theme    map[string]any `json:"themeVariables"`
+			}
+			if err := json.Unmarshal([]byte(one.Diagram(isDark)), &look); err != nil {
+				t.Fatal(one.ID, err)
+			}
+			if look.Security != "strict" {
+				t.Errorf("%s 不是 strict", one.ID)
+			}
+			color := func(name string) rgb { return parseColor(look.Theme[name].(string)) }
+			for back, ink := range map[string]string{"primaryColor": "primaryTextColor", "background": "textColor", "noteBkgColor": "noteTextColor", "cScale0": "cScaleLabel0", "cScale5": "cScaleLabel5", "pie1": "pieSectionTextColor", "git3": "gitBranchLabel3", "taskBkgColor": "taskTextColor"} {
+				if got := color(back).contrast(color(ink)); got < clear {
+					t.Errorf("%s（夜里 %v）%s 上的字只有 %.1f", one.ID, isDark, back, got)
+				}
+			}
 		}
 	}
 }

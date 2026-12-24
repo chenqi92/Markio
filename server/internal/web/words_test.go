@@ -54,7 +54,7 @@ func Test页面上的日子(t *testing.T) {
 	p := open(t, map[string]string{"书/甲.md": "---\ndate: 2020-12-01\n---\n# 甲\n\n写了日子的。\n", "书/乙.md": "# 乙\n\n没写日子的，看文件。\n"})
 	p.publish("书", "书/甲.md", "书/乙.md")
 	pages := map[string]*shelf.Page{}
-	for _, it := range p.server.site.Load().Volumes[0].Pages {
+	for _, it := range p.server.all().Volumes[0].Pages {
 		pages[it.Title] = it
 	}
 	pages["乙"].Time = time.Date(2020, 11, 30, 20, 0, 0, 0, time.UTC)
@@ -63,7 +63,7 @@ func Test页面上的日子(t *testing.T) {
 		if got := p.post(p.owner, "/desk/look", "name", "书房", "loose", "散页", "skin", "", "open", "on", "zone", zone); got.StatusCode != http.StatusSeeOther {
 			t.Fatal(got.StatusCode)
 		}
-		pages["乙"] = p.server.site.Load().At("书/乙.md")
+		pages["乙"] = p.server.all().At("书/乙.md")
 		pages["乙"].Time = time.Date(2020, 11, 30, 20, 0, 0, 0, time.UTC)
 		// 只写了日子的，在哪里看都是那一天，浏览器也不换算。
 		if got := p.get(p.guest, pages["甲"].URL); !strings.Contains(got.body, `<time datetime="2020-12-01">2020 年 12 月 1 日</time>`) {

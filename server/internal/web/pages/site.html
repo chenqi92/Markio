@@ -32,7 +32,7 @@
 
 {{define "contents"}}<div class="toc">{{range .Groups}}<section>{{with .Name}}<h2>{{.}}</h2>{{end}}<ul>{{range .Pages}}<li><a href="{{.URL}}">{{.Title}}</a></li>{{end}}</ul></section>{{end}}</div>{{end}}
 
-{{define "home"}}{{template "head" .}}<body>
+{{define "home"}}{{template "head" .}}<body{{with .Draw}} data-draw="{{.}}"{{end}}>
 <div class="hero"><div><div>
 <div class="head"><h1>{{.Name}}</h1>{{if .Base}}<span class="trying">还没公开</span>{{end}}<a class="mine" href="{{.Base}}/ask" hidden>我的提问</a></div>
 {{template "box" .}}
@@ -42,7 +42,7 @@
 <section class="more recent"><h2>最近更新</h2><ul>{{range .Recent}}<li><a href="{{.URL}}"><span>{{.Title}}</span>{{day .}}</a></li>{{end}}</ul></section>{{else}}<p class="empty">这里还没有文章。</p>{{end}}{{end}}</main>
 </body></html>{{end}}
 
-{{define "book"}}{{template "head" .}}<body>
+{{define "book"}}{{template "head" .}}<body{{with .Draw}} data-draw="{{.}}"{{end}}>
 {{template "top" .}}
 <div class="hero"><div><div>
 <h1>{{.Book.Name}}</h1>
@@ -51,7 +51,7 @@
 <main class="main">{{template "contents" .Book}}</main>
 </body></html>{{end}}
 
-{{define "article"}}{{template "head" .}}<body>
+{{define "article"}}{{template "head" .}}<body{{with .Draw}} data-draw="{{.}}"{{end}}>
 <a class="skip" href="#article">到正文</a>
 {{template "top" .}}
 <main class="main read">
@@ -77,7 +77,8 @@
 {{template "top" .}}
 <div class="hero"><div><div>
 {{template "box" .}}
-{{if .Question}}{{if .Answer.Quotes}}{{if .IsUnsure}}<p class="lead">这几篇可能有关。</p>{{end}}
+{{if .AnswerURL}}<section class="answer" data-answer="{{.AnswerURL}}" data-q="{{.Question}}" aria-live="polite" hidden><h2>AI 写的</h2><div class="words"></div>{{if not .IsAuto}}<button class="btn ghost" type="button" hidden>让 AI 答一答</button>{{end}}</section>
+{{end}}{{if .Question}}{{if .Answer.Quotes}}{{if .IsUnsure}}<p class="lead">这几篇可能有关。</p>{{end}}
 {{range .Answer.Quotes}}<section class="quote"><h2><a href="{{.URL}}">{{.Page.Title}}</a><small>{{with .Section}}{{.}}{{else}}{{day .Page}}更新{{end}}</small></h2><p>{{range .Parts}}{{if .IsHit}}<mark>{{.Text}}</mark>{{else}}{{.Text}}{{end}}{{end}}</p></section>{{end}}
 {{else}}<p class="lead">还没有文章写到这个。</p>{{end}}{{end}}
 {{if .CanAsk}}{{if and .Answer.Quotes (not .Problem)}}<details class="ask"><summary class="btn ghost">没解决，提问</summary>{{template "askform" .}}</details>{{else}}<div class="ask">{{template "askform" .}}</div>{{end}}{{end}}
@@ -85,7 +86,7 @@
 {{if .Answer.More}}<main class="main more"><h2>还有这些</h2><ul>{{range .Answer.More}}<li><a href="{{.URL}}">{{.Title}}</a></li>{{end}}</ul></main>{{end}}
 </body></html>{{end}}
 
-{{define "thread"}}{{template "head" .}}<body data-thread="{{.Thread.ID}}" data-count="{{len .Thread.Messages}}">
+{{define "thread"}}{{template "head" .}}<body data-thread="{{.Thread.ID}}" data-count="{{len .Thread.Messages}}"{{with .Draw}} data-draw="{{.}}"{{end}}>
 {{template "top" .}}
 <main class="main talk">
 <h1>{{.Thread.Question}}</h1>
@@ -102,5 +103,18 @@
 
 {{define "lost"}}{{template "head" .}}<body>
 {{template "top" .}}
-<main class="main talk"><h1>{{.Problem}}</h1>{{with .Why}}<p class="lead">{{.}}</p>{{end}}<p class="empty">{{if .Back}}<a class="btn ghost" href="{{.Back}}">回到那一页</a>{{else}}<a class="btn ghost" href="{{.Base}}/">回到首页</a>{{end}}</p></main>
+<main class="main talk"><h1>{{.Problem}}</h1>{{with .Why}}<p class="lead">{{.}}</p>{{end}}<p class="empty">{{if .Back}}<a class="btn ghost" href="{{.Back}}">回到那一页</a>{{else}}{{with .Door}}<a class="btn" href="{{.}}">填访问码</a> {{end}}<a class="btn ghost" href="{{.Base}}/">回到首页</a>{{end}}</p></main>
+</body></html>{{end}}
+
+{{define "entrance"}}{{template "head" .}}<body class="door">
+<main><img src="/favicon.ico" width="72" height="72" alt="">
+<h1>{{.Name}}</h1>
+{{with .Problem}}<p class="say" role="alert">{{.}}</p>{{end}}
+{{if and .Who (not .Problem)}}<p>{{.Who}}，已经进来了。</p>
+<form method="post" action="/in"><a class="btn" href="/">去看看</a><button class="btn ghost" name="do" value="leave">在这台上退出</button></form>
+{{else}}<form method="post" action="/in">
+<input type="hidden" name="to" value="{{.Question}}">
+<input class="field" name="code" aria-label="访问码" placeholder="访问码" autocomplete="one-time-code" autocapitalize="none" spellcheck="false" maxlength="40" required autofocus>
+<button class="btn">进去</button>
+</form>{{end}}</main>
 </body></html>{{end}}

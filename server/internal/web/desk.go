@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"html/template"
-	"log"
 	"net/http"
 	"net/url"
 	"path"
@@ -14,7 +13,6 @@ import (
 	"time"
 
 	"github.com/chenqi92/Markio/server/internal/disk"
-	"github.com/chenqi92/Markio/server/internal/find"
 	"github.com/chenqi92/Markio/server/internal/keys"
 	"github.com/chenqi92/Markio/server/internal/shelf"
 	"github.com/chenqi92/Markio/server/internal/skin"
@@ -50,6 +48,18 @@ type panel struct {
 	Done     string
 	Troubles []trouble
 	Zones    []choice
+	// People 是请来的人，Rooms 是只给几个人看的几本。
+	People []invited
+	Rooms  []choice
+	// 设置里那几页各自要用的。
+	Model   modelPanel
+	Ways    []wayPanel
+	Copies  []copied
+	Kept    keepPanel
+	State   []fact
+	Report  string
+	Noted   []noted
+	Section string
 }
 
 // trouble 是站主该知道的一件坏事，URL 和 Link 是去哪里能修好，修不了的是空的。
@@ -119,10 +129,11 @@ func (s *Server) routeDesk(mux *http.ServeMux) {
 	owner("GET /desk/devices", s.serveDevices)
 	owner("POST /desk/devices", s.takeDevice)
 	owner("POST /desk/password", s.takePassword)
+	s.routeSettings(owner)
 	owner("GET /desk/try/{$}", s.previewed(func(w http.ResponseWriter, r *http.Request, site *shelf.Site) { s.home(w, site, tryBase) }))
 	owner("GET /desk/try/ask", s.previewed(func(w http.ResponseWriter, r *http.Request, site *shelf.Site) { s.ask(w, r, site, tryBase) }))
 	owner("GET /desk/try/{book}/{$}", s.previewed(func(w http.ResponseWriter, r *http.Request, site *shelf.Site) {
-		s.book(w, site.Book(r.PathValue("book")), tryBase)
+		s.book(w, r, site.Book(r.PathValue("book")), tryBase)
 	}))
 	owner("GET /desk/try/{book}/{page}", s.previewed(func(w http.ResponseWriter, r *http.Request, site *shelf.Site) {
 		s.page(w, r, site.Book(r.PathValue("book")), tryBase)
@@ -148,7 +159,7 @@ func itoa(n int) string {
 }
 
 func (s *Server) broken(w http.ResponseWriter, err error) {
-	log.Print(err)
+	s.note("管理页", "有一件事没做成", err)
 	http.Error(w, "出错了："+err.Error(), http.StatusInternalServerError)
 }
 
@@ -208,8 +219,9 @@ func (s *Server) takeIn(w http.ResponseWriter, r *http.Request) {
 func (s *Server) signIn(w http.ResponseWriter, r *http.Request) {
 	token, err := s.keys.SignIn()
 	if err != nil {
-		log.Print(err)
+		s.note("登录", "登录的记录没存下来", err)
 	}
+	s.learnAddress(origin(r))
 	http.SetCookie(w, &http.Cookie{Name: cookie, Value: token, Path: "/desk", HttpOnly: true, Secure: isSecure(r), SameSite: http.SameSiteLaxMode, MaxAge: 400 * 24 * 3600})
 }
 
@@ -221,6 +233,10 @@ func (s *Server) takeOut(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	http.SetCookie(w, &http.Cookie{Name: cookie, Path: "/desk", MaxAge: -1})
+	// 自己打开过只给几个人看的，也一起收掉。
+	if _, isHost, _ := s.guest(r); isHost {
+		s.leave(w, r)
+	}
 	back(w, r, "/")
 }
 
@@ -260,6 +276,7 @@ func (s *Server) serveQuestions(w http.ResponseWriter, r *http.Request) {
 	// 宽的屏幕上直接打开第一个，窄的只给名单。
 	it := s.opened(threads[0], threads)
 	it.IsList = true
+	allowDrawing(w, it.Draw)
 	s.show(w, http.StatusOK, "questions", it)
 }
 
@@ -276,31 +293,37 @@ func (s *Server) question(w http.ResponseWriter, status int, id, draft, problem 
 	}
 	it := s.opened(thread, s.talk.Threads())
 	it.Problem, it.Question = problem, draft
+	allowDrawing(w, it.Draw)
 	s.show(w, status, "questions", it)
 }
 
 func (s *Server) opened(thread *talk.Thread, all []*talk.Thread) panel {
 	it := s.panel("questions", thread.Question)
-	it.Threads, it.Thread, it.Messages = all, thread, s.messages(thread)
-	// 拿对方说的话去文章里找，现成的能直接贴进回复。
-	asked := ""
-	for _, one := range thread.Messages {
-		if !one.Mine {
-			asked = one.Text
-		}
-	}
-	site := s.site.Load()
-	for _, quote := range site.Ask(cut(thread.Question+" "+asked, 400)).Quotes {
+	it.Threads, it.Thread = all, thread
+	it.Messages, it.Draw = s.messages(thread, s.all())
+	site := s.all()
+	for _, quote := range s.refs(thread).Quotes {
 		it.Refs = append(it.Refs, reference{quote, site.Link(quote.Page)})
 	}
 	it.Folders, it.Troubles = s.folders(), s.troubles()
 	return it
 }
 
+// refs 拿对方说的话去文章里找，现成的能直接贴进回复。
+func (s *Server) refs(thread *talk.Thread) shelf.Answer {
+	asked := ""
+	for _, one := range thread.Messages {
+		if !one.Mine {
+			asked = one.Text
+		}
+	}
+	return s.all().Ask(cut(thread.Question+" "+asked, 400))
+}
+
 func (s *Server) folders() []string {
 	folders, err := s.shelf.Folders()
 	if err != nil {
-		log.Print(err)
+		s.note("文集", "文档库列不出来", err)
 	}
 	return folders
 }
@@ -331,7 +354,7 @@ func (s *Server) takeAnswer(w http.ResponseWriter, r *http.Request) {
 		}
 	default:
 		if _, err = s.talk.Say(id, words, true); err != nil && !errors.Is(err, talk.ErrMissing) {
-			s.question(w, http.StatusBadRequest, id, words, sayWhy(err))
+			s.question(w, http.StatusBadRequest, id, words, s.sayWhy(err))
 			return
 		}
 	}
@@ -369,13 +392,7 @@ func (s *Server) writeDraft(folder, title, body string) (string, error) {
 
 func (s *Server) serveGaps(w http.ResponseWriter, _ *http.Request) {
 	it := s.panel("gaps", "没写到的")
-	site := s.site.Load()
-	for _, gap := range s.talk.Gaps() {
-		// 后来写到了的，不用再管。
-		if site.Ask(gap.Question).Match != find.Clear {
-			it.Gaps = append(it.Gaps, gap)
-		}
-	}
+	it.Gaps = s.openGaps()
 	it.Folders = s.folders()
 	s.show(w, http.StatusOK, "gaps", it)
 }
@@ -404,10 +421,7 @@ func (s *Server) takeGap(w http.ResponseWriter, r *http.Request) {
 // ---------- 文集 ----------
 
 func (s *Server) volume(id string, it shelf.Volume) volume {
-	name := it.Folder
-	if name == "" {
-		name = s.current().Loose
-	}
+	name := s.nameOf(it.Folder)
 	out := volume{Volume: it, Name: name, Cover: template.HTML(s.look.Load().skin.Cover(id, name, it.Color, it.Docs))}
 	if it.Book != nil {
 		out.URL = "/" + url.PathEscape(it.Book.Slug) + "/"
@@ -418,12 +432,6 @@ func (s *Server) volume(id string, it shelf.Volume) volume {
 // troubles 是存着的东西里坏了、跳过去了的。
 func (s *Server) troubles() []trouble {
 	var out []trouble
-	name := func(folder string) string {
-		if folder == "" {
-			return s.current().Loose
-		}
-		return folder
-	}
 	// few 只写前几个名字，多的说有几份。
 	few := func(names []string, unit string) string {
 		if len(names) > 3 {
@@ -432,7 +440,7 @@ func (s *Server) troubles() []trouble {
 		return strings.Join(names, "、")
 	}
 	torn, folders := map[string][]string{}, []string{}
-	for _, it := range s.site.Load().Torn {
+	for _, it := range s.all().Torn {
 		if torn[it.Folder] == nil {
 			folders = append(folders, it.Folder)
 		}
@@ -443,7 +451,7 @@ func (s *Server) troubles() []trouble {
 		torn[it.Folder] = append(torn[it.Folder], "“"+file+"”")
 	}
 	for _, folder := range folders {
-		out = append(out, trouble{few(torn[folder], "份") + "存着的那一份坏了，网页上先不放。", "/desk/book?folder=" + url.QueryEscape(folder), "更新“" + name(folder) + "”"})
+		out = append(out, trouble{few(torn[folder], "份") + "存着的那一份坏了，网页上先不放。", "/desk/book?folder=" + url.QueryEscape(folder), "更新“" + s.nameOf(folder) + "”"})
 	}
 	if lost := s.talk.Unreadable(); len(lost) > 0 {
 		for i := range lost {
@@ -453,13 +461,13 @@ func (s *Server) troubles() []trouble {
 	}
 	for _, it := range disk.Spoiled(s.folder) {
 		what := map[string]string{
-			"shelf.json": "公开的名单读不出来，文集要重新公开", "settings.json": "网站的设置读不出来，先用默认的", "gaps.json": "没写到的问题读不出来，先当成没有",
+			"secrets.json": "模型和提醒的密钥读不出来，要重新填", "usage.json": "用了多少读不出来，从头算", "shelf.json": "公开的名单读不出来，文集要重新公开", "settings.json": "网站的设置读不出来，先用默认的", "gaps.json": "没写到的问题读不出来，先当成没有",
 		}[it.Was]
 		if what != "" {
 			out = append(out, trouble{Text: what + "。原来的留在 " + it.Name + "。"})
 		}
 	}
-	return out
+	return append(out, s.keepTroubles()...)
 }
 
 func (s *Server) serveBooks(w http.ResponseWriter, _ *http.Request) {
@@ -511,6 +519,24 @@ func (s *Server) serveVolume(w http.ResponseWriter, r *http.Request) {
 	s.show(w, http.StatusOK, "book-plan", it)
 }
 
+// choose 是照选好的公开会是什么样：勾着的公开，没勾的留着。listed 是选的时候表上有的，后来才写的、表上没有的，这次不公开。
+func (s *Server) choose(folder string, listed, chosen []string) (*shelf.Plan, error) {
+	plan, err := s.shelf.Plan(folder)
+	if err != nil {
+		return nil, err
+	}
+	// 眼下不在库里、列不出来的，原来留着的还留着。
+	held := slices.DeleteFunc(slices.Clone(plan.Next.Held), func(path string) bool {
+		return slices.ContainsFunc(plan.Items, func(it shelf.Item) bool { return it.Path == path })
+	})
+	for _, it := range plan.Items {
+		if !slices.Contains(chosen, it.Path) && (slices.Contains(listed, it.Path) || it.State == shelf.Fresh || it.State == shelf.Held) {
+			held = append(held, it.Path)
+		}
+	}
+	return s.shelf.PlanWith(folder, held)
+}
+
 func (s *Server) takeVolume(w http.ResponseWriter, r *http.Request) {
 	if err := r.ParseForm(); err != nil {
 		http.Error(w, "看不懂", http.StatusBadRequest)
@@ -520,23 +546,8 @@ func (s *Server) takeVolume(w http.ResponseWriter, r *http.Request) {
 	here := "/desk/book?folder=" + url.QueryEscape(folder)
 	switch r.PostForm.Get("do") {
 	case "publish", "try":
-		// 勾着的公开，没勾的留着。后来才写的、表上没有的，这次不公开。
-		listed, chosen := r.PostForm["listed"], r.PostForm["doc"]
-		plan, err := s.shelf.Plan(folder)
+		plan, err := s.choose(folder, r.PostForm["listed"], r.PostForm["doc"])
 		if err != nil {
-			s.broken(w, err)
-			return
-		}
-		// 眼下不在库里、列不出来的，原来留着的还留着。
-		held := slices.DeleteFunc(slices.Clone(plan.Next.Held), func(path string) bool {
-			return slices.ContainsFunc(plan.Items, func(it shelf.Item) bool { return it.Path == path })
-		})
-		for _, it := range plan.Items {
-			if !slices.Contains(chosen, it.Path) && (slices.Contains(listed, it.Path) || it.State == shelf.Fresh || it.State == shelf.Held) {
-				held = append(held, it.Path)
-			}
-		}
-		if plan, err = s.shelf.PlanWith(folder, held); err != nil {
 			s.broken(w, err)
 			return
 		}
@@ -545,7 +556,7 @@ func (s *Server) takeVolume(w http.ResponseWriter, r *http.Request) {
 			back(w, r, tryBase+"/"+url.PathEscape(plan.Next.Slug)+"/")
 			return
 		}
-		plan.Next.Auto = r.PostForm.Get("auto") == "on"
+		plan.Next.Auto, plan.Next.Few = r.PostForm.Get("auto") == "on", r.PostForm.Get("few") == "on"
 		if err := s.shelf.Publish(plan); err != nil {
 			s.broken(w, err)
 			return
@@ -602,7 +613,7 @@ func (s *Server) previewFile(w http.ResponseWriter, r *http.Request, site *shelf
 	}
 	it := site.Asset(id)
 	if it == nil {
-		s.lost(w)
+		s.lost(w, r)
 		return
 	}
 	s.mu.RLock()
@@ -623,7 +634,7 @@ func (s *Server) serveSkins(w http.ResponseWriter, _ *http.Request) {
 	it := s.panel("look", "外观")
 	it.Zones = zoneChoices(s.current().Zone)
 	name, color := "技术笔记", 0
-	if site := s.site.Load(); len(site.Volumes) > 0 {
+	if site := s.all(); len(site.Volumes) > 0 {
 		name, color = site.Volumes[0].Name, site.Volumes[0].Color
 	}
 	for _, one := range skin.All() {

@@ -21,19 +21,42 @@ import (
 
 func main() {
 	log.SetFlags(log.LstdFlags)
-	if err := run(); err != nil {
+	if err := start(os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 }
 
-func run() error {
-	docs := flag.String("docs", "markio/文档", "文档库放在哪个文件夹")
-	data := flag.String("data", "markio/数据", "服务端自己的东西放在哪个文件夹")
-	listen := flag.String("listen", ":7420", "在哪个地址和端口等着")
-	flag.Parse()
-	if flag.NArg() > 0 {
-		return fmt.Errorf("看不懂 %q，用 -h 看能写什么", flag.Arg(0))
+// start 看要做哪一件：不说就是把网站开起来。
+func start(args []string) error {
+	if len(args) > 0 {
+		switch args[0] {
+		case "verify":
+			return verify(args[1:], os.Stdout)
+		case "restore":
+			return restore(args[1:], os.Stdout)
+		}
+	}
+	return serve(args)
+}
+
+const (
+	defaultDocs = "markio/文档"
+	defaultData = "markio/数据"
+)
+
+func serve(args []string) error {
+	flags := flag.NewFlagSet("markio-server", flag.ExitOnError)
+	docs := flags.String("docs", defaultDocs, "文档库放在哪个文件夹")
+	data := flags.String("data", defaultData, "服务端自己的东西放在哪个文件夹")
+	listen := flags.String("listen", ":7420", "在哪个地址和端口等着")
+	flags.Usage = func() {
+		fmt.Fprint(flags.Output(), "markio-server [写法]              把网站开起来\nmarkio-server verify 备份.zip     查一份备份好没好\nmarkio-server restore 备份.zip    把备份放回去\n\n")
+		flags.PrintDefaults()
+	}
+	_ = flags.Parse(args)
+	if flags.NArg() > 0 {
+		return fmt.Errorf("看不懂 %q，用 -h 看能写什么", flags.Arg(0))
 	}
 	inside, err := filepath.Rel(*docs, *data)
 	if err == nil && filepath.IsLocal(inside) {

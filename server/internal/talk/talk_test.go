@@ -226,3 +226,74 @@ func Test没收下就不清旧的(t *testing.T) {
 		t.Errorf("剩下 %d 个", len(d.Threads()))
 	}
 }
+
+func Test留了联系方式的认得出来(t *testing.T) {
+	for _, it := range []string{"打 138 0013 8000 找我", "电话13800138000", "tea@example.com", "１３８００１３８０００", "加我微信 cha_guan88", "加我微信 chaguan", "微信号：chaguan88", "vx: abcde1", "QQ 12345678", "座机 010-12345678", "+1 415 555 0132", "ＴＥＡ＠example.com"} {
+		if !HasContact(it) {
+			t.Errorf("%q 没认出来", it)
+		}
+		if got := Redact(it); HasContact(got) || !strings.Contains(got, "＊＊＊") {
+			t.Errorf("%q 没遮住：%s", it, got)
+		}
+	}
+	for _, it := range []string{"微信里怎么打开", "支持 QQ 登录吗", "2026-12-24 能用吗", "第 13800 篇", "line 3 报错", "版本 2.0.1", "发到微信群里", "online courses", "line breaks 怎么写", "微信 markdown 编辑器"} {
+		if HasContact(it) {
+			t.Errorf("%q 误当成了联系方式", it)
+		}
+	}
+}
+
+func Test该不该提醒(t *testing.T) {
+	d, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock := time.Date(2026, 12, 24, 8, 0, 0, 0, time.UTC)
+	d.now = func() time.Time { return clock }
+	due := func() []Asked { return d.Due(clock.Add(-10*time.Minute), clock.Add(-time.Minute)) }
+	first, _ := d.Ask("墨水屏能用吗")
+	if len(due()) != 0 {
+		t.Error("刚问就催")
+	}
+	clock = clock.Add(9 * time.Minute)
+	for range 20 {
+		_, _ = d.Ask("又来了一批")
+	}
+	clock = clock.Add(time.Minute)
+	got := due()
+	if len(got) != 21 || got[0].ID != first.ID {
+		t.Fatalf("一批该一起说：%d 个", len(got))
+	}
+	if err := d.MarkTold(got); err != nil {
+		t.Fatal(err)
+	}
+	clock = clock.Add(time.Hour)
+	if len(due()) != 0 {
+		t.Error("说过的又说")
+	}
+	// 接着又问了一句，留了电话：等一分钟就说。
+	_, _ = d.Say(first.ID, "急，打 13800138000", false)
+	if len(due()) != 0 {
+		t.Error("一分钟都没等")
+	}
+	clock = clock.Add(2 * time.Minute)
+	if got := due(); len(got) != 1 || !got[0].HasContact {
+		t.Errorf("留了电话没说：%v", got)
+	}
+	// 回过了、标成垃圾的不用说。
+	_, _ = d.Say(first.ID, "好", true)
+	if len(due()) != 0 {
+		t.Error("回过了还说")
+	}
+	spam, _ := d.Ask("加微信 abcdef1")
+	_, _ = d.SetState(spam.ID, Spam)
+	clock = clock.Add(time.Hour)
+	if len(due()) != 0 {
+		t.Error("垃圾也说")
+	}
+	// 重新打开还记得。
+	again, err := Open(d.folder)
+	if err != nil || len(again.Due(clock, clock)) != 0 {
+		t.Error("重开以后又说一遍：", err)
+	}
+}

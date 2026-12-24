@@ -5,7 +5,6 @@ import (
 	"encoding/xml"
 	"errors"
 	"html/template"
-	"log"
 	"mime"
 	"net/http"
 	"net/url"
@@ -46,6 +45,13 @@ type view struct {
 	Words    string
 	Asked    time.Time
 	Messages []message
+	// Draw 是画图表的那一小页，这一页没有图表就是空的。
+	Draw string
+	// Door 是去哪里填访问码，没有只给几个人看的就是空的。Who 是已经进来了的这一位。
+	Door, Who string
+	// AnswerURL 是去哪里要模型写的回答，IsAuto 是不用等人按。
+	AnswerURL string
+	IsAuto    bool
 }
 
 type cover struct {
@@ -60,30 +66,33 @@ type message struct {
 }
 
 func (s *Server) routeSite(mux *http.ServeMux) {
-	mux.HandleFunc("GET /{$}", s.serveHome)
-	mux.HandleFunc("GET /{book}", func(w http.ResponseWriter, r *http.Request) {
-		if s.site.Load().Book(r.PathValue("book")) == nil {
-			s.lost(w)
+	page := func(pattern string, how http.HandlerFunc) { mux.HandleFunc(pattern, s.hush(how)) }
+	page("GET /{$}", s.serveHome)
+	page("GET /{book}", func(w http.ResponseWriter, r *http.Request) {
+		if s.siteFor(r).Book(r.PathValue("book")) == nil {
+			s.lost(w, r)
 			return
 		}
 		http.Redirect(w, r, r.URL.EscapedPath()+"/", http.StatusMovedPermanently)
 	})
-	mux.HandleFunc("GET /{book}/{$}", s.serveBook)
-	mux.HandleFunc("GET /{book}/{page}", s.servePage)
-	mux.HandleFunc("GET /files/{name}", s.serveFile)
-	mux.HandleFunc("GET /files/{id}/{name}", s.serveFile)
-	mux.HandleFunc("GET /ask", s.serveAsk)
-	mux.HandleFunc("POST /ask", s.takeQuestion)
-	mux.HandleFunc("GET /q/{id}", s.serveThread)
-	mux.HandleFunc("POST /q/{id}", s.takeReply)
-	mux.HandleFunc("GET /q/{id}/news", s.serveNews)
-	mux.HandleFunc("GET /feed", s.serveFeed)
-	mux.HandleFunc("GET /sitemap.xml", s.serveSitemap)
+	page("GET /{book}/{$}", s.serveBook)
+	page("GET /{book}/{page}", s.servePage)
+	page("GET /files/{name}", s.serveFile)
+	page("GET /files/{id}/{name}", s.serveFile)
+	page("GET /ask", s.serveAsk)
+	page("POST /ask", s.takeQuestion)
+	page("POST /ask/answer", s.serveAnswer)
+	page("GET /q/{id}", s.serveThread)
+	page("POST /q/{id}", s.takeReply)
+	page("GET /q/{id}/news", s.serveNews)
+	page("GET /feed", s.serveFeed)
+	page("GET /sitemap.xml", s.serveSitemap)
+	s.routeRooms(mux)
 	mux.HandleFunc("GET /robots.txt", func(w http.ResponseWriter, r *http.Request) {
 		// 按开头比的，只写 /dav 会连叫 davinci 的文集一起挡住。
-		_, _ = w.Write([]byte("User-agent: *\nDisallow: /ask$\nDisallow: /ask?\nDisallow: /q/\nDisallow: /desk$\nDisallow: /desk/\nDisallow: /dav$\nDisallow: /dav/\n\nSitemap: " + origin(r) + "/sitemap.xml\n"))
+		_, _ = w.Write([]byte("User-agent: *\nDisallow: /ask$\nDisallow: /ask?\nDisallow: /q/\nDisallow: /in$\nDisallow: /in?\nDisallow: /in/\nDisallow: /desk$\nDisallow: /desk/\nDisallow: /dav$\nDisallow: /dav/\nDisallow: /api/\n\nSitemap: " + origin(r) + "/sitemap.xml\n"))
 	})
-	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) { s.lost(w) })
+	page("/", s.lost)
 }
 
 func (s *Server) view(title string) view {
@@ -96,9 +105,13 @@ func (s *Server) view(title string) view {
 	return view{Attributes: look.attributes, Style: look.style, Script: look.script, Name: name, Title: title, Color: -1, HasBox: true, CanAsk: !s.current().Closed}
 }
 
-func (s *Server) lost(w http.ResponseWriter) {
+// lost 是没有这一页。只给几个人看的也这么说，不然一试就知道有没有。
+func (s *Server) lost(w http.ResponseWriter, r *http.Request) {
 	it := s.view("没有这一页")
 	it.Problem, it.IsPrivate = "没有这一页", true
+	if len(s.stage.Load().few) > 0 {
+		it.Door = "/in?to=" + url.QueryEscape(r.URL.Path)
+	}
 	s.show(w, http.StatusNotFound, "lost", it)
 }
 
@@ -121,7 +134,15 @@ func (s *Server) coverOf(id string, book *shelf.PublicBook) template.HTML {
 
 func (s *Server) tint(color int) int { return color % len(s.look.Load().skin.Covers) }
 
-func (s *Server) serveHome(w http.ResponseWriter, _ *http.Request) { s.home(w, s.site.Load(), "") }
+func (s *Server) serveHome(w http.ResponseWriter, r *http.Request) {
+	site := s.siteFor(r)
+	// 全都只给几个人看的，没进来的人先填访问码。
+	if len(site.Volumes) == 0 && len(s.stage.Load().few) > 0 {
+		s.entrance(w, http.StatusOK, r, "")
+		return
+	}
+	s.home(w, site, "")
+}
 
 func (s *Server) home(w http.ResponseWriter, site *shelf.Site, base string) {
 	it := s.view("")
@@ -133,6 +154,7 @@ func (s *Server) home(w http.ResponseWriter, site *shelf.Site, base string) {
 		book := site.Volumes[0]
 		it.Book, it.Color, it.Cover = book, s.tint(book.Color), s.coverOf("c", book)
 		it.introduce(book)
+		it.IsPrivate = base == "" && s.isFew(w, book)
 	default:
 		for i, book := range site.Volumes {
 			it.Books = append(it.Books, cover{book.Name, book.URL, len(book.Pages), s.coverOf("c"+string(rune('a'+i%26))+string(rune('a'+i/26)), book)})
@@ -141,31 +163,35 @@ func (s *Server) home(w http.ResponseWriter, site *shelf.Site, base string) {
 	if len(site.Volumes) > 1 {
 		it.Recent = recent(site, 8)
 	}
+	it.Draw = s.draws(it.Intro)
+	allowDrawing(w, it.Draw)
 	s.show(w, http.StatusOK, "home", it)
 }
 
 func (s *Server) serveBook(w http.ResponseWriter, r *http.Request) {
-	s.book(w, s.site.Load().Book(r.PathValue("book")), "")
+	s.book(w, r, s.siteFor(r).Book(r.PathValue("book")), "")
 }
 
-func (s *Server) book(w http.ResponseWriter, book *shelf.PublicBook, base string) {
+func (s *Server) book(w http.ResponseWriter, r *http.Request, book *shelf.PublicBook, base string) {
 	if book == nil {
-		s.lost(w)
+		s.lost(w, r)
 		return
 	}
 	it := s.view(book.Name)
 	it.Base, it.Book, it.Color, it.Cover = base, book, s.tint(book.Color), s.coverOf("c", book)
 	it.introduce(book)
+	it.IsPrivate, it.Draw = base == "" && s.isFew(w, book), s.draws(it.Intro)
+	allowDrawing(w, it.Draw)
 	s.show(w, http.StatusOK, "book", it)
 }
 
 func (s *Server) servePage(w http.ResponseWriter, r *http.Request) {
-	s.page(w, r, s.site.Load().Book(r.PathValue("book")), "")
+	s.page(w, r, s.siteFor(r).Book(r.PathValue("book")), "")
 }
 
 func (s *Server) page(w http.ResponseWriter, r *http.Request, book *shelf.PublicBook, base string) {
 	if book == nil {
-		s.lost(w)
+		s.lost(w, r)
 		return
 	}
 	page, elsewhere := book.Page(r.PathValue("page"))
@@ -174,7 +200,7 @@ func (s *Server) page(w http.ResponseWriter, r *http.Request, book *shelf.Public
 		return
 	}
 	if page == nil {
-		s.lost(w)
+		s.lost(w, r)
 		return
 	}
 	it := s.view(page.Title)
@@ -188,6 +214,8 @@ func (s *Server) page(w http.ResponseWriter, r *http.Request, book *shelf.Public
 			it.Near = group.Pages
 		}
 	}
+	it.IsPrivate, it.Draw = base == "" && s.isFew(w, book), s.draws(it.Before, it.After)
+	allowDrawing(w, it.Draw)
 	s.show(w, http.StatusOK, "article", it)
 }
 
@@ -223,17 +251,33 @@ func (s *Server) serveFile(w http.ResponseWriter, r *http.Request) {
 	if id == "" {
 		id, _, _ = strings.Cut(r.PathValue("name"), ".")
 	}
-	s.file(w, r, s.site.Load().Asset(id))
+	it := s.siteFor(r).Asset(id)
+	// 只给几个人看的图，路上不能有人替他留着，收回以后也要马上看不到。
+	if it != nil && s.stage.Load().open.Asset(id) == nil {
+		w = &guarded{w}
+	}
+	s.file(w, r, it)
 }
+
+// guarded 不让谁都能留着一份：每次都来问，路上的缓存不能存。
+type guarded struct{ http.ResponseWriter }
+
+func (g *guarded) WriteHeader(status int) {
+	g.Header().Set("Cache-Control", "private, no-cache")
+	g.Header().Set("X-Robots-Tag", "noindex, nofollow")
+	g.ResponseWriter.WriteHeader(status)
+}
+
+func (g *guarded) Unwrap() http.ResponseWriter { return g.ResponseWriter }
 
 func (s *Server) file(w http.ResponseWriter, r *http.Request, it *shelf.Asset) {
 	if it == nil {
-		s.lost(w)
+		s.lost(w, r)
 		return
 	}
 	file, err := s.shelf.Blob(it.Hash)
 	if err != nil {
-		s.lost(w)
+		s.lost(w, r)
 		return
 	}
 	defer file.Close()
@@ -263,7 +307,7 @@ func fileHeaders(w http.ResponseWriter, name, hash string) {
 	}
 }
 
-func (s *Server) serveAsk(w http.ResponseWriter, r *http.Request) { s.ask(w, r, s.site.Load(), "") }
+func (s *Server) serveAsk(w http.ResponseWriter, r *http.Request) { s.ask(w, r, s.siteFor(r), "") }
 
 func (s *Server) ask(w http.ResponseWriter, r *http.Request, site *shelf.Site, base string) {
 	if typed := r.URL.Query().Get("suggest"); typed != "" {
@@ -284,8 +328,11 @@ func (s *Server) ask(w http.ResponseWriter, r *http.Request, site *shelf.Site, b
 	// 从自己的网页上问的才记，爬虫和外面的链接不算。
 	if base == "" && question != "" && it.Answer.Match != find.Clear && isFromHere(r) && s.asks.Take("miss "+visitor(r)) {
 		if err := s.talk.Miss(question); err != nil {
-			log.Print("没写到的问题没能记下来：", err)
+			s.note("问题", "没写到的问题没能记下来", err)
 		}
+	}
+	if base == "" && it.Answer.Match != find.Nothing && s.canAnswer() {
+		it.AnswerURL, it.IsAuto = "/ask/answer", isFromHere(r)
 	}
 	s.show(w, http.StatusOK, "ask", it)
 }
@@ -321,7 +368,7 @@ func cut(s string, most int) string {
 
 const tooMany = "问得太快了，过几分钟再来。"
 
-func sayWhy(err error) string {
+func (s *Server) sayWhy(err error) string {
 	switch {
 	case errors.Is(err, talk.ErrEmpty):
 		return "还没有写字。"
@@ -330,20 +377,20 @@ func sayWhy(err error) string {
 	case errors.Is(err, talk.ErrFull):
 		return "现在收不下新的了。"
 	}
-	log.Print("没有存下来：", err)
+	s.note("问题", "没有存下来", err)
 	return "没有存下来，过一会儿再试。"
 }
 
 func (s *Server) takeQuestion(w http.ResponseWriter, r *http.Request) {
 	words := r.PostFormValue("text")
 	fail := func(status int, why string) {
-		it := s.askView("", s.site.Load(), "")
+		it := s.askView("", s.siteFor(r), "")
 		it.Question, it.Problem, it.Focus = words, why, false
 		s.show(w, status, "ask", it)
 	}
 	switch {
 	case s.current().Closed:
-		s.lost(w)
+		s.lost(w, r)
 		return
 	// 人看不见的格子填了字，是机器。
 	case r.PostFormValue("url") != "":
@@ -355,24 +402,26 @@ func (s *Server) takeQuestion(w http.ResponseWriter, r *http.Request) {
 	}
 	thread, err := s.talk.Ask(words)
 	if err != nil {
-		fail(http.StatusBadRequest, sayWhy(err))
+		fail(http.StatusBadRequest, s.sayWhy(err))
 		return
 	}
 	http.Redirect(w, r, "/q/"+thread.ID, http.StatusSeeOther)
 }
 
 func (s *Server) serveThread(w http.ResponseWriter, r *http.Request) {
-	s.thread(w, http.StatusOK, r.PathValue("id"), "", "")
+	s.thread(w, r, http.StatusOK, r.PathValue("id"), "", "")
 }
 
-func (s *Server) thread(w http.ResponseWriter, status int, id, words, problem string) {
+func (s *Server) thread(w http.ResponseWriter, r *http.Request, status int, id, words, problem string) {
 	thread, err := s.talk.Visit(id)
 	if err != nil {
-		s.lost(w)
+		s.lost(w, r)
 		return
 	}
 	it := s.view(thread.Question)
-	it.Thread, it.IsPrivate, it.Words, it.Problem, it.Messages = thread, true, words, problem, s.messages(thread)
+	it.Thread, it.IsPrivate, it.Words, it.Problem = thread, true, words, problem
+	it.Messages, it.Draw = s.messages(thread, s.siteFor(r))
+	allowDrawing(w, it.Draw)
 	// 第一句就是题目时不再重复一遍。
 	if len(it.Messages) > 0 && it.Messages[0].Text == thread.Question {
 		it.Asked, it.Messages = it.Messages[0].Time, it.Messages[1:]
@@ -380,19 +429,20 @@ func (s *Server) thread(w http.ResponseWriter, status int, id, words, problem st
 	s.show(w, status, "thread", it)
 }
 
-// messages 把站主的回复排好版，访客的话照原样。
-func (s *Server) messages(thread *talk.Thread) []message {
-	var out []message
-	site := s.site.Load()
+// messages 把站主的回复排好版，访客的话照原样。回复里指到这位看不到的文章的，只留文字。
+func (s *Server) messages(thread *talk.Thread, site *shelf.Site) (out []message, draw string) {
 	for _, it := range thread.Messages {
 		one := message{Message: it}
 		if it.Mine {
 			doc := text.Parse(it.Text)
 			one.HTML = template.HTML(render.Render(doc, doc.Analyze(), render.Options{Public: true, Scroll: true, Resolve: site.Named}).HTML)
+			if draw == "" {
+				draw = s.draws(one.HTML)
+			}
 		}
 		out = append(out, one)
 	}
-	return out
+	return out, draw
 }
 
 func (s *Server) takeReply(w http.ResponseWriter, r *http.Request) {
@@ -404,7 +454,7 @@ func (s *Server) takeReply(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if _, err := s.talk.SetState(id, talk.Solved); err != nil {
-			s.lost(w)
+			s.lost(w, r)
 			return
 		}
 		http.Redirect(w, r, "/q/"+id, http.StatusSeeOther)
@@ -412,14 +462,14 @@ func (s *Server) takeReply(w http.ResponseWriter, r *http.Request) {
 	}
 	words := r.PostFormValue("text")
 	if !s.asks.Take(visitor(r)) {
-		s.thread(w, http.StatusTooManyRequests, id, words, tooMany)
+		s.thread(w, r, http.StatusTooManyRequests, id, words, tooMany)
 		return
 	}
 	if _, err := s.talk.Say(id, words, false); errors.Is(err, talk.ErrMissing) {
-		s.lost(w)
+		s.lost(w, r)
 		return
 	} else if err != nil {
-		s.thread(w, http.StatusBadRequest, id, words, sayWhy(err))
+		s.thread(w, r, http.StatusBadRequest, id, words, s.sayWhy(err))
 		return
 	}
 	http.Redirect(w, r, "/q/"+id, http.StatusSeeOther)
@@ -466,7 +516,7 @@ func (s *Server) serveFeed(w http.ResponseWriter, r *http.Request) {
 	}
 	base, name := origin(r), s.current().Name
 	out := feed{Title: name, Link: link{base + "/"}, ID: base + "/", Updated: time.Unix(0, 0).UTC().Format(time.RFC3339), Author: name}
-	for i, page := range recent(s.site.Load(), 30) {
+	for i, page := range recent(s.siteFor(r), 30) {
 		if i == 0 {
 			out.Updated = page.Time.UTC().Format(time.RFC3339)
 		}
@@ -486,7 +536,7 @@ func (s *Server) serveSitemap(w http.ResponseWriter, r *http.Request) {
 	}
 	base := origin(r)
 	out := all{URLs: []place{{Loc: base + "/"}}}
-	for _, book := range s.site.Load().Volumes {
+	for _, book := range s.stage.Load().open.Volumes {
 		out.URLs = append(out.URLs, place{Loc: base + book.URL})
 		for _, page := range book.Pages {
 			out.URLs = append(out.URLs, place{base + page.URL, page.Time.UTC().Format("2006-01-02")})

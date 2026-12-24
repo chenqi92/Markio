@@ -1,4 +1,4 @@
-// Package keys 管谁能进来：站主的密码和登录，每台设备自己的同步密码。
+// Package keys 管谁能进来：站主的密码和登录，每台设备自己的同步密码，请来的人各自的访问码。
 package keys
 
 import (
@@ -33,6 +33,8 @@ type state struct {
 	Password string               `json:"password,omitempty"`
 	Sessions map[string]time.Time `json:"sessions,omitempty"`
 	Devices  []Device             `json:"devices,omitempty"`
+	Guests   []Guest              `json:"guests,omitempty"`
+	Passes   map[string]pass      `json:"passes,omitempty"`
 }
 
 // Keys 是全部钥匙。
@@ -144,6 +146,7 @@ func (k *Keys) set(password string) error {
 	}
 	k.state.Password = strconv.Itoa(rounds) + "$" + base64.RawStdEncoding.EncodeToString(salt) + "$" + base64.RawStdEncoding.EncodeToString(key)
 	k.state.Sessions = map[string]time.Time{}
+	k.dropPasses(Host)
 	return disk.Save(k.file, &k.state)
 }
 
@@ -216,15 +219,8 @@ func (k *Keys) SignOut(token string) error {
 
 // AddDevice 给一台设备发密码。密码只在这时候看得到。
 func (k *Keys) AddDevice(name string) (Device, string, error) {
-	name = strings.Join(strings.Fields(name), " ")
-	if letters := []rune(name); len(letters) > 40 {
-		name = string(letters[:40])
-	}
-	if name == "" {
-		name = "新设备"
-	}
 	password := random(16)
-	it := Device{ID: loose(random(8)), Name: name, Hash: hashOf(loose(password)), Created: k.now().UTC().Truncate(time.Second)}
+	it := Device{ID: loose(random(8)), Name: shortName(name, "新设备"), Hash: hashOf(loose(password)), Created: k.now().UTC().Truncate(time.Second)}
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	k.state.Devices = append(k.state.Devices, it)
@@ -246,8 +242,8 @@ func (k *Keys) RemoveDevice(id string) error {
 	return disk.Save(k.file, &k.state)
 }
 
-// IsDevice 看是不是某台设备的密码，顺手记下它来过。
-func (k *Keys) IsDevice(password string) bool {
+// DeviceOf 看是哪台设备的密码，顺手记下它来过。
+func (k *Keys) DeviceOf(password string) (Device, bool) {
 	hash := hashOf(loose(password))
 	k.mu.Lock()
 	defer k.mu.Unlock()
@@ -260,7 +256,7 @@ func (k *Keys) IsDevice(password string) bool {
 			it.Seen = now
 			_ = disk.Save(k.file, &k.state)
 		}
-		return true
+		return *it, true
 	}
-	return false
+	return Device{}, false
 }

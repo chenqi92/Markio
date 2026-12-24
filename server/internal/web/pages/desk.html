@@ -5,6 +5,7 @@
 <a href="/desk/books"{{if eq .Tab "books"}} aria-current="page"{{end}}>{{icon "book"}}<span>文集</span></a>
 <a href="/desk/look"{{if eq .Tab "look"}} aria-current="page"{{end}}>{{icon "look"}}<span>外观</span></a>
 <a href="/desk/devices"{{if eq .Tab "devices"}} aria-current="page"{{end}}>{{icon "device"}}<span>设备</span></a>
+<a href="/desk/set/answers"{{if eq .Tab "set"}} aria-current="page"{{end}}>{{icon "set"}}<span>设置</span></a>
 </nav>{{end}}
 
 {{define "door"}}{{template "head" .}}<body class="door">
@@ -23,7 +24,7 @@
 
 {{define "troubles"}}{{with .Troubles}}<ul class="troubles" role="alert">{{range .}}<li>{{.Text}}{{if .URL}}<a href="{{.URL}}">{{.Link}}</a>{{end}}</li>{{end}}</ul>{{end}}{{end}}
 
-{{define "questions"}}{{template "head" .}}<body class="desk{{if .Thread}} has-thread{{end}}{{if .IsList}} is-list{{end}}" data-desk>
+{{define "questions"}}{{template "head" .}}<body class="desk{{if .Thread}} has-thread{{end}}{{if .IsList}} is-list{{end}}" data-desk{{with .Draw}} data-draw="{{.}}"{{end}}>
 {{template "side" .}}
 <div class="list"><header class="bar"><h1>问题</h1></header>
 {{template "troubles" .}}{{if .Threads}}<ul>{{range .Threads}}<li><a href="/desk/questions/{{.ID}}"{{if $.Thread}}{{if eq .ID $.Thread.ID}} aria-current="page"{{end}}{{end}}><b>{{.Question}}</b><small>{{if eq .State "waiting"}}<i class="you">等你回</i>{{else if eq .State "answered"}}等对方{{else if eq .State "spam"}}垃圾{{else}}已解决{{end}}，{{ago .Updated}}</small></a></li>{{end}}</ul>{{else}}<p class="none">还没有人提问。</p>{{end}}
@@ -61,7 +62,7 @@
 {{define "books"}}{{template "head" .}}<body class="desk wide" data-desk>
 {{template "side" .}}
 <main class="pane"><header class="bar"><h1>文集</h1></header>
-<div class="body">{{template "troubles" .}}{{if .Volumes}}<ul class="shelf">{{range .Volumes}}<li><a href="/desk/book?folder={{.Folder}}">{{.Cover}}<p><span>{{.Name}}</span><small>{{if not .Book}}没公开{{else if .Changes}}<i class="you">{{.Changes}} 处改动</i>{{else}}已公开{{end}}</small></p></a></li>{{end}}</ul>
+<div class="body">{{template "troubles" .}}{{if .Volumes}}<ul class="shelf">{{range .Volumes}}<li><a href="/desk/book?folder={{.Folder}}">{{.Cover}}<p><span>{{.Name}}</span><small>{{if not .Book}}没公开{{else if .Changes}}<i class="you">{{.Changes}} 处改动</i>{{else if .Book.Few}}几个人看{{else}}已公开{{end}}</small></p></a></li>{{end}}</ul>
 {{else}}<div class="none"><p>文档库还是空的。</p><p><a class="btn" href="/desk/devices">连上一台设备</a></p></div>{{end}}</div></main>
 </body></html>{{end}}
 
@@ -72,7 +73,7 @@
 <header class="bar"><a class="ib" href="/desk/books" aria-label="全部文集">{{icon "back"}}</a><h1>{{.Volume.Name}}</h1>
 <div class="acts"><button class="btn ghost" name="do" value="try" formtarget="_blank">先看看</button><button class="btn" name="do" value="publish">{{if .Volume.Book}}更新{{else}}公开{{end}}</button></div></header>
 <div class="body">
-{{if .Volume.Book}}<p class="where"><a href="{{.Volume.URL}}" target="_blank">{{.Address}}/{{.Volume.Book.Slug}}/{{icon "out"}}</a></p>{{end}}
+{{if .Volume.Book}}<p class="where"><a href="{{if .Volume.Book.Few}}/desk/open?to={{.Volume.URL}}{{else}}{{.Volume.URL}}{{end}}" target="_blank">{{.Address}}/{{.Volume.Book.Slug}}/{{icon "out"}}</a></p>{{end}}
 {{range .Items}}<fieldset>{{with .Name}}<legend>{{.}}</legend>{{end}}<ul class="docs">{{range .Items}}<li data-state="{{.State}}">
 {{if eq .State "gone"}}<span class="row"><i></i><b>{{.Title}}</b><small>库里没有了</small></span>
 {{else if eq .State "draft"}}<span class="row"><i></i><b>{{.Title}}</b><small>写着不公开</small></span>
@@ -82,6 +83,8 @@
 <aside class="know">
 {{.Volume.Cover}}
 <label class="switch"><input type="checkbox" name="auto" form="plan"{{if .Volume.Book}}{{if .Volume.Book.Auto}} checked{{end}}{{end}}><span>改过的和新写的自动公开</span></label>
+<label class="switch"><input type="checkbox" name="few" form="plan"{{if .Volume.Book}}{{if .Volume.Book.Few}} checked{{end}}{{end}}><span>只给几个人看</span></label>
+{{if .Volume.Book}}{{if .Volume.Book.Few}}<p><a class="btn ghost" href="/desk/set/people">给谁看</a></p>{{end}}{{end}}
 {{with .Plan.Pictures}}<h2>{{len .}} 张图片一起公开</h2><ul class="files">{{range .}}<li>{{.Path}}</li>{{end}}</ul>{{end}}
 {{with .Plan.Attachments}}<h2>{{len .}} 个附件一起公开</h2><ul class="files">{{range .}}<li>{{.Path}}<small>{{size .Size}}</small></li>{{end}}</ul>{{end}}
 {{with .Plan.Lost}}<h2>指到没公开的文档，只留文字</h2><ul class="files">{{range .}}<li>{{.Title}}<small>{{.Count}} 处</small></li>{{end}}</ul>{{end}}
@@ -124,3 +127,86 @@
 <form method="post" action="/desk/out"><button class="btn ghost">退出登录</button></form>
 </div></main>
 </body></html>{{end}}
+
+{{define "set-top"}}{{template "head" .}}<body class="desk wide" data-desk>
+{{template "side" .}}
+<main class="pane"><header class="bar"><h1>设置</h1></header>
+<nav class="tabs" aria-label="设置">{{range sections}}<a href="/desk/set/{{.ID}}"{{if eq .ID $.Section}} aria-current="page"{{end}}>{{.Name}}</a>{{end}}</nav>
+<div class="body narrow">
+{{with .Problem}}<p class="say" role="alert">{{.}}</p>{{end}}{{with .Done}}<p class="done" role="status">{{icon "check"}}{{.}}</p>{{end}}{{end}}
+
+{{define "set-end"}}</div></main>
+</body></html>{{end}}
+
+{{define "answers"}}{{template "set-top" .}}{{with .Model}}
+<form method="post" class="sheet" autocomplete="off">
+<label class="switch"><input type="checkbox" name="on"{{if .On}} checked{{end}}><span>用模型回答访客</span></label>
+{{with .Host}}<p>访客的问题和找到的段落会发到 {{.}}。</p>{{end}}
+<label class="pick"><span>哪一家</span><select name="provider" data-provider>{{range .Providers}}<option value="{{.ID}}" data-base="{{.Base}}" data-keys="{{.Keys}}"{{if .IsOn}} selected{{end}}>{{.Name}}</option>{{end}}</select></label>
+<label><span>密钥</span><input class="field" type="password" name="key" autocomplete="off" placeholder="{{if .HasKey}}已经填好，要换再填{{end}}"></label>
+<p data-keys hidden><a class="link" target="_blank" rel="noopener noreferrer">去拿密钥{{icon "out"}}</a></p>
+<label><span>地址</span><input class="field" type="url" name="base" value="{{.Base}}" placeholder="{{range .Providers}}{{if .IsOn}}{{.Base}}{{end}}{{end}}" autocapitalize="none" spellcheck="false"></label>
+<div class="with"><label><span>模型</span><input class="field" name="model" value="{{.Model}}" list="models" autocapitalize="none" spellcheck="false"></label><button class="btn ghost" name="do" value="list">拉名单</button></div>
+<datalist id="models">{{range .Choices}}<option value="{{.ID}}">{{.Name}}</option>{{end}}</datalist>
+<label><span>一天最多用多少 token，今天用了 {{comma .Today.Total}}</span><input class="field" name="budget" inputmode="numeric" value="{{.Most}}" required></label>
+<div class="acts"><button class="btn">保存</button><button class="btn ghost" name="do" value="try">试一试</button>{{if .HasKey}}<button class="btn ghost" name="do" value="forget">拿掉密钥</button>{{end}}</div>
+</form>{{end}}{{template "set-end" .}}{{end}}
+
+{{define "alerts"}}{{template "set-top" .}}
+<form method="post" class="sheet" autocomplete="off">
+<label class="pick"><span>问了多久没回就说</span><select name="wait">{{range .Zones}}<option value="{{.ID}}"{{if .IsOn}} selected{{end}}>{{.Name}}</option>{{end}}</select></label>
+<label><span>网站的地址</span><input class="field" type="url" name="address" value="{{.Address}}" autocapitalize="none" spellcheck="false"></label>
+<label class="switch"><input type="checkbox" name="contact"{{if .Set.Alerts.ShowContact}} checked{{end}}><span>把访客的联系方式也写进提醒</span></label>
+{{range .Ways}}<details class="way"{{if .Trouble}} open{{end}}><summary><b>{{.Name}}</b><small>{{if .Trouble}}<i class="you">上次没说成</i>{{else if .IsSet}}{{.Host}}{{else}}没填{{end}}</small></summary>
+<div class="sheet">{{with .Trouble}}<p class="say">{{.}}</p>{{end}}
+{{if eq .ID "bark"}}<label><span>Bark 里给的网址</span><input class="field" type="url" name="bark" placeholder="{{if .IsSet}}已经填好，要换再填{{end}}" autocapitalize="none" spellcheck="false"></label>
+{{else if eq .ID "feishu"}}<label><span>群机器人的网址</span><input class="field" type="url" name="feishu" placeholder="{{if .IsSet}}已经填好，要换再填{{end}}" autocapitalize="none" spellcheck="false"></label>
+<label><span>签名校验的密钥</span><input class="field" type="password" name="feishu-secret" autocomplete="off" placeholder="{{if .HasSecret}}已经填好，要换再填{{else}}没开就空着{{end}}"></label>
+{{else if eq .ID "wecom"}}<label><span>群机器人的网址</span><input class="field" type="url" name="wecom" placeholder="{{if .IsSet}}已经填好，要换再填{{end}}" autocapitalize="none" spellcheck="false"></label>
+{{else if eq .ID "webhook"}}<label><span>网址</span><input class="field" type="url" name="webhook" placeholder="{{if .IsSet}}已经填好，要换再填{{end}}" autocapitalize="none" spellcheck="false"></label>
+<label><span>签名用的密钥</span><input class="field" type="password" name="secret" autocomplete="off" placeholder="{{if .HasSecret}}已经填好，要换再填{{else}}不签名就空着{{end}}"></label>
+{{else if eq .ID "mail"}}<div class="with"><label><span>发信服务器</span><input class="field" name="host" value="{{.Mail.Host}}" placeholder="smtp.example.com" autocapitalize="none" spellcheck="false"></label><label class="short"><span>端口</span><input class="field" name="port" inputmode="numeric" value="{{if .Mail.Port}}{{.Mail.Port}}{{end}}" placeholder="465"></label></div>
+<label><span>用户名</span><input class="field" name="user" value="{{.Mail.User}}" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
+<label><span>密码或授权码</span><input class="field" type="password" name="mail-password" autocomplete="off" placeholder="{{if .HasSecret}}已经填好，要换再填{{end}}"></label>
+<label><span>从哪个邮箱发，和用户名一样就空着</span><input class="field" type="email" name="from" value="{{.Mail.From}}"></label>
+<label><span>发到哪个邮箱</span><input class="field" type="email" name="to" value="{{.Mail.To}}"></label>{{end}}
+<div class="acts"><button class="btn ghost" name="do" value="try-{{.ID}}">试一试</button>{{if .IsSet}}<button class="btn ghost" name="do" value="drop-{{.ID}}">拿掉</button>{{end}}</div></div></details>{{end}}
+<div class="acts"><button class="btn" name="do" value="save">保存</button></div>
+</form>{{template "set-end" .}}{{end}}
+
+{{define "people"}}{{template "set-top" .}}
+{{if .Fresh}}<section class="card fresh"><h2>{{.FreshName}}</h2>
+<p>只显示这一次。</p>
+<dl><dt>链接</dt><dd><code>{{.Address}}/in/{{.Fresh}}</code><button class="ib" data-copy="{{.Address}}/in/{{.Fresh}}" aria-label="复制链接" hidden>{{icon "copy"}}</button></dd>
+<dt>访问码</dt><dd><code>{{.Fresh}}</code><button class="ib" data-copy="{{.Fresh}}" aria-label="复制访问码" hidden>{{icon "copy"}}</button></dd></dl></section>{{end}}
+{{if .People}}<ul class="rows people">{{range .People}}<li><div><b>{{.Name}}</b><small>{{if .Seen.IsZero}}还没来过{{else}}{{ago .Seen}}来过{{end}}</small></div>
+<form method="post"><input type="hidden" name="id" value="{{.ID}}"><button class="btn ghost" name="do" value="renew">换访问码</button></form>
+<details class="risky"><summary>收回</summary><form method="post"><input type="hidden" name="id" value="{{.ID}}"><p>他马上什么都看不到。</p><button class="btn risk" name="do" value="remove">收回访问码</button></form></details>
+{{if .Rooms}}<form method="post" class="picks"><input type="hidden" name="id" value="{{.ID}}">{{range .Rooms}}<label class="tick"><input type="checkbox" name="book" value="{{.ID}}"{{if .IsOn}} checked{{end}}><span>{{.Name}}</span></label>{{end}}<button class="btn ghost" name="do" value="books">保存</button></form>{{end}}</li>{{end}}</ul>{{end}}
+{{if .Rooms}}<form method="post" class="sheet"><label><span>请一个人</span><input class="field" name="name" placeholder="他的名字" maxlength="40" required></label>
+<div class="picks">{{range .Rooms}}<label class="tick"><input type="checkbox" name="book" value="{{.ID}}" checked><span>{{.Name}}</span></label>{{end}}</div>
+<div class="acts"><button class="btn" name="do" value="add">{{icon "plus"}}请他来看</button></div></form>
+{{else}}<div class="none"><p>还没有只给几个人看的文集。</p><p><a class="btn" href="/desk/books">去选一本</a></p></div>{{end}}
+{{template "set-end" .}}{{end}}
+
+{{define "backup"}}{{template "set-top" .}}
+<form method="post" class="sheet">
+<label><span>放在哪个文件夹</span><input class="field" name="folder" value="{{.Kept.Folder}}" placeholder="/volume1/备份/markio" autocapitalize="none" spellcheck="false"></label>
+<div class="with"><label class="pick"><span>多久一次</span><select name="every">{{range .Zones}}<option value="{{.ID}}"{{if .IsOn}} selected{{end}}>{{.Name}}</option>{{end}}</select></label><label class="short"><span>留几份</span><input class="field" name="keep" inputmode="numeric" value="{{.Kept.Keep}}" required></label></div>
+<div class="acts"><button class="btn">保存</button><button class="btn ghost" name="do" value="now">现在备份</button></div>
+</form>
+{{with .Kept.Missed}}<p class="say">上一份里有 {{len .}} 个没读到：{{range $i, $it := .}}{{if lt $i 5}}{{if $i}}、{{end}}{{$it}}{{end}}{{end}}</p>{{end}}
+{{if or .Copies (not .Kept.Next.IsZero)}}<section>{{if not .Kept.Next.IsZero}}<p>下一次在{{moment .Kept.Next}}。</p>{{end}}{{with .Copies}}<ul class="files">{{range .}}<li>{{moment .Time}}<small>{{size .Size}}</small></li>{{end}}</ul>{{end}}</section>{{end}}
+<form method="post" action="/desk/set/backup/download"><button class="btn ghost">下载一份</button></form>
+<form method="post" class="sheet">{{if .Kept.HasSeal}}<p class="done">{{icon "check"}}密码和密钥锁在备份里。</p>
+<div class="acts"><button class="btn ghost" name="do" value="unlock">不放进去了</button></div>
+{{else}}<p>备份里没有密码和密钥。锁起来放进去的，口令忘了就找不回来。</p>
+<div class="with"><label><span>口令</span><input class="field" type="password" name="passphrase" autocomplete="new-password" minlength="10" required></label><button class="btn ghost" name="do" value="lock">锁起来放进去</button></div>{{end}}</form>
+{{template "set-end" .}}{{end}}
+
+{{define "state"}}{{template "set-top" .}}{{template "troubles" .}}
+<dl class="facts">{{range .State}}<div><dt>{{.Name}}</dt><dd>{{.Value}}</dd></div>{{end}}</dl>
+{{if .Devices}}<section><h2>设备最近一次同步</h2><ul class="files">{{range .Devices}}<li>{{.Name}}<small>{{if .Seen.IsZero}}还没连过{{else}}{{moment .Seen}}{{end}}</small></li>{{end}}</ul></section>{{end}}
+<section><h2>出过的错</h2>{{if .Noted}}<ul class="files">{{range .Noted}}<li><span>{{.Where}}：{{.What}}{{if gt .Count 1}}，{{.Count}} 次{{end}}</span><small>{{moment .Time}}</small></li>{{end}}</ul>{{else}}<p>开着以来没有出过错。</p>{{end}}</section>
+<p><button class="btn ghost" data-copy="{{.Report}}" hidden>{{icon "copy"}}拷贝这一页</button></p>
+{{template "set-end" .}}{{end}}

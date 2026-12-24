@@ -135,7 +135,7 @@ func Test没公开的谁都看不到(t *testing.T) {
 	if got := p.get(p.guest, "/茶/水"); got.StatusCode != http.StatusOK && got.StatusCode != http.StatusMovedPermanently {
 		t.Fatalf("公开了的打不开：%d", got.StatusCode)
 	}
-	page := p.server.site.Load().Volumes[0].Pages[0]
+	page := p.server.all().Volumes[0].Pages[0]
 	for _, at := range []string{"/", "/茶/", page.URL, "/feed", "/sitemap.xml", "/robots.txt", "/ask?q=私房", "/ask?q=日记里的话", "/ask?suggest=私"} {
 		got := p.get(p.guest, at)
 		// 问的字会照样写回框里，不算。
@@ -175,14 +175,14 @@ func Test后来写的不跟着公开(t *testing.T) {
 	if got := p.post(p.owner, "/desk/book", "folder", "茶", "do", "publish", "listed", "茶/水.md", "listed", "茶/私房话.md", "doc", "茶/水.md"); got.StatusCode != http.StatusSeeOther {
 		t.Fatal(got.StatusCode)
 	}
-	if pages := p.server.site.Load().Volumes[0].Pages; len(pages) != 1 || pages[0].Title != "泡茶的水" {
+	if pages := p.server.all().Volumes[0].Pages; len(pages) != 1 || pages[0].Title != "泡茶的水" {
 		t.Errorf("公开了 %d 篇", len(pages))
 	}
 }
 
 func Test管理的地方要登录(t *testing.T) {
 	p := open(t, library)
-	for _, at := range []string{"/desk", "/desk/", "/desk/questions", "/desk/gaps", "/desk/books", "/desk/book?folder=茶", "/desk/look", "/desk/devices", "/desk/try/", "/desk/try/茶/"} {
+	for _, at := range []string{"/desk", "/desk/", "/desk/questions", "/desk/gaps", "/desk/books", "/desk/book?folder=茶", "/desk/look", "/desk/devices", "/desk/try/", "/desk/try/茶/", "/desk/set", "/desk/set/answers", "/desk/set/alerts", "/desk/set/people", "/desk/set/backup", "/desk/set/state", "/desk/open"} {
 		got := p.get(p.guest, at)
 		if got.StatusCode != http.StatusSeeOther || !strings.HasPrefix(got.Header.Get("Location"), "/desk/in") {
 			t.Errorf("没登录 %s 是 %d %s", at, got.StatusCode, got.Header.Get("Location"))
@@ -191,7 +191,7 @@ func Test管理的地方要登录(t *testing.T) {
 			t.Errorf("登录了 %s 是 %d", at, got.StatusCode)
 		}
 	}
-	for _, at := range []string{"/desk/book", "/desk/look", "/desk/devices", "/desk/password", "/desk/gaps", "/desk/questions/x", "/desk/out"} {
+	for _, at := range []string{"/desk/book", "/desk/look", "/desk/devices", "/desk/password", "/desk/gaps", "/desk/questions/x", "/desk/out", "/desk/set/answers", "/desk/set/alerts", "/desk/set/people", "/desk/set/backup", "/desk/set/backup/download"} {
 		if got := p.post(p.guest, at, "do", "publish", "folder", "茶"); got.StatusCode != http.StatusUnauthorized {
 			t.Errorf("没登录也能按 %s：%d", at, got.StatusCode)
 		}
@@ -265,7 +265,7 @@ func Test提问和回复(t *testing.T) {
 	}
 	p.post(p.owner, desk, "text", "能用，见 [[泡茶的水]] 和 [[私房话]]。<script>alert(1)</script>")
 	page = p.get(p.guest, at)
-	book := p.server.site.Load().Volumes[0]
+	book := p.server.all().Volumes[0]
 	if !strings.Contains(page.body, `href="`+book.Pages[0].URL+`"`) {
 		t.Error("回复里的链接不对")
 	}
@@ -429,7 +429,7 @@ func Test每套主题的每一页(t *testing.T) {
 		if got := p.post(p.owner, "/desk/look", "name", "茶馆", "loose", "散页", "skin", one.ID, "open", "on"); got.StatusCode != http.StatusSeeOther {
 			t.Fatal(got.StatusCode)
 		}
-		for _, path := range []string{"/", "/茶/", p.server.site.Load().Volumes[0].Pages[0].URL, "/ask?q=水温", at, "/没有这一页", "/desk/questions", "/desk/gaps", "/desk/books", "/desk/book?folder=茶", "/desk/look", "/desk/devices", "/desk/in"} {
+		for _, path := range []string{"/", "/茶/", p.server.all().Volumes[0].Pages[0].URL, "/ask?q=水温", at, "/没有这一页", "/desk/questions", "/desk/gaps", "/desk/books", "/desk/book?folder=茶", "/desk/look", "/desk/devices", "/desk/in", "/in", "/desk/set/answers", "/desk/set/alerts", "/desk/set/people", "/desk/set/backup", "/desk/set/state"} {
 			got := p.get(p.owner, path)
 			if got.StatusCode != http.StatusOK && path != "/没有这一页" {
 				t.Errorf("%s 的 %s 是 %d", one.ID, path, got.StatusCode)
@@ -505,7 +505,7 @@ func Test重新打开还在(t *testing.T) {
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "在吗") {
 		t.Errorf("问过的是 %d", w.Code)
 	}
-	if len(again.site.Load().Volumes) != 1 {
+	if len(again.all().Volumes) != 1 {
 		t.Error("公开的没了")
 	}
 }

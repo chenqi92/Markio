@@ -1,25 +1,43 @@
 package com.welape.markio.aide
 
 import android.provider.Settings
+import android.os.SystemClock
+import android.view.ActionMode
+import android.view.InputDevice
 import android.view.KeyEvent
+import android.view.Menu
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewConfiguration
+import android.view.accessibility.AccessibilityNodeInfo
+import com.welape.markio.Bench
 import com.welape.markio.OnScreen
 import com.welape.markio.Shed
 import com.welape.markio.Stagehand
 import com.welape.markio.ai.About
 import com.welape.markio.ai.Assistant
 import com.welape.markio.ai.How
+import com.welape.markio.ai.Model
 import com.welape.markio.ai.Proposed
+import com.welape.markio.ai.Shared
+import com.welape.markio.ai.Task
+import com.welape.markio.library.Library
+import com.welape.markio.library.Proposal
 import com.welape.markio.model.undo
 import com.welape.markio.shell.Act
 import com.welape.markio.text.Span
 import com.welape.markio.text.TextChange
 import com.welape.markio.text.TextEdit
+import java.io.File
+import java.util.UUID
 import kotlin.io.path.createTempDirectory
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CompletableDeferred
+import org.json.JSONObject
 import org.junit.After
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -53,11 +71,11 @@ class PanelTest : OnScreen() {
     /** 排好的那几截里写着什么。 */
     private fun Stagehand.answers() = parts().map { "${it.text}" }
 
-    private fun shelf(assistant: Assistant): Stagehand {
+    private fun shelf(assistant: Assistant, library: Library = shed.library): Stagehand {
         shed.put("茶.md", "# 茶\n\n春天喝绿茶，水温八十度。\n\n冬天喝红茶。\n")
         shed.put("旅行/京都.md", "# 京都\n\n## 行程\n\n第一天去清水寺，门票四百日元。\n\n## 住处\n\n住在五条附近的小旅馆。\n")
         shed.look()
-        return Stagehand(shelf = shed.library, assistant = assistant).also { it.wait("载入") { it.model.isLoaded } }
+        return Stagehand(shelf = library, assistant = assistant).also { it.wait("载入") { it.model.isLoaded } }
     }
 
     @Test fun asksOnceBeforeSendingAnywhere() {
@@ -250,7 +268,8 @@ class PanelTest : OnScreen() {
         line.end("tool_calls")
         fake.says("等你点头。")
         ask("改一下")
-        wait("提好了") { aide.rows.size == 1 }
+        wait("提好了") { aide.rows.size == 1 && !aide.isBusy }
+        pass(400)
     }
     private fun append(path: String, text: String) = "append_note" to arrayOf<Pair<String, Any>>("path" to path, "text" to text)
 
@@ -289,6 +308,63 @@ class PanelTest : OnScreen() {
         stage.wait("重做") { stage.model.done?.isBack == false }
         assertTrue(stage.proposals.all { it.state == Proposed.State.DONE })
         assertEquals(1, Regex("带伞").findAll(shed.room.resolve("旅行/京都.md").readText()).count())
+    }
+
+    /** 同一篇里的两处只成了一处：哪一处写了、哪一处没写，不能标反，撤销也只动写了的那一处。 */
+    @Test fun marksTheOneThatWasReallyWritten() {
+        val stage = shelf(fake.assistant())
+        val path = "旅行/京都.md"
+        val before = shed.room.resolve(path).readText()
+        fun edit(old: String, new: String) = "edit_note" to arrayOf<Pair<String, Any>>("path" to path, "old" to old, "new" to new)
+        stage.proposing(edit("四百日元", "五百日元"), edit("门票四百日元", "门票五百日元，含茶"))
+        stage.tap("2 处都写进去")
+        stage.wait("写好") { stage.model.done != null }
+        assertEquals(before.replace("四百日元", "五百日元"), shed.room.resolve(path).readText())
+        assertEquals(listOf(Proposed.State.DONE, Proposed.State.FAILED), stage.proposals.map { it.state })
+        assertEquals(listOf("", "后来又改过"), stage.proposals.map { it.why })
+        assertEquals(stage.proposals, stage.get { stage.aide.assistant.chats.read(stage.aide.chat.id) }!!.items.single().answer.proposals)
+        stage.model.undo(stage.model.done!!)
+        stage.wait("撤了") { stage.model.done?.isBack == true }
+        assertEquals(before, shed.room.resolve(path).readText())
+        assertEquals(listOf(Proposed.State.WAITING, Proposed.State.FAILED), stage.proposals.map { it.state })
+        // 提出来以后那一篇改了名：写进去、撤销，还是认得是哪一处。
+        stage.aide.fresh()
+        stage.proposing(append(path, "带伞。"), append("茶.md", "秋天喝乌龙。"))
+        stage.model.done = null
+        stage.model.rename(stage.model.docs.first { it.path == path }, "京都三日")
+        stage.wait("改好名") { stage.model.docs.any { it.path == "旅行/京都三日.md" } }
+        stage.tap("2 处都写进去")
+        stage.wait("写好") { stage.model.done != null && stage.proposals.all { it.state == Proposed.State.DONE } }
+        stage.model.undo(stage.model.done!!)
+        stage.wait("撤了") { stage.model.done?.isBack == true }
+        assertEquals(before, shed.room.resolve("旅行/京都三日.md").readText())
+        assertEquals(listOf(Proposed.State.WAITING, Proposed.State.WAITING), stage.proposals.map { it.state })
+    }
+
+    /** 撤掉它新建的那一篇，开着的也跟着收掉：同名的再建一篇，打开的不是撤掉的那些字。 */
+    @Test fun letsGoOfANoteThatWasUndone() {
+        val stage = shelf(fake.assistant())
+        stage.proposing("create_note" to arrayOf("path" to "旅行/预算.md", "text" to "# 预算\n\n旧的一段。\n"))
+        stage.tap("写进去")
+        stage.wait("写好") { stage.model.done != null && stage.proposals.single().state == Proposed.State.DONE }
+        val done = stage.model.done!!
+        stage.aide.put(false)
+        stage.open("旅行/预算.md")
+        val id = stage.model.doc!!
+        fake.says("A budget.")
+        stage.aide.start(Shared.task("translate")!!, stage.page.editor)
+        stage.wait("写好") { stage.page.editor.doing?.made != null }
+        stage.open("茶.md")
+        assertTrue(stage.model.keeping.find(id) != null)
+        stage.model.undo(done)
+        stage.wait("撤了") { stage.model.done?.isBack == true }
+        stage.pass(800)
+        assertFalse(shed.room.resolve("旅行/预算.md").exists())
+        val card = stage.get { shed.library.create(shed.place, "旅行", "预算", "新的一段。\n").also { stage.model.refresh() } }
+        stage.model.show(card.id)
+        stage.wait("打开") { stage.model.keeping.find(card.id) != null }
+        stage.pass(600)
+        assertEquals("新的一段。\n", stage.page.editor.draft.text)
     }
 
     /** 一边在说，一边给上一条点了头，说完以后那个头还算数。 */
@@ -579,6 +655,358 @@ class PanelTest : OnScreen() {
         assertTrue(again.isShowing("连接断了"))
     }
 
+    // 带着什么去问，重来、接着说、重开以后还是它
+
+    private fun Stagehand.answered(count: Int = 1) { wait("答完") { aide.rows.size == count && !aide.isBusy }; pass(400) }
+    private fun asked() = fake.seen.map { it.asked }
+
+    /** 重来用的是当时带着的，不是现在开着的那一篇。 */
+    @Test fun redoesWithWhatWasCarriedThen() {
+        val stage = shelf(fake.assistant())
+        stage.open("茶.md")
+        stage.aide.put(true)
+        stage.pass(400)
+        stage.aide.ask("火星上有几座加油站", about = listOf(About.All))
+        stage.answered()
+        assertTrue(stage.answers().any { "没有写过" in it })
+        stage.tap("重来")
+        stage.answered()
+        assertEquals(emptyList(), asked(), "问的是整个库，重来却把开着的那一篇发出去了")
+
+        // 问完甲篇，去看乙篇，换个装得少的模型再重来：给的还是甲篇，放不下的说出来。
+        fake.says("八十度。")
+        stage.ask("水温多少")
+        stage.answered(2)
+        assertTrue("春天喝绿茶" in fake.seen.last().asked)
+        stage.aide.put(false)
+        stage.open("旅行/京都.md")
+        val own = Shared.providers.last { it.isLocal }
+        stage.get { stage.aide.assistant.setModel(own, Model("fake-small", "fake-small", 40)) }
+        stage.aide.put(true)
+        stage.pass(400)
+        fake.says("还是八十度。")
+        stage.aide.redo(stage.aide.rows.last().exchange)
+        stage.wait("换掉") { stage.answers().any { "还是八十度" in it } }
+        assertFalse("清水寺" in fake.seen.last().words, fake.seen.last().words)
+        assertTrue("笔记“茶”" in fake.seen.last().asked, fake.seen.last().asked)
+        assertTrue(stage.said().any { "字没给它看" in it })
+
+        // 整篇要做的事也一样。那一篇删掉了，说一声，不换成别的，原来的回答还在。
+        stage.get { stage.aide.assistant.setModel(own, Model("fake-large", "fake-large", 60_000)) }
+        fake.says("讲的是京都。")
+        stage.aide.ask(Shared.tasks.first { it.on == Task.On.PAGE })
+        stage.answered(3)
+        val file = stage.model.docs.first { it.name == "京都" }
+        stage.aide.put(false)
+        stage.open("茶.md")
+        stage.get { shed.library.trash(file.id); stage.model.refresh() }
+        stage.get { stage.aide.assistant.setModel(own, Model("fake-small", "fake-small", 40)) }
+        stage.aide.put(true)
+        stage.pass(400)
+        val count = fake.seen.size
+        stage.aide.redo(stage.aide.rows.last().exchange)
+        stage.wait("说一声") { stage.said().any { "“京都”不在了" in it } }
+        assertEquals(count, fake.seen.size)
+        assertTrue(stage.answers().any { "讲的是京都" in it })
+    }
+
+    /** 被系统收走再回来：点掉过的不会又带上，带着的还带着，选中的字没法照旧的不会变成整篇。 */
+    @Test fun remembersWhatWasCarriedAfterBeingKilled() {
+        fun again(home: File, stage: Stagehand) = stage.freeze().let { saved -> Stagehand(shelf = shed.library, saved = saved, assistant = spare(home)).also { new -> new.wait("回来") { new.aide.isReady && new.model.isLoaded && new.model.doc != null && new.model.keeping.find(new.model.doc!!) != null } } }
+        val home = createTempDirectory("aide").toFile()
+        var stage = shelf(fake.assistant(home = home))
+        stage.open("茶.md")
+        stage.tap("问")
+        stage.tap("不带 茶")
+        stage.fill("要问的话", "一加一等于几")
+        stage = again(home, stage)
+        assertEquals("一加一等于几", stage.aide.words)
+        assertEquals(emptyList(), stage.aide.about, "点掉过的又自己带上了")
+        fake.says("二")
+        stage.tap("发", 200)
+        stage.answered()
+        assertFalse("春天喝绿茶" in fake.seen.last().words, "点掉过的发出去了")
+
+        val folder = About.Folder(shed.place, "旅行", "旅行")
+        for (about in listOf<About>(About.All, folder)) {
+            stage.aide.carry(about)
+            stage = again(home, stage)
+            assertTrue(about in stage.aide.about, "${stage.aide.about}")
+            stage.aide.drop(about)
+        }
+
+        // 没动过的，还是正看着的那一篇。
+        stage.aide.fresh()
+        stage = again(home, stage)
+        assertEquals("茶", stage.aide.about.single().name)
+        // 带着选中的几个字：没法照旧，说一声，不能变成整篇。
+        val at = stage.page.editor.draft.text.indexOf("春天")
+        stage.page.setSelection(at, at + 5)
+        stage.pass(200)
+        assertTrue(stage.aide.about.single() is About.Part)
+        stage = again(home, stage)
+        assertEquals(emptyList(), stage.aide.about)
+        assertTrue(stage.isShowing("选中的那几个字没有带上"), "${stage.said()}")
+        stage.shoot("ai-killed-phone")
+    }
+
+    /** 应用更新了，系统交回来的还是上一版记下的，没有写带着什么：打得开，也不会把点掉过的又带上。 */
+    @Test fun readsWhatTheLastVersionKept() {
+        val bench = Bench("一段。")
+        bench.model.note(bench.file.card)
+        bench.model.doc = bench.file.card.id
+        val aide = bench.model.aide
+        assertEquals(1, aide.about.size)
+        aide.restore(listOf("true", "${UUID.randomUUID()}", "一加一等于几", "true"))
+        assertTrue(aide.isOpen && aide.isRoaming)
+        assertEquals("一加一等于几", aide.words)
+        assertEquals(emptyList(), aide.about)
+    }
+
+    /** 写进去了、还没记下来就被收走：重开以后不能再写一遍。 */
+    @Test fun writesOnlyOnceEvenWhenKilledHalfway() {
+        val home = createTempDirectory("aide").toFile()
+        val gate = CompletableDeferred<Unit>()
+        val slow = object : Library by shed.library { override suspend fun carryOut(changes: List<Proposal>) = shed.library.carryOut(changes).also { gate.await() } }
+        val stage = shelf(fake.assistant(home = home), slow)
+        stage.proposing(append("茶.md", "秋天喝乌龙。"))
+        val file = shed.room.resolve("茶.md")
+        stage.tap("写进去")
+        stage.wait("写到盘上") { "秋天喝乌龙" in file.readText() }
+        assertTrue(stage.isShowing("正在写"))
+        assertFalse(stage.canTap("写进去"))
+        shed.look()
+        val again = Stagehand(shelf = shed.library, assistant = spare(home)).also { new -> new.wait("载入") { new.model.isLoaded } }
+        again.aide.put(true)
+        again.aide.open(stage.aide.chat.id)
+        again.wait("翻回来") { again.aide.rows.size == 1 }
+        assertFalse(again.canTap("写进去"), "${again.said()}")
+        assertTrue(again.isShowing("上次写到一半，先看看那一篇"))
+        again.aide.accept(again.aide.rows.single().exchange, listOf(0))
+        again.pass(800)
+        assertEquals(1, Regex("秋天喝乌龙").findAll(file.readText()).count())
+        // 没被收走的，写完照样说写好了。
+        gate.complete(Unit)
+        stage.wait("写好") { stage.isShowing("写好了") }
+    }
+
+    /** 记不下来的就先不写，不然没了就说不准写过没有。 */
+    @Test fun writesNothingItCannotNoteDown() {
+        val home = createTempDirectory("aide").toFile()
+        val stage = shelf(fake.assistant(home = home))
+        stage.proposing(append("茶.md", "秋天喝乌龙。"))
+        home.resolve("chats").run { deleteRecursively(); writeText("占着地方") }
+        stage.tap("写进去")
+        stage.wait("说一声") { stage.model.trouble != null }
+        stage.pass(600)
+        val file = shed.room.resolve("茶.md")
+        assertFalse("秋天喝乌龙" in file.readText())
+        assertEquals(Proposed.State.WAITING, stage.proposals.single().state)
+        stage.model.trouble = null
+        home.resolve("chats").delete()
+        stage.tap("写进去")
+        stage.wait("写好") { stage.proposals.single().state == Proposed.State.DONE }
+        assertEquals(1, Regex("秋天喝乌龙").findAll(file.readText()).count())
+    }
+
+    /** 对话删掉了，再撤销它改过的笔记：笔记改回去，对话不回来。 */
+    @Test fun doesNotBringADeletedChatBack() {
+        val stage = shelf(fake.assistant())
+        stage.proposing(append("茶.md", "秋天喝乌龙。"))
+        stage.tap("写进去")
+        stage.wait("写好") { stage.model.done != null && stage.proposals.single().state == Proposed.State.DONE }
+        val id = stage.aide.chat.id
+        var isGone = false
+        stage.aide.remove(id) { isGone = true }
+        stage.wait("删好") { isGone }
+        stage.model.undo(stage.model.done!!)
+        stage.wait("撤了") { stage.model.done?.isBack == true }
+        assertFalse("秋天喝乌龙" in shed.room.resolve("茶.md").readText())
+        assertNull(stage.get { stage.aide.assistant.chats.read(id) }, "删掉的对话又回来了")
+        assertEquals(0, stage.get { stage.aide.assistant.chats.list() }.size)
+    }
+
+    /** 重来翻满了还没说话：读到的留着，能接着说；原来的回答也还在。 */
+    @Test fun keepsWhatItReadWhenRedoingRanOut() {
+        val stage = shelf(fake.assistant())
+        stage.open("茶.md")
+        stage.tap("问")
+        fake.says("八十度。")
+        stage.ask("水温多少")
+        stage.answered()
+        stage.aide.isRoaming = true
+        repeat(17) { fake.next().call("read_note", "path" to "茶.md").end("tool_calls") }
+        stage.tap("重来", 200)
+        stage.answered(2)
+        assertTrue(stage.canTap("接着说"), "${stage.said()}")
+        assertTrue(stage.answers().any { "八十度" in it })
+        assertEquals(2, stage.get { stage.aide.assistant.chats.read(stage.aide.chat.id) }!!.items.size)
+        fake.says("翻完了。")
+        stage.tap("接着说", 200)
+        stage.answered(3)
+        assertTrue("\"tool\"" in fake.seen.last().words)
+    }
+
+    /** 带着文件夹翻满了，接着说也还只在那里面翻。 */
+    @Test fun goesOnInsideWhatWasCarried() {
+        val stage = shelf(fake.assistant())
+        stage.open("茶.md")
+        stage.aide.put(true)
+        stage.aide.isRoaming = true
+        repeat(17) { fake.next().call("list_notes").end("tool_calls") }
+        stage.aide.ask("整理一下", about = listOf(About.Folder(shed.place, "旅行", "旅行")))
+        stage.answered()
+        fake.next().call("read_note", "path" to "茶.md").call("read_note", "path" to "旅行/京都", at = 1).end("tool_calls")
+        fake.says("好")
+        stage.tap("接着说", 200)
+        stage.answered(2)
+        assertTrue("清水寺" in fake.seen.last().words)
+        assertFalse(fake.seen.any { "春天喝绿茶" in it.words }, "没带上的也发出去了")
+    }
+
+    /** 从前存下的对话，带着什么只写了名字：照原样再发可以，重新备、去翻整个库都不行，说一声。 */
+    @Test fun asksAgainOnlyAsItWasInOldChats() {
+        val home = createTempDirectory("aide").toFile()
+        var stage = shelf(fake.assistant(home = home))
+        stage.open("茶.md")
+        stage.aide.put(true)
+        stage.aide.isRoaming = true
+        repeat(17) { fake.next().call("list_notes").end("tool_calls") }
+        stage.aide.ask("整理一下", about = listOf(About.Folder(shed.place, "旅行", "旅行")))
+        stage.answered()
+        // 抄成从前的样子，再开。
+        val file = home.resolve("chats").listFiles()!!.single()
+        val old = JSONObject(file.readText())
+        old.getJSONArray("items").getJSONObject(0).getJSONObject("question").run { for (key in listOf("from", "leans", "bare", "isMore")) remove(key) }
+        file.writeText(old.toString())
+        stage = Stagehand(shelf = shed.library, assistant = spare(home)).also { new -> new.wait("载入") { new.model.isLoaded && new.aide.isReady } }
+        stage.aide.put(true)
+        stage.aide.open(UUID.fromString(old.getString("id")))
+        stage.answered()
+        assertTrue(stage.isShowing("旅行"))
+        // 想翻不是它那个文件夹里的，翻不到，原来的回答也还在。
+        val count = fake.seen.size
+        fake.next().call("read_note", "path" to "茶.md").end("tool_calls")
+        fake.says("好")
+        stage.tap("自己翻笔记，关着")
+        stage.tap("重来", 200)
+        stage.wait("说一声") { stage.said().any { "没有记下来" in it } }
+        assertEquals(count, fake.seen.size)
+        assertEquals(1, stage.aide.rows.size)
+        stage.model.trouble = null
+        stage.tap("接着说", 200)
+        stage.wait("停下") { !stage.aide.isBusy }
+        stage.pass(400)
+        assertFalse(fake.seen.any { "春天喝绿茶" in it.words }, "没带上的也发出去了")
+        assertEquals(2, stage.aide.rows.size)
+        assertEquals("none", fake.seen.last().body.getString("tool_choice"))
+        // 不翻，照原样再问一遍，还是写着当时带的。
+        stage.aide.isRoaming = false
+        stage.aide.redo(stage.aide.rows.first().exchange)
+        stage.answered(3)
+        assertEquals("整理一下", fake.seen.last().asked)
+        assertEquals(listOf("旅行"), stage.aide.rows.last().exchange.question.about)
+    }
+
+    /** 太长断了接着说：正文挤不下了，重新带上放得下的；前面附着的没带上，也要说。 */
+    @Test fun goesOnWithTheNoteStillThere() {
+        shed.put("长.md", "# 长\n\n" + (1..300).joinToString("\n") { "第${it}行，说的是一件不大不小的事。" })
+        val assistant = fake.assistant()
+        val stage = shelf(assistant)
+        val own = Shared.providers.last { it.isLocal }
+        stage.get { assistant.setModel(own, Model("fake-large", "fake-large", 10_000)) }
+        stage.open("长.md")
+        stage.tap("问")
+        fake.next().say("译到一半。".repeat(600)).end(why = "length")
+        stage.ask("整篇翻译")
+        stage.answered()
+        fake.says("译完了。")
+        stage.tap("接着说", 200)
+        stage.answered(2)
+        assertTrue("笔记“长”" in fake.seen.last().asked && "第1行" in fake.seen.last().asked, fake.seen.last().asked.take(200))
+        assertTrue(fake.seen.last().asked.endsWith("接着说"))
+        stage.tap("不带 长")
+        stage.get { assistant.setModel(own, Model("fake-small", "fake-small", 5_000)) }
+        fake.says("好。")
+        stage.ask("再说一句")
+        stage.answered(3)
+        assertFalse("第1行" in fake.seen.last().words)
+        assertTrue(stage.isShowing("太长，前面 2 次附着的正文没带上"), "${stage.said()}")
+    }
+
+    /** 回答里常常整段抄着笔记，和正文一样不给系统的内容捕捉。 */
+    @Test fun keepsAnswersFromContentCapture() {
+        val stage = shelf(fake.assistant())
+        stage.open("茶.md")
+        val page = stage.page.importantForContentCapture
+        stage.tap("问")
+        fake.says("春天喝绿茶。")
+        stage.ask("喝什么")
+        stage.answered()
+        assertEquals(View.IMPORTANT_FOR_CONTENT_CAPTURE_NO, page)
+        assertEquals(page, stage.parts().single().importantForContentCapture)
+    }
+
+    /** 手指点在这几个字中间，`hold` 是按住多久。返回点的是第几个字。 */
+    private fun Stagehand.touch(words: String, hold: Long = 50): Int {
+        val page = page
+        val at = page.editableText.indexOf(words) + words.length / 2
+        val line = page.layout.getLineForOffset(at)
+        val (left, top) = IntArray(2).also(page::getLocationInWindow)
+        val (x, y) = left + page.totalPaddingLeft + page.layout.getPrimaryHorizontal(at) + 4 to top + page.totalPaddingTop + (page.layout.getLineTop(line) + page.layout.getLineBottom(line)) / 2f
+        val down = SystemClock.uptimeMillis()
+        fun send(action: Int) = activity.window.decorView.dispatchTouchEvent(MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, x, y, 0).also { it.source = InputDevice.SOURCE_TOUCHSCREEN })
+        send(MotionEvent.ACTION_DOWN)
+        pass(hold)
+        send(MotionEvent.ACTION_UP)
+        return at
+    }
+
+    /** 手指按住选一段，菜单真的出来。 */
+    private fun Stagehand.pick(words: String): Span {
+        val page = page
+        page.requestFocus()
+        // 有了焦点，上下的栏会变，等它们停住了再按。
+        pass(600)
+        val own = page.customSelectionActionModeCallback
+        var isUp = false
+        page.customSelectionActionModeCallback = object : ActionMode.Callback by own { override fun onCreateActionMode(mode: ActionMode, menu: Menu) = own.onCreateActionMode(mode, menu).also { isUp = it } }
+        touch(words, ViewConfiguration.getLongPressTimeout() + 600L)
+        wait("选字的菜单出来") { isUp && !page.selection.isEmpty }
+        pass(200)
+        return page.selection
+    }
+
+    /** 去点要问的那一格，正文没了焦点，选中的还是选中的，不会变成整篇。 */
+    private fun keepsThePicked(stage: Stagehand, focus: () -> Unit) {
+        stage.open("旅行/京都.md")
+        val range = stage.pick("清水寺")
+        focus()
+        stage.pass(400)
+        assertFalse(stage.page.isFocused)
+        assertEquals(range, (stage.aide.about.single() as? About.Part)?.range, "选中的变成了整篇：${stage.aide.about}")
+        assertTrue(stage.canTap("不带 京都") && stage.isShowing("不带 京都"))
+        fake.says("在东山。")
+        stage.ask("在哪里")
+        stage.answered()
+        val picked = stage.page.editor.draft.text.substring(range.start, range.end)
+        assertTrue("里选中的一段：\n\n$picked\n\n在哪里" in fake.seen.single().asked, fake.seen.single().asked)
+        assertFalse("五条附近的小旅馆" in fake.seen.single().words)
+        // 回到正文点一下，光标就在点的地方，不会还选着。
+        stage.aide.put(false)
+        stage.pass(600)
+        val at = stage.touch("小旅馆")
+        stage.pass(400)
+        assertEquals(Span.at(at), stage.page.selection)
+        assertTrue(stage.aide.about.single() is About.Doc)
+    }
+
+    @Test fun keepsThePickedWordsOnPhones() = shelf(fake.assistant()).let { stage -> keepsThePicked(stage) { stage.tap("问") } }
+    @Test @Config(qualifiers = "w1280dp-h800dp-xhdpi") fun keepsThePickedWordsOnTablets() = shelf(fake.assistant()).let { stage ->
+        // 面板一开一收，正文跟着变宽变窄；最后停在要问的那一格里。
+        keepsThePicked(stage) { stage.tap("问"); stage.aide.toggle(); stage.pass(400); stage.aide.toggle() }
+    }
+
     @Test @Config(qualifiers = "w1280dp-h800dp-xhdpi") fun sitsBesideThePageOnWideScreens() {
         val stage = shelf(fake.assistant())
         stage.open("旅行/京都.md")
@@ -603,5 +1031,149 @@ class PanelTest : OnScreen() {
         Act.press(stage.model, stage.activity, KeyEvent(0, 0, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_J, 0, KeyEvent.META_CTRL_ON))
         stage.pass(600)
         assertFalse(editor.showsSide)
+    }
+
+    /** Windows 上来的一篇：放进去的换行照它的写法，存过以后撤销一次就回到原样。 */
+    @Test fun keepsTheLineEndingsOfTheFile() {
+        val before = "# 泡\r\n\r\n春天喝绿茶。\r\n冬天喝红茶。\r\n"
+        shed.put("泡.md", before)
+        val stage = shelf(fake.assistant())
+        stage.open("泡.md")
+        val editor = stage.page.editor
+        stage.page.setSelection(before.indexOf("绿茶"))
+        stage.tap("问")
+        fake.says("秋天：\n\n- 乌龙\n- 普洱")
+        stage.ask("秋天")
+        stage.answered()
+        stage.tap("放到光标处")
+        val want = before.replace("春天喝绿茶。\r\n", "春天喝绿茶。\r\n\r\n秋天：\r\n\r\n- 乌龙\r\n- 普洱\r\n\r\n")
+        assertEquals(want, editor.draft.text)
+        stage.wait("存好") { shed.room.resolve("泡.md").readText() == want }
+        shed.look()
+        stage.pass(600)
+        editor.undo()
+        assertEquals(before, editor.draft.text)
+    }
+
+    /** 手快连着点的第二下，不会放进去两份、建出两篇。 */
+    @Test @Config(qualifiers = "w1280dp-h800dp-xhdpi") fun putsAnAnswerOnlyOnce() {
+        val stage = shelf(fake.assistant())
+        stage.open("茶.md")
+        val editor = stage.page.editor
+        val before = editor.draft.text
+        stage.page.setSelection(before.indexOf("冬天"))
+        stage.tap("问")
+        fake.says("秋天喝乌龙。")
+        stage.ask("秋天")
+        stage.answered()
+        fun count() = Regex("秋天喝乌龙").findAll(editor.draft.text).count()
+        val one = stage.aide.rows.single().exchange
+        repeat(2) { stage.aide.insert(one.answer) }
+        stage.pass(100)
+        assertEquals(1, count())
+        assertTrue(stage.isShowing("放好了"), "${stage.said()}")
+        // 过一会儿再点，还能再放。
+        stage.pass(2_000)
+        stage.tap("放到光标处")
+        assertEquals(2, count())
+        editor.undo()
+        editor.undo()
+        assertEquals(before, editor.draft.text)
+        repeat(2) { stage.aide.saveAsNote(one) }
+        repeat(2) { stage.aide.saveChat(stage.aide.chat.id) }
+        stage.wait("多一篇") { stage.model.docs.any { it.name == "秋天" } }
+        stage.pass(800)
+        assertEquals(listOf("秋天.md", "茶.md"), shed.room.list()!!.filter { it.endsWith(".md") }.sorted())
+        // 存好了，再点是真的要再来一篇。
+        stage.aide.saveChat(stage.aide.chat.id)
+        stage.wait("又一篇") { stage.model.docs.count { it.name.startsWith("秋天") } == 2 }
+    }
+
+    /** 读屏的从整个界面一层层往下走，走得到的别的视图。正文就是其中一个。 */
+    private fun Stagehand.reachable(): Set<Int> {
+        val own = composer.let { View::class.java.getMethod("getAccessibilityViewId").invoke(it) as Int }
+        val provider = composer.accessibilityNodeProvider
+        val (seen, others) = HashSet<Int>() to HashSet<Int>()
+        fun walk(id: Int) {
+            if (!seen.add(id)) return
+            val node = provider.createAccessibilityNodeInfo(id) ?: return
+            for (at in 0 until node.childCount) {
+                val child = AccessibilityNodeInfo::class.java.getMethod("getChildId", Int::class.java).invoke(node, at) as Long
+                if (child.toInt() == own) walk((child shr 32).toInt()) else others += child.toInt()
+            }
+        }
+        walk(View.NO_ID)
+        return others
+    }
+
+    /** 手机上对话盖满一页，读屏的走不到底下那一篇；收起来又都在。别的盖满一屏的也一样。 */
+    @Test fun hidesThePageBelowFromScreenReaders() {
+        val stage = shelf(fake.assistant())
+        stage.open("茶.md")
+        stage.page.setSelection(3)
+        assertTrue(stage.canTap("大纲和链接") && stage.canTap("更多"))
+        val page = stage.page
+        assertEquals(1, stage.reachable().size, "正文本来就走不到")
+        fun covered(what: String, own: String) {
+            assertEquals(emptySet(), stage.reachable(), "$what 底下的正文还走得到")
+            assertTrue(stage.isShowing(own), "${stage.said()}")
+            assertFalse(stage.isShowing("大纲和链接") || stage.canTap("更多"), "$what 底下还走得到：${stage.said()}")
+        }
+        fun back() {
+            stage.pass(600)
+            assertTrue(stage.canTap("大纲和链接") && stage.canTap("更多"))
+            assertEquals(1, stage.reachable().size)
+            assertTrue(page === stage.page && page.selectionStart == 3, "正文重新摆过了")
+        }
+        stage.aide.put(true)
+        stage.pass(600)
+        covered("面板", "要问的话")
+        // 面板上面又开了快速打开，面板也走不到。
+        stage.model.quick = ""
+        stage.pass(600)
+        assertFalse(stage.isShowing("要问的话"), "${stage.said()}")
+        stage.model.quick = null
+        stage.aide.put(false)
+        back()
+        stage.model.quick = ""
+        stage.pass(600)
+        covered("快速打开", "快速打开")
+        stage.model.quick = null
+        back()
+    }
+
+    /** 停下来，念的是“停下了”，不是“答完了”；重来还没出字就停的，旧回答放回来，也念一声。 */
+    @Test fun saysThatItStopped() {
+        val stage = shelf(fake.assistant())
+        stage.open("茶.md")
+        stage.tap("问")
+        fake.says("八十度。")
+        stage.ask("水温多少")
+        stage.answered()
+        assertEquals("答完了", stage.aide.told)
+        fake.next().think("想想")
+        stage.tap("重来", 200)
+        stage.wait("在想") { stage.said().any { it.startsWith("正在想") } }
+        stage.tap("停", 200)
+        stage.wait("停下") { !stage.aide.isBusy }
+        assertTrue(stage.answers().any { "八十度" in it })
+        assertEquals("停下了", stage.aide.told)
+        val line = fake.next().say("冬天喝")
+        stage.ask("冬天呢")
+        stage.wait("出字") { stage.answers().any { "冬天喝" in it } }
+        stage.tap("停", 200)
+        stage.wait("停下") { !stage.aide.isBusy }
+        assertEquals("停下了", stage.aide.told)
+        line.hang()
+        fake.says("乌龙。")
+        stage.ask("秋天呢")
+        stage.answered(3)
+        assertEquals("答完了", stage.aide.told)
+        // 换一次对话不是停下，不念。
+        fake.next().say("说着")
+        stage.ask("还有呢")
+        stage.wait("出字") { stage.answers().any { "说着" in it } }
+        stage.tap("新的对话")
+        assertEquals("", stage.aide.told)
     }
 }

@@ -143,19 +143,19 @@ internal class CodeKeys(private val view: CodeView) {
             return true
         }
 
+        /** 删字从哪两头算起：正写着的几个字不算在里面。 */
+        private val edges get() = view.composing.let { Span(min(view.select.start, it?.start ?: Int.MAX_VALUE), max(view.select.end, it?.end ?: 0)) }
+
         override fun deleteSurroundingText(before: Int, after: Int) = once {
             if (before == 1 && after == 0 && view.composing == null && view.select.isEmpty) return@once Unit.also { view.act(CaretAction.Delete(CaretStep.LEFT)) }
-            // 正写着的几个字不算在里面。
             val composing = view.composing
-            val from = min(view.select.start, composing?.start ?: Int.MAX_VALUE)
-            val to = max(view.select.end, composing?.end ?: 0)
+            val (from, to) = edges
             val caret = view.carets.all[0]
-            // 一对半个字不拆开。
             var end = min(text.count, to + max(0, after))
-            if (end in 1 until text.count && text[end - 1].isHighSurrogate()) end++
+            if (isInside(end)) end++
             if (end > to) view.editor.type(Span(to, end), "", false)
             var start = max(0, from - max(0, before))
-            if (start > 0 && text[start].isLowSurrogate()) start--
+            if (isInside(start)) start--
             if (start < from) {
                 view.editor.type(Span(start, from), "", false)
                 view.composing = composing?.shifted(start - from)
@@ -164,18 +164,23 @@ internal class CodeKeys(private val view: CodeView) {
         }
 
         override fun deleteSurroundingTextInCodePoints(before: Int, after: Int): Boolean {
-            var start = view.select.start
+            val (from, to) = edges
+            var start = from
             repeat(before) { if (start > 0) start -= if (start > 1 && text[start - 1].isLowSurrogate() && text[start - 2].isHighSurrogate()) 2 else 1 }
-            var end = view.select.end
+            var end = to
             repeat(after) { if (end < text.count) end += if (end + 1 < text.count && text[end].isHighSurrogate() && text[end + 1].isLowSurrogate()) 2 else 1 }
-            return deleteSurroundingText(view.select.start - start, end - view.select.end)
+            return deleteSurroundingText(from - start, end - to)
         }
 
         override fun setSelection(start: Int, end: Int): Boolean {
             if (start !in 0..text.count || end !in 0..text.count) return true
-            view.select(start, end, isShown = true)
+            fun whole(at: Int) = if (isInside(at)) at - 1 else at
+            view.select(whole(start), whole(end), isShown = true)
             return true
         }
+
+        /** 在一对半个字、两个字的换行中间，不能从这里拆开。 */
+        private fun isInside(at: Int) = at in 1 until text.count && (text[at - 1].isHighSurrogate() && text[at].isLowSurrogate() || text[at - 1] == '\r' && text[at] == '\n')
 
         override fun getTextBeforeCursor(length: Int, flags: Int) = text.string(max(0, view.select.start - length.coerceIn(0, MOST)), view.select.start)
         override fun getTextAfterCursor(length: Int, flags: Int) = text.string(view.select.end, min(text.count, view.select.end + length.coerceIn(0, MOST)))

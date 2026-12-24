@@ -20,6 +20,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 /** 手机上的文件页：一层一层点进去，长按、左划能做的事，都落到真的磁盘上。 */
 @RunWith(RobolectricTestRunner::class)
@@ -149,6 +150,26 @@ class FilesTest : OnScreen() {
         stage.tap("取消"); assertTrue(shed.room.resolve("茶").isDirectory)
         stage.hold("茶"); stage.tap("删除"); stage.tap("删除")
         stage.wait("删掉") { !shed.room.resolve("茶/水温.md").exists() }
+    }
+
+    /** 一起扔掉的几篇里有开着的“未命名”：收掉的时候不能照开头给它改名，改了就扔不着了。 */
+    @Test @Config(qualifiers = "w1280dp-h800dp-xhdpi") fun openUnnamedNoteIsDeletedWithTheRest() {
+        shed.put("清单.md", "买茶")
+        shed.put("茶.md", "绿茶")
+        shed.put("未命名.md", "随手写的一句")
+        val stage = shed.stage()
+        stage.wait("列出来") { stage.model.docs.size == 3 }
+        for (path in listOf("清单.md", "未命名.md", "茶.md")) {
+            val id = stage.model.docs.first { it.path == path }.id
+            stage.model.show(id)
+            stage.wait("打开") { stage.model.keeping.find(id) != null }
+            stage.pass(400)
+        }
+        stage.model.files.trash(listOf(Where(shed.place, "清单.md"), Where(shed.place, "未命名.md")))
+        stage.wait("扔掉") { stage.model.docs.none { it.path == "清单.md" } }
+        stage.pass(1_000)
+        assertNull(stage.model.trouble)
+        assertEquals(listOf("茶.md"), shed.room.list()!!.filter { it.endsWith(".md") })
     }
 
     @Test fun swipeOffersTheSameTwo() {

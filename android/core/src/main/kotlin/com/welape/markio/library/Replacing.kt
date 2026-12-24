@@ -15,9 +15,9 @@ class ReplaceReport internal constructor(
     /** 怎么改回去。 */
     internal val undo: List<Undo>,
 ) {
-    /** [count] 是改了几处。 */
-    data class Changed(val place: PlaceID, val path: String, val doc: DocID, val count: Int)
-    data class Skipped(val place: PlaceID, val path: String, val why: String)
+    /** [count] 是改了几处。[at] 是照单子改的时候，单子上的第几处。 */
+    data class Changed(val place: PlaceID, val path: String, val doc: DocID, val count: Int, val at: Int? = null)
+    data class Skipped(val place: PlaceID, val path: String, val why: String, val at: Int? = null)
 
     /** [version] 是改完是哪一版，现在还是它才改回去。 */
     internal class Undo(val place: PlaceID, val path: String, val doc: DocID, val version: String, val edits: List<TextEdit>, /** 整篇是新建的，改回去就是扔进回收站。 */ val isMade: Boolean = false)
@@ -95,11 +95,14 @@ internal class Replacing(private val sites: Sites, private val docs: Docs) {
 
     /** 照人点过头的单子改。同一篇的几处一起写，一处对不上不耽误别的。 */
     suspend fun carryOut(changes: List<Proposal>): ReplaceReport {
-        val done = ArrayList<ReplaceReport>()
-        for (one in changes) done += when (one) {
-            is Proposal.Create -> make(one)
-            is Proposal.Edit -> rewrite(listOf(Rewrite(one.place, one.path, one.doc) { text -> listOf(TextEdit(only(one.old, text) ?: throw changed(), fitted(one.new, text))) }))
-            is Proposal.Append -> rewrite(listOf(Rewrite(one.place, one.path, one.doc) { text -> listOf(TextEdit(Span.at(text.length), fitted(tail(text) + one.text.trim('\n') + "\n", text))) }))
+        val done = changes.mapIndexed { at, one ->
+            val report = when (one) {
+                is Proposal.Create -> make(one)
+                is Proposal.Edit -> rewrite(listOf(Rewrite(one.place, one.path, one.doc) { text -> listOf(TextEdit(only(one.old, text) ?: throw changed(), fitted(one.new, text))) }))
+                is Proposal.Append -> rewrite(listOf(Rewrite(one.place, one.path, one.doc) { text -> listOf(TextEdit(Span.at(text.length), fitted(tail(text) + one.text.trim('\n') + "\n", text))) }))
+            }
+            // 同一篇里的几处，照路径分不清没写成的是哪一处。
+            ReplaceReport(report.changed.map { it.copy(at = at) }, report.skipped.map { it.copy(at = at) }, report.undo)
         }
         return ReplaceReport(done.flatMap { it.changed }, done.flatMap { it.skipped }, done.flatMap { it.undo }.asReversed())
     }

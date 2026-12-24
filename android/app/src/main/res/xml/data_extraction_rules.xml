@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 安卓 12 起换新手机时系统会直接搬，不看 allowBackup。对话里有发出去过的笔记原文，答应过的地址、密钥也只算这台设备上的，都不搬。 -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="file" path="home/chats" />
+        <exclude domain="file" path="home/vectors.db" />
+        <exclude domain="file" path="home/vectors.db-wal" />
+        <exclude domain="file" path="home/vectors.db-shm" />
+        <exclude domain="file" path="home/ai.json" />
+        <exclude domain="sharedpref" path="secrets.xml" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="file" path="home/chats" />
+        <exclude domain="file" path="home/vectors.db" />
+        <exclude domain="file" path="home/vectors.db-wal" />
+        <exclude domain="file" path="home/vectors.db-shm" />
+        <exclude domain="file" path="home/ai.json" />
+        <exclude domain="sharedpref" path="secrets.xml" />
+    </device-transfer>
+</data-extraction-rules>

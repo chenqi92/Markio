@@ -267,6 +267,9 @@ class Editor(val model: AppModel, opened: OpenedDoc, page: PageStyle) : Unfinish
     /** 改了名字、挪了地方。 */
     fun note(card: DocCard) { this.card = card }
 
+    /** 这一篇要扔掉了。收起来的时候不再替它起名字，改了名就扔不着了。 */
+    var isUnwanted = false
+
     /** 关掉之前把最后几个字存好。没存进去的，留下底稿也能关。连底稿都留不下就先不收，过一会儿再试；这期间再打开这一篇，还是它。 */
     suspend fun close() {
         isLeft = true
@@ -279,7 +282,7 @@ class Editor(val model: AppModel, opened: OpenedDoc, page: PageStyle) : Unfinish
         saving?.cancel()
         deafen()
         model.keeping.leave(this)
-        if (saved.text == draft.text) model.tidy(doc)
+        if (saved.text == draft.text && !isUnwanted) model.tidy(doc)
         scope.cancel()
     }
 

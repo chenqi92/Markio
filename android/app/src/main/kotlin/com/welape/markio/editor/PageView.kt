@@ -173,7 +173,7 @@ class PageView(context: Context, val editor: Editor) : EditText(context), Surfac
 
     override fun fit(page: PageStyle) {
         art = LineArt(page, editor.pictures::sight)
-        dress(page)
+        keepingPicked { dress(page) }
         pad()
     }
 
@@ -191,7 +191,18 @@ class PageView(context: Context, val editor: Editor) : EditText(context), Surfac
         val side = page.margin.toInt()
         // 专注的时候，最后一行也要能停在那么高的地方。
         val rest = max(page.dp(96f), resources.displayMetrics.heightPixels * if (editor.model.sight.isFocusing) 0.6f else 0.4f).toInt()
-        setPadding(side, covered.first + page.top.toInt(), side, covered.second + rest)
+        keepingPicked { setPadding(side, covered.first + page.top.toInt(), side, covered.second + rest) }
+    }
+
+    /**
+     * 丢了焦点、换了字号和边距，系统都会收起选字的菜单，顺手把选中的收成一个光标。
+     *
+     * 人没有动它，还照原来的选着：问的时候带的就是这几个字，收掉了，发出去的就成了整篇。
+     */
+    private inline fun keepingPicked(work: () -> Unit) {
+        val was = selection
+        work()
+        if (!was.isEmpty && selection.isEmpty) setSelection(was.start, was.end)
     }
 
     override fun redraw() = invalidate()
@@ -407,7 +418,8 @@ class PageView(context: Context, val editor: Editor) : EditText(context), Surfac
     }
 
     override fun onFocusChanged(isFocused: Boolean, direction: Int, from: Rect?) {
-        super.onFocusChanged(isFocused, direction, from)
+        // 点回正文的，接着就换到点的地方了。
+        keepingPicked { super.onFocusChanged(isFocused, direction, from) }
         if (isReady) editor.write(isFocused)
     }
 
@@ -434,8 +446,27 @@ class PageView(context: Context, val editor: Editor) : EditText(context), Surfac
             return super.finishComposingText()
         }
 
-        override fun deleteSurroundingText(before: Int, after: Int) = isBackspace(before, after) || super.deleteSurroundingText(before, after)
-        override fun deleteSurroundingTextInCodePoints(before: Int, after: Int) = isBackspace(before, after) || super.deleteSurroundingTextInCodePoints(before, after)
+        /** 删字从哪两头算起：正拼着的几个字不算在里面，系统也是这么数的。 */
+        private val edges: Span get() {
+            val composing = listOf(BaseInputConnection.getComposingSpanStart(editableText), BaseInputConnection.getComposingSpanEnd(editableText)).filter { it >= 0 }
+            return Span((composing + selection.start).min(), (composing + selection.end).max())
+        }
+
+        override fun deleteSurroundingText(before: Int, after: Int) = isBackspace(before, after) || delete(before, after)
+
+        override fun deleteSurroundingTextInCodePoints(before: Int, after: Int): Boolean {
+            if (isBackspace(before, after)) return true
+            val (text, edge) = editableText to edges
+            // 一个表情占两个，先数清是几个字，再照一样的规矩删。
+            fun at(from: Int, count: Int, none: Int) = try { Character.offsetByCodePoints(text, from, count) } catch (_: IndexOutOfBoundsException) { none }
+            return delete(edge.start - at(edge.start, -before, 0), at(edge.end, after, text.length) - edge.end)
+        }
+
+        /** 换行写成两个字的，别只删掉半个。 */
+        private fun delete(before: Int, after: Int): Boolean {
+            val (start, end) = edges
+            return super.deleteSurroundingText(if (editableText.isInBreak(start - before)) before + 1 else before, if (editableText.isInBreak(end + after)) after + 1 else after)
+        }
 
         private fun isBackspace(before: Int, after: Int) = before == 1 && after == 0 && !isComposing && selection.isEmpty && editor.press(TextKey.Backspace)
     }

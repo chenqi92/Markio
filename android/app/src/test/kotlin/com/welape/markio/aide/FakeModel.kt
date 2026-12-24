@@ -63,6 +63,13 @@ class FakeModel : AutoCloseable {
     /** 换算到第几回就不回了，等着。 */
     @Volatile var stuck = Int.MAX_VALUE
 
+    /** 换算的时候网断着；不断的话，回什么状态。 */
+    @Volatile var isDown = false
+    @Volatile var status = 200
+
+    /** 写着这几个字的一段，换算的时候不收。 */
+    @Volatile var refused: String? = null
+
     init {
         thread(isDaemon = true) {
             while (!socket.isClosed) {
@@ -85,10 +92,19 @@ class FakeModel : AutoCloseable {
         }
         val path = line().split(' ')[1]
         val headers = generateSequence { line().ifEmpty { null } }.associate { it.substringBefore(':').lowercase() to it.substringAfter(':').trim() }
-        seen += Heard(path, headers["authorization"], input.readNBytes(headers["content-length"]?.toInt() ?: 0).decodeToString())
+        val heard = Heard(path, headers["authorization"], input.readNBytes(headers["content-length"]?.toInt() ?: 0).decodeToString())
+        seen += heard
+        val isMeasuring = path.endsWith("/embeddings")
+        if (isMeasuring && isDown) return
         val out = client.getOutputStream()
-        if (path.endsWith("/embeddings")) while (seen.count { it.path.endsWith("/embeddings") } >= stuck) Thread.sleep(20)
-        val reply = if (path.endsWith("/embeddings")) Line().raw(measured(seen.last { it.path.endsWith("/embeddings") }.body.getJSONArray("input"))).hang() else if (path.endsWith("/models")) Line().raw(JSONObject().put("data", JSONArray(models.map { JSONObject().put("id", it) })).toString()).hang() else lines.poll() ?: Line(500).raw("没有排好的回应").hang()
+        if (isMeasuring) while (seen.count { it.path.endsWith("/embeddings") } >= stuck) Thread.sleep(20)
+        val state = if (refused.let { it != null && it in heard.words }) 400 else status
+        val reply = when {
+            isMeasuring && state != 200 -> Line(state).raw("{}").hang()
+            isMeasuring -> Line().raw(measured(heard.body.getJSONArray("input"))).hang()
+            path.endsWith("/models") -> Line().raw(JSONObject().put("data", JSONArray(models.map { JSONObject().put("id", it) })).toString()).hang()
+            else -> lines.poll() ?: Line(500).raw("没有排好的回应").hang()
+        }
         out.write("HTTP/1.1 ${reply.status} X\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n".toByteArray())
         out.flush()
         while (true) {

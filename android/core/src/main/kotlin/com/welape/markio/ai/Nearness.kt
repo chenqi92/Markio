@@ -12,6 +12,7 @@ import com.welape.markio.text.Ranker
 import com.welape.markio.text.Span
 import java.io.File
 import java.nio.ByteBuffer
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
@@ -24,8 +25,8 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
-/** 换算意思的是哪一家的哪个模型。`address` 是答应把整个库发过去的那个地址，换了就要重新答应。 */
-data class Near(val provider: String, val address: String, val model: Model)
+/** 换算意思的是哪一家的哪个模型。`address` 是答应把整个库发过去的那个地址，换了就要重新答应。`isPaused` 是人按了停，重开以后也不自己接着发。 */
+data class Near(val provider: String, val address: String, val model: Model, val isPaused: Boolean = false)
 
 /**
  * 字面不一样、意思相近的也找得到：每一段请对面换算成一串数，存在本机，问的时候比谁最像。
@@ -38,8 +39,12 @@ class Nearness internal constructor(home: File, private val assistant: Assistant
 
         /** 算了几篇，一共几篇。 */
         data class Working(val done: Int, val total: Int) : State
-        data class Done(val count: Int) : State
-        data class Failed(val why: String) : State
+
+        /** `left` 是它不收、还没算成的几篇。 */
+        data class Done(val count: Int, val left: Int = 0) : State
+
+        /** `isPassing` 是断网、太忙这些，过一会儿自己会好的。 */
+        data class Failed(val why: String, val isPassing: Boolean = false) : State
     }
 
     private val store = Vectors(File(home, "vectors.db"))
@@ -56,8 +61,11 @@ class Nearness internal constructor(home: File, private val assistant: Assistant
             if (assistant.choice.value.near == null) return@withContext
             try {
                 fill(library, assistant.nearRoute())
-            } catch (trouble: Trouble) {
-                now.value = State.Failed(trouble.message)
+            } catch (stop: CancellationException) {
+                throw stop
+            } catch (error: Exception) {
+                val trouble = error as? Trouble ?: Trouble(Trouble.Code.Other, "没算成：${error.message}", error)
+                now.value = State.Failed(trouble.message, trouble.isAway)
                 throw trouble
             }
         }
@@ -72,6 +80,9 @@ class Nearness internal constructor(home: File, private val assistant: Assistant
         // 单独一段也不收的先记着，后面还有算得成的，才说得准是这一段不行。接连都不收，多半是账户的事，不能当成都算过了。
         val refused = ArrayList<Long>()
         val waiting = ArrayList<Triple<DocID, String, List<Long>>>()
+        fun settle() = waiting.removeAll { (doc, state, marks) -> marks.none(refused::contains).also { if (it) store.settle(doc, state, marks) } }
+        fun skip() { store.put(refused.map { it to FloatArray(0) }); refused.clear() }
+        var hasMade = false
         var done = wanted.size - todo.size
         now.value = State.Working(done, wanted.size)
         var most = MOST_PARTS
@@ -87,8 +98,8 @@ class Nearness internal constructor(home: File, private val assistant: Assistant
                 val batch = left.take(most).takeWhile { (_, words) -> (size == 0 || size + Budget.weigh(words.text) <= MOST_BATCH).also { size += Budget.weigh(words.text) } }
                 try {
                     store.put(batch.map { it.first }.zip(assistant.sender.vectors(route, batch.map { it.second })))
-                    store.put(refused.map { it to FloatArray(0) })
-                    refused.clear()
+                    skip()
+                    hasMade = true
                 } catch (no: Sender.TooMany) {
                     // 各家一次收几段不一样，嫌多就少给一点。
                     if (batch.size > 1) { most = batch.size / 2; continue }
@@ -101,12 +112,14 @@ class Nearness internal constructor(home: File, private val assistant: Assistant
             // 几段都回来了，这一篇才算做完。
             val own = marks.groupBy({ it.second.card.id }, { it.first })
             some.mapTo(waiting) { (doc, state) -> Triple(doc, state, own[doc].orEmpty()) }
-            waiting.removeAll { (doc, state, marks) -> marks.none(refused::contains).also { if (it) store.settle(doc, state, marks) } }
+            settle()
             done += some.size
             now.value = State.Working(done, wanted.size)
         }
-        store.sweep()
-        now.value = State.Done(wanted.size)
+        // 后面再没有别的了：这一趟算成过，就是剩下这几段不行。一段都没成的说不准，留着跟下一趟一起看。
+        if (hasMade && refused.isNotEmpty()) { skip(); settle() }
+        store.sweep(waiting.flatMap { it.third })
+        now.value = State.Done(wanted.size - waiting.size, waiting.size)
     }
 
     /** 关掉了：算好的都不要，文件也删掉。先把正在算的停下来再叫它。 */
@@ -118,33 +131,28 @@ class Nearness internal constructor(home: File, private val assistant: Assistant
         }
     }
 
-    /** 照字面找到的和意思相近的合着排。没开、连不上、太慢，就只照字面的来。 */
+    /** 照字面找到的和意思相近的合着排。没开、连不上、太慢、存着的坏了，就只照字面的来。 */
     suspend fun answers(library: Library, question: String, scope: Scope = Scope.All, most: Int = 12): Answers = withContext(Dispatchers.Default) {
         val plain = library.answers(question, scope, most)
         val docs = if (scope == Scope.All) null else if (assistant.choice.value.near == null) return@withContext plain else library.docs().filter(scope::holds).mapTo(HashSet()) { it.id }
-        val like = likes(question, docs)
-        if (like.isEmpty()) return@withContext plain
-        val near = library.passages(store.holding(like.keys).filter { docs == null || it in docs }).mapNotNull { one -> like[mark(one)]?.let { it to one } }.sortedByDescending { it.first }.map { it.second }
+        val near = try { alike(library, question, docs) } catch (stop: CancellationException) { throw stop } catch (_: Exception) { emptyList() }
+        if (near.isEmpty()) return@withContext plain
         val merged = merge(plain.found, near).take(most)
         Answers(merged, if (plain.match == Ranker.Match.NOTHING && merged.isNotEmpty()) Ranker.Match.MAYBE else plain.match)
     }
 
-    /** 和这句话像的几段，各像几成。 */
-    private suspend fun likes(question: String, docs: Set<DocID>?): Map<Long, Double> {
+    /** 和这句话像的几段，最像的在前。 */
+    private suspend fun alike(library: Library, question: String, docs: Set<DocID>?): List<Answered> {
         val asked = question.trim()
-        if (asked.isEmpty() || assistant.choice.value.near == null) return emptyMap()
-        return try {
-            withTimeoutOrNull(PATIENCE) {
-                val route = assistant.nearRoute()
-                val key = owner(route)
-                val vector = last?.takeIf { it.first == asked && it.second == key }?.third ?: assistant.sender.vectors(route, listOf(Cleaned.of(asked, Span(0, Budget.head(asked, MOST_SIZE)))), isPatient = false).first().also { last = Triple(asked, key, it) }
-                store.near(key, vector, MOST_NEAR, docs)
-            }.orEmpty()
-        } catch (_: Trouble) {
-            emptyMap()
-        } catch (_: Sender.TooMany) {
-            emptyMap()
-        }
+        if (asked.isEmpty() || assistant.choice.value.near == null) return emptyList()
+        val like = withTimeoutOrNull(PATIENCE) {
+            val route = assistant.nearRoute()
+            val key = owner(route)
+            val vector = last?.takeIf { it.first == asked && it.second == key }?.third ?: assistant.sender.vectors(route, listOf(Cleaned.of(asked, Span(0, Budget.head(asked, MOST_SIZE)))), isPatient = false).first().also { last = Triple(asked, key, it) }
+            store.near(key, vector, MOST_NEAR, docs)
+        }.orEmpty()
+        if (like.isEmpty()) return emptyList()
+        return library.passages(store.holding(like.keys).filter { docs == null || it in docs }).mapNotNull { one -> like[mark(one)]?.let { it to one } }.sortedByDescending { it.first }.map { it.second }
     }
 
     private companion object {

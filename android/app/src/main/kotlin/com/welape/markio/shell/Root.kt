@@ -8,6 +8,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.AlertDialog
@@ -20,6 +22,7 @@ import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -39,12 +42,16 @@ import com.welape.markio.platform.Picking
 import com.welape.markio.platform.openAppSettings
 import com.welape.markio.platform.rememberLocalAccess
 
+/** 上面盖着一整页的时候，读屏的不能走到底下去：那里的字还在念，钮也点得到。只换说明，里面的不重新摆。 */
+@Composable
+private fun Under(isCovered: Boolean, content: @Composable BoxScope.() -> Unit) = Box(if (isCovered) Modifier.fillMaxSize().clearAndSetSemantics { } else Modifier.fillMaxSize(), content = content)
+
 /** 窄的地方是下面一条，宽的地方是侧栏。折叠屏开合只是换个宽窄：正写着的那一篇搬过去，光标、撤销都还在。 */
 @Composable
 fun Root(model: AppModel) {
     KeepSeat(model)
     KeepAide(model)
-    LifecycleEventEffect(Lifecycle.Event.ON_START, onEvent = model.keeping::comeBack)
+    LifecycleEventEffect(Lifecycle.Event.ON_START, onEvent = model::comeBack)
     LifecycleEventEffect(Lifecycle.Event.ON_STOP, onEvent = model.keeping::goAway)
     val stage = remember { Stage() }
     val pages = rememberPages(model)
@@ -54,11 +61,16 @@ fun Root(model: AppModel) {
     } }
     CompositionLocalProvider(LocalStage provides stage) {
         BoxWithConstraints(Modifier.fillMaxSize().background(look[Use.Page])) {
-            if (maxWidth < 600.dp) {
-                Phone(model, pages, editor)
-                AnimatedVisibility(model.aide.isOpen, enter = slideInVertically { it / 6 } + fadeIn(), exit = slideOutVertically { it / 6 } + fadeOut()) { Panel(model, isPage = true, Modifier.fillMaxSize()) }
-            } else Desk(model, maxWidth, pages, editor)
-            stage.over?.invoke()
+            val width = maxWidth
+            Under(model.quick != null) {
+                Under(stage.over != null) {
+                    if (width < 600.dp) {
+                        Under(model.aide.isOpen) { Phone(model, pages, editor) }
+                        AnimatedVisibility(model.aide.isOpen, enter = slideInVertically { it / 6 } + fadeIn(), exit = slideOutVertically { it / 6 } + fadeOut()) { Panel(model, isPage = true, Modifier.fillMaxSize()) }
+                    } else Desk(model, width, pages, editor)
+                }
+                stage.over?.invoke()
+            }
             Said(model)
             model.quick?.let { start -> QuickOpen(model, start, Act.Hands(model, LocalActivity.current)) }
         }

@@ -19,6 +19,9 @@ fun AppModel.undo(done: Done) = act {
     this.done = null
     keeping.saveAll()
     val next = library.undo(done.report)
+    // 新建的那几篇撤掉就没有了，开着的跟着让开。
+    val gone = next.changed.map { it.doc }.filter { library.card(it) == null }
+    if (gone.isNotEmpty()) leave { it.id in gone }
     // 重做过的就是改了，还能再撤销。
     done.after?.invoke(next, !done.isBack)
     this.done = Done(next, !done.isBack, done.after)

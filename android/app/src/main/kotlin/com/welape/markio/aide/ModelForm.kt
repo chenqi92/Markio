@@ -1,7 +1,5 @@
 package com.welape.markio.aide
 
-import android.content.Intent
-import android.net.Uri
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -62,6 +60,7 @@ import com.welape.markio.design.look
 import com.welape.markio.design.style
 import com.welape.markio.docs.SearchField
 import com.welape.markio.find.Press
+import com.welape.markio.platform.browse
 import com.welape.markio.shell.Choice
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -87,7 +86,7 @@ fun ModelForm(aide: Aide) = Column(Modifier.fillMaxWidth(), Arrangement.spacedBy
         Line("哪一家", provider?.name ?: "选一家") { isPicking = true }
         DropdownMenu(isPicking, { isPicking = false }) {
             if (provider != null) Choice("不用模型") { isPicking = false; scope.launch { aide.attempt { aide.rest() } } }
-            for (one in Shared.providers) Choice(one.name, isOn = one == provider) { isPicking = false; scope.launch { aide.attempt { aide.assistant.choose(one) } } }
+            for (one in Shared.providers) Choice(one.name, isOn = one == provider) { isPicking = false; scope.launch { aide.attempt { aide.choose(one) } } }
         }
     }
     if (provider == null) return@Column
@@ -98,7 +97,7 @@ fun ModelForm(aide: Aide) = Column(Modifier.fillMaxWidth(), Arrangement.spacedBy
         Words("密钥", style(Voice.Ui, 15f), Modifier.weight(1f))
         Words("填好了", style(Voice.Ui, 14.5f, use = Use.Ink2))
         Press("去掉", use = Use.Bad) { scope.launch { aide.attempt { aide.setKey(provider, null) } } }
-    } else Secret(aide, provider) { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(it))) }
+    } else Secret(aide, provider) { scope.launch { aide.attempt { context.browse(it) } } }
     if (Assistant.isBare(base)) Note(Glyph.Unlocked, "这个地址没有加密，密钥和发出去的字会被同一网络里的人看到", Use.Need)
     val model = choice.models[provider.id]
     if (base.isNotEmpty() && (isKeyed || provider.isKeyless)) Line("用哪个", model?.name ?: "选一个") { isListing = true }

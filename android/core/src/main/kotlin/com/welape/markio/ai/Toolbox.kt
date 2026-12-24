@@ -10,7 +10,9 @@ import com.welape.markio.library.Place
 import com.welape.markio.library.PlaceID
 import com.welape.markio.library.Proposal
 import com.welape.markio.library.Scope
+import com.welape.markio.library.TagCount
 import com.welape.markio.library.Trouble
+import com.welape.markio.library.holds
 import com.welape.markio.library.only
 import com.welape.markio.text.LineIndex
 import com.welape.markio.text.Span
@@ -24,6 +26,7 @@ import kotlinx.coroutines.withContext
 internal class Names(val places: List<Place>, val cards: List<DocCard>) {
     private val isMany = places.size > 1
     private val titles = places.associate { it.id to it.name }
+    val ids by lazy { cards.mapTo(HashSet()) { it.id } }
     fun name(place: PlaceID, path: String) = if (isMany) Paths.join(titles[place].orEmpty(), path) else path
     fun name(card: DocCard) = if (card.isLoose) card.file else name(card.place, card.path)
 
@@ -48,8 +51,8 @@ internal class Names(val places: List<Place>, val cards: List<DocCard>) {
     fun isInside(card: DocCard, place: PlaceID?, folder: String) = (place == null || card.place == place) && (folder.isEmpty() || card.path.startsWith("$folder/"))
 }
 
-/** 让它自己翻笔记：它要哪样就照做，结果洗过再给它。要改的只记成单子，一个字都不写。 */
-class Toolbox(private val library: Library, private val nearness: Nearness? = null) {
+/** 让它自己翻笔记：它要哪样就照做，结果洗过再给它。要改的只记成单子，一个字都不写。[scope] 以外的对它来说没有。 */
+class Toolbox(private val library: Library, private val nearness: Nearness? = null, private val scope: Scope = Scope.All) {
     /** `step` 是界面上说的一句，`result` 里数得出有几处没发。 */
     class Outcome(val result: Result, val step: String, val change: Proposal? = null)
     private class Refusal(message: String) : Exception(message)
@@ -74,7 +77,7 @@ class Toolbox(private val library: Library, private val nearness: Nearness? = nu
         }
     }
 
-    private suspend fun names() = Names(library.places(), library.docs())
+    private suspend fun names() = Names(library.places(), library.docs().filter(scope::holds))
     private fun Call.words(key: String) = input.words(key)
 
     private suspend fun answer(call: Call): Reply {
@@ -84,7 +87,7 @@ class Toolbox(private val library: Library, private val nearness: Nearness? = nu
             "search_notes" -> search(call.words("query"), call.words("folder"), call.words("tag"), names)
             "read_note" -> read(card(), (call.input["from"] as? Number)?.toInt() ?: 1, names)
             "list_notes" -> list(call.words("folder"), names)
-            "list_tags" -> library.tags().take(MOST_ROWS).let { tags -> Reply(Cleaned.of(tags.joinToString("\n") { "#${it.name} ${it.count} 篇" }.ifEmpty { "一个标签都没有" }), "看了标签") }
+            "list_tags" -> tags(names).take(MOST_ROWS).let { tags -> Reply(Cleaned.of(tags.joinToString("\n") { "#${it.name} ${it.count} 篇" }.ifEmpty { "一个标签都没有" }), "看了标签") }
             "list_tasks" -> tasks(call.words("folder"), names)
             "edit_note" -> edit(card(), call.words("old"), call.words("new"), names)
             "append_note" -> card().let { card ->
@@ -99,11 +102,15 @@ class Toolbox(private val library: Library, private val nearness: Nearness? = nu
     private suspend fun search(query: String, folder: String, tag: String, names: Names): Reply {
         if (query.isBlank()) throw Refusal("要找什么没有写")
         val tagged = tag.trim().trimStart('#').ifEmpty { null }?.let { library.docs(it).mapTo(HashSet()) { card -> card.id } }
-        val scope = if (folder.isBlank() && tagged == null) Scope.All else names.folder(folder).let { (place, path) -> Scope.OfDocs(names.cards.filter { names.isInside(it, place, path) && (tagged == null || it.id in tagged) }.map { it.id }) }
-        val found = (nearness?.answers(library, query, scope, 8) ?: library.answers(query, scope, 8)).found
+        val within = if (folder.isBlank() && tagged == null) scope else names.folder(folder).let { (place, path) -> Scope.OfDocs(names.cards.filter { names.isInside(it, place, path) && (tagged == null || it.id in tagged) }.map { it.id }) }
+        val found = (nearness?.answers(library, query, within, 8) ?: library.answers(query, within, 8)).found
         val text = Cleaned.join(*found.map { one -> Cleaned.again(head(one, names) + "\n" + one.sent) }.toTypedArray())
         return Reply(if (found.isEmpty()) Cleaned.of("没有找到。换个说法再试试") else text, "找“${query.trim().take(20)}”")
     }
+
+    /** 只数得到能翻的那几篇，别处才有的标签不说。 */
+    private suspend fun tags(names: Names): List<TagCount> =
+        if (scope == Scope.All) library.tags() else library.tags().mapNotNull { one -> library.docs(one.name).count { it.id in names.ids }.let { if (it > 0) one.copy(count = it) else null } }
 
     /** 在哪一篇、哪一节、第几行。 */
     private suspend fun head(one: Answered, names: Names): String {
@@ -129,7 +136,7 @@ class Toolbox(private val library: Library, private val nearness: Nearness? = nu
 
     private fun list(folder: String, names: Names): Reply {
         val (place, path) = names.folder(folder)
-        val rows = if (names.places.size > 1 && folder.isBlank()) names.places.map { it.name + "/" } else {
+        val rows = if (names.places.size > 1 && folder.isBlank()) names.places.filter { one -> scope == Scope.All || names.cards.any { it.place == one.id } }.map { it.name + "/" } else {
             val all = names.cards.filter { names.isInside(it, place, path) }
             val depth = if (path.isEmpty()) 0 else path.length + 1
             val folders = all.filter { '/' in it.path.substring(depth) }.map { it.path.substring(0, depth) + it.path.substring(depth).substringBefore('/') }.distinct().sorted()
@@ -141,7 +148,7 @@ class Toolbox(private val library: Library, private val nearness: Nearness? = nu
 
     private suspend fun tasks(folder: String, names: Names): Reply {
         val (place, path) = if (folder.isBlank()) null to "" else names.folder(folder)
-        val all = library.todos().filter { names.isInside(it.card, place, path) }
+        val all = library.todos().filter { names.isInside(it.card, place, path) && (scope == Scope.All || it.card.id in names.ids) }
         val rows = all.take(MOST_TASKS).map { one ->
             val text = try { open(one.card).text } catch (_: Trouble) { null }
             val line = text?.let { line(it, one.mark) }
@@ -176,7 +183,7 @@ class Toolbox(private val library: Library, private val nearness: Nearness? = nu
         val goal = place?.takeIf { names.places.first { one -> one.id == it }.isReadOnly.not() } ?: if (names.places.size > 1 && place == null) names.places.firstOrNull { !it.isReadOnly }?.id else null
         if (goal == null) throw Refusal("那里只看不改，换个地方")
         Paths.check(own)
-        if (names.cards.any { it.place == goal && it.path.equals(own, ignoreCase = true) }) throw Refusal("已经有“$path”了，换个名字")
+        if (library.docs().any { it.place == goal && it.path.equals(own, ignoreCase = true) }) throw Refusal("已经有“$path”了，换个名字")
         return propose(Proposal.Create(goal, own, text), "想新建“${Paths.stem(own)}”")
     }
 

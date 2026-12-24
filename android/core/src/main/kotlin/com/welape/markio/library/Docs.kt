@@ -39,6 +39,8 @@ internal class Docs(private val sites: Sites) {
         val id = sites.writable(place).run { records.note(it.add(data, goal), data, place, null, it).id } ?: throw gone()
         sites.binned.remove(id)
         wrote(place)
+        // 同一个位置从前有过一篇的，编号还是它。手上也许还留着那时候的字，让它跟上。
+        sites.hub.tell(LibraryEvent.Incoming(id))
         return shown(id)
     }
 

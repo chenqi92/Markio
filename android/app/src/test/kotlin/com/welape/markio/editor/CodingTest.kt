@@ -1,5 +1,7 @@
 package com.welape.markio.editor
 
+import android.view.KeyEvent
+import android.view.inputmethod.EditorInfo
 import com.welape.markio.OnScreen
 import com.welape.markio.Shed
 import com.welape.markio.Stagehand
@@ -66,6 +68,26 @@ class CodingTest : OnScreen() {
     }
 
     /** 从键盘上面那一条改编码、改换行，照别的编码重读。 */
+    /** Windows 上来的一篇，按 End 到行尾接着打：磁盘上还是一行，撤销一次就回到原样。 */
+    @Test fun typesAtTheEndOfAWindowsLine() {
+        shed.put("甲.md", "第一行\r\n第二行\r\n")
+        val stage = shed.stage()
+        stage.wait("列出来") { stage.model.docs.any { it.file == "甲.md" } }
+        stage.model.show(stage.model.docs.first { it.file == "甲.md" }.id)
+        stage.pass(800)
+        val page = stage.page
+        page.requestFocus()
+        page.setSelection(0)
+        page.onKeyDown(KeyEvent.KEYCODE_MOVE_END, KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MOVE_END))
+        page.onCreateInputConnection(EditorInfo())!!.commitText("hao", 1)
+        stage.pass(1_500)
+        val file = shed.room.resolve("甲.md")
+        stage.wait("存好") { file.readText() == "第一行hao\r\n第二行\r\n" }
+        page.editor.undo()
+        assertEquals("第一行\r\n第二行\r\n", page.editor.draft.text)
+        stage.wait("又存好") { file.readText() == "第一行\r\n第二行\r\n" }
+    }
+
     @Test fun codingFromTheBar() {
         val stage = open()
         stage.tap("更多"); stage.tap("看源码"); stage.pass(600)

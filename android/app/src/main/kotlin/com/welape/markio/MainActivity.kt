@@ -2,10 +2,12 @@ package com.welape.markio
 
 import android.content.Intent
 import android.graphics.Color
+import android.os.Build
 import android.os.Bundle
 import android.view.KeyEvent
 import android.view.KeyboardShortcutGroup
 import android.view.Menu
+import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -37,6 +39,8 @@ import com.welape.markio.shell.Root
 class MainActivity : ComponentActivity() {
     override fun onCreate(saved: Bundle?) {
         super.onCreate(saved)
+        // 正文以外的问答、出处、搜索结果里也有笔记的字，一样不给系统的内容捕捉。
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) window.decorView.importantForContentCapture = View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
         val app = application as MarkioApp
         if (saved == null) take(intent)
         setContent {

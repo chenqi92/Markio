@@ -184,6 +184,142 @@ class NearnessTest : Bench() {
         assertEquals(count, model.seen.size)
     }
 
+    /** 不肯算的一段排在最后：不能每次都重发，也不能写都算好了。 */
+    @Test fun 不收的一段排在最后也定得下来() = test {
+        val desk = start(*(1..6).map { "笔记$it.md" to "# 第 $it 篇\n\n第 $it 段。\n" }.toTypedArray())
+        near.build(desk.library)
+        val all = desk.library.editions().keys.toList()
+        suspend fun edit(id: java.util.UUID, words: String) = desk.edit(desk.library.docs().first { it.id == id }.path, words)
+        edit(all.last(), "# 长的\n\n没动过。\n")
+        near.build(desk.library)
+        model.always = { seen -> if (seen.words.contains("太长的")) FakeModel.Reply(400, parts = listOf("""{"error":{"message":"input too long"}}""".toByteArray())) else measure(seen) }
+        edit(all.last(), "# 长的\n\n没动过。\n\n## 又写\n\n太长的一段。\n")
+        near.build(desk.library)
+        assertEquals(Nearness.State.Done(5, left = 1), near.state.value, "有一篇没算成，却说都算好了")
+        // 先前算好的几段还在。
+        var count = model.seen.size
+        edit(all.first(), "# 头一篇\n\n改过的。\n")
+        near.build(desk.library)
+        assertFalse(texts(count).any { "没动过" in it }, "算好的又算了一遍")
+        count = model.seen.size
+        near.build(desk.library)
+        assertEquals(count, model.seen.size, "不收的那一段一直在重发")
+        assertEquals(Nearness.State.Done(6), near.state.value)
+        // 这一趟别的都算成了，最后一段才不收的，当场就定下来。
+        edit(all.first(), "# 头一篇\n\n又改过的。\n")
+        edit(all.last(), "# 长的\n\n没动过。\n\n## 又写\n\n太长的又一段。\n")
+        near.build(desk.library)
+        count = model.seen.size
+        near.build(desk.library)
+        assertEquals(count to Nearness.State.Done(6), model.seen.size to near.state.value)
+    }
+
+    /** 存不下、密钥库坏了，都只是没做成，不能让应用崩掉；问还照字面找。 */
+    @Test fun 存不下的说为什么问还照字面找() = test {
+        val desk = start()
+        File(home, "vectors.db/占着").mkdirs()
+        assertFailsWith<Trouble> { near.build(desk.library) }
+        assertIs<Nearness.State.Failed>(near.state.value)
+        assertEquals("茶/水温.md", desk.ask("龙井用什么水").paths.first())
+        File(home, "vectors.db").deleteRecursively()
+        near.build(desk.library)
+        assertEquals(Nearness.State.Done(5), near.state.value)
+    }
+
+    @Test fun 密钥库出错也只是停下来() = test {
+        val broken = object : com.welape.markio.library.SecretStore {
+            override fun secret(name: String): String = throw java.security.ProviderException("Keystore key generation failed")
+            override fun set(secret: String?, name: String) = Unit
+        }
+        val assistant = Assistant(scratch().root, broken, Web(timeout = 2).also { closeLater { it.close() } }) { }
+        val desk = desk(*notes)
+        assistant.setBase(own, model.base)
+        assistant.setKey(own, "sk-test")
+        assistant.setNear(own, Model("向量", "向量"))
+        assertFailsWith<Trouble> { assistant.nearness.build(desk.library) }
+        assertIs<Nearness.State.Failed>(assistant.nearness.state.value)
+        assertEquals("茶/水温.md", assistant.nearness.answers(desk.library, "龙井用什么水").paths.first())
+        assertEquals(0, model.seen.size)
+    }
+
+    /** 换了一家说话，整个库就不再往原来那一家发，要用得重新答应。 */
+    @Test fun 换了一家就不再往原来那一家发() = test {
+        val desk = start()
+        assistant.choose(own)
+        near.build(desk.library)
+        val count = model.seen.size
+        assistant.choose(own)
+        assertEquals("向量", assistant.choice.value.near?.model?.id)
+        assistant.choose(Shared.provider("ollama")!!)
+        assertEquals(null, assistant.choice.value.near)
+        desk.edit("茶/存放.md", "# 存放\n\n改过的。\n")
+        near.build(desk.library)
+        desk.ask("要多热")
+        assistant.choose(own)
+        near.build(desk.library)
+        assertEquals(count, model.seen.size, "换了一家还在发")
+        // 重新答应了，算过的不用再算。
+        assistant.setNear(own, Model("向量", "向量"))
+        near.build(desk.library)
+        assertEquals(listOf("存放\n改过的。"), texts(count))
+    }
+
+    /** 从前就换过一家的，盘上还记着原来那一家：一读回来就停，不用再选一次。 */
+    @Test fun 从前换过一家的一读回来就停() = test {
+        val desk = start()
+        fun write(provider: String?) = File(home, "ai.json").writeText(JSONObject().put("provider", provider ?: JSONObject.NULL).put("bases", JSONObject().put("custom", model.base)).put("language", "日文")
+            .put("near", JSONObject().put("provider", "custom").put("address", Route.address(model.base)).put("model", JSONObject().put("id", "向量").put("name", "向量"))).toString())
+        fun again() = Assistant(home, Secrets(), Web(timeout = 2).also { closeLater { it.close() } }) { }
+        write("ollama")
+        for (one in listOf(again(), again())) {
+            one.begin()
+            assertEquals("ollama" to null, one.choice.value.run { provider to near })
+            one.nearness.build(desk.library)
+            one.nearness.answers(desk.library, "要多热")
+            assertEquals(0, model.seen.size, "早就换过一家了还在发")
+        }
+        assertEquals("日文", again().also { it.begin() }.choice.value.language)
+        assertFalse("向量" in File(home, "ai.json").readText())
+        // 还是同一家的、没选哪一家的，不动。
+        for (provider in listOf("custom", null)) {
+            write(provider)
+            assertEquals("向量", again().also { it.begin() }.choice.value.near?.model?.id)
+        }
+    }
+
+    /** 断网、太忙的过一会儿自己会好，密钥、余额这些要人来管。 */
+    @Test fun 没做成的分得清会不会自己好() = test {
+        val desk = start()
+        suspend fun failed() = near.run { assertFailsWith<Trouble> { build(desk.library) }; assertIs<Nearness.State.Failed>(state.value).isPassing }
+        for ((status, isPassing) in listOf(503 to true, 500 to true, 401 to false, 402 to false, 404 to false)) {
+            model.always = { FakeModel.Reply(status, parts = listOf("{}".toByteArray())) }
+            assertEquals(isPassing, failed(), "$status")
+        }
+        model.always = { FakeModel.Reply(429, parts = listOf("""{"error":{"code":"insufficient_quota"}}""".toByteArray())) }
+        assertFalse(failed(), "余额不够的")
+        model.always = { FakeModel.Reply(parts = emptyList(), isBroken = true) }
+        assertTrue(failed(), "断了")
+        assistant.setBase(own, "http://127.0.0.1:1/v1")
+        assistant.setNear(own, Model("向量", "向量"))
+        assertTrue(failed(), "连不上")
+    }
+
+    /** 人按了停的记下来，重开以后也还是停着。 */
+    @Test fun 停着的重开以后还是停着() = test {
+        start()
+        assistant.holdNear(true)
+        suspend fun again() = Assistant(home, Secrets(), Web(timeout = 2).also { closeLater { it.close() } }) { }.also { it.begin() }.choice.value.near!!
+        assertTrue(again().isPaused)
+        assistant.holdNear(false)
+        assertFalse(again().isPaused)
+        assistant.holdNear(true)
+        assistant.setNear(own, Model("向量", "向量"))
+        assertFalse(again().isPaused, "重新答应了就是要算")
+        assistant.dropNear()
+        assistant.holdNear(true)
+        assertEquals(null, assistant.choice.value.near)
+    }
+
     @Test fun 洗的时候看的是整篇() = test {
         val desk = start("表.md" to "# 路由器\n\n| 名称 | 密码 |\n| --- | --- |\n| 书房 | Kx7mQ2 |\n", "钥匙.md" to "# 钥匙\n\n-----BEGIN RSA PRI" + "VATE KEY-----\nabcdefg\n\nhijklmn\n-----END RSA PRI" + "VATE KEY-----\n")
         near.build(desk.library)

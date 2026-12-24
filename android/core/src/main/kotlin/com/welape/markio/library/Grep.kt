@@ -26,7 +26,9 @@ sealed interface Scope {
     data class OfFolder(val path: String, val place: PlaceID) : Scope
 
     /** 几个开着的标签。 */
-    data class OfDocs(val docs: List<DocID>) : Scope
+    data class OfDocs(val docs: List<DocID>) : Scope {
+        internal val all by lazy(docs::toHashSet)
+    }
 }
 
 /** 这一篇在不在里面。 */
@@ -34,7 +36,7 @@ internal fun Scope.holds(card: DocCard): Boolean = when (this) {
     Scope.All -> true
     is Scope.OfPlace -> card.place == place
     is Scope.OfFolder -> card.place == place && (path.isEmpty() || card.path.startsWith("$path/"))
-    is Scope.OfDocs -> card.id in docs
+    is Scope.OfDocs -> card.id in all
 }
 
 /** 一个文件里找到的。 */

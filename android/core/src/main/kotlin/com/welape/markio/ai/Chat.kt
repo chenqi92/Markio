@@ -16,8 +16,8 @@ sealed interface About {
 
     data class Doc(val id: DocID, override val name: String) : About
 
-    /** 选中的几个字。`whole` 是选的那一刻的整篇：后来又打了字，位置和认密钥都还照它。 */
-    data class Part(val id: DocID, override val name: String, val range: Span, val whole: String? = null) : About
+    /** 选中的几个字。`whole` 是选的那一刻的整篇：后来又打了字，位置和认密钥都还照它。`sent` 是问过以后留下的，只有洗过的那几个字，没有整篇。 */
+    data class Part(val id: DocID, override val name: String, val range: Span, val whole: String? = null, val sent: String? = null) : About
     data class Folder(val place: PlaceID, val path: String, override val name: String) : About
     data class Tag(override val name: String) : About
     data object All : About { override val name = "整个库" }
@@ -39,6 +39,14 @@ data class Question(
     val unseen: Int = 0,
     val dropped: Int = 0,
     val date: Instant = Instant.now(),
+    /** 当时带着的，重来、接着说都照它，不看现在开着哪一篇。空的是没有记下来，和什么都没带是两回事。 */
+    val from: List<About>? = emptyList(),
+    /** 正文没有再给一遍，是在哪一问里给过的。 */
+    val leans: Instant? = null,
+    /** 前面有几次附着的正文没带上。 */
+    val bare: Int = 0,
+    /** 接着上一问说的。 */
+    val isMore: Boolean = false,
 )
 
 /** 回答里 `[3]` 指的是哪一段。`opening` 是那一段开头的几十个字，跳过去之前拿它核对。 */
@@ -46,7 +54,8 @@ data class Cite(val number: Int, val doc: DocID, val name: String, val section: 
 
 /** 提出来的一处改动，人怎么说的。 */
 data class Proposed(val change: Proposal, val state: State = State.WAITING, /** 没改成是为什么。 */ val why: String = "") {
-    enum class State { WAITING, DONE, REFUSED, FAILED }
+    /** [WRITING] 是正往笔记里写。应用没了、读回来还是它的，说不准写进去没有，不能再点。 */
+    enum class State { WAITING, WRITING, DONE, REFUSED, FAILED }
 }
 
 data class Answer(
@@ -77,8 +86,11 @@ data class Exchange(val question: Question, val answer: Answer) {
     /** 自己翻过笔记，接着说也要能翻。 */
     val isTooled: Boolean get() = answer.turns.any { it is Turn.Did }
 
-    /** 有改动已经写进笔记了，这一条不能拿掉，不然就没有地方看了。 */
-    val isWritten: Boolean get() = answer.proposals.any { it.state == Proposed.State.DONE }
+    /** 用工具的那几轮去掉，只剩问的和答的。 */
+    internal val plain: Exchange get() = if (answer.turns.hasTools) copy(answer = answer.copy(turns = listOf(Turn.Said(answer.from, answer.text)))) else this
+
+    /** 有改动已经写进笔记了，这一条不能拿掉，不然就没有地方看了。说不准写没写的也算。 */
+    val isWritten: Boolean get() = answer.proposals.any { it.state == Proposed.State.DONE || it.state == Proposed.State.WRITING }
 }
 
 /** 一次对话。只在这台设备上，不同步。 */

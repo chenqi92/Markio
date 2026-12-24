@@ -1,7 +1,5 @@
 package com.welape.markio.aide
 
-import android.content.Intent
-import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -65,6 +63,7 @@ import com.welape.markio.design.style
 import com.welape.markio.editor.Goal
 import com.welape.markio.find.Press
 import com.welape.markio.find.Tool
+import com.welape.markio.platform.browse
 import com.welape.markio.shell.Choice
 
 /** 替人改好的一段，浮在正文下面。原文一直看得见，字也照样能打；点了“换上”才动它。 */
@@ -76,37 +75,42 @@ internal fun TaskCard(doing: Doing, most: Dp, modifier: Modifier = Modifier) {
     val shape = RoundedCornerShape(now.skin.shape.radiusLarge.coerceIn(10.dp, 18.dp))
     val live = doing.live
     val made = doing.made
-    fun follow(goal: Goal) = model.aide.follow(goal, null) { model.act { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(it))) } }
+    fun follow(goal: Goal) = model.aide.follow(goal, null) { model.act { context.browse(it) } }
     BoxWithConstraints(modifier.widthIn(max = 720.dp).fillMaxWidth()) {
         val page = answerPage(maxWidth - EDGE * 2, model.sight.zoom)
         Column(
             Modifier.fillMaxWidth().heightIn(max = most).shadow(10.dp, shape).background(now[Use.Raised], shape).border(1.dp, now[Use.Line], shape).semantics { contentDescription = doing.task.name }.padding(vertical = 6.dp),
         ) {
             Row(Modifier.padding(start = EDGE, end = 6.dp).heightIn(min = 44.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
-                Words(doing.task.name, style(Voice.Ui, 15f, 650))
-                if (doing.task.needsLanguage) Languages(doing)
-                Spacer(Modifier.weight(1f))
-                if (live != null) {
-                    if (live.parts.isEmpty()) CircularProgressIndicator(Modifier.size(16.dp).semantics { contentDescription = "正在等回答" }, now[Use.Ink3], 2.dp)
-                    if (live.isThinking) Words("正在想，${live.seconds} 秒", style(Voice.Ui, 13f, use = Use.Ink2))
-                    Press("停") { doing.halt() }
+                // 字放大了，先让名字短一截，“停”和“收起”一直点得到。
+                Row(Modifier.weight(1f), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+                    Words(doing.task.name, style(Voice.Ui, 15f, 650), Modifier.weight(1f, fill = false))
+                    if (doing.task.needsLanguage) Languages(doing)
                 }
+                if (live != null) Press("停") { doing.halt() }
                 Tool(Glyph.Close, "收起") { doing.drop() }
             }
-            if (made != null) Told(ending(made.answer)?.first ?: doing.why ?: "写好了")
+            val missed = doing.missed?.let { "没重来成：$it" }
+            if (made != null) Told(missed ?: ending(made.answer)?.first ?: doing.why ?: "写好了")
             if (doing.needsWords) Wanted(doing)
             val errand = doing.errand
             val notes = listOfNotNull(
-                errand?.seen?.count?.takeIf { it > 0 }?.let { "有 $it 处没发" }, errand?.unseen?.takeIf { it > 0 }?.let { "${if (errand.isTail) "前面" else "后面"} ${"%,d".format(it)} 字没给它看" + if (doing.task.put == Task.Put.REPLACE) "，不能换上" else "" },
+                errand?.hidden?.takeIf { it > 0 }?.let { "有 $it 处没发" }, errand?.unseen?.takeIf { it > 0 }?.let { "${if (errand.isTail) "前面" else "后面"} ${"%,d".format(it)} 字没给它看" + if (doing.task.put == Task.Put.REPLACE) "，不能换上" else "" },
             )
             if (notes.isNotEmpty() && !doing.needsWords) Words(notes.joinToString("，"), style(Voice.Ui, 13f, use = Use.Need), Modifier.padding(horizontal = EDGE).padding(bottom = 4.dp), lines = 2)
+            if (live != null && live.parts.isEmpty()) Row(Modifier.padding(horizontal = EDGE).heightIn(min = 36.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+                CircularProgressIndicator(Modifier.size(16.dp).semantics { contentDescription = "正在等回答" }, now[Use.Ink3], 2.dp)
+                if (live.isThinking) Words("正在想，${live.seconds} 秒", style(Voice.Ui, 13f, use = Use.Ink2))
+            }
             if (live != null && live.parts.isNotEmpty()) LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false), contentPadding = PaddingValues(horizontal = EDGE), reverseLayout = true) {
                 item("末尾", "末尾") { Spacer(Modifier.height(1.dp)) }
                 for (at in live.parts.indices.reversed()) item("$at", "答") { Part(live.parts[at], page, model, at == live.parts.lastIndex, ::follow) }
             }
             if (made != null) {
-                if (doing.isNothing) Words("没有要做的事", style(Voice.Ui, 15f, use = Use.Ink2), Modifier.padding(horizontal = EDGE, vertical = 6.dp))
+                if (doing.isNothing) Words(listOfNotNull(missed, "没有要做的事").joinToString("\n"), style(Voice.Ui, 15f, use = Use.Ink2), Modifier.padding(horizontal = EDGE, vertical = 6.dp), lines = 5)
                 else LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false), contentPadding = PaddingValues(horizontal = EDGE, vertical = 2.dp)) {
+                    // 跟着一起滚，不占下面那几颗钮的地方。
+                    if (missed != null) item("没成") { Words(missed, style(Voice.Ui, 13.5f, 500, Use.Need), Modifier.padding(bottom = 4.dp), lines = 5) }
                     if (made.rows.isNotEmpty()) itemsIndexed(made.rows, { at, _ -> "行$at" }) { _, row -> MarkedRow(row, Modifier.fillMaxWidth()) }
                     else itemsIndexed(made.parts, { at, _ -> "$at" }) { _, part -> Part(part, page, model, false, ::follow) }
                 }
@@ -129,6 +133,7 @@ private fun Buttons(doing: Doing, made: Doing.Made) = FlowRow(Modifier.padding(h
     }
     if (made.words.isNotEmpty() && !doing.isNothing && (!doing.canPut || doing.task.put == Task.Put.SHOW)) Press("拷贝") { board.setText(AnnotatedString(made.words)) }
     Press(if (made.answer.how == How.FAILED || made.answer.how == How.CUT) "再试" else "重来", use = Use.Ink2) { doing.run() }
+    if (doing.canGoBack) Press("用原来那份", use = Use.Ink2) { doing.goBack() }
     Press("不要", use = Use.Ink2) { doing.drop() }
 }
 

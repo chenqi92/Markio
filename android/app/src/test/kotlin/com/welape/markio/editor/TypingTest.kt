@@ -2,9 +2,11 @@ package com.welape.markio.editor
 
 import android.view.KeyEvent
 import android.view.MotionEvent
+import android.view.inputmethod.EditorInfo
 import com.welape.markio.Bench
 import com.welape.markio.OnScreen
 import com.welape.markio.text.PaintKind
+import com.welape.markio.text.Span
 import com.welape.markio.text.TextKey
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -192,5 +194,80 @@ class TypingTest : OnScreen() {
         assertEquals("前面\n\n![](附件/图.png)\n\n\n\n后面", bench.text)
         bench.type("字")
         assertEquals("前面\n\n![](附件/图.png)\n\n字\n\n后面", bench.text)
+    }
+
+    /** 换行写成两个字的，光标停不到它们中间：在那里打的字，存盘以后会从中间断开。 */
+    @Test fun neverSitsInsideALineBreak() {
+        val bench = Bench("第一行\r\n第二行\r\n第三行\r\n")
+        val keys = bench.page.onCreateInputConnection(EditorInfo())!!
+        fun isWhole() = assertFalse(Regex("\r(?!\n)|(?<!\r)\n") in bench.editor.draft.text, bench.editor.draft.text)
+        bench.focus(0)
+        bench.press(KeyEvent.KEYCODE_MOVE_END)
+        assertEquals(3, bench.page.selectionStart)
+        bench.type("hao")
+        assertEquals("第一行hao\r\n第二行\r\n第三行\r\n", bench.text)
+        for (part in listOf("n", "ni")) bench.compose(part)
+        bench.commit("你")
+        assertEquals("第一行hao你\r\n第二行\r\n第三行\r\n", bench.text)
+        // 按着 Shift 选到行尾，和输入法自己挪光标，都一样。
+        bench.focus(0)
+        bench.press(KeyEvent.KEYCODE_SHIFT_LEFT)
+        bench.press(KeyEvent.KEYCODE_MOVE_END)
+        bench.page.onKeyUp(KeyEvent.KEYCODE_SHIFT_LEFT, KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_SHIFT_LEFT))
+        assertEquals(Span(0, 7), bench.page.selection)
+        keys.setSelection(8, 8)
+        assertEquals(7, bench.page.selectionStart)
+        // 左右键照样走得过去、走得回来。
+        bench.press(KeyEvent.KEYCODE_DPAD_RIGHT)
+        assertEquals(9, bench.page.selectionStart)
+        bench.press(KeyEvent.KEYCODE_DPAD_LEFT)
+        assertEquals(7, bench.page.selectionStart)
+        bench.press(KeyEvent.KEYCODE_MOVE_END)
+        bench.type("\n")
+        isWhole()
+        // 行首退格，两行接起来，不剩半个换行。
+        bench.focus(bench.text.indexOf("第三行"))
+        bench.erase()
+        assertTrue("第二行第三行" in bench.text, bench.text)
+        isWhole()
+        bench.focus(bench.text.indexOf("第二行") + 6)
+        keys.deleteSurroundingText(0, 1)
+        isWhole()
+        assertTrue(bench.text.endsWith("第二行第三行"), bench.text)
+    }
+
+    /** 输入法删字有两种数法，正拼着字的时候又从拼着的那几个字两边算起：哪一种都不能只删掉半个换行。 */
+    @Test fun neverDeletesHalfALineBreak() {
+        val bench = Bench("第一行\r\n第二行\r\n第三行🍵\r\n第四行\r\n")
+        val keys = bench.page.onCreateInputConnection(EditorInfo())!!
+        fun delete(at: String, before: Int, after: Int, isPoints: Boolean = true, want: String) {
+            bench.focus(bench.text.indexOf(at) + at.length)
+            if (isPoints) keys.deleteSurroundingTextInCodePoints(before, after) else keys.deleteSurroundingText(before, after)
+            bench.idle()
+            assertEquals(want, bench.text)
+            assertEquals(want, bench.editor.draft.text)
+        }
+        delete("第一行", 0, 1, want = "第一行第二行\r\n第三行🍵\r\n第四行\r\n")
+        // 行首后面一个字，往前删两个：字和整个换行。
+        delete("第二行\r\n第", 2, 0, want = "第一行第二行三行🍵\r\n第四行\r\n")
+        delete("三行", 0, 2, want = "第一行第二行三行第四行\r\n")
+        delete("第四行", 1, 1, want = "第一行第二行三行第四")
+        // 要的比有的还多，删到头为止。
+        delete("第一行", 99, 99, want = "")
+
+        for (isPoints in listOf(true, false)) {
+            val other = Bench("甲\r\n乙\r\n丙")
+            val wire = other.page.onCreateInputConnection(EditorInfo())!!
+            other.focus(3)
+            wire.setComposingText("ni", 1)
+            other.idle()
+            if (isPoints) wire.deleteSurroundingTextInCodePoints(1, 0) else wire.deleteSurroundingText(1, 0)
+            other.idle()
+            assertEquals("甲ni乙\r\n丙", other.text, "$isPoints")
+            wire.setComposingText("你", 1)
+            wire.finishComposingText()
+            other.idle()
+            assertEquals("甲你乙\r\n丙", other.editor.draft.text)
+        }
     }
 }

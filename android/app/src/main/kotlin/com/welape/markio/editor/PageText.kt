@@ -1,6 +1,7 @@
 package com.welape.markio.editor
 
 import android.text.Editable
+import android.text.Selection
 import android.text.SpanWatcher
 import android.text.Spannable
 import android.text.SpannableStringBuilder
@@ -93,6 +94,8 @@ class PageText(text: CharSequence) : SpannableStringBuilder(text) {
     private fun real(what: Any?): Any? = if (what != null && isSystem(what.javaClass)) holds.firstOrNull { it.watcher === what } ?: what else what
 
     override fun setSpan(what: Any?, start: Int, end: Int, flags: Int) {
+        // 按 End、输入法挪光标，系统都会停到两个字的换行中间。在那里打的字，存盘以后从中间断开，成了两行。
+        if ((what === Selection.SELECTION_START || what === Selection.SELECTION_END) && isInBreak(start)) return super.setSpan(what, start - 1, start - 1, flags)
         if (what is TextWatcher && what is SpanWatcher && isSystem(what.javaClass) && real(what) === what) {
             val hold = Hold(what)
             holds.add(hold)
@@ -138,3 +141,6 @@ class PageText(text: CharSequence) : SpannableStringBuilder(text) {
         fun isSystem(kind: Class<*>) = kind.name == LAYOUT || kind.name == "android.widget.TextView\$ChangeWatcher"
     }
 }
+
+/** 这里是不是在两个字的换行中间。 */
+internal fun CharSequence.isInBreak(at: Int) = at in 1 until length && this[at - 1] == '\r' && this[at] == '\n'

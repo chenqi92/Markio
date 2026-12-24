@@ -5,6 +5,7 @@ import com.welape.markio.library.Desk
 import com.welape.markio.library.Json
 import com.welape.markio.library.Proposal
 import com.welape.markio.library.Secrets
+import com.welape.markio.library.Trouble
 import com.welape.markio.library.Web
 import com.welape.markio.text.Edits
 import com.welape.markio.text.Span
@@ -12,6 +13,7 @@ import com.welape.markio.text.fieldsOf
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -174,6 +176,7 @@ class TalkTest : Bench() {
         assertEquals("一\r\n改过\r\n二\r\n\r\n三\r\n四\r\n", desk.folder.text("甲.md"))
         assertEquals("四", desk.folder.text("乙.md"))
         assertEquals(listOf("乙.md" to "后来又改过", "乙.md" to "已经有同名的了"), done.skipped.map { it.path to it.why })
+        assertEquals(listOf(0, 1) to listOf(2, 3), done.changed.map { it.at } to done.skipped.map { it.at }, "说不清是单子上的第几处")
         // 同一篇的两处，倒着退得回去。
         val back = desk.library.undo(done)
         assertEquals("一\r\n二\r\n", desk.folder.text("甲.md"))
@@ -396,6 +399,328 @@ class TalkTest : Bench() {
         assertContains(Talk.errand(route(), Shared.task("polish"), two, Span(0, two.length)).seen.text, "［像是密钥 2，没有发送］")
     }
 
+    // 带着什么去问，重来、接着说、重开以后还是它
+
+    private fun results(at: Int) = model.seen[at].messages.filter { it["role"] == "tool" }.map { it["content"] as String }
+
+    /** 带着文件夹、标签的，自己翻也只在那里面，和一起带着的那几篇里翻。 */
+    @Test fun 带着文件夹的自己翻也只翻那里面() = test {
+        val desk = desk(*notes, "日记/2026.md" to "# 2026\n\n上线时间我记着呢。#茶 #私事\n")
+        val talk = Talk(assistant, desk.library)
+        fun look() = model.calls(
+            "list_notes" to emptyMap(), "read_note" to mapOf("path" to "项目/周报"), "search_notes" to mapOf("query" to "上线时间"), "list_tasks" to emptyMap(), "list_tags" to emptyMap(),
+            "append_note" to mapOf("path" to "日记/2026", "text" to "x"), "list_notes" to mapOf("folder" to "日记"), "read_note" to mapOf("path" to "喝的/茶"),
+        ).says("好")
+        val folder = About.Folder(desk.place, "喝的", "喝的")
+        look()
+        val (chat, _) = talk.ask(Chat(), "整理一下", listOf(folder), isRoaming = true)
+        val (list, read, found, tasks, tags) = results(1)
+        assertEquals("喝的/", list)
+        assertTrue(read.startsWith("没有"), read)
+        assertTrue(found.startsWith("没有"), found)
+        assertEquals("没有没做完的", tasks)
+        assertEquals("#茶 1 篇", tags)
+        assertTrue(results(1)[5].startsWith("没有"), results(1)[5])
+        assertFalse("2026" in results(1)[6])
+        assertContains(results(1)[7], "龙井八十度")
+        for (words in listOf("推到周三", "部署手册", "我记着呢", "私事")) assertFalse(words in sent, "没带上的也发出去了：$words")
+
+        // 一起带着的那一篇也翻得到、改得了；别的还是没有。
+        model.seen.clear()
+        look()
+        talk.ask(Chat(), "整理一下", listOf(folder, About.Doc(desk.card("项目/周报.md").id, "周报")), isRoaming = true)
+        assertContains(results(1)[0], "项目/")
+        assertContains(results(1)[1], "推到周三")
+        assertContains(results(1)[3], "部署手册")
+        assertFalse("我记着呢" in sent)
+
+        // 标签也一样。只带一篇、什么都没带、带着整个库的，都能翻。
+        model.seen.clear()
+        look()
+        talk.ask(Chat(), "整理一下", listOf(About.Tag("私事")), isRoaming = true)
+        assertEquals("日记/", results(1)[0])
+        assertFalse("推到周三" in sent || "龙井" in sent, sent)
+        for (about in listOf(emptyList(), listOf(About.All), listOf(About.Doc(desk.card("喝的/酒.md").id, "酒")))) {
+            model.seen.clear()
+            look()
+            talk.ask(Chat(), "整理一下", about, isRoaming = true)
+            assertContains(results(1)[1], "推到周三")
+        }
+
+        // 重来用的是同一个范围。
+        model.seen.clear()
+        look()
+        talk.speak(route(), assertNotNull(talk.again(route(), Chat(), Chats.read(Chats.written(chat))!!.items[0], isRoaming = true))).toList()
+        assertTrue(results(1)[1].startsWith("没有"), results(1)[1])
+    }
+
+    @Test fun 前面用过工具这次不许再用的写明白() = test {
+        val desk = desk(*notes)
+        val talk = Talk(assistant, desk.library)
+        model.calls("list_tags" to emptyMap()).says("一个").says("好").says("好")
+        val (chat, _) = talk.ask(Chat(), "有哪些标签", isRoaming = true)
+        assertFalse("tool_choice" in model.seen.last().body)
+        talk.ask(chat, "还有呢")
+        val last = model.seen.last()
+        assertTrue(last.messages.any { it["role"] == "tool" })
+        assertTrue("tools" in last.body, "有工具的记录，却没有工具的单子")
+        assertEquals("none", last.body["tool_choice"])
+        talk.ask(Chat(), "问")
+        assertFalse("tools" in model.seen.last().body || "tool_choice" in model.seen.last().body)
+        // 不许用还是用了的，收住，不去做。
+        model.calls("list_tags" to emptyMap(), words = "我看看")
+        val (_, heard) = talk.ask(chat, "再看看")
+        assertEquals(How.LONG, (heard.last() as Heard.End).how)
+        assertTrue(heard.none { it is Heard.Step })
+        val theirs = Route(Shared.provider("anthropic")!!, "https://a", Model("m", "m"), "K")
+        val body = Letter.of(theirs.provider, theirs.base, "K", talk.prepare(route(), chat, "还有呢", emptyList(), false).ask!!).body
+        assertEquals(mapOf("type" to "none"), body["tool_choice"])
+        assertTrue("tools" in body)
+    }
+
+    /** 正文在前面给过、这一问没有再给的，换了小的再重来，要重新带上。 */
+    @Test fun 换成小的再重来正文重新带上() = test {
+        val long = (1..400).joinToString("\n") { "第${it}行，说的是一件不大不小的事。" }
+        val desk = desk("长.md" to long)
+        val talk = Talk(assistant, desk.library)
+        val about = listOf(About.Doc(desk.card("长.md").id, "长"))
+        model.says("头一答").says("第二答")
+        val (one, _) = talk.ask(Chat(), "头一问", about)
+        val (two, _) = talk.ask(one, "第二问", about)
+        assertEquals(0, two.items[1].question.given)
+        assertNotNull(talk.again(route(), one, two.items[1], false), "还装得下的，照原样")
+        assertNull(talk.again(route(2000), one, two.items[1], false), "请求里一个字的笔记都没有")
+        assertNull(talk.again(route(2000), one, Chats.read(Chats.written(two))!!.items[1], false))
+    }
+
+    /** “自己说要怎么改”里写的新密码：和原文的一起编号，放回去的不能是旧的那个。 */
+    @Test fun 要求里写的密码和原文的一起编号() = test {
+        val task = Shared.task("ask")
+        fun asked(errand: Errand) = (errand.ask.turns.single() as Turn.Asked).text.text
+        val text = "家里 WiFi 密码：old-pass-88"
+        val both = Talk.errand(route(), task, text, Span(0, text.length), words = "把密码改成 tea-2026-home")
+        assertFalse("tea-2026" in asked(both) || "old-pass" in asked(both), asked(both))
+        assertEquals(listOf("1", "2"), Regex("像是密钥 (\\d)").findAll(asked(both)).map { it.groupValues[1] }.toList())
+        assertNull(both.seen.restore("家里 WiFi 密码：${Cleaned.SECRET}"), "说不清是哪一个的，放回了旧的")
+        assertNull(both.seen.restore("家里 WiFi 密码：［像是密钥 1，没有发送］"), "原文的那一处没了")
+        assertEquals("$text，换成tea-2026-home", both.seen.restore("家里 WiFi 密码：［像是密钥 2，没有发送］，换成［像是密钥 1，没有发送］"))
+        assertEquals(text, both.seen.restore(both.seen.text))
+        val short = "登录方式：短信"
+        val one = Talk.errand(route(), task, short, Span(0, short.length), words = "后面加上密码 tea-2026-home")
+        assertEquals("$short，密码 tea-2026-home", one.seen.restore("$short，密码 ${Cleaned.SECRET}"))
+        assertEquals(short, one.seen.restore(short), "要求里的可以不在")
+        assertEquals(2 to 1, both.hidden to one.hidden)
+        // 没有写要求的几件，还是照原来的编。
+        assertEquals("$text", Talk.errand(route(), Shared.task("polish"), text, Span(0, text.length)).seen.restore("家里 WiFi 密码：${Cleaned.SECRET}"))
+    }
+
+    /** 前面附着的正文装不下了，要说有几次；这次又给了一遍的不算。 */
+    @Test fun 前面附着的正文没带上的说得出几次() = test {
+        fun long(name: String) = (1..60).joinToString("\n") { "$name 第${it}行，说的是一件不大不小的事。" }
+        val desk = desk("甲.md" to long("甲"), "乙.md" to long("乙"), "短.md" to "一句话")
+        val talk = Talk(assistant, desk.library)
+        suspend fun of(name: String) = listOf(About.Doc(desk.card("$name.md").id, name))
+        repeat(5) { model.says("好") }
+        val (one, _) = talk.ask(Chat(), "头一问", of("甲"), room = 2500)
+        val (two, _) = talk.ask(one, "第二问", of("乙"), room = 2500)
+        assertEquals(0 to 1, two.items[1].question.let { it.dropped to it.bare })
+        assertFalse("甲 第1行" in model.seen.last().words)
+        assertEquals(1, Chats.read(Chats.written(two))!!.items[1].question.bare)
+        val (three, _) = talk.ask(two, "第三问", of("乙"), room = 2500)
+        assertEquals(0 to 1, three.items[2].question.let { it.given to it.bare })
+        // 同一篇装不下整份的，每次都重新给一截，不算没带上。
+        val (again, _) = talk.ask(one, "第二问", of("甲"), room = 1000)
+        assertTrue(again.items[1].question.unseen > 0)
+        assertEquals(0, again.items[1].question.bare)
+        // 都装得下的，没有要说的。
+        assertEquals(0, talk.prepare(route(), two, "再问", emptyList(), false).question.bare)
+    }
+
+    /** 太长断了接着说：正文还在前面的不再给，被挤掉了的重新带一截，也不拿“接着说”去找。 */
+    @Test fun 接着说的时候正文还在() = test {
+        val long = (1..400).joinToString("\n") { "第${it}行，说的是一件不大不小的事。" }
+        val desk = desk("长.md" to long, *notes)
+        val talk = Talk(assistant, desk.library)
+        val about = listOf(About.Doc(desk.card("长.md").id, "长"))
+        suspend fun more(chat: Chat, room: Int? = null, isRoaming: Boolean = false): Prepared = talk.prepare(route(room), chat, "接着说", chat.items.last().question.from, isRoaming, isMore = true)
+        model.says("说到一半", why = "length")
+        val (one, _) = talk.ask(Chat(), "整篇翻译", about)
+        val next = more(Chats.read(Chats.written(one))!!)
+        assertEquals(0, next.question.given)
+        assertEquals(emptyList(), next.question.about)
+        // 接了又接的，还是头一问里的那一份。
+        val two = one.copy(items = one.items + Exchange(next.question, Answer("又一半", how = How.LONG, turns = listOf(Turn.Said(route().source, "又一半")))))
+        assertEquals(0, more(two).question.given)
+        assertEquals(1, Regex("第1行").findAll(more(two).ask!!.turns.joinToString { (it as? Turn.Asked)?.text?.text.orEmpty() }).count())
+        for (chat in listOf(one, two)) {
+            val short = more(chat, room = 2000)
+            val asked = (short.ask!!.turns.last() as Turn.Asked).text.text
+            assertTrue(asked.startsWith("笔记“长”：\n\n第1行") && asked.endsWith("\n\n接着说"), asked.take(60))
+            assertTrue(short.question.unseen > 0)
+            assertEquals(listOf("长") to 0, short.question.about to short.question.bare)
+        }
+        // 问整个库的，不拿“接着说”再找一遍；自己翻的还在原来的范围里。
+        model.says("八十度[1]，还有", why = "length")
+        val (all, _) = talk.ask(Chat(), "龙井的水温多少", listOf(About.Folder(desk.place, "喝的", "喝的")))
+        val rest = more(all, isRoaming = true)
+        assertEquals("接着说" to emptyList<Cite>(), (rest.ask!!.turns.last() as Turn.Asked).text.text to rest.cites)
+        model.calls("read_note" to mapOf("path" to "项目/周报")).says("好")
+        talk.speak(route(), rest).toList()
+        assertTrue(results(model.seen.lastIndex)[0].startsWith("没有"))
+    }
+
+    /** 当时带着的跟着对话走。里面只有洗过的字，没洗过的整篇一个字都不落盘。 */
+    @Test fun 当时带着的存得下来整篇不存() = test {
+        val desk = desk(*notes)
+        val talk = Talk(assistant, desk.library)
+        val text = notes[1].second
+        val card = desk.card("喝的/茶.md")
+        val part = About.Part(card.id, "茶", Span(text.indexOf("name"), text.indexOf("s3cret99") + 8), text)
+        val about = listOf(About.Doc(desk.card("喝的/酒.md").id, "酒"), part, About.Folder(desk.place, "喝的", "喝的"), About.Tag("茶"))
+        model.says("好")
+        val (chat, _) = talk.ask(Chat(), "龙井水温多少", about)
+        val kept = Chats.written(chat)
+        assertFalse("s3cret99" in kept || "岩茶一百度。\\n\\n#茶" in kept, kept)
+        val same = Chats.read(kept)!!.items[0].question
+        val from = assertNotNull(same.from)
+        assertEquals(chat.items[0].question.from, from)
+        assertEquals(about.map { it.label }, from.map { it.label })
+        assertEquals(null to Cleaned.ACCOUNT, (from[1] as About.Part).let { it.whole to it.sent })
+        // 装不下原样的，照当时带着的重新备，选中的还是那几个字，不会变成整篇。
+        val only = talk.prepare(route(), Chat(), "这是什么", listOf(from[1]), false)
+        assertEquals("“茶”里选中的一段：\n\n${Cleaned.ACCOUNT}\n\n这是什么", only.question.sent)
+        assertEquals(1, only.question.hidden)
+        // 当时的不在了，说一声，不发。
+        desk.library.trash(desk.card("喝的/酒.md").id)
+        assertContains(assertFailsWith<Trouble> { talk.prepare(route(), Chat(), "问", listOf(from[0]), false) }.message, "“酒”不在了")
+        for (gone in listOf(About.Folder(desk.place, "没了", "没了"), About.Tag("没了"))) for (isRoaming in listOf(true, false)) {
+            assertContains(assertFailsWith<Trouble> { talk.prepare(route(), Chat(), "问", listOf(gone), isRoaming) }.message, "没有笔记了")
+        }
+        assertEquals(1, model.seen.size)
+
+        val all = about + About.All
+        assertEquals(all.filter { it !== part }, Carried.read(Carried.write(all)), "没洗过的选中的字不写")
+        assertEquals(emptyList(), Carried.read("[]"))
+        for (bad in listOf("", "{", "[1]", """[{"kind":"别的"}]""", """[{"kind":"doc","id":"x"}]""")) assertNull(Carried.read(bad), bad)
+    }
+
+    /** 点了写进去、还没记下写好没有就断了的：读回来不是“还没写”，也不能拿掉。 */
+    @Test fun 写到一半的读回来还是写到一半() {
+        val one = Exchange(Question("改"), Answer("好", how = How.DONE, proposals = listOf(Proposed(Proposal.Append(java.util.UUID(0, 1), "茶.md", java.util.UUID(1, 2), "秋天"), Proposed.State.WRITING))))
+        val same = Chats.read(Chats.written(Chat(items = listOf(one))))!!.items[0]
+        assertEquals(Proposed.State.WRITING, same.answer.proposals[0].state)
+        assertTrue(same.isWritten)
+    }
+
+    /** 从前存下的样子：带着什么只写了名字，正文是哪一问给的也没有写。 */
+    private fun aged(chat: Chat): Chat {
+        val all = map(Json.read(Chats.written(chat), isExact = true))
+        val items = list(all["items"]).map { one -> map(one) + ("question" to map(map(one)["question"]) - setOf("from", "leans", "bare", "isMore")) }
+        return assertNotNull(Chats.read(Json.write(all + ("items" to items))))
+    }
+
+    /** 重来最后一问，和点了“重来”走的一样。 */
+    private suspend fun Talk.redo(chat: Chat, room: Int? = null, isRoaming: Boolean = false): Prepared {
+        val (one, before) = chat.items.last() to chat.copy(items = chat.items.dropLast(1))
+        return again(route(room), before, one, isRoaming) ?: prepare(route(room), before, one.question.text, one.question.from, isRoaming, one.question.isMore)
+    }
+
+    /** 从前存的对话不知道当时带着什么，不能当成什么都没带：不能去翻整个库，也不能一个字的笔记都不带。 */
+    @Test fun 从前存的不知道带着什么() = test {
+        val long = (1..400).joinToString("\n") { "第${it}行，说的是一件不大不小的事。" }
+        val desk = desk(*notes, "长.md" to long)
+        val talk = Talk(assistant, desk.library)
+        suspend fun refuses(what: String, work: suspend () -> Prepared) = assertContains(assertFailsWith<Trouble>(what) { work() }.message, "没有记下来")
+
+        // 带着文件夹问的：能照原样再发，不能去翻。
+        model.says("八十度[1]，还有", why = "length")
+        val (folder, _) = talk.ask(Chat(), "龙井的水温多少", listOf(About.Folder(desk.place, "喝的", "喝的")))
+        val old = aged(folder)
+        assertEquals(listOf("喝的"), old.items[0].question.about)
+        refuses("重来能翻整个库") { talk.redo(old, isRoaming = true) }
+        talk.redo(old).let { assertEquals(folder.items[0].question.sent to listOf("喝的"), it.question.sent to it.question.about) }
+        refuses("换了小的，一个字的笔记都没带") { talk.redo(old, room = 40) }
+
+        // 接着说：话都还在前面，接得下去，就是不能翻。存下来再读，还是不知道。
+        suspend fun more(chat: Chat, room: Int? = null, isRoaming: Boolean = false) = talk.prepare(route(room), chat, "接着说", chat.items.last().question.from, isRoaming, isMore = true)
+        refuses("接着说能翻整个库") { more(old, isRoaming = true) }
+        val next = more(old)
+        assertContains(next.ask!!.turns.joinToString { (it as? Turn.Asked)?.text?.text.orEmpty() }, "龙井八十度")
+        val two = Chats.read(Chats.written(old.copy(items = old.items + Exchange(next.question, folder.items[0].answer))))!!
+        refuses("接了一次就能翻了") { more(two, isRoaming = true) }
+        refuses("接了一次再重来就能翻了") { talk.redo(two, isRoaming = true) }
+        // 那时候的“接着说”连名字都没有写，跟着它接的那一问。
+        refuses("从前接着说的能翻整个库") { talk.redo(aged(two), isRoaming = true) }
+        refuses("接着说的那一问，正文装不下了") { talk.redo(aged(two), room = 45) }
+
+        // 正文在前面那一问里给的，装不下了也一样。
+        val about = listOf(About.Doc(desk.card("长.md").id, "长"))
+        model.says("头一答").says("第二答")
+        val (one, _) = talk.ask(Chat(), "头一问", about)
+        val (both, _) = talk.ask(one, "第二问", about)
+        assertEquals(0, aged(both).items[1].question.given)
+        assertEquals("第二问", talk.redo(aged(both)).question.sent)
+        refuses("正文挤掉了还照发") { talk.redo(aged(both), room = 2000) }
+        refuses("正文挤掉了还接着说") { more(aged(both), room = 2000) }
+
+        // 没找到、没发过的，也说不清当时是从哪里找的。
+        val (none, _) = talk.prepare(route(), Chat(), "指纹解锁支持吗", listOf(About.All), false).let { Chat(items = listOf(Exchange(it.question, Answer("没有写过", how = How.DONE)))) to Unit }
+        refuses("没发过的") { talk.redo(aged(none)) }
+
+        // 真的什么都没带的，从前、现在都能翻。
+        model.says("好")
+        val (plain, _) = talk.ask(Chat(), "整理一下")
+        for (chat in listOf(plain, aged(plain))) {
+            model.calls("read_note" to mapOf("path" to "项目/周报")).says("好")
+            talk.speak(route(), talk.redo(chat, isRoaming = true)).toList()
+            assertContains(results(model.seen.lastIndex)[0], "推到周三")
+        }
+    }
+
+    /** 换到别的模型，又不许它翻笔记：不带用工具的记录，也就不用给单子。有的模型看见单子就整句不收。 */
+    @Test fun 换了模型不带用工具的记录() = test {
+        val desk = desk(*notes)
+        val talk = Talk(assistant, desk.library)
+        val card = desk.card("喝的/酒.md")
+        model.calls("list_tags" to emptyMap(), words = "我看看").says("一个标签")
+        val (chat, _) = talk.ask(Chat(), "有哪些标签", listOf(About.Doc(card.id, "酒")), isRoaming = true)
+        suspend fun ask(route: Route, isRoaming: Boolean = false): FakeModel.Heard {
+            model.says("好")
+            talk.speak(route, talk.prepare(route, chat, "还有呢", emptyList(), isRoaming)).toList()
+            return model.seen.last()
+        }
+        val other = Route(Shared.provider("custom")!!, model.base, Model("乙", "乙"), null)
+        val last = ask(other)
+        assertFalse("tools" in last.body || "tool_choice" in last.body, last.words)
+        assertEquals(listOf("system", "user", "assistant", "user"), last.messages.map { it["role"] })
+        assertFalse(last.messages.any { "tool_calls" in it })
+        // 说过的话、带着的正文都还在。
+        assertEquals("我看看\n\n一个标签", last.messages[2]["content"])
+        assertContains(last.messages[1]["content"] as String, "黄酒温着喝")
+        // 许它翻的，记录照带；换回原来那一个，单子和“不许用”都写着。
+        assertTrue(ask(other, isRoaming = true).messages.any { it["role"] == "tool" })
+        ask(route()).let { back ->
+            assertTrue(back.messages.any { it["role"] == "tool" } && "tools" in back.body)
+            assertEquals("none", back.body["tool_choice"])
+        }
+        // 重来的那一问，前面的也一样。
+        model.says("好")
+        val again = assertNotNull(talk.again(other, chat, Exchange(Question("再问", sent = "再问"), Answer()), false))
+        assertFalse(again.ask!!.isMute || again.ask.turns.any { it is Turn.Did })
+    }
+
+    @Test fun 删掉的对话不会再存回来() = test {
+        val chats = Chats(scratch().file("chats"))
+        val chat = Chat(items = listOf(Exchange(Question("问"), Answer("答", how = How.DONE))))
+        chats.write(chat)
+        chats.remove(chat.id)
+        // 手上还留着旧的一份，撤销改动、说到一半的定时存都会拿它来写。
+        chats.write(chat)
+        chats.rename(chat.id, "又来了")
+        assertNull(chats.read(chat.id))
+        assertEquals(emptyList(), chats.list())
+    }
+
     // 说过的
 
     @Test fun 停下来的留着接着问也带着() = test {
@@ -473,6 +798,60 @@ class TalkTest : Bench() {
         assertEquals("甲\n\n新\n\n丁", insert("甲\n\n丁", Span(0, 2)))
         assertEquals("```\n甲\n\n乙\n```\n\n新", insert("```\n甲\n\n乙\n```", Span.at(6)))
         assertEquals("甲\n\n新\n\n丁", insert("甲\n\n\n\n丁", Span.at(3)))
+    }
+
+    /** 光标在 ⏐ 那里，接着写的放进去是什么样。 */
+    @Test fun 接着写的从光标那里写起() {
+        val task = Shared.task("continue")!!
+        fun on(text: String, new: String): String {
+            val (at, whole) = text.indexOf('⏐') to text.replace("⏐", "")
+            val out = Edits.apply(listOf(Aim.after(task, new, whole, Span.at(at))), whole)
+            // 换行写成两个字的那一种，放的地方一样。
+            val wide = text.replace("\n", "\r\n")
+            val other = wide.replace("⏐", "").let { Edits.apply(listOf(Aim.after(task, new, it, Span.at(wide.indexOf('⏐')))), it) }
+            assertEquals(out, other.replace("\r\n", "\n"), "换行写法不一样，放的地方就不一样")
+            return out
+        }
+        // 停在新的一行上。
+        assertEquals("# 京都\n\n第一天去清水寺。", on("# 京都\n\n⏐", "第一天去清水寺。"))
+        assertEquals("今天下雨\n\n于是没出门。\n", on("今天下雨\n\n⏐\n", "于是没出门。"))
+        assertEquals("甲\n\n新\n\n乙", on("甲\n\n⏐乙", "新"))
+        assertEquals("甲\n\n新\n\n乙", on("甲\n\n⏐\n乙", "新"))
+        // 只写了记号的，接在记号后面；又写了一遍的只留一份。
+        for (new in listOf("洗壶", "- 洗壶")) assertEquals("- 买茶\n- 洗壶\n- 晒茶", on("- 买茶\n- ⏐\n- 晒茶", new))
+        assertEquals("- [ ] 买茶\n- [ ] 洗壶", on("- [ ] 买茶\n- [ ] ⏐", "- [ ] 洗壶"))
+        assertEquals("- 买茶\n- [ ] 洗壶", on("- 买茶\n- ⏐", "- [ ] 洗壶"))
+        assertEquals("1. 买茶\n2. 洗壶\n3. 晒茶", on("1. 买茶\n2. ⏐", "2. 洗壶\n3. 晒茶"))
+        assertEquals("> 引\n> 再引", on("> 引\n> ⏐", "> 再引"))
+        assertEquals("## 第二天", on("## ⏐", "## 第二天"))
+        // 停在写着字的一行末尾。
+        assertEquals("我想去京都看看。", on("我想去⏐", "京都看看。"))
+        assertEquals("I like tea.", on("I like ⏐", "tea."))
+        assertEquals("I like tea.", on("I like⏐", "tea."))
+        assertEquals("The water is hot.\n\nThen pour it.", on("The water is hot.⏐", "Then pour it."))
+        assertEquals("(It is hot.)\n\nThen pour it.", on("(It is hot.)⏐", "Then pour it."))
+        assertEquals("我想去京都（关西）看看。", on("我想去京都（关西）⏐", "看看。"))
+        assertEquals("今天下雨。\n\n没出门。\n\n第二天", on("今天下雨。⏐\n第二天", "没出门。"))
+        assertEquals("今天下雨。没出门，在家喝茶。", on("今天下雨。⏐在家喝茶。", "没出门，"))
+        // 标题和一条条的，不把新的粘在同一行上。
+        assertEquals("# 京都\n\n第一天去清水寺。", on("# 京都⏐", "第一天去清水寺。"))
+        assertEquals("- 买茶\n- 洗壶\n\n后", on("- 买茶⏐\n\n后", "- 洗壶"))
+        assertEquals("先买茶\n\n- 洗壶", on("先买茶⏐", "- 洗壶"))
+        assertEquals("先买茶\n\n## 第二天", on("先买茶⏐", "## 第二天"))
+        // 中间插不进东西的几种，放在整块后面，原来的一个字都不动。
+        val table = "| 茶 | 水温 |\n| --- | --- |\n| 龙井 | 80 |⏐\n| 岩茶 | 100 |"
+        assertEquals(table.replace("⏐", "") + "\n\n| 铁观音 | 95 |", on(table, "| 铁观音 | 95 |"))
+        assertEquals("| 茶 |\n| --- |\n| 龙井 |\n\n说明\n\n后", on("| 茶 |\n| --- |\n| 龙井 |⏐\n\n后", "说明"))
+        assertEquals("---\ntitle: 茶\ntags: [水]\n---\n\n写了几行。\n\n正文\n", on("---\ntitle: 茶⏐\ntags: [水]\n---\n\n正文\n", "写了几行。"))
+        assertEquals("```server\nname: 家里\npassword: x\n```\n\n新\n", on("```server\nname: 家里⏐\npassword: x\n```\n", "新"))
+        assertEquals("<div>\n一\n</div>\n\n新\n\n后", on("<div>\n一⏐\n</div>\n\n后", "新"))
+        // 代码、公式里的原样接上，围栏那两行不动。
+        assertEquals("```py\na = 1\nprint(a)\n```\n后", on("```py\na = 1\n⏐\n```\n后", "print(a)"))
+        assertEquals("$$\na+b=c\n$$", on("$$\na+b⏐\n$$", "=c"))
+        assertEquals("```py\na = 1\n```\n\n新\n\n后", on("```py⏐\na = 1\n```\n\n后", "新"))
+        assertEquals("```py\na = 1\n```\n\n新\n\n后", on("```py\na = 1\n```⏐\n\n后", "新"))
+        // 纯文字、源码没有这些块，就在光标那里。
+        assertEquals("if x:y()", Edits.apply(listOf(Aim.after(task, "y()", "if x:", Span.at(5), isPlain = true)), "if x:"))
     }
 
     @Test fun 没发出去的那几处放得回原文() {

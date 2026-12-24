@@ -2,6 +2,7 @@ package com.welape.markio.ai
 
 import com.welape.markio.library.Database
 import com.welape.markio.library.DocID
+import com.welape.markio.library.Trouble
 import com.welape.markio.library.uuid
 import java.io.File
 import java.nio.ByteBuffer
@@ -16,12 +17,17 @@ internal class Vectors(private val file: File) : AutoCloseable {
     private var db: Database? = null
 
     @Synchronized private fun <T> use(work: (Database) -> T): T = try {
-        work(db ?: open())
+        try {
+            work(db ?: open())
+        } catch (failure: Database.Failure) {
+            if (failure.isPassing) throw failure
+            close()
+            Database.delete(file)
+            work(open())
+        }
     } catch (failure: Database.Failure) {
-        if (failure.isPassing) throw failure
-        close()
-        Database.delete(file)
-        work(open())
+        // 外面只认得这一种，漏出去应用就崩了，还会一开就崩。
+        throw Trouble(Trouble.Code.Other, if (failure.isFull) "没有空间了，算好的存不下" else "算好的存不下：${failure.message}", failure)
     }
 
     private fun open() = Database.disposable(file, 1, SCHEMA).also { db = it }
@@ -75,8 +81,11 @@ internal class Vectors(private val file: File) : AutoCloseable {
         db.run("DELETE FROM docs WHERE doc = ?", doc)
     }
 
-    /** 哪一篇都不再写着的那些不留。 */
-    fun sweep() = use { db -> db.run("DELETE FROM vectors WHERE mark NOT IN (SELECT mark FROM parts)") }
+    /** 哪一篇都不再写着的那些不留。[keep] 是还没定下来的几篇写着的。 */
+    fun sweep(keep: Collection<Long>) = use { db ->
+        val some = keep.toHashSet()
+        db.transaction { for (mark in db.rows("SELECT mark FROM vectors WHERE mark NOT IN (SELECT mark FROM parts)") { it.long(0) }) if (mark !in some) db.run("DELETE FROM vectors WHERE mark = ?", mark) }
+    }
 
     /** 写着其中哪一段的文档。 */
     fun holding(marks: Collection<Long>): List<DocID> = use { db -> marks.flatMap { mark -> db.rows("SELECT doc FROM parts WHERE mark = ?", mark) { uuid(it.text(0)) }.filterNotNull() }.distinct() }

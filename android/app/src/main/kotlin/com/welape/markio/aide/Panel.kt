@@ -1,7 +1,5 @@
 package com.welape.markio.aide
 
-import android.content.Intent
-import android.net.Uri
 import android.view.KeyEvent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -96,6 +94,7 @@ import com.welape.markio.find.Press
 import com.welape.markio.find.Tool
 import com.welape.markio.library.Proposal
 import com.welape.markio.model.AppModel
+import com.welape.markio.platform.browse
 import com.welape.markio.model.editor
 import com.welape.markio.shell.deskBottom
 
@@ -191,7 +190,7 @@ private fun Talked(model: AppModel, page: PageStyle) {
     val rows = aide.shown
     // 又问了一句，回到最底下。
     LaunchedEffect(asking) { if (asking != null) list.scrollToItem(0) }
-    fun follow(goal: Goal, answer: Answer?) = aide.follow(goal, answer) { model.act { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(it))) } }
+    fun follow(goal: Goal, answer: Answer?) = aide.follow(goal, answer) { model.act { context.browse(it) } }
     LazyColumn(Modifier.fillMaxSize(), list, PaddingValues(horizontal = EDGE, vertical = 12.dp), reverseLayout = true, verticalArrangement = Arrangement.Top) {
         item("末尾", "末尾") { Spacer(Modifier.height(4.dp)) }
         if (asking != null) {
@@ -284,7 +283,8 @@ internal fun usage(read: Int, wrote: Int) = "读 %,d 写 %,d".format(read, wrote
 @Composable
 private fun Ended(aide: Aide, one: Laid, isLast: Boolean) = Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(6.dp)) {
     val answer = one.exchange.answer
-    if (answer.hidden > 0) Words("有 ${answer.hidden} 处没发", style(Voice.Ui, 13f, use = Use.Need), Modifier.padding(top = 4.dp))
+    val notes = listOfNotNull("有 ${answer.hidden} 处没发".takeIf { answer.hidden > 0 }, one.exchange.question.bare.let { "太长，前面 $it 次附着的正文没带上".takeIf { _ -> it > 0 } })
+    for (note in notes) Words(note, style(Voice.Ui, 13f, use = Use.Need), Modifier.padding(top = 4.dp), lines = 2)
     ending(answer, one.exchange.canGoOn)?.let { (words, next) ->
         Row(Modifier.padding(top = 6.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
             Column(Modifier.weight(1f, fill = false)) {
@@ -301,8 +301,8 @@ private fun Ended(aide: Aide, one: Laid, isLast: Boolean) = Column(Modifier.fill
         ) { Words(name, style(Voice.Ui, 13.5f, 500, Use.Accent)) }
         if (answer.text.isNotBlank()) {
             Do("拷贝") { board.setText(AnnotatedString(aide.plain(answer))) }
-            if (aide.canInsert) Do("放到光标处") { aide.insert(answer) }
-            Do("存成新的一篇") { aide.saveAsNote(one.exchange) }
+            if (aide.canInsert) Do(if (aide.placed === answer) "放好了" else "放到光标处") { aide.insert(answer) }
+            Do("存成新的一篇", !aide.isStoring) { aide.saveAsNote(one.exchange) }
         }
         Do("重来", !aide.isBusy) { aide.redo(one.exchange) }
         if (answer.read + answer.wrote > 0) Words(usage(answer.read, answer.wrote), digits(12.5f), Modifier.padding(start = 4.dp))
@@ -342,6 +342,8 @@ private fun Change(aide: Aide, one: Laid, index: Int) {
                 Press("不要", !isWriting, Use.Ink2) { aide.refuse(one.exchange, index) }
                 if (waiting.size > 1 && index == waiting.last()) Press("${waiting.size} 处都写进去", !isWriting) { aide.accept(one.exchange, waiting) }
             }
+            // 写到一半应用没了的，说不准写进去没有，让人自己看。
+            Proposed.State.WRITING -> if (isWriting) Words("正在写", style(Voice.Ui, 13.5f, 500, Use.Ink2)) else Words("上次写到一半，先看看那一篇", style(Voice.Ui, 13.5f, 500, Use.Bad), lines = 3)
             Proposed.State.DONE -> Words("写好了", style(Voice.Ui, 13.5f, 500, Use.Ok))
             Proposed.State.REFUSED -> Words("没要", style(Voice.Ui, 13.5f, 500, Use.Ink3))
             Proposed.State.FAILED -> Words(proposal.why.ifEmpty { "没改成" }, style(Voice.Ui, 13.5f, 500, Use.Bad), lines = 3)

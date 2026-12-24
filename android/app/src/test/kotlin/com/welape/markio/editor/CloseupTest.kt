@@ -5,6 +5,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
+import android.os.Looper
 import android.os.SystemClock
 import android.view.InputDevice
 import android.view.MotionEvent
@@ -14,6 +15,7 @@ import com.welape.markio.drawing.PaperArtist
 import com.welape.markio.library.Place
 import com.welape.markio.text.Span
 import java.io.ByteArrayOutputStream
+import java.time.Duration
 import kotlin.math.abs
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -22,6 +24,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
@@ -67,10 +70,12 @@ class CloseupTest : OnScreen() {
     }
 
     private fun Stagehand.twice(at: Pair<Float, Float>) {
+        // 两下隔多久，界面照的是墙上的钟。这里不真的睡，机器忙的时候也还算点了两下。
+        fun tick(millis: Long) = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(millis))
         repeat(2) {
             val down = SystemClock.uptimeMillis()
-            for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) { activity.window.decorView.dispatchTouchEvent(MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, at.first, at.second, 0)); pass(24) }
-            pass(60)
+            for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) { activity.window.decorView.dispatchTouchEvent(MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, at.first, at.second, 0)); tick(24) }
+            tick(60)
         }
         pass(900)
     }

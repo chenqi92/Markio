@@ -85,17 +85,23 @@ internal class Sender(private val web: Streaming, private val rest: suspend (Int
         var tries = 0
         while (true) {
             var status = 0
+            // 断网、太忙的过一会儿自己会好，和密钥、余额这些要人来管的分开说。
+            var code = Trouble.Code.Other
             val failure = try {
                 val reply = web.send(request)
                 if (reply.isDone) return read(reply.body.decodeToString(), texts.size)
                 status = reply.status
-                Failure.of(status, reply.body.decodeToString(), reply.headers["retry-after"], tries).also { if (status in REFUSED && !it.isPoor) throw TooMany(it.whole) }
+                Failure.of(status, reply.body.decodeToString(), reply.headers["retry-after"], tries).also {
+                    if (status in REFUSED && !it.isPoor) throw TooMany(it.whole)
+                    if (!it.isPoor && (status == 408 || status == 429 || status >= 500)) code = Trouble.Code.Slow
+                }
             } catch (trouble: Trouble) {
                 if (trouble.code == Trouble.Code.BadServer) throw trouble
+                if (trouble.isAway) code = trouble.code
                 failure(trouble, tries)
             }
             val wait = if (!isPatient) null else failure.wait ?: LONG_WAIT.takeIf { status in BUSY && tries < MOST_WAITS }
-            if (wait == null) throw Trouble(Trouble.Code.Other, failure.whole)
+            if (wait == null) throw Trouble(code, failure.whole)
             rest(wait)
             tries++
         }

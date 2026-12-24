@@ -124,6 +124,37 @@ class CodeTest : OnScreen() {
         assertEquals("好一\n", bench.text)
     }
 
+    /** 换行写成两个字的：输入法删字、挪光标，都不能把一个换行拆成两半。 */
+    @Test fun lineBreaksStayWhole() {
+        for (isPoints in listOf(true, false)) {
+            val bench = CodeBench("第一行\r\n第二行\r\n第三行\r\n")
+            fun delete(before: Int, after: Int, want: String) {
+                if (isPoints) bench.wire.deleteSurroundingTextInCodePoints(before, after) else bench.wire.deleteSurroundingText(before, after)
+                bench.idle()
+                assertEquals(want, bench.text)
+            }
+            bench.focus(3)
+            delete(0, 1, "第一行第二行\r\n第三行\r\n")
+            bench.focus(9)
+            delete(2, 0, "第一行第二行三行\r\n")
+            // 正拼着的几个字不算在里面。
+            bench.focus(10)
+            bench.compose("ni")
+            delete(1, 0, "第一行第二行三行ni")
+        }
+        // 拼着的是一个表情，往前也只删一个字。
+        CodeBench("甲乙\n").run {
+            focus(2)
+            compose("🍵")
+            wire.deleteSurroundingTextInCodePoints(1, 0); idle()
+            assertEquals("甲🍵\n", text)
+        }
+        val bench = CodeBench("第一行\r\n第二行\r\n")
+        bench.wire.setSelection(4, 4); bench.idle()
+        bench.type("x")
+        assertEquals("第一行x\r\n第二行\r\n", bench.text)
+    }
+
     /** 折下来的长行还是一个行号；上下走是一排一排走。 */
     @Test fun numbersCountLinesNotRows() {
         val long = "很长的一行 ".repeat(40)

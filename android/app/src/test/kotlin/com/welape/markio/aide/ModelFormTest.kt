@@ -2,6 +2,7 @@ package com.welape.markio.aide
 
 import com.welape.markio.OnScreen
 import com.welape.markio.Stagehand
+import com.welape.markio.ai.Shared
 import com.welape.markio.text.Span
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -11,6 +12,8 @@ import kotlin.test.assertTrue
 import org.junit.After
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
@@ -131,5 +134,17 @@ class ModelFormTest : OnScreen() {
         stage.tap("设置")
         stage.wait("翻到") { stage.scroll(400f); stage.isShowing("模型") }
         assertTrue(stage.isShowing("选一家"))
+    }
+
+    /** 墨水屏、管着的手机上也许没有能开网页的应用：说出地址，不崩。 */
+    @Test fun saysTheAddressWhenNothingCanOpenIt() {
+        shadowOf(RuntimeEnvironment.getApplication()).checkActivities(true)
+        val stage = Stagehand()
+        val one = Shared.providers.first { it.keys != null && !it.isKeyless }
+        stage.get { stage.aide.choose(one) }
+        stage.aide.isChoosing = true
+        stage.pass(600)
+        stage.tap("去拿一个")
+        assertTrue(stage.said().any { "没有能打开" in it && one.keys!! in it }, "${stage.said()}")
     }
 }

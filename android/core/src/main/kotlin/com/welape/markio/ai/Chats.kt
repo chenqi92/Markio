@@ -63,19 +63,27 @@ class Chats internal constructor(folder: File) {
         null
     }
 
-    /** 先落到盘上再换名字，写不进去的抛出来，原来那一份还在。 */
-    suspend fun write(chat: Chat) {
-        if (chat.items.isNotEmpty()) turn.withLock { away { tree.replace("${chat.id}.json", written(chat).toByteArray()) } }
-    }
+    /** 先落到盘上再换名字，写不进去的抛出来，原来那一份还在。删掉了的不再写。 */
+    suspend fun write(chat: Chat) = turn.withLock { away { save(chat) } }
+    private fun save(chat: Chat) { if (chat.items.isNotEmpty() && chat.id !in gone) tree.replace("${chat.id}.json", written(chat).toByteArray()) }
 
-    suspend fun rename(id: UUID, name: String) { read(id)?.let { write(it.copy(name = name.trim())) } }
-    suspend fun remove(id: UUID) = turn.withLock { away { try { tree.remove("$id.json") } catch (_: Trouble) { } } }
+    /** 删掉了的几次。手上还留着旧的一份、等着要存的，不能又存回来。 */
+    private val gone = HashSet<UUID>()
+
+    suspend fun rename(id: UUID, name: String) = turn.withLock { away { load(id)?.let { save(it.copy(name = name.trim())) }; Unit } }
+    suspend fun remove(id: UUID) = turn.withLock {
+        away {
+            try { tree.remove("$id.json") } catch (trouble: Trouble) { if (trouble.code != Trouble.Code.NotFound) throw trouble }
+            gone += id
+        }
+    }
 
     internal companion object {
         fun written(chat: Chat): String = Json.write(mapOf("id" to chat.id, "name" to chat.name, "made" to chat.made, "changed" to chat.changed, "items" to chat.items.map { (question, answer) ->
             mapOf(
                 "question" to mapOf(
                     "text" to question.text, "about" to question.about, "sent" to question.sent, "given" to question.given, "hidden" to question.hidden, "unseen" to question.unseen, "dropped" to question.dropped, "date" to question.date,
+                    "from" to question.from?.mapNotNull(Carried::fields), "leans" to question.leans, "bare" to question.bare, "isMore" to question.isMore,
                 ),
                 "answer" to mapOf(
                     "text" to answer.text, "thinking" to answer.thinking, "seconds" to answer.seconds, "from" to write(answer.from), "how" to answer.how?.name,
@@ -105,7 +113,9 @@ class Chats internal constructor(folder: File) {
         fun read(text: String): Chat? {
             val all = map(Json.read(text, isExact = true))
             return try {
-                Chat(uuid(all.words("id"))!!, all.words("name"), Instant.parse(all.words("made")), Instant.parse(all.words("changed")), list(all["items"]).map { one -> Exchange(question(map(map(one)["question"])), answer(map(map(one)["answer"]))) })
+                val items = ArrayList<Exchange>()
+                for (one in list(all["items"]).map(::map)) items += Exchange(question(map(one["question"]), items.lastOrNull()?.question), answer(map(one["answer"])))
+                Chat(uuid(all.words("id"))!!, all.words("name"), Instant.parse(all.words("made")), Instant.parse(all.words("changed")), items)
             } catch (_: DateTimeParseException) {
                 null
             } catch (_: RuntimeException) {
@@ -114,8 +124,13 @@ class Chats internal constructor(folder: File) {
             }
         }
 
-        private fun question(it: Map<String, Any?>) =
-            Question(it.words("text"), list(it["about"]).map { one -> "$one" }, it.words("sent"), it.number("given"), it.number("hidden"), it.number("unseen"), it.number("dropped"), Instant.parse(it.words("date")))
+        private fun question(it: Map<String, Any?>, before: Question?): Question {
+            val (text, about) = it.words("text") to list(it["about"]).map { one -> "$one" }
+            // 从前只写了带着的叫什么，不能当成什么都没带。那时候的“接着说”连这个都没有写，跟着上一问。
+            val isBare = "from" !in it && about.isEmpty() && !(text == "接着说" && before != null && before.from == null)
+            return Question(text, about, it.words("sent"), it.number("given"), it.number("hidden"), it.number("unseen"), it.number("dropped"), Instant.parse(it.words("date")),
+                if (isBare) emptyList() else (it["from"] as? List<*>)?.map { one -> Carried.about(map(one)) }, (it["leans"] as? String)?.let(Instant::parse), it.number("bare"), it["isMore"] == true)
+        }
 
         private fun answer(it: Map<String, Any?>) = Answer(
             it.words("text"), it.words("thinking"), it.number("seconds"), source(it["from"]), (it["how"] as? String)?.let(How::valueOf) ?: How.CUT, (it["say"] as? String)?.let { say -> Failure(say, it["more"] as? String) },
@@ -138,5 +153,34 @@ class Chats internal constructor(folder: File) {
         )
 
         private fun Map<String, Any?>.number(key: String) = (get(key) as? Number)?.toInt() ?: 0
+    }
+}
+
+/** 带着的几样写成字：存进对话、被系统收走以前记下来，都用它。没洗过的整篇绝不写，还没洗过的选中的字也不写。 */
+object Carried {
+    fun write(all: List<About>): String = Json.write(all.mapNotNull(::fields))
+
+    /** 读不懂的是空的。 */
+    fun read(text: String): List<About>? = try {
+        (Json.read(text) as? List<*>)?.map { about(map(it)) }
+    } catch (_: RuntimeException) {
+        null
+    }
+
+    internal fun fields(one: About): Map<String, Any?>? = when (one) {
+        is About.Doc -> mapOf("kind" to "doc", "id" to one.id, "name" to one.name)
+        is About.Part -> one.sent?.let { mapOf("kind" to "part", "id" to one.id, "name" to one.name, "range" to listOf(one.range.start, one.range.end), "sent" to it) }
+        is About.Folder -> mapOf("kind" to "folder", "place" to one.place, "path" to one.path, "name" to one.name)
+        is About.Tag -> mapOf("kind" to "tag", "name" to one.name)
+        About.All -> mapOf("kind" to "all")
+    }
+
+    internal fun about(it: Map<String, Any?>): About = when (val kind = it["kind"]) {
+        "doc" -> About.Doc(uuid(it.words("id"))!!, it.words("name"))
+        "part" -> About.Part(uuid(it.words("id"))!!, it.words("name"), list(it["range"]).let { (start, end) -> Span((start as Number).toInt(), (end as Number).toInt()) }, sent = it.words("sent"))
+        "folder" -> About.Folder(uuid(it.words("place"))!!, it.words("path"), it.words("name"))
+        "tag" -> About.Tag(it.words("name"))
+        "all" -> About.All
+        else -> error("不认识 $kind")
     }
 }

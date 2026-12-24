@@ -3,6 +3,7 @@ package com.welape.markio.aide
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
+import android.os.Build
 import android.view.MotionEvent
 import android.view.SoundEffectConstants
 import android.view.ViewConfiguration
@@ -41,6 +42,8 @@ class AnswerView(context: Context, private val diagrams: Diagrams) : TextView(co
         setType()
         setTextIsSelectable(true)
         background = null
+        // 回答里常常整段抄着笔记，和正文一样不给系统的内容捕捉。
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) importantForContentCapture = IMPORTANT_FOR_CONTENT_CAPTURE_NO
         // 宽是给定的，字多了只会变高。不说的话，系统每添几个字都从头量一遍。
         layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
     }

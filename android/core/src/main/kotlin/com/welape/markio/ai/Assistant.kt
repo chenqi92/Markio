@@ -33,7 +33,10 @@ data class Choice(
     val language: String = "",
     /** 意思相近的也找，用的是哪一家的哪个模型。空的是没开。 */
     val near: Near? = null,
-)
+) {
+    /** 整个库的字只许发给正用着的这一家，别的一家要用得重新答应。 */
+    internal val settled: Choice get() = if (provider == null || near == null || near.provider == provider) this else copy(near = null)
+}
 
 /** 模型这一块的家底：接哪一家、密钥、说过的话。没选好之前，一个字也不往外发。 */
 class Assistant internal constructor(home: File, private val secrets: SecretStore, private val web: Streaming, rest: (suspend (Int) -> Unit)? = null) {
@@ -56,8 +59,13 @@ class Assistant internal constructor(home: File, private val secrets: SecretStor
 
     private suspend fun recall() {
         if (isRead) return
-        now.value = away { try { tree.read(NAME).decodeToString() } catch (_: Trouble) { "" } }.let(::read) ?: Choice()
+        val old = away { try { tree.read(NAME).decodeToString() } catch (_: Trouble) { "" } }.let(::read) ?: Choice()
+        // 从前换过一家的，还记着往原来那一家发。
+        now.value = old.settled
         isRead = true
+        if (now.value != old) try { away { tree.replace(NAME, written(now.value).toByteArray()) } } catch (_: Trouble) {
+            // 存不下也已经停了，下次读回来还是这样。
+        }
     }
 
     private suspend fun change(work: (Choice) -> Choice) = turn.withLock {
@@ -68,7 +76,8 @@ class Assistant internal constructor(home: File, private val secrets: SecretStor
         now.value = next
     }
 
-    suspend fun choose(provider: Provider) = change { it.copy(provider = provider.id) }
+    /** 换一家说话。原来那一家不再收整个库的字，要用得重新答应；算好的留着。 */
+    suspend fun choose(provider: Provider) = change { it.copy(provider = provider.id).settled }
 
     /** 不用模型。后台换算意思的也一起停，要用得重新答应；填过的都留着。 */
     suspend fun rest() = change { it.copy(provider = null, near = null) }
@@ -138,6 +147,9 @@ class Assistant internal constructor(home: File, private val secrets: SecretStor
     /** 开“意思相近的也找”。人已经答应把整个库发过去了，答应的是现在这个地址。和问话的点头是两回事，谁也不替谁。 */
     suspend fun setNear(provider: Provider, model: Model) = change { it.copy(near = Near(provider.id, Route.address(base(provider, it)), model)) }
 
+    /** 人按了停，或者又叫它接着算。记下来，应用被收走了也还是停着的。 */
+    suspend fun holdNear(isPaused: Boolean) = change { it.copy(near = it.near?.copy(isPaused = isPaused)) }
+
     /** 关掉，算好的也都删掉。 */
     suspend fun dropNear() {
         change { it.copy(near = null) }
@@ -188,7 +200,7 @@ class Assistant internal constructor(home: File, private val secrets: SecretStor
             mapOf(
                 "provider" to it.provider, "bases" to it.bases, "models" to it.models.mapValues { (_, model) -> written(model) },
                 "keyed" to it.keyed.toList(), "allowed" to it.allowed.toList(), "language" to it.language,
-                "near" to it.near?.let { near -> mapOf("provider" to near.provider, "address" to near.address, "model" to written(near.model)) },
+                "near" to it.near?.let { near -> mapOf("provider" to near.provider, "address" to near.address, "model" to written(near.model), "paused" to near.isPaused) },
             ),
         )
 
@@ -202,7 +214,7 @@ class Assistant internal constructor(home: File, private val secrets: SecretStor
                 all["provider"] as? String, map(all["bases"]).mapNotNull { (id, base) -> (base as? String)?.let { id to it } }.toMap(),
                 map(all["models"]).mapNotNull { (id, one) -> model(map(one))?.let { id to it } }.toMap(),
                 words(all["keyed"]), words(all["allowed"]), all["language"] as? String ?: "",
-                map(all["near"]).let { near -> model(map(near["model"]))?.let { Near(near.words("provider"), near.words("address"), it) } },
+                map(all["near"]).let { near -> model(map(near["model"]))?.let { Near(near.words("provider"), near.words("address"), it, near["paused"] == true) } },
             )
         }
     }

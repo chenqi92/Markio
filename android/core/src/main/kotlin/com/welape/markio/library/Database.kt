@@ -19,7 +19,10 @@ internal class Database private constructor(
         val isBroken: Boolean get() = code and 0xff in setOf(CORRUPT, NOT_A_DATABASE)
 
         /** 过一会儿自己会好的，重新建也没用。 */
-        val isPassing: Boolean get() = code and 0xff in setOf(BUSY, LOCKED, NO_MEMORY, INTERRUPTED, FULL)
+        val isPassing: Boolean get() = isFull || code and 0xff in setOf(BUSY, LOCKED, NO_MEMORY, INTERRUPTED)
+
+        /** 这台设备上没有空间了。 */
+        val isFull: Boolean get() = code and 0xff == FULL
     }
 
     private val lock = ReentrantLock()

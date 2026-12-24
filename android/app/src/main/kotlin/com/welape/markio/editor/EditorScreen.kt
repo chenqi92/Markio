@@ -1,6 +1,5 @@
 package com.welape.markio.editor
 
-import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -66,6 +65,7 @@ import com.welape.markio.math.MathLayout
 import com.welape.markio.model.AppModel
 import com.welape.markio.model.AppModel.Spot
 import com.welape.markio.platform.askAgain
+import com.welape.markio.platform.browse
 import com.welape.markio.shell.Action
 import com.welape.markio.shell.GlassButtons
 import com.welape.markio.shell.LocalDesk
@@ -101,9 +101,9 @@ fun EditorScreen(model: AppModel, id: DocID, back: (() -> Unit)?) {
         onDispose {
             opened ?: return@onDispose
             opened.rest()
-            // 标签还开着的只是先放一边，撤销、光标都留着；没有标签的收掉。
+            // 标签还开着的、有写好了还没放进去的，只是先放一边，撤销、光标都留着；别的收掉。
             model.finish {
-                if (model.tabs[opened.doc] != null) opened.settle() else opened.close()
+                if (model.tabs[opened.doc] != null || opened.doing?.isHolding == true) opened.settle() else opened.close()
                 // 字都存好了，攒着的这时候推。
                 model.library.depart(opened.doc)
             }
@@ -169,7 +169,7 @@ private fun EditorBody(editor: Editor, back: (() -> Unit)?) = BoxWithConstraints
     fun pick() = picker.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly))
 
     DisposableEffect(editor) {
-        editor.follow = { goal -> scope.launch { cover = follow(goal, editor) { context.startActivity(it) } ?: cover } }
+        editor.follow = { goal -> scope.launch { cover = follow(goal, editor, context::browse) ?: cover } }
         editor.choosing.reach = { if (it == FormatItem.Extra.Picture) pick() else cover = Cover.Ink(null) }
         editor.write = { target -> scope.launch { model.attempt { model.library.locate(target, editor.doc) }?.let { cover = Cover.Ink(it) } } }
         editor.enlarge = { exhibit, place -> cover = Cover.Large(exhibit, place) }
@@ -283,9 +283,9 @@ private fun WritingBars(editor: Editor, backdrop: Backdrop, isNarrow: Boolean, m
 }
 
 /** 点了链接：站外的交给浏览器，站内的翻过去。同名的有几篇就返回让人挑的那一页。 */
-private suspend fun follow(goal: Goal, editor: Editor, start: (Intent) -> Unit): Cover? {
+private suspend fun follow(goal: Goal, editor: Editor, browse: (String) -> Unit): Cover? {
     val model = editor.model
-    if (goal.isExternal) return null.also { model.attempt { start(Intent(Intent.ACTION_VIEW, Uri.parse(goal.target))) } }
+    if (goal.isExternal) return null.also { model.attempt { browse(goal.target) } }
     val spot = goal.anchor?.let(Spot::Heading)
     if (goal.target.isEmpty()) return null.also { spot?.let(editor::reveal) }
     val cards = model.attempt { model.library.follow(goal.target, editor.doc) } ?: return null

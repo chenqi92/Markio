@@ -42,7 +42,7 @@ import kotlinx.coroutines.launch
 class Nearby(private val aide: Aide, private val assistant: Assistant, private val library: Library, private val scope: CoroutineScope) {
     var state by mutableStateOf<Nearness.State>(Nearness.State.Off); private set
 
-    /** 人按了停。 */
+    /** 人按了停。记着的，应用被收走再开也还是停着。 */
     var isStopped by mutableStateOf(false); private set
     private var job: Job? = null
 
@@ -52,6 +52,14 @@ class Nearby(private val aide: Aide, private val assistant: Assistant, private v
     val isOn get() = aide.choice.near != null
 
     init { scope.launch { assistant.nearness.state.collect { state = it } } }
+
+    /** 上次没算完的接着算，人按了停的不算。 */
+    fun begin() {
+        isStopped = assistant.choice.value.near?.isPaused == true
+        if (isOn && !isStopped) run()
+    }
+
+    private fun hold(isPaused: Boolean) { scope.launch { aide.attempt { assistant.holdNear(isPaused) } } }
 
     /** 用这个模型算。人已经答应把整个库发过去了。 */
     fun turnOn(provider: Provider, model: Model) {
@@ -80,6 +88,7 @@ class Nearby(private val aide: Aide, private val assistant: Assistant, private v
     fun stop() {
         isStopped = true
         job?.cancel()
+        hold(true)
     }
 
     /** 地址、密钥动过了，照新的重新看能不能算。不能算的说为什么。 */
@@ -90,10 +99,17 @@ class Nearby(private val aide: Aide, private val assistant: Assistant, private v
 
     private suspend fun quit() { job?.let { it.cancel(); it.join() } }
 
+    /** 上一趟没做成的。断网这些过一会儿自己会好，密钥、余额这些要等人来管。 */
+    private val failed get() = state as? Nearness.State.Failed
+
     /** 笔记变了，歇一会儿再跟上，正写着的一段不用改一个字算一次。 */
-    fun follow() { if (isOn && !isStopped && state !is Nearness.State.Failed) run(CALM) }
+    fun follow() { if (isOn && !isStopped && failed?.isPassing != false) run(CALM) }
+
+    /** 网通了、切回来了，上次断在半路的接着算，不等人再写什么。 */
+    fun resume() { if (isOn && !isStopped && failed?.isPassing == true) run() }
 
     fun run(after: Long = 0) {
+        if (isStopped) hold(false)
         isStopped = false
         if (job?.isActive == true) {
             // 还在歇着的，叫它马上开始就不再歇。
@@ -156,7 +172,7 @@ private fun Progress(near: Nearby) = Row(Modifier.fillMaxWidth().heightIn(min = 
     val state = near.state
     val (words, act) = when {
         state is Nearness.State.Failed -> state.why to "再试"
-        state is Nearness.State.Done -> "%,d 篇都算好了".format(state.count) to null
+        state is Nearness.State.Done -> if (state.left > 0) "%,d 篇算好了，%,d 篇它不收".format(state.count, state.left) to "再试" else "%,d 篇都算好了".format(state.count) to null
         near.isStopped -> (if (state is Nearness.State.Working) "停在 %,d / %,d 篇".format(state.done, state.total) else "停下了") to "接着算"
         state is Nearness.State.Working -> "算了 %,d / %,d 篇".format(state.done, state.total) to "停"
         else -> "正在看有哪些" to "停"

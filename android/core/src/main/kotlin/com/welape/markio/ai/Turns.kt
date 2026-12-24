@@ -28,8 +28,11 @@ sealed interface Turn {
 
 class Result(val id: String, val text: Cleaned, val isError: Boolean = false)
 
-/** 要发出去的一次。 */
-class Ask(val model: String, val turns: List<Turn>, val system: Cleaned? = null, val tools: List<Tool> = emptyList(), val most: Int = 16_000)
+/** 里面有没有用工具的记录。 */
+internal val List<Turn>.hasTools: Boolean get() = any { it is Turn.Did || it is Turn.Said && it.calls.isNotEmpty() }
+
+/** 要发出去的一次。`isMute` 是工具只列着、不许用：前面用过，记录还在，单子就不能少。 */
+class Ask(val model: String, val turns: List<Turn>, val system: Cleaned? = null, val tools: List<Tool> = emptyList(), val most: Int = 16_000, val isMute: Boolean = false)
 
 /** 一次请求写成什么样。 */
 internal class Letter(val url: String, val headers: Map<String, String>, val body: Map<String, Any?>) {
@@ -67,6 +70,7 @@ internal class Letter(val url: String, val headers: Map<String, String>, val bod
             put("stream", true)
             ask.system?.let { put("system", listOf(mapOf("type" to "text", "text" to it.text, "cache_control" to mapOf("type" to "ephemeral")))) }
             if (ask.tools.isNotEmpty()) put("tools", ask.tools.map { mapOf("name" to it.name, "description" to it.description, "input_schema" to it.input) })
+            if (ask.isMute) put("tool_choice", mapOf("type" to "none"))
             val names = Names()
             put("messages", turns.map { turn ->
                 when (turn) {
@@ -109,6 +113,7 @@ internal class Letter(val url: String, val headers: Map<String, String>, val bod
             put("stream", true)
             if (provider.tellsUsage) put("stream_options", mapOf("include_usage" to true))
             if (ask.tools.isNotEmpty()) put("tools", ask.tools.map { mapOf("type" to "function", "function" to mapOf("name" to it.name, "description" to it.description, "parameters" to it.input)) })
+            if (ask.isMute) put("tool_choice", "none")
             // 上一问里想的不用再带，只有正做着工具的这一轮要。
             val now = turns.indexOfLast { it is Turn.Asked }
             put("messages", listOfNotNull(ask.system?.let { mapOf("role" to "system", "content" to it.text) }) + turns.withIndex().flatMap { (at, turn) ->

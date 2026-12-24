@@ -55,7 +55,7 @@ fun ClashSheet(model: AppModel, copy: DocCard, close: () -> Unit) {
                 Compared(texts?.get(at).orEmpty(), texts?.get(1 - at).orEmpty(), Modifier.fillMaxWidth())
             }
             Row(Modifier.fillMaxWidth(), Arrangement.End) {
-                Button({ close(); model.run { model.library.settle(copy.id, keepCopy = at == 1) } }, enabled = texts != null) { Text(if (at == 0) "留原来的" else "留另一份") }
+                Button({ close(); model.run { model.settle(copy, keepCopy = at == 1) } }, enabled = texts != null) { Text(if (at == 0) "留原来的" else "留另一份") }
             }
         }
     }

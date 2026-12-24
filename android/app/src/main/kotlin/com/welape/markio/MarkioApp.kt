@@ -33,7 +33,7 @@ class MarkioApp : Application() {
             device = Build.MODEL, secrets = secrets, trees = TreeOpener(this),
             mayReachLocal = { LocalAccess.isAllowed(this) },
         )
-        AppModel(library, memory, CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate), Assistant(home, secrets) { LocalAccess.isAllowed(this) }, WebArtist(this)).also { watchNetwork(it.keeping::online) }
+        AppModel(library, memory, CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate), Assistant(home, secrets) { LocalAccess.isAllowed(this) }, WebArtist(this)).also { watchNetwork(it::online) }
     }
 
     private fun read(path: String) = assets.open(path).bufferedReader().use { it.readText() }

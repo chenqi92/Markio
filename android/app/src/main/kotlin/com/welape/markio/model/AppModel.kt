@@ -344,6 +344,10 @@ class AppModel(val library: Library, private val memory: Memory, private val sco
     suspend fun finished() = finishing.toList().joinAll()
     private val finishing = ArrayList<Job>()
 
+    /** 网断了又通，和切回来的时候：没传的接着传，没算完的接着算。 */
+    fun online() { keeping.online(); aide.near.resume() }
+    fun comeBack() { keeping.comeBack(); aide.near.resume() }
+
     /** 点一下就去做，没做成说一声。 */
     fun act(work: suspend () -> Unit) { scope.launch { attempt(work) } }
 
@@ -370,10 +374,23 @@ class AppModel(val library: Library, private val memory: Memory, private val sco
 
     /** 这几篇要扔掉了，正看着的先让开。 */
     internal fun leave(which: (DocCard) -> Boolean) {
+        // 写着、写好没点的，编辑器还留在手上。不收掉，同名的再建一篇，打开的还是扔掉的那些字。
+        for (one in keeping.open.filterIsInstance<Editor>()) if (which(find(one.doc) ?: one.card)) {
+            one.isUnwanted = true
+            one.doing?.drop()
+            if (one.doc != doc && tabs[one.doc] == null) finish(one::close)
+        }
         closeTabs(tabs.list.filter { tab -> find(tab.id)?.let(which) == true }.mapTo(HashSet()) { it.id }, isForgetting = true)
         if (doc?.let(::find)?.let(which) == true) doc = null
         val now = section as? Section.InFolder ?: return
         if (which(DocCard(now.own.place, now.own.place, now.own.path, "", "", Instant.EPOCH))) section = now.own.above?.let(Section::InFolder) ?: Section.Files
+    }
+
+    /** 合不上的两份留一份。另一份跟着就没有了，开着的让开。 */
+    suspend fun settle(copy: DocCard, keepCopy: Boolean) {
+        keeping.saveAll()
+        library.settle(copy.id, keepCopy)
+        leave { it.id == copy.id }
     }
 
     /** 刚建好、刚挪过去的，让人看得见。 */
@@ -563,8 +580,10 @@ class AppModel(val library: Library, private val memory: Memory, private val sco
         if (doc != visitor) visitor = null
         if (quick != null) { quick = null; return true }
         if (aide.isOpen && !isDesk) { aide.put(false); return true }
-        if (aide.comeBack()) return true
         if (isDesk && side.isNarrow && side.isOut) { side.put(false); return true }
+        // 写好了还没点的，别跟着这一篇一起没了：先收卡片，再按一下才退出去。
+        editor?.doing?.let { it.back(); return true }
+        if (aide.comeBack()) return true
         when {
             doc != null -> editor?.takeIf { it.isUnsaved && !isDesk }?.let { one -> closing = Closing(listOf(one)) { doc = null } } ?: run { doc = null }
             section != Section.Shelf -> {

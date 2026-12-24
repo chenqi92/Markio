@@ -11,18 +11,69 @@ final class Store {
     private(set) var status: [Place.ID: PlaceStatus] = [:]
     /// 所有来源的文档，最近改的在前。
     private(set) var docs: [DocCard] = []
+    /// 按编号找得到。
+    private(set) var cards: [DocID: DocCard] = [:]
     private(set) var books: [Book] = []
     private(set) var tags: [TagCount] = []
-    /// 直接打开过的文件，最近的在前。
-    private(set) var recentFiles: [RecentFile] = []
     /// 没存进去的几篇。
     private(set) var rescues: [Rescue] = []
     private(set) var isLoaded = false
+    /// 上次开着的已经放回来了。
+    @ObservationIgnored var isRestored = false
+    /// 等着窗口开好了再做的事。
+    private(set) var waiting: [@MainActor (AppModel) async -> Void] = []
+    /// 开着的窗口，几个都在。
+    @ObservationIgnored let windows = NSHashTable<AppModel>.weakObjects()
+    /// 由哪个窗口来记开着什么。
+    @ObservationIgnored weak var keeper: AppModel?
+    @ObservationIgnored private var raised = 0
+
+    /// 这个主窗口开好了，或者到前面来了。
+    func raise(_ window: AppModel) {
+        raised += 1
+        window.rank = raised
+        windows.add(window)
+    }
+
+    /// 这个主窗口关了：记下最后的样子，以后不再交给它做事，也不由它来记。
+    func lower(_ window: AppModel) {
+        guard window.rank > 0 else { return }
+        window.rank = 0
+        Task {
+            await window.note()
+            window.isRestored = false
+            if keeper === window { keeper = nil }
+        }
+    }
+
+    /// 交给前面那个窗口做。一个都没开着，就先记下，返回假是要人去开一个。
+    func hand(_ work: @escaping @MainActor (AppModel) async -> Void) -> Bool {
+        guard let front = windows.allObjects.filter({ $0.rank > 0 }).max(by: { $0.rank < $1.rank }) else {
+            waiting.append(work)
+            return false
+        }
+        front.comeUp()
+        Task { await work(front) }
+        return true
+    }
+
+    func takeWaiting(_ model: AppModel) async {
+        while !waiting.isEmpty { await waiting.removeFirst()(model) }
+    }
     /// 后台没做成的事。
     var trouble: String?
 
-    /// 正拖着的那一篇。能不能放下，要在松手之前就看得出来。
-    @ObservationIgnored var dragging: DocCard?
+    /// 每个来源的文件树。头一次有人要看才取，以后哪里变了跟着换。
+    private(set) var trees: [Place.ID: FileTree] = [:]
+    private(set) var stars: [Star] = []
+    /// 最近打开的在前。
+    private(set) var recents: [Recent] = []
+    /// 树、收藏、最近打开换过几次。几万个文件的树比起来太慢，看它就够了。
+    private(set) var turn = 0
+    @ObservationIgnored private var showsTrees = false
+
+    /// 正拖着的文件和文件夹。能不能放下，要在松手之前就看得出来。
+    @ObservationIgnored var dragging: [Where] = []
     /// 开着的编辑器和手写。
     @ObservationIgnored let unfinished = NSHashTable<AnyObject>.weakObjects()
     /// 应用在后台。
@@ -87,14 +138,36 @@ final class Store {
             status[place.id] = await library.status(of: place.id)
             for folder in await library.emptyFolders(in: place.id) { empty.append((place.id, folder)) }
         }
-        let (docs, tags) = try await (library.docs(), library.tags()), (files, rescues) = await (library.recentFiles, library.rescues)
-        (self.places, self.status, self.docs, self.tags, recentFiles, self.rescues) = (places, status, docs, tags, files, rescues)
+        let (docs, tags) = try await (library.docs(), library.tags()), (recents, rescues) = await (library.recents, library.rescues)
+        (self.places, self.status, self.docs, self.tags, self.recents, self.rescues) = (places, status, docs, tags, recents, rescues)
+        cards = Dictionary(docs.map { ($0.id, $0) }) { first, _ in first }
         books = Book.sort(docs, places: places, empty: empty)
+        if showsTrees { await loadTrees() }
     }
 
-    func forgetRecent() async {
-        await library.forgetRecentFiles()
-        do { try await refresh() } catch { trouble = error.localizedDescription }
+    /// 从现在起要看文件树了。
+    func showTrees() async {
+        guard !showsTrees else { return }
+        showsTrees = true
+        await loadTrees()
+    }
+
+    private func loadTrees() async {
+        var trees: [Place.ID: FileTree] = [:]
+        for place in await library.places { trees[place.id] = try? await library.tree(of: place.id) }
+        (self.trees, stars, recents) = (trees, await library.stars, await library.recents)
+        turn += 1
+    }
+
+    /// 打开了一个，或者收藏变了。
+    func loadMarks() async {
+        (stars, recents) = (await library.stars, await library.recents)
+        turn += 1
+    }
+
+    func forgetRecents() async {
+        await library.forgetRecents()
+        await loadMarks()
     }
 
     private func hear(_ event: LibraryEvent) async {

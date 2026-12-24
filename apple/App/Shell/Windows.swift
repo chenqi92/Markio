@@ -1,4 +1,5 @@
 import MarkioLibrary
+import QuickLook
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -6,7 +7,8 @@ import UniformTypeIdentifiers
 struct MainWindow: View {
     @State private var model: AppModel
 
-    init(store: Store) { _model = State(initialValue: AppModel(store)) }
+    init(store: Store) { self.init(AppModel(store)) }
+    init(_ model: AppModel) { _model = State(initialValue: model) }
 
     var body: some View { RootView().windowed(model) }
 }
@@ -17,15 +19,12 @@ struct DocWindow: View {
     @State private var seat = Seat()
     @Environment(\.skin) private var skin
     @Environment(\.dismiss) private var dismiss
+    /// 叫什么。配置、日志这些不在书架里，要去问。
+    @State private var name = ""
 
     #if os(macOS)
     @State private var url: URL?
     #endif
-
-    private var name: String {
-        guard let doc = model.doc else { return "" }
-        return model.card(doc)?.stem ?? model.store.recentFiles.first { $0.id == doc }?.name ?? ""
-    }
 
     init(store: Store, doc: DocID) { _model = State(initialValue: AppModel(store, doc: doc)) }
 
@@ -33,23 +32,78 @@ struct DocWindow: View {
         @Bindable var seat = seat
         NavigationStack {
             // 顺着链接走，就在这个窗口里换一篇。
-            if let doc = model.doc { EditorScreen(doc: doc, name: name).id(doc) } else { skin.color(.page).ignoresSafeArea() }
+            DocBody(name: name)
         }
-        .environment(seat)
         #if os(macOS)
         .frame(minWidth: 420, minHeight: 360)
         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         .modifier(Origin(url: url))
-        .task(id: model.doc.flatMap(model.card)?.path ?? model.doc?.uuidString) { url = if let doc = model.doc { try? await model.library.url(of: doc) } else { nil } }
+        .task(id: seat.editor(model.doc)?.card.path) { url = if let doc = model.doc { try? await model.library.url(of: doc) } else { nil } }
         #else
         .fullScreenCover(item: $seat.ink) { InkPad(pad: $0).environment(\.skin, skin) }
         #endif
+        .modifier(QuickLayer())
+        .environment(seat)
         .windowed(model)
+        .onChange(of: skin.id, initial: true) { model.join(seat, skin) }
+        .task(id: Named(doc: model.doc, path: model.doc.flatMap(model.known)?.path, turn: model.store.turn)) {
+            await model.follow()
+            seat.follow(model.known)
+            guard let doc = model.doc, let card = try? await model.library.card(doc) else { return }
+            name = FileNode.Kind.of(card.file) == .doc ? card.stem : card.file
+        }
         .onChange(of: model.doc) { if model.doc == nil { dismiss() } }
     }
 }
 
+/// 看哪一篇自己去问，和主窗口一样。
+private struct DocBody: View {
+    let name: String
+    @Environment(AppModel.self) private var model
+    @Environment(\.skin) private var skin
+
+    var body: some View { if let doc = model.doc { EditorScreen(doc: doc, name: name).id(doc) } else { skin.color(.page).ignoresSafeArea() } }
+}
+
+extension DocWindow {
+    /// 换了一篇、改了名，都要重新问叫什么。
+    private struct Named: Equatable { var doc: DocID?, path: String?, turn: Int }
+}
+
 #if os(macOS)
+/// 摸得到装着这一层的窗口：双击来的文件交给它时先拿到前面来，关掉的时候知道。
+struct WindowGrip: NSViewRepresentable {
+    let give: (@escaping () -> Void) -> Void
+    let closing: () -> Void
+
+    final class Grip: NSView {
+        var closing: () -> Void = {}
+        private var ear: (any NSObjectProtocol)?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let ear { NotificationCenter.default.removeObserver(ear) }
+            ear = window.map { window in
+                NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.closing() } }
+            }
+        }
+
+        func comeUp() {
+            guard let window else { return }
+            if window.isMiniaturized { window.deminiaturize(nil) }
+            window.makeKeyAndOrderFront(nil)
+        }
+    }
+
+    func makeNSView(context: Context) -> Grip {
+        let grip = Grip()
+        give { [weak grip] in grip?.comeUp() }
+        return grip
+    }
+
+    func updateNSView(_ grip: Grip, context: Context) { grip.closing = closing }
+}
+
 /// 标题旁边的小图标，拖得走，按住 command 点它看得到在哪个文件夹。
 private struct Origin: ViewModifier {
     let url: URL?
@@ -69,6 +123,7 @@ extension View {
 private struct Windowed: ViewModifier {
     @Bindable var model: AppModel
     @Environment(\.scenePhase) private var phase
+    @Environment(\.openWindow) private var openWindow
     private let errands = Errands.shared
 
     func body(content: Content) -> some View {
@@ -87,7 +142,14 @@ private struct Windowed: ViewModifier {
             #if os(iOS)
             .onOpenURL { url in if url.isFileURL { Task { await take([url]) } } }
             .sheet(isPresented: $model.isSetting) { NavigationStack { SettingsScreen() }.environment(model) }
+            .fileExporter(isPresented: .init { model.copying != nil } set: { if !$0 { model.copying = nil } }, document: model.copying, contentType: .data, defaultFilename: model.copying?.name) { done in
+                Task { if let url = await model.attempt({ try done.get() }) { await take([url]) } }
+            }
+            .quickLookPreview($model.previewing)
             #endif
+            .sheet(item: $model.retitling) { RetitleSheet(ask: $0).environment(model) }
+            .sheet(item: $model.handing) { HandoffSheet(ask: $0).environment(model) }
+            .onAppear { model.store.windows.add(model) }
             .onChange(of: errands.next, initial: true) { Task { await run() } }
             // 别的软件可能刚改过直接打开的那几篇。
             .onChange(of: phase) { if phase == .active { Task { await model.library.lookAgain() } } }
@@ -98,14 +160,17 @@ private struct Windowed: ViewModifier {
     private func run() async {
         guard let errand = errands.take() else { return }
         await model.store.begin()
-        switch errand {
-        case .new: await model.newDoc()
-        case .today: await model.today()
-        case .search: (model.doc, model.section) = (nil, .search)
+        Act.Hands(window: model, open: openWindow).inMain { window in
+            switch errand {
+            case .new: await window.newDoc()
+            case .today: await window.today()
+            case .search: window.look(.search)
+            }
         }
     }
 
-    static let types: [UTType] = [.markdown, .plainText, .folder]
+    /// 扩展名系统不认识的文字文件也要点得到。打开看了不是字的，再说打不开。
+    static let types: [UTType] = [.data, .folder]
 
     private func take(_ urls: [URL]) async {
         await model.store.begin()
@@ -149,14 +214,19 @@ final class Opener: NSObject, NSApplicationDelegate {
         Self.shared = self
     }
 
-    private var store: Store?
-    /// 开一个只有这一篇的窗口，由界面给。
-    private var show: ((DocID) -> Void)?
+    private(set) var store: Store?
+    /// 开一个主窗口，由界面给。
+    private var open: (() -> Void)?
     private var waiting: [URL] = []
 
-    func start(_ store: Store?, _ show: @escaping (DocID) -> Void) {
-        (self.store, self.show) = (store, show)
+    func start(_ store: Store?, _ open: @escaping () -> Void) {
+        (self.store, self.open) = (store, open)
         flush()
+    }
+
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        // 自己有标签页，不要系统那一套。
+        NSWindow.allowsAutomaticWindowTabbing = false
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
@@ -183,18 +253,16 @@ final class Opener: NSObject, NSApplicationDelegate {
         Task { await store?.library.wake() }
     }
 
+    /// 在前面那个窗口里开成标签。
     private func flush() {
-        guard let store, let show, !waiting.isEmpty else { return }
+        guard let store, let open, !waiting.isEmpty else { return }
         let urls = waiting
         waiting = []
-        Task {
+        let isTaken = store.hand { model in
             await store.begin()
-            let model = AppModel(store)
-            for url in urls {
-                if let doc = await model.open(url) { show(doc) }
-            }
-            store.trouble = model.trouble ?? store.trouble
+            for url in urls { if let doc = await model.open(url) { model.show(doc) } }
         }
+        if isTaken { NSApp.activate() } else { open() }
     }
 }
 #endif

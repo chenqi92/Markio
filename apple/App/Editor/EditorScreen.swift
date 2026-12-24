@@ -6,45 +6,83 @@ import SwiftUI
 /// 打开一篇，读到了再显示。
 struct EditorScreen: View {
     let doc: DocID
-    /// 没有并排的列表时，要有路可退。
-    var back: (() -> Void)?
-    /// 窗口叫什么。和列表并排时，叫列表的名字。
+    /// 窗口叫什么。标签上已经写着的就不用再说。
     var name: String?
     @Environment(AppModel.self) private var model
     @Environment(Seat.self) private var seat
     @Environment(\.skin) private var skin
     @State private var editor: Editor?
+    /// 正在读的那一篇。
+    @State private var coming: [Task<Void, Never>] = []
+    /// 正写着换走的，键盘要交给下一篇。
+    @State private var carriesKeys = false
 
-    private var backPlace: ToolbarItemPlacement {
-        #if os(iOS)
-        .topBarLeading
-        #else
-        .navigation
-        #endif
+    /// 该露出来的是哪一篇，照 `doc` 现算。连着换的时候，底下那几个“变了”的动作有时根本不来，靠它就会一直露着上一篇。
+    private var shown: Editor? {
+        if let editor, editor.doc == doc { return editor }
+        // 正在读的那一会儿，上一篇先留着，省得闪一下。
+        return seat.editor(doc) ?? (seat.isComing(doc) ? editor : nil)
     }
 
     var body: some View {
         ZStack {
             skin.color(.page).ignoresSafeArea()
-            if let editor { EditorBody(editor: editor) }
-        }
-        .toolbar {
-            if let back {
-                ToolbarItem(placement: backPlace) { Button("返回", systemImage: "chevron.left", action: back) }
-            }
+            if let shown { EditorBody(editor: shown) }
         }
         #if os(macOS)
         .navigationTitle(name ?? "")
         #endif
-        .task(id: doc) {
-            guard editor == nil, let taken = await seat.take(doc, model, skin) else { return }
-            // 等的时候这一层已经不在了。
-            if Task.isCancelled { seat.leave(taken) } else { editor = taken }
-        }
+        .onAppear(perform: turn)
+        .onChange(of: doc, turn)
         .onDisappear {
-            guard let editor else { return }
-            seat.leave(editor)
-            self.editor = nil
+            coming.forEach { $0.cancel() }
+            swap(nil)
+        }
+    }
+
+    /// 换到 `doc`。开着的当场换上，屏幕上那篇和标签不能对不上，不然字会写进别的一篇。
+    /// 要去读的，读得慢就先把上一篇收起来。
+    private func turn() {
+        // 来得晚了，窗口已经不看这一篇：再去读，会把刚关掉、刚删掉的又翻出来。
+        guard model.doc == doc else { return }
+        coming.forEach { $0.cancel() }
+        if let editor, editor.doc == doc {
+            // 换走又马上换回来，那一篇还没读到，键盘还给它。
+            if carriesKeys { editor.grab() }
+            return carriesKeys = false
+        }
+        // 整层换掉重来的，写着的那一篇在旧的一层里，问座位才知道。
+        if seat.all.contains(where: { $0.doc != doc && $0.holdsKeys }) { carriesKeys = true }
+        if let ready = seat.ready(doc) { return swap(ready) }
+        if let editor, editor.holdsKeys { editor.dropKeys() }
+        let late = Task {
+            try? await Task.sleep(for: .milliseconds(150))
+            if !Task.isCancelled { swap(nil) }
+        }
+        let reading = Task {
+            let taken = await seat.take(doc, model, skin)
+            late.cancel()
+            // 等的时候这一层已经不在了，或者又换了一篇。
+            if Task.isCancelled { taken.map(seat.leave) } else {
+                swap(taken)
+                // 没打开成，键盘就不惦记了。
+                carriesKeys = false
+            }
+        }
+        coming = [late, reading]
+    }
+
+    /// 换一篇。窗口的骨架和顶栏留着，只换里面的，顶栏重摆一次要小半秒。
+    private func swap(_ next: Editor?) {
+        // 正写着换过去的，接着就能写。
+        if let editor, editor.holdsKeys { carriesKeys = true }
+        if let next, carriesKeys { (next.wantsKeys, carriesKeys) = (true, false) }
+        if let editor { seat.leave(editor) }
+        editor = next
+        // 已经先露出来了的，上屏那一下早过了，键盘直接给它。
+        if let next, next.wantsKeys {
+            next.grab()
+            if next.holdsKeys { next.wantsKeys = false }
         }
     }
 }
@@ -59,12 +97,16 @@ private struct EditorBody: View {
     @Environment(\.openURL) private var openURL
     @AppStorage("zoom") private var zoom = 1.0
     @AppStorage("isFocusing") private var isFocusing = false
+    @AppStorage("isWrapped") private var isWrapped = true
+    @AppStorage("showsBlanks") private var showsBlanks = false
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var width
     #endif
     @State private var renaming: DocCard?
     @State private var picking = false
     @State private var picked: PhotosPickerItem?
+    /// 正文区有多宽，顶上放得下几个格式图标就放几个。
+    @State private var room: CGFloat = 0
     /// 同名的几篇，要去的是哪一节。
     @State private var choices: (cards: [DocCard], anchor: String?) = ([], nil)
 
@@ -78,54 +120,119 @@ private struct EditorBody: View {
 
     var body: some View {
         @Bindable var editor = editor
+        HStack(spacing: 0) {
+            words
+            if !isNarrow, editor.showsSide {
+                skin.color(.line).frame(width: 1)
+                Outline(editor: editor).id(editor.doc).frame(width: 250)
+            }
+        }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { room = $0 }
+        // 手机上从底下升起来。
+        .sheet(isPresented: .init { isNarrow && editor.showsSide } set: { editor.showsSide = $0 }) { EditorSide(editor: editor, isShown: $editor.showsSide) }
+        .onChange(of: ObjectIdentifier(editor), initial: true) { connect() }
+        .onChange(of: phase) { if phase != .active { Task { await editor.save() } } }
+        .onChange(of: Errand(doc: editor.doc, goal: model.goal), initial: true) {
+            guard let goal = model.goal, goal.doc == editor.doc else { return }
+            editor.reveal(goal.spot)
+            model.goal = nil
+        }
+        .onChange(of: Errand(doc: editor.doc, history: model.historyOf), initial: true) {
+            guard model.historyOf == editor.doc else { return }
+            (model.historyOf, editor.showsHistory) = (nil, true)
+        }
+        .toolbar { tools }
+        .sheet(isPresented: $editor.showsHistory) { HistoryScreen(editor: editor) }
+        .confirmationDialog("导出", isPresented: $editor.isExporting, titleVisibility: .visible) {
+            ForEach(Export.allCases) { kind in Button(kind.name) { Task { await Exporter.export(editor, as: kind) } } }
+        }
+        .photosPicker(isPresented: $picking, selection: $picked, matching: .images)
+        .onChange(of: picked) {
+            guard let item = picked else { return }
+            picked = nil
+            Task {
+                if let data = try? await item.loadTransferable(type: Data.self), let image = PlatformImage(data: data) { editor.insert(image: image) }
+            }
+        }
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+        .confirmationDialog("有几篇都叫这个名字", isPresented: .init { !choices.cards.isEmpty } set: { if !$0 { choices.cards = [] } }, titleVisibility: .visible) {
+            ForEach(choices.cards) { card in Button(card.path) { model.show(card.id, at: choices.anchor.map(AppModel.Spot.heading)) } }
+        }
+        .renaming($renaming)
+        .focusedSceneValue(\.editor, editor)
+    }
+
+    /// 翻到哪里、看不看以前的版本。换了一篇也要再看一眼。
+    private struct Errand: Equatable {
+        var doc: DocID
+        var goal: AppModel.Goal?
+        var history: DocID?
+    }
+
+    private var canPickAll: Bool {
+        #if os(macOS)
+        editor.mode != .page
+        #else
+        false
+        #endif
+    }
+
+    private var words: some View {
         GeometryReader { room in
             // 铺满整屏，字从顶栏和格式条的玻璃底下滑过去。
-            Page(editor: editor, skin: skin, fonts: fonts, covered: room.safeAreaInsets, zoom: zoom, isFocusing: isFocusing, isLocked: editor.isLocked)
+            SideBySide(mode: editor.mode) {
+                Code(editor: editor, skin: skin, fonts: fonts, covered: room.safeAreaInsets, zoom: zoom, isWrapped: isWrapped, showsBlanks: showsBlanks, isLocked: editor.isLocked)
+            } page: {
+                Page(editor: editor, skin: skin, fonts: fonts, covered: room.safeAreaInsets, zoom: zoom, isFocusing: isFocusing, isLocked: editor.isLocked)
+            }
                 .overlay(alignment: .topLeading) {
-                    if !isNarrow, editor.isWriting { GeometryReader { ChoiceList(editor: editor, room: $0.size) } }
+                    if !isNarrow, editor.isWriting { GeometryReader { ChoiceList(editor: editor, room: $0.size).id(editor.doc) } }
                 }
                 .ignoresSafeArea(.all, edges: .vertical)
         }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if editor.finding.isShown { FindBar(finding: editor.finding, isLocked: editor.isLocked, canPickAll: canPickAll).id(editor.doc).transition(.move(edge: .top).combined(with: .opacity)) }
+            }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 VStack(spacing: 0) {
+                    if let offer = editor.offer { TitleOffer(editor: editor, offer: offer).transition(.move(edge: .bottom).combined(with: .opacity)) }
                     #if os(iOS)
                     if isNarrow, editor.isWriting { ChoiceStrip(editor: editor) }
-                    if editor.isWriting { FormatBar(editor: editor, addPicture: { picking = true }, addInk: { seat.ink = InkPadModel(editor) }) }
+                    if editor.isWriting || editor.isTyping { FormatBar(editor: editor, addPicture: { picking = true }, addInk: { seat.ink = InkPadModel(editor) }) }
                     #endif
                 }
             }
-            .onAppear(perform: connect)
-            .onChange(of: phase) { if phase != .active { Task { await editor.save() } } }
-            .onChange(of: model.spot, initial: true) {
-                guard let spot = model.spot else { return }
-                editor.reveal(spot)
-                model.spot = nil
-            }
-            .inspector(isPresented: $editor.showsSide) {
-                EditorSide(editor: editor, isShown: $editor.showsSide).inspectorColumnWidth(min: 240, ideal: 280, max: 360)
-            }
-            .toolbar { tools }
-            .sheet(isPresented: $editor.showsHistory) { HistoryScreen(editor: editor) }
-            .photosPicker(isPresented: $picking, selection: $picked, matching: .images)
-            .onChange(of: picked) {
-                guard let item = picked else { return }
-                picked = nil
-                Task {
-                    if let data = try? await item.loadTransferable(type: Data.self), let image = PlatformImage(data: data) { editor.insert(image: image) }
-                }
-            }
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
-            .confirmationDialog("有几篇都叫这个名字", isPresented: .init { !choices.cards.isEmpty } set: { if !$0 { choices.cards = [] } }, titleVisibility: .visible) {
-                ForEach(choices.cards) { card in Button(card.path) { model.show(card.id, at: choices.anchor.map(AppModel.Spot.heading)) } }
-            }
-            .renaming($renaming)
-            .focusedSceneValue(\.editor, editor)
+    }
+
+    /// 只有源码的文件，三种看法也摆着，只是点不了。
+    private var keepsModes: Bool {
+        #if os(macOS)
+        true
+        #else
+        false
+        #endif
     }
 
     @ToolbarContentBuilder private var tools: some ToolbarContent {
+        #if os(macOS)
+        // 用不上的变灰，不拿走。拿走再摆回来，换一次标签要卡小半秒。
+        FormatTools(editor: editor, room: room) { picking = true }
+        #endif
         if editor.trouble != nil || editor.isLocked { ToolbarItem(placement: .primaryAction) { StateMark(editor: editor) } }
+        if !isNarrow, keepsModes || editor.modes.count > 1 {
+            ToolbarItem(placement: .primaryAction) {
+                Picker("看法", selection: .init { editor.mode } set: { editor.turn(to: $0) }) {
+                    ForEach(keepsModes ? ViewMode.allCases : editor.modes, id: \.self) { Label($0.name, systemImage: $0.symbol).labelStyle(.iconOnly).help($0.name).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .disabled(editor.modes.count < 2)
+                #if os(iOS)
+                .frame(width: 156)
+                #endif
+            }
+        }
         ToolbarItemGroup(placement: .primaryAction) {
             Button("大纲和链接", systemImage: "sidebar.trailing") { editor.showsSide.toggle() }
             Menu("更多", systemImage: "ellipsis") {
@@ -137,21 +244,31 @@ private struct EditorBody: View {
                     Divider()
                 }
                 Toggle("专注", systemImage: "scope", isOn: $isFocusing)
-                Toggle("源码", systemImage: "chevron.left.forwardslash.chevron.right", isOn: .init { editor.isSource } set: { editor.isSource = $0 })
-                Button("查找", systemImage: "magnifyingglass") { editor.surface?.find(.find) }
+                if isNarrow {
+                    Picker("看法", selection: .init { editor.mode } set: { editor.turn(to: $0) }) {
+                        ForEach(editor.modes.filter { $0 != .both }, id: \.self) { Label($0.name, systemImage: $0.symbol).tag($0) }
+                    }.pickerStyle(.inline).labelsHidden()
+                }
+                Toggle("源码自动换行", systemImage: "text.append", isOn: $isWrapped)
+                Button("查找", systemImage: "magnifyingglass") { editor.finding.take(.find) }
                 Divider()
                 Menu("导出", systemImage: "square.and.arrow.up") {
-                    ShareLink("分享原文", item: editor.draft.text)
+                    ShareLink("分享原文", item: Handed(editor: editor), preview: SharePreview(editor.card.name))
                     ForEach(Export.allCases) { kind in Button(kind.name, systemImage: kind.symbol) { Task { await Exporter.export(editor, as: kind) } } }
                     Button("拷贝带格式的文字", systemImage: "doc.on.clipboard") { Task { await Exporter.copy(editor, asCode: false) } }
                     Button("打印…", systemImage: "printer") { Task { await Exporter.print(editor) } }
                 }
+                if editor.card.isDoc, !editor.card.isLoose { Button("带走一份…", systemImage: "shippingbox") { Task { await model.handOff([Where(place: editor.card.place, path: editor.card.path)]) } } }
+                #if os(iOS)
+                Button("另存为…", systemImage: "square.and.arrow.down") { model.saveAs(editor) }
+                #endif
                 Button("以前的版本", systemImage: "clock.arrow.circlepath") { editor.showsHistory = true }
                 // 别处的一个文件，只管写，不管它叫什么、放在哪里。
                 if editor.card.isLoose {
                     Divider()
                     Button("把所在的文件夹放进书架", systemImage: "books.vertical") { Task { await model.adopt(editor.card) } }
                 } else if !editor.isLocked {
+                    if let at = editor.section { Button("改标题，链接跟着改…", systemImage: "textformat") { model.retitle(editor, at: at) } }
                     Button("改名", systemImage: "pencil") { renaming = editor.card }
                     Divider()
                     Button("删除", systemImage: "trash", role: .destructive) { Task { await model.trash(editor.card) } }
@@ -185,7 +302,10 @@ private struct EditorBody: View {
     }
 
     private func go(_ goal: Goal) async {
-        if goal.target.isEmpty { return editor.reveal(heading: goal.anchor) }
+        if goal.target.isEmpty {
+            model.leaving()
+            return editor.reveal(heading: goal.anchor)
+        }
         guard let cards = await model.attempt({ try await model.library.follow(goal.target, from: editor.doc) }) else { return }
         switch cards.count {
         case 0: model.trouble = "找不到“\(goal.target)”"
@@ -209,7 +329,9 @@ private struct StateMark: View {
         if let trouble = editor.trouble {
             Menu("没存进去", systemImage: "exclamationmark.circle.fill") {
                 Section(trouble.message) {
-                    if editor.isLocked { unlock } else { Button("再试一次", systemImage: "arrow.clockwise") { Task { await editor.save() } } }
+                    if editor.isLocked { unlock } else if trouble.code == .unencodable {
+                        Button("改存成 UTF-8", systemImage: "textformat") { Task { await editor.recode(Coding(.utf8, editor.coding.newline)) } }
+                    } else { Button("再试一次", systemImage: "arrow.clockwise") { Task { await editor.saveNow() } } }
                     copy
                 }
             }
@@ -257,12 +379,13 @@ private struct EditorSide: View {
         List {
             if !editor.headings.isEmpty {
                 Section("大纲") {
-                    ForEach(Array(editor.headings.enumerated()), id: \.offset) { _, heading in
-                        Button { leave { editor.reveal(heading) } } label: {
+                    ForEach(Array(editor.headings.enumerated()), id: \.offset) { at, heading in
+                        Button { leave { model.leaving(); editor.reveal(heading) } } label: {
                             Text(heading.text).themed(.ui, 14.5, weight: heading.level == 1 ? 600 : 400).lineLimit(2)
                                 .padding(.leading, CGFloat(max(0, heading.level - 1)) * 14)
                                 .frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
                         }
+                        .contextMenu { if !editor.isLocked, !editor.card.isLoose { Button("改标题，链接跟着改…", systemImage: "textformat") { leave { model.retitle(editor, at: at) } } } }
                     }
                 }
                 .listRowBackground(skin.color(.page))

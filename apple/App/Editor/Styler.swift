@@ -27,10 +27,6 @@ struct Styler {
     func lay(_ lines: [PaintLine], into text: NSTextStorage, caret: NSRange) {
         guard !lines.isEmpty else { return }
         text.beginEditing()
-        if page.isSource {
-            for line in lines { lay(source: line, into: text) }
-            return text.endEditing()
-        }
         for line in lines { lay(line, into: text) }
         join(lines.map(\.range.lowerBound), in: text)
         var tables: [NSRange] = []
@@ -62,45 +58,6 @@ struct Styler {
                 if look.isDim != isDim { text.addAttribute(.look, value: look.with { $0.isDim = isDim }, range: range) }
             }
         }
-    }
-
-    // MARK: 源码
-
-    /// 标记淡一点，内容照旧分颜色，字的大小都一样。
-    private func lay(source line: PaintLine, into text: NSTextStorage) {
-        let range = NSRange(line.range), color = page.skin.platformColor
-        guard range.length > 0 else { return }
-        let size = (page.size * 0.92 * 2).rounded() / 2, height = (size * 1.8).rounded()
-        var (font, ink, hidden) = (page.mono(size), color(.ink), line.hidden)
-        switch line.kind {
-        case .heading: (font, ink) = (page.mono(size, weight: 650), color(.heading))
-        // 收成一张图的，原文整段都算标记，这里要当内容看。
-        case .drawing: hidden = []
-        default: break
-        }
-        let shape = NSMutableParagraphStyle()
-        (shape.minimumLineHeight, shape.maximumLineHeight, shape.lineBreakStrategy) = (height, height, [])
-        let base: Attributes = [.font: font, .foregroundColor: ink, .kern: 0, .paragraphStyle: shape]
-        text.setAttributes(base, range: range)
-        for run in line.runs {
-            let range = NSRange(run.range)
-            switch run.kind {
-            case .strong: refont(range, in: text) { Typeface.variant(of: $0, weight: 650) }
-            case .emphasis: refont(range, in: text) { Typeface.variant(of: $0, italic: true) }
-            case .strike: text.addAttribute(.foregroundColor, value: color(.ink3), range: range)
-            case .highlight: text.addAttribute(.wash, value: Skin.Use.mark.rawValue, range: range)
-            case .code, .math, .formula: text.addAttribute(.foregroundColor, value: color(.k2), range: range)
-            case .html: text.addAttribute(.foregroundColor, value: color(.ink3), range: range)
-            case let .ink(ink): text.addAttribute(.foregroundColor, value: color(ink.use), range: range)
-            case .tag, .footnote, .image: text.addAttribute(.foregroundColor, value: color(.link), range: range)
-            case let .link(target, anchor, isExternal):
-                text.addAttributes([.foregroundColor: color(.link), .goal: Goal(target: target, anchor: anchor, isExternal: isExternal)], range: range)
-            }
-        }
-        for mark in hidden + line.shown + (line.bullet.map { [$0.range] } ?? []) { text.addAttribute(.foregroundColor, value: color(.syn), range: NSRange(mark)) }
-        var look = LineLook.Plan(kind: line.kind)
-        (look.font, look.ink, look.baseline) = (font, ink, (height / 2 + PageStyle.middle(size)).rounded())
-        text.addAttribute(.look, value: LineLook(look), range: range)
     }
 
     // MARK: 一行

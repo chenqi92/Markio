@@ -6,8 +6,10 @@ import SwiftUI
 struct Choice: Identifiable {
     let name: String
     let symbol: String
+    /// 在哪个文件夹。列出来的有同名的才写，不然分不清是哪一篇。
+    var note = ""
     let act: @MainActor () -> Void
-    var id: String { symbol + name }
+    var id: String { "\(symbol) \(name) \(note)" }
 }
 
 /// 正打着的 `[[…` 或者行首的 `/…`。
@@ -84,6 +86,7 @@ struct ChoiceList: View {
             Image(systemName: choice.symbol).font(.system(size: 14)).frame(width: 20).foregroundStyle(skin.color(isOn ? .washInk : .ink2))
             Text(choice.name).themed(.ui, 14.5, weight: isOn ? 550 : 400, isOn ? .washInk : .ink).lineLimit(1)
             Spacer(minLength: 0)
+            if !choice.note.isEmpty { Text(choice.note).themed(.ui, 12.5, isOn ? .washInk : .ink2).lineLimit(1).truncationMode(.head) }
         }
         .padding(.horizontal, 9)
         .frame(height: Self.row)
@@ -106,6 +109,7 @@ struct ChoiceStrip: View {
                             HStack(spacing: 7) {
                                 if editor.asking?.kind == .command { Image(systemName: choice.symbol).font(.system(size: 15)).foregroundStyle(skin.color(.ink2)) }
                                 Text(choice.name).themed(.ui, 15, weight: 500).lineLimit(1)
+                                if !choice.note.isEmpty { Text(choice.note).themed(.ui, 13, .ink2).lineLimit(1) }
                             }
                             .padding(.horizontal, 13).frame(height: 44).contentShape(.rect)
                         }

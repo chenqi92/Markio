@@ -34,9 +34,19 @@ extension Store {
         for case let one as any Unfinished in unfinished.allObjects { await one.save() }
     }
 
+    /// 几个窗口里开着的这几篇。
+    func editors(_ ids: Set<DocID>) -> [Editor] { unfinished.allObjects.compactMap { $0 as? Editor }.filter { ids.contains($0.doc) } }
+
+    /// 只存这一篇，哪个窗口开着都算。
+    func saveOne(_ id: DocID) async {
+        for case let one as Editor in unfinished.allObjects where one.doc == id { await one.save() }
+    }
+
     /// 要走了：先存好，再把没传的传出去。到点没做完的，留份底稿就走。
     func leave(within limit: Duration) async {
         let isSaved = await within(limit) { [self] in
+            // 先记开着什么。那一步不碰来源，存得慢也不会拖掉它。
+            await noteNow()
             await saveAll()
             await library.flush(within: limit)
         }
@@ -44,6 +54,14 @@ extension Store {
         _ = await within(.seconds(1)) { [self] in
             for case let one as any Unfinished in unfinished.allObjects { await one.keepAside() }
         }
+    }
+}
+
+extension Store {
+    /// 刚换了标签、刚收了侧栏就要走，不等那一秒，现在就写下来。
+    func noteNow() async {
+        await keeper?.note()
+        await library.pause()
     }
 }
 
@@ -59,7 +77,7 @@ extension Store {
             await saveAll()
             // 也许已经回来了。
             if isAway {
-                await library.pause()
+                await noteNow()
                 if isAway { await library.flush(within: .seconds(25)) } else { await library.wake() }
             }
             ticket.end()

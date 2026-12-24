@@ -137,6 +137,141 @@ final class FoldTests: XCTestCase {
         }
     }
 
+    /// 看着源码开合，也停在原来那一行。
+    func testFoldingKeepsTheSourcePlace() async throws {
+        let place = try XCTUnwrap(model.places.first)
+        let words = (0..<160).map { "第 \($0) 段，" + String(repeating: "写得长一点，窄的时候要折成好几行。", count: 1 + $0 % 5) }.joined(separator: "\n\n")
+        let card = try await model.library.create(in: place.id, folder: "", name: "长", text: words)
+        try await model.refresh()
+        turn(Self.shut)
+        model.show(card.id)
+        let editor = try await page("打开") { $0.textStorage.string == words }.editor!, start = (words as NSString).range(of: "第 90 段").location
+        editor.turn(to: .code)
+        try await Task.sleep(for: .milliseconds(500))
+        try XCTUnwrap(sheets(window).first?.view as? CodeView).show(NSRange(location: start, length: 0), atTop: true)
+        try await Task.sleep(for: .milliseconds(300))
+        let own = try XCTUnwrap(sheets(window).first?.view as? CodeView)
+        XCTAssertEqual(own.perch.place, start, "跳得过去")
+        // 一截一截往上翻，露出来的字跟着一截一截往前，不能给拉到别处去。没排过的高矮是估的，所以看字，不看翻了多少点。
+        var last = start
+        for step in 1...20 {
+            own.contentOffset.y -= 150
+            own.layoutIfNeeded()
+            let now = own.perch.place
+            XCTAssertLessThanOrEqual(now, last, "第 \(step) 截")
+            XCTAssertLessThan(last - now, 500, "第 \(step) 截")
+            last = now
+        }
+        XCTAssertLessThan(last, start - 1000)
+        own.show(NSRange(location: start, length: 0), atTop: true)
+        try await Task.sleep(for: .milliseconds(200))
+        for (at, size) in [Self.open, Self.shut, Self.tall, Self.shut, Self.open].enumerated() {
+            turn(size)
+            try await Task.sleep(for: .milliseconds(700))
+            let code = try XCTUnwrap(sheets(window).first?.view as? CodeView)
+            XCTAssertEqual(code.perch.place, start, "第 \(at) 次")
+        }
+    }
+
+    /// 看得见的每一行都排了、画出来了：头一次打开、换标签、换看法、别处改了。
+    func testNothingIsBlank() async throws {
+        let place = try XCTUnwrap(model.places.first), text = "# 会议纪要\n\n三月的第一次例会。\n\n## 结论\n\n- [ ] 写进清单\n- 再约\n\n> 一句引用\n\n末尾。\n"
+        var cards: [DocCard] = []
+        for name in ["甲", "乙"] { cards.append(try await model.library.create(in: place.id, folder: "", name: name, text: text)) }
+        try await model.refresh()
+        for size in [Self.shut, Self.open] {
+            turn(size)
+            for (at, card) in [cards[0], cards[1], cards[0]].enumerated() {
+                model.show(card.id)
+                let page = try await page("第 \(at) 次") { $0.editor.doc == card.id }
+                try await Task.sleep(for: .milliseconds(600))
+                XCTAssert(page.becomeFirstResponder())
+                try await Task.sleep(for: .milliseconds(100))
+                try checkInk(page, "\(Int(size.width)) 第 \(at) 次")
+            }
+            let now = try await page("换看法")
+            now.editor.turn(to: .code)
+            try await Task.sleep(for: .milliseconds(500))
+            now.editor.turn(to: .page)
+            try await Task.sleep(for: .milliseconds(700))
+            try checkInk(now, "\(Int(size.width)) 换看法")
+            now.selectedRange = NSRange(location: 3, length: 0)
+            now.editor.replace(with: now.textStorage.string.replacingOccurrences(of: "# 会议纪要", with: "# 会议纪要改了\n\n多一段"))
+            try await Task.sleep(for: .milliseconds(200))
+            try checkInk(now, "\(Int(size.width)) 别处改了")
+        }
+    }
+
+    private func checkInk(_ page: PageView, _ what: String, _ line: UInt = #line) throws {
+        let manager = try XCTUnwrap(page.textLayoutManager), sight = page.sight, side = page.textContainerInset, scale = 2.0
+        let format = UIGraphicsImageRendererFormat()
+        (format.scale, format.preferredRange) = (scale, .standard)
+        let picture = UIGraphicsImageRenderer(size: page.bounds.size, format: format).image { _ in page.drawHierarchy(in: CGRect(origin: .zero, size: page.bounds.size), afterScreenUpdates: false) }
+        let image = try XCTUnwrap(picture.cgImage), bytes = try XCTUnwrap(image.dataProvider?.data as Data?), pixel = image.bitsPerPixel / 8
+        func color(_ x: Int, _ y: Int) -> [UInt8] { let at = y * image.bytesPerRow + x * pixel; return Array(bytes[at..<at + pixel]) }
+        var count = 0
+        manager.enumerateTextLayoutFragments(from: manager.documentRange.location, options: []) { one in
+            let box = one.layoutFragmentFrame, top = box.minY + side.top - page.contentOffset.y
+            let words = ((one.textElement as? NSTextParagraph)?.attributedString.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard box.maxY < sight.upperBound else { return false }
+            count += 1
+            XCTAssertEqual(one.state, .layoutAvailable, "\(what)：“\(words)”没排", line: line)
+            XCTAssertGreaterThan(box.height, 0, "\(what)：“\(words)”没有高", line: line)
+            guard !words.isEmpty else { return true }
+            let (left, rows) = (Int((box.minX + side.left) * scale), max(0, Int(top * scale))..<min(image.height, Int((top + box.height) * scale)))
+            guard let first = rows.first else { return true }
+            let blank = color(2, first), hasInk = rows.contains { y in stride(from: left, to: min(image.width, left + 500), by: 2).contains { color($0, y) != blank } }
+            XCTAssertTrue(hasInk, "\(what)：“\(words)”是空白的", line: line)
+            return true
+        }
+        XCTAssertGreaterThan(count, 5, what, line: line)
+    }
+
+    /// 平板上换标签，屏幕上那张纸、键盘、存到哪个文件，都要跟着换。
+    func testTurningTabsTurnsThePage() async throws {
+        let place = try XCTUnwrap(model.places.first)
+        var cards: [DocCard] = []
+        for name in ["甲", "乙"] { cards.append(try await model.library.create(in: place.id, folder: "", name: name, text: "# \(name)\n\n")) }
+        try await model.refresh()
+        turn(Self.open)
+        var words = [cards[0].id: "# 甲\n\n", cards[1].id: "# 乙\n\n"]
+        for mode in [ViewMode.page, .code] {
+            for at in 0..<6 {
+                let card = cards[at % 2], whole = try XCTUnwrap(words[card.id])
+                model.show(card.id)
+                try await Task.sleep(for: .milliseconds(at < 2 ? 700 : 250))
+                if at < 2 {
+                    let editor = try XCTUnwrap(sheets(window).first?.editor)
+                    editor.turn(to: mode)
+                    try await Task.sleep(for: .milliseconds(300))
+                }
+                let all = sheets(window)
+                XCTAssertEqual(all.map(\.words), [whole], "\(mode) 第 \(at) 次")
+                guard let sheet = all.first, sheet.words == whole else { continue }
+                XCTAssertEqual(sheet.editor.doc, card.id)
+                XCTAssert(sheet.view.becomeFirstResponder())
+                sheet.view.selectedRange = NSRange(location: (whole as NSString).length, length: 0)
+                sheet.view.insertText("写\(at)")
+                words[card.id] = whole + "写\(at)"
+            }
+        }
+        try await Task.sleep(for: .seconds(2))
+        for card in cards {
+            let saved = try await model.library.open(card.id).text
+            XCTAssertEqual(saved, words[card.id])
+        }
+    }
+
+    /// 屏幕上的纸，排好的和源码都算。
+    private func sheets(_ view: UIView) -> [(view: UITextView, editor: Editor, words: String)] {
+        let own: [(UITextView, Editor, String)] = switch view {
+        case let page as PageView: [(page, page.editor, page.textStorage.string)]
+        case let code as CodeView: [(code, code.editor, code.own.string)]
+        default: []
+        }
+        return own + view.subviews.flatMap(sheets)
+    }
+
     private func stroke(_ y: CGFloat) -> InkFile.Stroke {
         InkFile.Stroke(pen: .ink, points: (0..<20).map {
             InkFile.Point(x: 40 + Double($0) * 30, y: y, time: Double($0) / 60, width: 3, height: 3, opacity: 1, force: 1, azimuth: 0, altitude: 1)

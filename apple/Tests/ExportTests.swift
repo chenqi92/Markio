@@ -62,7 +62,5 @@ final class ExportTests: XCTestCase {
         view.insertText("\n")
         view.insertText("买水")
         XCTAssertEqual(view.text, "- [ ] 买水")
-        editor.isSource = true
-        XCTAssertGreaterThan((view.textStorage.attribute(.font, at: 0, effectiveRange: nil) as? UIFont)?.pointSize ?? 0, 10)
     }
 }

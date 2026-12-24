@@ -7,6 +7,10 @@ struct SettingsScreen: View {
     @Environment(\.dismiss) private var dismiss
     @AppStorage("skin") private var chosen = Skin.first
     @AppStorage("shade") private var shade = Shade.auto
+    @AppStorage("opensIn") private var opensIn = ViewMode.page
+    @AppStorage("savesItself") private var savesItself = true
+    @AppStorage("isWrapped") private var isWrapped = true
+    @AppStorage("showsBlanks") private var showsBlanks = false
 
     var body: some View {
         Form {
@@ -21,6 +25,12 @@ struct SettingsScreen: View {
                 .padding(.vertical, 6)
                 Picker("明暗", selection: $shade) { ForEach(Shade.allCases) { Text($0.name).tag($0) } }.pickerStyle(.segmented).labelsHidden()
             } header: { Text("主题") }.listRowBackground(skin.color(.page))
+            Section {
+                Picker("新打开的用", selection: $opensIn) { ForEach(ViewMode.allCases, id: \.self) { Text($0.name).tag($0) } }
+                Toggle("自动保存", isOn: $savesItself)
+                Toggle("源码自动换行", isOn: $isWrapped)
+                Toggle("源码里看得见空格和制表符", isOn: $showsBlanks)
+            } header: { Text("写") }.listRowBackground(skin.color(.page))
             Section {
                 ForEach(model.places) { place in
                     Menu { PlaceMenu(place: place) } label: { PlaceRow(place: place).contentShape(.rect) }.buttonStyle(.plain)

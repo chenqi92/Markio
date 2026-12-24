@@ -11,6 +11,10 @@ protocol EditorSurface: AnyObject {
     var selection: NSRange { get }
     /// 输入法里还没定下来的字。这时候不能动文字，也不能重新涂。
     var isComposing: Bool { get }
+    /// 不等输入法了，照现在的样子算数。
+    func finish()
+    /// 这一篇收掉了。还在窗口里的照样画着，离开窗口再把字放掉。
+    func retire()
     /// 改文字。`select` 是改完以后选中哪里，空的就不动选区。
     func rewrite(select: NSRange?, _ change: (NSTextStorage) -> Void)
     /// 只换样子，不动文字。
@@ -24,10 +28,51 @@ protocol EditorSurface: AnyObject {
     var caretBox: CGRect? { get }
     /// 最上面露着的那一行从哪个字开始，停在开头就没有。
     var topPlace: Int? { get }
-    func find(_ step: FindStep)
+    /// 停在哪里，翻到那里。两面对照的时候用。
+    var perch: Perch { get }
+    func sit(at perch: Perch)
+    /// 标出找到的几处，`now` 是停在第几处。
+    func mark(_ ranges: [Range<Int>], now: Int?)
+    /// 这一处亮一下。
+    func flash(_ range: Range<Int>)
+    /// 键盘到这里来。
+    func grab()
     /// 照现在的字号、看不看源码重新量一遍。
     func fit()
 }
+
+/// 编辑器要靠源码那一面做的几件事。
+@MainActor
+protocol CodeSurface: AnyObject {
+    var selection: NSRange { get }
+    var isComposing: Bool { get }
+    func finish()
+    func retire()
+    var perch: Perch { get }
+    func sit(at perch: Perch)
+    func mark(_ ranges: [Range<Int>], now: Int?)
+    func flash(_ range: Range<Int>)
+    func grab()
+    /// 屏幕上改过、还没说的，现在说。
+    func settle()
+    /// 别处改了，照着改。`now` 是改完以后光标都在哪里，空的就跟着原来的字走。`moves` 是这几处原来分别在哪里。
+    func take(_ edits: [TextEdit], carets now: [Range<Int>], _ moves: Moves)
+    /// 源码这一面能有好几个光标。
+    var carets: Carets { get }
+    func hold(_ now: Carets)
+    @discardableResult func act(_ action: CaretAction) -> Bool
+    var isFirst: Bool { get }
+    /// 哪几节能折，和从第几个字开始的几节折着。
+    func know(_ all: [Folds.Section])
+    var shutPlaces: [Int] { get set }
+    func show(_ range: NSRange, atTop: Bool)
+    var raw: NSString { get }
+    /// 这个字在第几行，从 0 数起。
+    func lineNumber(at place: Int) -> Int
+}
+
+/// 看排好的、看源码，还是两边对照着看。
+enum ViewMode: String, Codable, CaseIterable { case code, both, page }
 
 /// 一篇正开着的文档。文字以 `draft` 为准，屏幕上改了什么就告诉它，它说怎么涂就怎么涂。
 @MainActor @Observable
@@ -44,9 +89,22 @@ final class Editor: NSObject, Unfinished {
     /// 正在写，键盘或者笔在这里。
     var isWriting = false { didSet { if isWriting != oldValue { repaint() } } }
     private(set) var headings: [Heading] = []
+    /// 上次问过以后的那些标题，正文里改了说法就和它比。
+    @ObservationIgnored var titles: [Heading]?
+    @ObservationIgnored var askingTitles: Task<Void, Never>?
+    /// 标题改过了，等存好、等光标离开那一行再问。
+    @ObservationIgnored var waitsForTitles = false
+    /// 正问着要不要让链接跟着改。
+    var offer: RetitleAsk?
+    /// 光标在第几节。
+    var section: Int? {
+        guard let place = caret.place else { return nil }
+        return headings.lastIndex { $0.range.lowerBound <= place }
+    }
     /// 旁边那一栏、以前的版本，菜单和按钮都能打开。
     var showsSide = false
     var showsHistory = false
+    var isExporting = false
     /// 光标前面打了 `[[` 或者行首打了 `/`，列出来给人挑的，和现在停在哪一个上。
     private(set) var asking: Asking?
     private(set) var choices: [Choice] = []
@@ -54,21 +112,68 @@ final class Editor: NSObject, Unfinished {
     /// 列出来的放在哪里：光标的位置。
     private(set) var spot: CGRect?
     private(set) var count = 0
-    var isSource = false { didSet { if isSource != oldValue { surface?.fit() } } }
+    private(set) var mode = ViewMode.page
+    /// 有字还没写进文件。
+    private(set) var isWaiting = false
+    /// 文件是什么编码、怎么换行。
+    private(set) var coding: Coding
+    private(set) var caret = Caret()
+    /// 正在后台算的一件大事，能停。
+    var working: Task<Void, Never>?
+    /// 光标在源码那一面。
+    var isCoding = false
+    /// 源码那一面开着键盘。
+    var isTyping = false
     /// 只有正在写的那一段是清楚的，它总停在屏幕中间。
     var isFocusing = false { didSet { if isFocusing != oldValue { refocus() } } }
     /// 字放大多少。
     var zoom: CGFloat = 1 { didSet { if zoom != oldValue { surface?.fit() } } }
 
+    /// 刚打开时有多少字节。
+    @ObservationIgnored private let size: Int
+    /// 超过这么大的不解析，只当一串字。
+    private static let mostPage = 5 << 20
+
     @ObservationIgnored let draft: Draft
     @ObservationIgnored let pictures: Pictures
+    @ObservationIgnored private(set) lazy var finding = Finding(self)
     @ObservationIgnored let undoManager = DraftUndo()
     @ObservationIgnored private(set) var page: PageStyle
     @ObservationIgnored weak var surface: (any EditorSurface)? { didSet { load() } }
+    @ObservationIgnored weak var code: (any CodeSurface)? { didSet { if code != nil { refreshState() } } }
+    /// 对照的时候，另一面跟着哪一面翻。
+    @ObservationIgnored private var leader = Side.page
+    @ObservationIgnored private var isAligning = false
+    /// 换一种看法之前停在哪里、选着什么，新的一面摆好了照着放。
+    @ObservationIgnored private var kept: Kept?
+
+    private struct Kept {
+        var perch: Perch
+        var select: NSRange
+        var isWriting: Bool
+        /// 哪一面还没摆好。
+        var waiting: Set<Side>
+
+        /// 没摆好的时候字变了，要停的地方跟着挪。
+        mutating func follow(_ moves: Moves) {
+            select = moves.range(select)
+            perch.place = moves.place(perch.place)
+        }
+    }
+    /// 正开着的那张纸和源码那一面。界面换了一层，把它们原样搬过去。
     #if os(iOS)
-    /// 正开着的那张纸。界面换了一层，把它原样搬过去。
     @ObservationIgnored var sheet: PageView?
+    @ObservationIgnored var codeSheet: CodeView?
+    func dropKeys() { for view in [sheet, codeSheet] as [UIView?] { view?.endEditing(true) } }
+    var holdsKeys: Bool { isWriting || isTyping }
+    #else
+    @ObservationIgnored var sheet: NSScrollView?
+    @ObservationIgnored var codeSheet: CodeFrame?
+    func dropKeys() { (codeSheet?.window ?? sheet?.window)?.makeFirstResponder(nil) }
+    var holdsKeys: Bool { code?.isFirst ?? false || (sheet?.documentView).map { $0.window?.firstResponder === $0 } ?? false }
     #endif
+    /// 上了屏就把键盘接过来。
+    @ObservationIgnored var wantsKeys = false
     /// 刚新建的，纸一铺好就把光标放到最后。
     @ObservationIgnored var isFresh: Bool
     /// 点了链接。
@@ -79,7 +184,7 @@ final class Editor: NSObject, Unfinished {
     @ObservationIgnored var add: (FormatItem.Extra) -> Void = { _ in }
 
     /// 磁盘上的是哪一版，它的文字是什么。别处改过时，拿它当两边的起点。
-    @ObservationIgnored private var saved: (text: String, version: String)
+    @ObservationIgnored private(set) var saved: (text: String, version: String)
     /// 屏幕上涂的是哪一次。
     @ObservationIgnored private var ticket = 0
     /// 长文先涂看得见的，从这里往后还没涂，空闲时一段一段补上。
@@ -95,19 +200,26 @@ final class Editor: NSObject, Unfinished {
     @ObservationIgnored private var askAt: Int?
     /// 按了 esc，这一处就不再问。
     @ObservationIgnored private var quietAt: Int?
+    /// 上回在哪一份文字里找的账号块，找到了哪几段。
+    @ObservationIgnored var found: (text: String, ranges: [Range<Int>]) = ("", [])
     /// 正清楚着的是哪一段。
     @ObservationIgnored private var focus: NSRange?
     @ObservationIgnored private var saving: Task<Void, Never>?
     /// 最早一处没存的改动是什么时候。一直不停笔，也不能一直不存。
     @ObservationIgnored private var unsavedSince: ContinuousClock.Instant?
     @ObservationIgnored private var writing: Task<Void, Never>?
+    /// 应用自己那里留着一份底稿。
+    @ObservationIgnored private var hasRescue: Bool
+    /// 别处改过，还没并进来。
+    @ObservationIgnored private var isBehind = false
+    @ObservationIgnored private var catching: Task<Void, Never>?
     @ObservationIgnored private var outlining: Task<Void, Never>?
     @ObservationIgnored private var ear: UUID?
     @ObservationIgnored private var fonts = 0
     @ObservationIgnored private var redrawing: Task<Void, Never>?
 
     /// 屏幕上改过、还没告诉 `draft` 的一段：它手里的 `old` 现在是 `new`。
-    private struct Pending { var old, new: Range<Int> }
+    struct Pending { var old, new: Range<Int> }
 
     init(model: AppModel, opened: OpenedDoc, page: PageStyle) {
         self.model = model
@@ -115,8 +227,12 @@ final class Editor: NSObject, Unfinished {
         (doc, card) = (opened.card.id, opened.card)
         // 上次没存进去的，接着它写。
         let last = opened.rescue
-        draft = Draft(last?.text ?? opened.text)
+        let text = last?.text ?? opened.text, isDoc = FileNode.Kind.of(opened.card.file) == .doc
+        size = text.utf8.count
+        draft = Draft(text, isPlain: !isDoc || size > Self.mostPage, language: Self.tongue(opened.card.file))
         saved = (last?.base ?? opened.text, last?.version ?? opened.version)
+        hasRescue = last != nil
+        coding = opened.coding
         pictures = Pictures(library: model.library, card: opened.card)
         isFresh = model.fresh == opened.card.id
         model.fresh = nil
@@ -127,15 +243,16 @@ final class Editor: NSObject, Unfinished {
         }
         undoManager.go = { [weak self] in self?.step(redo: $0) }
         pictures.onArrive = { [weak self] in self?.fitPicture($0) }
-        ear = model.store.listen(doc) { [weak self] in Task { await self?.catchUp() } }
+        ear = model.store.listen(doc) { [weak self] in self?.catchUp() }
         model.store.join(self)
         refreshState()
+        isWaiting = last != nil
         if last != nil { Task { await resume(opened) } }
     }
 
     /// 没存进去的这段时间，磁盘上也许变过，先合到一起再存。
     private func resume(_ opened: OpenedDoc) async {
-        if opened.version != saved.version { try? await takeIn(opened.text, opened.version) }
+        await alone { [self] in if opened.version != saved.version { _ = try? await takeIn(opened.text, opened.version) } }
         await save()
     }
 
@@ -144,12 +261,20 @@ final class Editor: NSObject, Unfinished {
         await save()
         saving?.cancel()
         filling?.cancel()
+        for task in [catching, outlining, counting, redrawing, wanted, working, askingTitles] { task?.cancel() }
+        finding.stop()
         if saved.text == draft.text { await model.tidy(doc) }
         if let ear { model.store.unlisten(doc, ear) }
         ear = nil
-        #if os(iOS)
-        sheet = nil
-        #endif
+        // 先和两面断开，再让它们各自收场。它们也许还在窗口里，接着画的还是原来那些字。
+        let views = (surface, code)
+        (surface, code, sheet, codeSheet) = (nil, nil, nil, nil)
+        views.0?.retire()
+        views.1?.retire()
+        // 这几样是界面给的，界面又拿着这一篇，不放手谁都收不掉。再打开是新的一个，界面会重新给。
+        follow = { _ in }
+        write = { _ in }
+        add = { _ in }
     }
 
     private var styler: Styler {
@@ -191,11 +316,7 @@ final class Editor: NSObject, Unfinished {
 
     /// 系统改完文字就来说一声。连着几处合成一段。
     func heard(edited: NSRange, delta: Int) {
-        guard !isOwn else { return }
-        let now = edited.location..<NSMaxRange(edited), before = edited.location..<(NSMaxRange(edited) - delta)
-        guard let last = pending else { return pending = Pending(old: before, new: now) }
-        let start = min(last.new.lowerBound, before.lowerBound), end = max(last.new.upperBound, before.upperBound)
-        pending = Pending(old: start..<last.old.upperBound + end - last.new.upperBound, new: start..<end + delta)
+        if !isOwn { pending.hear(edited, delta) }
     }
 
     func textChanged() {
@@ -207,13 +328,198 @@ final class Editor: NSObject, Unfinished {
 
     func selectionChanged() {
         guard !isOwn else { return }
+        noteCaret()
         guard pending != nil else { return repaint() }
         // 输入法取消了，文字变了却没有再来说一声。等系统把手头的事做完再收。
         Task { if pending != nil { textChanged() } }
     }
 
+    /// 改了名、挪了位置。
+    func follow(_ card: DocCard) { if card.path != self.card.path || card.name != self.card.name { self.card = card } }
+
+    /// 源码那一面改了一处。
+    func wrote(_ range: Range<Int>, _ text: String) {
+        draft.edit(range, with: text)
+        let edit = TextEdit(range: range, text: text)
+        apply(TextChange(edits: [edit]), from: code)
+        scheduleSave()
+    }
+
+    // MARK: 光标在哪里
+
+    /// 第几行第几个字，从 1 数起；选中了多少字。
+    struct Caret: Equatable { var line = 1, column = 1, picked = 0, count = 1, place: Int? }
+
+    @ObservationIgnored private var counting: Task<Void, Never>?
+
+    /// 连着动的时候只数最后一次。
+    func noteCaret() {
+        guard counting == nil else { return }
+        counting = Task {
+            try? await Task.sleep(for: .milliseconds(40))
+            counting = nil
+            guard let select = selection else { return }
+            let words = (isCoding ? code?.raw : nil) ?? surface.map { $0.words.mutableString } ?? draft.text as NSString
+            let end = min(NSMaxRange(select), words.length), start = words.lineRange(for: NSRange(location: end, length: 0)).location
+            let line = (isCoding ? code?.lineNumber(at: end) : nil) ?? draft.lines.line(at: min(pending.known(end), draft.lines.length))
+            let picked = carets.reduce(0) { $0 + Self.length(words, $1.clamped(to: 0..<words.length)) }
+            let now = Caret(line: line + 1, column: Self.length(words, start..<end) + 1, picked: picked, count: carets.count, place: end)
+            if now != caret { caret = now }
+            if waitsForTitles { watchTitles() }
+            model.touched()
+        }
+    }
+
+    /// 有几个字，不算换行。太长的不一个个认，免得选中整篇要等。
+    private static func length(_ words: NSString, _ range: Range<Int>) -> Int {
+        range.count > 100_000 ? range.count : words.substring(with: NSRange(range)).count { !$0.isNewline }
+    }
+
+    /// 跳到第几行第几个字，都从 1 数起。过了头就停在末尾。
+    func go(line: Int, column: Int = 1) {
+        let lines = draft.lines, range = lines.range(of: min(max(line, 1), lines.count) - 1)
+        let text = String(decoding: draft.units[range], as: UTF16.self).prefix { !$0.isNewline }
+        let place = line > lines.count ? lines.length : range.lowerBound + text.prefix(max(0, column - 1)).utf16.count
+        model.leaving()
+        reveal(place..<place)
+        grab()
+    }
+
+    // MARK: 两面
+
+    /// 能用哪几种看法。不是文档的只有源码。
+    var modes: [ViewMode] { isDoc && !draft.isPlain ? ViewMode.allCases : [.code] }
+    /// 是 Markdown，不是别的文字文件。
+    var isDoc: Bool { FileNode.Kind.of(card.file) == .doc }
+
+    func turn(to next: ViewMode) {
+        guard next != mode, modes.contains(next) else { return }
+        finish()
+        keepPlace()
+        isCoding = next == .code || next == .both && isCoding
+        leader = isCoding ? .code : .page
+        mode = next
+    }
+
+    /// 停在哪里、选着什么、是不是正写着，先记下。
+    private func keepPlace() {
+        #if os(macOS)
+        let isWriting = true
+        #else
+        let isWriting = isWriting || isTyping
+        #endif
+        // 上一次还没摆好又换了，照上一次记下的来。
+        if kept?.waiting.contains(mine) == true { return kept!.waiting = [.code, .page] }
+        let perch = isCoding ? code?.perch ?? surface?.perch : surface?.perch ?? code?.perch
+        kept = Kept(perch: perch ?? Perch(), select: selection ?? NSRange(location: 0, length: 0), isWriting: isWriting, waiting: [.code, .page])
+    }
+
+    /// 正在写的是哪一面。
+    private var mine: Side { isCoding ? .code : .page }
+
+    /// 这一面要离开屏幕了：换了标签，或者整层界面换掉重来。
+    func stash(_ side: Side) {
+        finish()
+        if side == mine { keepPlace() }
+    }
+
+    /// 输入法里没定下来的，照现在的样子算数。换一面、换一篇、整篇换掉之前都要先收，不然两面的字对不上。
+    func finish() {
+        guard isComposing else { return settle() }
+        surface?.finish()
+        code?.finish()
+        textChanged()
+    }
+
+    /// 现在停在哪里、用哪种看法，重开时照着放回来。
+    var stance: Stance {
+        let folded = folding ?? code?.shutPlaces ?? []
+        if let kept, kept.waiting.contains(mine) { return Stance(mode: mode, top: kept.perch.place, select: kept.select, folded: folded) }
+        let perch = isCoding ? code?.perch ?? surface?.perch : surface?.perch ?? code?.perch
+        return Stance(mode: mode, top: perch?.place ?? 0, select: selection ?? NSRange(location: 0, length: 0), folded: folded)
+    }
+
+    struct Stance {
+        var mode: ViewMode, top: Int, select: NSRange, folded: [Int]
+    }
+
+    /// 上次关掉应用时停在这里。
+    func restore(_ mode: ViewMode, _ perch: Perch, _ select: NSRange) {
+        let count = draft.text.utf16.count, at = min(select.location, count)
+        // 这一篇用不了的看法，换成用得了的。太大的先看源码，想看排好的自己换。
+        let mode = !modes.contains(mode) || mode != .code && size > Self.mostPage / 5 * 2 ? .code : mode
+        (self.mode, isCoding) = (mode, mode != .page)
+        leader = isCoding ? .code : .page
+        // 电脑上打开就是要写；手机和平板上除了刚新建的，多半是来看的，键盘冒出来要占掉半屏。
+        #if os(macOS)
+        let isWriting = true
+        #else
+        let isWriting = isFresh
+        #endif
+        kept = Kept(perch: Perch(place: min(perch.place, count), part: perch.part, isEnd: perch.isEnd), select: NSRange(location: at, length: min(select.length, count - at)), isWriting: isWriting, waiting: [.code, .page])
+    }
+
+    /// 上次折着的几节，数好哪里能折了再照着折。
+    @ObservationIgnored var folding: [Int]?
+
+    /// 新的一面有了大小，能翻了。返回真就是要它接着写。
+    func settled(_ side: Side) -> Bool {
+        defer { isFirst = false }
+        #if os(macOS)
+        // 头一次打开，除了正在树里一个个点着看的，都是要写。
+        guard kept != nil else { return isFirst && !model.isBrowsing && side == mine }
+        #endif
+        guard var kept, kept.waiting.remove(side) != nil else { return false }
+        let isMine = side == mine
+        self.kept = kept.waiting.isEmpty || mode != .both ? nil : kept
+        switch side {
+        case .code:
+            code?.take([], carets: [Range(kept.select)!], Moves([]))
+            code?.sit(at: kept.perch)
+        case .page:
+            fill(to: kept.perch.place + Self.sight)
+            surface?.rewrite(select: kept.select) { _ in }
+            surface?.sit(at: kept.perch)
+        }
+        noteCaret()
+        if isMine, let goal {
+            self.goal = nil
+            reveal(goal.range, atTop: goal.atTop)
+        }
+        return isMine && kept.isWriting && !model.isBrowsing
+    }
+
+    /// 还没摆好就要翻到哪里。先照离开时的样子放回去，再翻过去，不然会被盖掉。
+    @ObservationIgnored private var goal: (range: Range<Int>, atTop: Bool)?
+
+    @ObservationIgnored private var isFirst = true
+
+    /// 人在这一面翻、写，另一面跟着它。
+    func lead(_ side: Side) {
+        leader = side
+        if side == .code { isCoding = true }
+    }
+
+    func scrolled(_ side: Side) {
+        if side == leader { align() }
+    }
+
+    func align() {
+        guard mode == .both, !isAligning, let surface, let code else { return }
+        isAligning = true
+        defer { isAligning = false }
+        switch leader {
+        case .code:
+            let perch = code.perch
+            fill(to: perch.place + Self.sight)
+            surface.sit(at: perch)
+        case .page: code.sit(at: surface.perch)
+        }
+    }
+
     /// 把攒着的改动告诉 `draft`。输入法还没定下来就先等着。
-    private func settle() {
+    func settle() {
+        code?.settle()
         guard let surface, let change = pending, !surface.isComposing else { return }
         pending = nil
         let text = (surface.words.string as NSString).substring(with: NSRange(change.new))
@@ -221,37 +527,74 @@ final class Editor: NSObject, Unfinished {
         typedAt = change.new.upperBound
         openAt = moved(openAt, change.old, change.new.count)
         shift(change.old, change.new.count)
+        let edit = TextEdit(range: change.old, text: text)
+        let moves = Moves([edit])
+        kept?.follow(moves)
+        if let last = goal { goal = (moves.range(last.range), last.atTop) }
+        code?.take([edit], carets: [], moves)
+        finding.edited(moves)
     }
 
     // MARK: 让屏幕改什么
 
-    /// 回车、退格、加粗这一类。返回假就照系统平常的来。`place` 说的是别处而不是光标那里。
+    /// 回车、退格、加粗这一类。返回假就照系统平常的来。`place` 说的是别处而不是光标那里。`isOwed` 是换走之前就答应了的。
     @discardableResult
-    func press(_ key: TextKey, at place: NSRange? = nil) -> Bool {
+    func press(_ key: TextKey, at place: NSRange? = nil, isOwed: Bool = false) -> Bool {
         settle()
-        guard let surface, !isLocked, !surface.isComposing, pending == nil else { return false }
-        guard var change = draft.press(key, select: Range(place ?? surface.selection)!) else { return false }
+        guard !isLocked, isOwed || admits(isComposing: isComposing), !isComposing, pending == nil, let select = place ?? selection, var change = draft.press(key, select: Range(select)!) else { return false }
         if place != nil { change.select = nil }
         apply(change)
         scheduleSave()
         return true
     }
 
+    /// 几千处一起改的，并成一大段换一次，比一处处挪快得多。
+    private func merged(_ edits: [TextEdit]) -> [TextEdit] {
+        guard edits.count > 2000, let last = edits.first, let first = edits.last else { return edits }
+        let end = last.range.upperBound + edits.reduce(0) { $0 + $1.text.utf16.count - $1.range.count }
+        return [TextEdit(range: first.range.lowerBound..<last.range.upperBound, text: String(decoding: draft.units[first.range.lowerBound..<end], as: UTF16.self))]
+    }
+
     private func step(redo: Bool) {
         settle()
-        guard !isLocked, surface?.isComposing == false, let change = redo ? draft.redo() : draft.undo() else { return }
+        guard !isLocked, !isComposing, admits(), let change = redo ? draft.redo() : draft.undo() else { return }
         apply(change)
         if let range = change.select { bring(range) }
         scheduleSave()
     }
 
+    /// 别处算好的一处或几处改动，算一步撤销。
+    func change(_ change: TextChange) {
+        settle()
+        guard !isLocked, !isComposing, !change.edits.isEmpty else { return }
+        draft.edit(change, from: carets)
+        apply(change)
+        scheduleSave()
+    }
+
+    func words(in range: NSRange) -> String {
+        let text = draft.text as NSString
+        return NSMaxRange(range) <= text.length ? text.substring(with: range) : ""
+    }
+
+    func mark(_ ranges: [Range<Int>], now: Int?) {
+        surface?.mark(ranges, now: now)
+        code?.mark(ranges, now: now)
+    }
+
+    func grab() { if isCoding, let code { code.grab() } else { surface?.grab() } }
+
     /// 放回旧版本。
     func replace(with text: String) {
-        settle()
+        finish()
         guard !isLocked, let change = draft.replace(with: text) else { return }
         apply(change)
         scheduleSave()
     }
+
+    /// 光标在哪里，看是哪一面在写。
+    var selection: NSRange? { isCoding ? code?.selection ?? surface?.selection : surface?.selection ?? code?.selection }
+    var isComposing: Bool { surface?.isComposing == true || code?.isComposing == true }
 
     // MARK: 列出来给人挑
 
@@ -292,8 +635,12 @@ final class Editor: NSObject, Unfinished {
     private func list(_ asking: Asking) -> [Choice] {
         switch asking.kind {
         case .link:
-            let cards = model.docs.lazy.filter { [doc] in $0.id != doc && $0.original == nil && (asking.words.isEmpty || $0.name.localizedStandardContains(asking.words)) }
-            return cards.prefix(12).map { card in Choice(name: card.name, symbol: "doc.text") { [weak self] in self?.link(to: card) } }
+            // 别的来源里的连不过去，不列。
+            let cards = Array(near.lazy.filter { [doc] in $0.id != doc && $0.original == nil && (asking.words.isEmpty || $0.name.localizedStandardContains(asking.words) || $0.stem.localizedStandardContains(asking.words)) }.prefix(12))
+            let twins = Dictionary(cards.map { ($0.name, 1) }, uniquingKeysWith: +)
+            return cards.map { card in
+                Choice(name: card.name, symbol: "doc.text", note: twins[card.name]! > 1 ? card.folder.isEmpty ? model.place(card.place)?.name ?? "/" : card.folder : "") { [weak self] in self?.link(to: card) }
+            }
         case .command:
             let found = FormatItem.commands.filter { $0.matches(asking.words) }
             // 说得正好的排在前面。
@@ -314,17 +661,30 @@ final class Editor: NSObject, Unfinished {
     }
 
     func choose(_ choice: Choice) {
-        guard surface?.isComposing == false else { return }
+        guard surface?.isComposing == false, admits() else { return }
         choice.act()
         if !choices.isEmpty { (asking, choices) = (nil, []) }
+    }
+
+    /// 和这一篇在同一处的。
+    private var near: [DocCard] { model.docs.filter { [place = card.place] in $0.place == place } }
+
+    /// 名字够说清楚是哪一篇的就写名字，同名的写上在哪里。名字里有链接自己要用的字，怎么写都读不回来的，就是空的。
+    private func target(of goal: DocCard) -> String? {
+        let files = Links.Catalog(near.map(\.path)), path = goal.path.hasSuffix(".md") ? String(goal.path.dropLast(3)) : goal.path
+        return [goal.stem, path, "/" + path].first { name in
+            guard let link = analyze("[[\(name)]]").links.first, link.target == name, link.anchor == nil else { return false }
+            return Links.resolve(name, from: card.path, in: files) == [goal.path]
+        }
     }
 
     /// 把正打着的 `[[…` 换成连到这一篇的链接。
     private func link(to card: DocCard) {
         guard let surface, let asking else { return }
-        let end = surface.selection.location, start = asking.at + 2
+        let end = surface.selection.location, name = target(of: card), start = name == nil ? asking.at : asking.at + 2
         let rest = (surface.words.string as NSString).substring(from: end).hasPrefix("]]") ? 2 : 0
-        let text = card.stem + "]]", caret = start + text.utf16.count
+        // 双链写不了的，写成普通的链接，一样点得过去。
+        let text = name.map { $0 + "]]" } ?? String(Links.picture(card.path, from: self.card.path, label: card.name).dropFirst()), caret = start + text.utf16.count
         apply(TextChange(edits: [TextEdit(range: start..<end + rest, text: text)], select: caret..<caret), isFresh: true)
         scheduleSave()
     }
@@ -364,15 +724,37 @@ final class Editor: NSObject, Unfinished {
 
     func reveal(_ spot: AppModel.Spot) {
         switch spot {
-        case let .words(range): reveal(range)
+        case let .words(range):
+            reveal(range)
+            flash(range)
         case let .heading(anchor): reveal(heading: anchor)
         }
     }
 
-    func reveal(_ heading: Heading) { reveal(heading.range.lowerBound..<heading.range.lowerBound, atTop: true) }
+    func reveal(_ heading: Heading) {
+        reveal(heading.range.lowerBound..<heading.range.lowerBound, atTop: true)
+        flash(heading.range)
+    }
+
+    /// 跳到的那一处亮一下。刚打开的要等排好了才知道在哪里。
+    private func flash(_ range: Range<Int>) {
+        guard !range.isEmpty else { return }
+        Task {
+            try? await Task.sleep(for: .milliseconds(80))
+            if mode != .code { surface?.flash(range) }
+            if mode != .page { code?.flash(range) }
+        }
+    }
 
     /// 翻到这一处，光标也过去。
     func reveal(_ range: Range<Int>, atTop: Bool = false) {
+        // 别处算好的位置，可能是改之前的。
+        let range = range.clamped(to: 0..<draft.units.count)
+        if let kept, kept.waiting.contains(mine) { goal = (range, atTop) }
+        if let code {
+            code.take([], carets: [range], Moves([]))
+            code.show(NSRange(range), atTop: atTop)
+        }
         guard let surface, range.upperBound <= surface.words.length else { return }
         surface.rewrite(select: NSRange(location: range.lowerBound, length: 0)) { _ in }
         repaint()
@@ -383,22 +765,29 @@ final class Editor: NSObject, Unfinished {
     private func bring(_ range: Range<Int>, atTop: Bool = false) {
         fill(to: range.upperBound + Self.sight)
         surface?.show(NSRange(range), atTop: atTop)
+        if isCoding { code?.show(NSRange(range), atTop: atTop) }
     }
 
-    /// `isFresh` 的还没告诉过 `draft`。
-    private func apply(_ change: TextChange, isFresh: Bool = false) {
-        guard let surface else { return }
+    /// `isFresh` 的还没告诉过 `draft`。`from` 那一面已经是改过的样子了。
+    func apply(_ change: TextChange, isFresh: Bool = false, from source: (any CodeSurface)? = nil) {
         if isFresh { for edit in change.edits { draft.edit(edit.range, with: edit.text) } }
-        // 从后往前排的，挨个改过去位置不会错。没说选中哪里，光标就跟着原来的字走。
-        let select = change.select.map { NSRange($0) } ?? change.edits.reduce(surface.selection) { $0.following($1) }
+        let edits = merged(change.edits), moves = Moves(change.edits)
+        kept?.follow(moves)
+        if let last = goal { goal = (moves.range(last.range), last.atTop) }
+        if source == nil { code?.take(edits, carets: isCoding ? change.carets : [], moves) }
+        finding.edited(moves)
+        guard let surface else { return refreshState() }
+        // 没说选中哪里，光标就跟着原来的字走。
+        let select = change.select.map { NSRange($0) } ?? moves.range(surface.selection)
         isOwn = true
+        // 从后往前排的，挨个改过去位置不会错。
         surface.rewrite(select: select) { text in
-            for edit in change.edits { text.replaceCharacters(in: NSRange(edit.range), with: edit.text) }
+            for edit in edits { text.replaceCharacters(in: NSRange(edit.range), with: edit.text) }
         }
         isOwn = false
         if let select = change.select, select.isEmpty { typedAt = select.lowerBound }
-        openAt = change.edits.reduce(openAt) { moved($0, $1.range, $1.text.utf16.count) }
-        for edit in change.edits { shift(edit.range, edit.text.utf16.count) }
+        if openAt != Self.nowhere { openAt = moves.range(openAt) }
+        for edit in edits { shift(edit.range, edit.text.utf16.count) }
         repaint()
         if isFocusing, isWriting, let place = change.select?.lowerBound { surface.center(place) }
         refreshState()
@@ -562,10 +951,7 @@ final class Editor: NSObject, Unfinished {
         text.enumerateAttribute(.look, in: NSRange(location: 0, length: text.length)) { value, range, _ in
             if let look = value as? LineLook, look.block == .credential, look.isFolded { hidden.append(range) }
         }
-        if hidden.isEmpty { return nil }
-        let words = NSMutableString(string: text.string)
-        for range in hidden { words.replaceOccurrences(of: "[^\n]", with: "•", options: .regularExpression, range: range) }
-        return words as String
+        return hidden.isEmpty ? nil : Self.masked(text.string, hidden)
     }
 
     func goal(at place: Int) -> Goal? {
@@ -606,7 +992,7 @@ final class Editor: NSObject, Unfinished {
 
     /// 附件放在这一篇旁边的“附件”里，引用照相对路径写，换别的软件打开也看得到。
     func insert(image: PlatformImage) {
-        guard !isLocked, let (name, bytes) = image.file else { return }
+        guard !isLocked, admits(), let (name, bytes) = image.file else { return }
         Task { await model.attempt { try await attach(bytes, name: name, folder: "附件") } }
     }
 
@@ -614,7 +1000,7 @@ final class Editor: NSObject, Unfinished {
     @discardableResult
     func insert(files: [URL]) -> Bool {
         let pictures = files.filter { UTType(filenameExtension: $0.pathExtension)?.conforms(to: .image) == true }
-        guard !pictures.isEmpty, !isLocked else { return false }
+        guard !pictures.isEmpty, !isLocked, admits() else { return false }
         Task {
             await model.attempt {
                 for url in pictures {
@@ -629,7 +1015,7 @@ final class Editor: NSObject, Unfinished {
 
     /// 手写里认出来的字写进引用它的说明里，搜索就找得到。`last` 是上回认出来的。
     func describe(_ path: String, as words: String, was last: String) async {
-        while surface?.isComposing == true { try? await Task.sleep(for: .milliseconds(500)) }
+        while isComposing { try? await Task.sleep(for: .milliseconds(500)) }
         settle()
         guard !isLocked, let text = Links.describe(path, in: draft.text, at: card.path, as: words, was: last), let change = draft.replace(with: text) else { return }
         apply(change)
@@ -641,15 +1027,21 @@ final class Editor: NSObject, Unfinished {
     func attach(_ bytes: Data, name: String, folder: String) async throws -> String {
         let folder = card.folder.isEmpty ? folder : card.folder + "/" + folder
         let path = try await model.library.attach(bytes, name: name, folder: folder, in: card.place)
-        press(.insert(block: Links.picture(path, from: card.path)))
+        // 正选着字就等一等，不然文件放好了，正文里却没有它。
+        while isComposing { try await Task.sleep(for: .milliseconds(200)) }
+        press(.insert(block: Links.picture(path, from: card.path)), isOwed: true)
         return path
     }
 
     // MARK: 存
 
     /// 停笔一小会儿就存，一直不停笔也最多隔五秒。
-    private func scheduleSave() {
+    func scheduleSave() {
         refreshState()
+        if !isWaiting {
+            isWaiting = true
+            model.tabs.keep(doc)
+        }
         let now = ContinuousClock.now, since = unsavedSince ?? now
         unsavedSince = since
         save(after: min(.milliseconds(800), max(.zero, since + .seconds(5) - now)))
@@ -663,33 +1055,100 @@ final class Editor: NSObject, Unfinished {
         }
     }
 
-    /// 一次只存一份，存的时候又写了字就接着再存。
-    func save() async {
-        settle()
+    /// 自己就会写进文件。关了的话要按 ⌘S 才写，平时只留底稿。
+    static var savesItself: Bool { UserDefaults.standard.object(forKey: "savesItself") as? Bool ?? true }
+
+    /// 停笔了、切走了、要关窗口了。
+    func save() async { Self.savesItself ? await saveNow() : await keepAside() }
+
+    /// 不要没存的那些字，回到文件里的样子。
+    func discard() async {
+        finish()
+        if let change = draft.replace(with: saved.text) { apply(change) }
+        await saveNow()
+    }
+
+    /// 存、重读、并进别处的，一次只做一样，不然你一版我一版对不上。
+    private func alone(_ work: @escaping () async -> Void) async {
         while let writing { await writing.value }
-        unsavedSince = nil
-        guard draft.text != saved.text else { return await calm() }
-        // 存完由它自己把 `writing` 清掉。留给等着的人清，别的等着的人先醒来，看到的还是这一次，就在原地打转了。
-        let work = Task {
-            await write()
+        // 做完由它自己把 `writing` 清掉。留给等着的人清，别的等着的人先醒来，看到的还是这一次，就在原地打转了。
+        let one = Task {
+            await work()
             writing = nil
         }
-        writing = work
-        await work.value
-        refreshState()
+        writing = one
+        await one.value
+    }
+
+    /// 存的时候又写了字就接着再存。
+    func saveNow() async {
+        await alone { [self] in
+            settle()
+            unsavedSince = nil
+            if draft.text != saved.text { await write() }
+        }
+        await calm()
+    }
+
+    // MARK: 编码
+
+    /// 从外面贴进来的，换行照这一篇的来。
+    func fitted(_ words: String) -> String { Coding(.utf8, coding.newline == .crlf ? .crlf : .lf).unify(words) }
+
+    /// 改存成别的编码、别的换行，马上写进文件。存不下的字说清楚是哪一个，文件不动。
+    func recode(_ new: Coding) async {
+        guard new != coding, !isLocked else { return }
+        finish()
+        await alone { [self] in
+            await model.attempt {
+                while true {
+                    let text = draft.text
+                    switch try await model.library.save(doc, text: text, from: saved.version, coding: new) {
+                    case let .written(version):
+                        (coding, saved, trouble, hasRescue) = (new, (text, version), nil, false)
+                        return model.store.wrote(doc, by: ear)
+                    case let .changedOnDisk(theirs, version):
+                        guard try await takeIn(theirs, version) else { throw Trouble(.other, "“\(card.name)”刚在别处改过，等它合好了再改一次") }
+                    }
+                }
+            }
+        }
+        await rest()
+    }
+
+    /// 认错了编码，照人说的重新读。读不通就还是原来的样子。
+    func reread(as encoding: TextCodec.Encoding) async {
+        finish()
+        // 重读会把没存进去的盖掉，得先存好。
+        for _ in 0..<5 {
+            if Self.savesItself { await saveNow() }
+            guard draft.text == saved.text else { break }
+            await alone { [self] in
+                await model.attempt {
+                    let fresh = try await model.library.reopen(doc, as: encoding)
+                    // 读的时候又写了字，这一份就不算。
+                    settle()
+                    guard !isComposing, draft.text == saved.text else { return }
+                    (coding, saved) = (fresh.coding, (fresh.text, fresh.version))
+                    if let change = draft.replace(with: fresh.text) { apply(change) }
+                }
+            }
+            if draft.text == saved.text { return await calm() }
+        }
+        if trouble == nil { model.trouble = "“\(card.name)”还有没存的字，存好了再换编码" }
+        await rest()
     }
 
     private func write() async {
         do {
             while draft.text != saved.text {
                 let text = draft.text
-                switch try await model.library.save(doc, text: text, from: saved.version) {
+                switch try await model.library.save(doc, text: text, from: saved.version, coding: coding) {
                 case let .written(version):
-                    saved = (text, version)
+                    (saved, hasRescue) = ((text, version), false)
                     model.store.wrote(doc, by: ear)
                 case let .changedOnDisk(theirs, version):
-                    guard surface?.isComposing != true else { return scheduleSave() }
-                    try await takeIn(theirs, version)
+                    guard try await takeIn(theirs, version) else { return scheduleSave() }
                 }
             }
             trouble = nil
@@ -704,58 +1163,94 @@ final class Editor: NSObject, Unfinished {
         trouble = why
         do {
             try await model.library.rescue(rescue)
+            hasRescue = true
             if !isKnown { model.trouble = why.message }
-        } catch { model.trouble = "\(why.message)。这台设备上也留不下，先把字拷贝出来：\(error.localizedDescription)" }
+        } catch { model.trouble = "\(why.message)。\(Self.lost(error))" }
         save(after: .seconds(30))
     }
 
+    private static func lost(_ error: any Error) -> String { "这台设备上也留不下，先把字拷贝出来：\(error.localizedDescription)" }
+
     private var rescue: Rescue { Rescue(card, text: draft.text, base: saved.text, version: saved.version) }
 
+    /// 不写进文件，只在应用自己这里留一份。
     func keepAside() async {
         settle()
-        if draft.text != saved.text { try? await model.library.rescue(rescue) }
+        guard draft.text != saved.text else { return await calm() }
+        do {
+            try await model.library.rescue(rescue)
+            hasRescue = true
+        } catch { model.trouble = "“\(card.name)”还没存。\(Self.lost(error))" }
     }
 
-    /// 没有要存的。改回了原样，留着的那份就不要了。
+    /// 存好了，或者改回了原样，留着的那份就不要了。还有没存的就接着等。
     private func calm() async {
-        if trouble != nil {
-            trouble = nil
-            await model.library.forgetRescue(doc)
+        isWaiting = draft.text != saved.text
+        if !isWaiting {
+            (trouble, unsavedSince) = (nil, nil)
+            if hasRescue {
+                hasRescue = false
+                await model.library.forgetRescue(doc)
+            }
         }
         refreshState()
     }
 
+    /// 别的事做完了：没有要存的就算了，有就接着存。
+    private func rest() async { draft.text == saved.text ? await calm() : scheduleSave() }
+
     /// 存不进去的字已经另存了一份，这一篇回到磁盘上的样子。
     func letGo() async {
-        settle()
+        finish()
         if let change = draft.replace(with: saved.text) { apply(change) }
         await save()
     }
 
-    /// 别处改过这一篇，并进来。输入法还没定下来，就等存的时候再说。
-    private func catchUp() async {
-        settle()
-        pictures.forget()
-        while let writing { await writing.value }
-        guard surface?.isComposing != true, pending == nil else { return }
-        await model.attempt {
-            let fresh = try await model.library.open(doc)
-            card = fresh.card
-            if fresh.version != saved.version { try await takeIn(fresh.text, fresh.version) }
+    /// 别处改过这一篇，并进来。输入法还没定下来，就等它定下来。
+    private func catchUp() {
+        isBehind = true
+        guard catching == nil else { return }
+        catching = Task {
+            defer { catching = nil }
+            while isBehind, !Task.isCancelled {
+                isBehind = false
+                pictures.forget()
+                await alone { [self] in
+                    await model.attempt {
+                        let fresh = try await model.library.open(doc)
+                        if fresh.version != saved.version, try await !takeIn(fresh.text, fresh.version) { return isBehind = true }
+                        (card, coding) = (fresh.card, fresh.coding)
+                    }
+                }
+                while isComposing, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(200)) }
+                await rest()
+            }
         }
-        scheduleSave()
     }
 
-    /// 两边改的合成一份。合不到一起，我写的留在这里，别处的另存一份，两份都在。
-    private func takeIn(_ theirs: String, _ version: String) async throws {
-        settle()
-        if case let .merged(text) = Merge.text(base: saved.text, mine: draft.text, theirs: theirs) {
-            saved = (theirs, version)
-            if let change = draft.replace(with: text) { apply(change) }
-        } else {
-            let name = Library.clashName(for: card.path, device: DeviceName.current)
-            _ = try await model.library.create(in: card.place, folder: card.folder, name: name, text: theirs)
-            saved = (theirs, version)
+    /// 两边改的合成一份。合不到一起，我写的留在这里，别处的另存一份，两份都在。输入法里的字还没定下来就不动，返回假。
+    private func takeIn(_ theirs: String, _ version: String) async throws -> Bool {
+        while true {
+            settle()
+            if isComposing { return false }
+            let mine = draft.text, base = saved.text
+            // 几十兆的合起来要一会儿，不在这里等。
+            let result = mine == base ? .merged(theirs) : await Task.detached { Merge.text(base: base, mine: mine, theirs: theirs) }.value
+            settle()
+            if isComposing { return false }
+            // 合的时候又写了字，重来。
+            guard draft.text == mine else { continue }
+            if case let .merged(text) = result {
+                saved = (theirs, version)
+                // 别处改的标题，链接由那边跟着改，这里不问。
+                titles = nil
+                if let change = draft.replace(with: text) { apply(change) }
+            } else {
+                let name = Library.clashName(for: card.path, device: DeviceName.current)
+                _ = try await model.library.create(in: card.place, folder: card.folder, name: name, text: theirs)
+                saved = (theirs, version)
+            }
+            return true
         }
     }
 
@@ -763,12 +1258,23 @@ final class Editor: NSObject, Unfinished {
         (canUndo, canRedo) = (draft.canUndo, draft.canRedo)
         outlining?.cancel()
         outlining = Task {
-            try? await Task.sleep(for: .milliseconds(300))
+            // 大文件停久一点再数，不和打字抢。
+            try? await Task.sleep(for: .milliseconds(size > 1 << 20 ? 1500 : 300))
             guard !Task.isCancelled else { return }
-            let text = draft.text
-            let (headings, count) = await Task.detached { (analyze(text).headings, text.count { !$0.isWhitespace }) }.value
+            if let code {
+                let (units, lines, language) = (draft.units, draft.lines, tongue)
+                let work = Task.detached { try Folds.Section.all(in: units, lines: lines, language: language) }
+                let folds = try? await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
+                guard !Task.isCancelled else { return }
+                if let folds, lines == draft.lines { code.know(folds) }
+                if let places = folding, !places.isEmpty { code.shutPlaces = places }
+                folding = nil
+            }
+            let text = draft.text, isPlain = draft.isPlain
+            let (headings, count) = await Task.detached { (isPlain ? [] : analyze(text).headings, text.count { !$0.isWhitespace }) }.value
             guard !Task.isCancelled else { return }
             (self.headings, self.count) = (headings, count)
+            watchTitles()
         }
     }
 }
@@ -799,18 +1305,29 @@ extension Editor: @preconcurrency NSTextStorageDelegate, @preconcurrency NSTextL
     }
 }
 
-extension NSRange {
-    /// 前面的字多了少了，选区跟着挪；选中的字被换掉了，就停在换过的后面。
-    func following(_ edit: TextEdit) -> NSRange {
-        let (start, end) = (edit.range.lowerBound, edit.range.upperBound), grown = edit.text.utf16.count - (end - start)
-        let move = { (place: Int) in place <= start ? place : place >= end ? place + grown : start + edit.text.utf16.count }
-        let (from, to) = (move(location), move(NSMaxRange(self)))
-        return NSRange(location: from, length: to - from)
+extension Editor.Pending? {
+    /// 编辑器手里的位置，在屏幕上是哪里；反过来也要能算。
+    func shown(_ place: Int) -> Int {
+        guard let change = self, place >= change.old.upperBound else { return place }
+        return place + change.new.count - change.old.count
+    }
+
+    func known(_ place: Int) -> Int {
+        guard let change = self, place > change.new.lowerBound else { return place }
+        return place >= change.new.upperBound ? place - change.new.count + change.old.count : min(place, change.old.upperBound)
+    }
+
+    /// 连着几处合成一段。
+    mutating func hear(_ edited: NSRange, _ delta: Int) {
+        let now = edited.location..<NSMaxRange(edited), before = edited.location..<(NSMaxRange(edited) - delta)
+        guard let last = self else { return self = Editor.Pending(old: before, new: now) }
+        let start = min(last.new.lowerBound, before.lowerBound), end = max(last.new.upperBound, before.upperBound)
+        self = Editor.Pending(old: start..<last.old.upperBound + end - last.new.upperBound, new: start..<end + delta)
     }
 }
 
 extension PageStyle: @MainActor Equatable {
     static func == (a: PageStyle, b: PageStyle) -> Bool {
-        a.skin == b.skin && a.size == b.size && a.width == b.width && a.margin == b.margin && a.isCompact == b.isCompact && a.isSource == b.isSource
+        a.skin == b.skin && a.size == b.size && a.width == b.width && a.margin == b.margin && a.isCompact == b.isCompact
     }
 }

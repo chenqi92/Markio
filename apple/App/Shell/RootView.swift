@@ -8,18 +8,32 @@ struct RootView: View {
     @State private var seat = Seat()
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var width
+    @Environment(\.scenePhase) private var phase
+    private var isFront: Bool { phase == .active }
+    #else
+    @Environment(\.appearsActive) private var isFront
     #endif
 
     var body: some View {
         @Bindable var seat = seat
         Group {
             #if os(iOS)
-            if width == .compact { PhoneTabs().onAppear { model.isSplit = false } } else { Desk() }
+            if width == .compact {
+                PhoneTabs().onAppear { model.isDesk = false }.task(id: model.isLoaded) { if model.isLoaded { await model.restore() } }
+            } else { DeskView() }
             #else
-            Desk().frame(minWidth: 720, minHeight: 480)
+            DeskView().frame(minWidth: 720, minHeight: 480)
             #endif
         }
+        .modifier(QuickLayer())
         .environment(seat)
+        .onChange(of: skin.id, initial: true) { model.join(seat, skin) }
+        .onChange(of: isFront, initial: true) { if isFront || model.rank == 0 { model.store.raise(model) } }
+        #if os(macOS)
+        .background { WindowGrip { model.comeUp = $0 } closing: { model.store.lower(model) }.accessibilityHidden(true) }
+        #endif
+        // 读到了才算打开过，这时候“最近打开”里才有它。
+        .onChange(of: seat.editor(model.doc)?.doc) { Task { await model.store.loadMarks() } }
         #if os(iOS)
         // 挂在最外面，写到一半开合也还在。
         .fullScreenCover(item: $seat.ink) { InkPad(pad: $0).environment(\.skin, skin) }
@@ -36,7 +50,7 @@ private struct PhoneTabs: View {
     var body: some View {
         TabView(selection: .init(get: { page }, set: { model.section = section($0) })) {
             Tab("书架", systemImage: "books.vertical", value: Page.shelf) { stack(.shelf) { ShelfScreen() } }
-            Tab("文档", systemImage: "doc.text", value: Page.all) { stack(.all) { DocList(section: .all) } }
+            Tab("文件", systemImage: "folder", value: Page.all) { stack(.all) { FilesScreen(folder: nil) } }
             Tab("待办", systemImage: "checklist", value: Page.todos) { stack(.todos) { TodoScreen() } }
             Tab(value: Page.search, role: .search) { stack(.search) { SearchScreen() } }
         }
@@ -66,21 +80,28 @@ private struct PhoneTabs: View {
             root().navigationDestination(for: Step.self) { step in
                 switch step {
                 case .section(.bin): BinScreen()
+                case let .folder(own): FilesScreen(folder: own)
                 case let .section(section): DocList(section: section)
                 // 写的时候不留底栏，整屏都给字。
-                case let .doc(id): EditorScreen(doc: id).toolbarVisibility(.hidden, for: .tabBar)
+                case let .doc(id): DocView(doc: id).toolbarVisibility(.hidden, for: .tabBar)
                 }
             }
         }
     }
 
-    private enum Step: Hashable { case section(AppModel.Section), doc(DocID) }
+    private enum Step: Hashable { case section(AppModel.Section), folder(Where), doc(DocID) }
 
     private var path: [Step] {
         var steps: [Step] = []
         if let section = model.section {
             switch section {
             case .book, .place, .tag, .bin: steps.append(.section(section))
+            case .all:
+                switch model.inside {
+                case .all: steps.append(.section(.all))
+                case let .folder(own): steps += layers(own).map(Step.folder)
+                case nil: break
+                }
             default: break
             }
         }
@@ -88,56 +109,29 @@ private struct PhoneTabs: View {
         return steps
     }
 
+    /// 从最外面走到这一层，一路经过的。只有一处来源时，它自己就是最外面。
+    private func layers(_ own: Where) -> [Where] {
+        var (out, next) = ([Where](), Where?.some(own))
+        while let folder = next, !(folder.path.isEmpty && model.places.count == 1) {
+            out.insert(folder, at: 0)
+            next = folder.above
+        }
+        return out
+    }
+
     private func go(to path: [Step]) {
         if !path.contains(where: { if case .doc = $0 { true } else { false } }) { model.doc = nil }
-        if path.isEmpty { model.section = model.root }
+        if path.isEmpty { return model.section = model.root }
+        guard model.section == .all else { return }
+        // 退了几层，就停在剩下的最里面那一层。
+        let inside = path.compactMap { step -> AppModel.Inside? in
+            switch step {
+            case let .folder(own): .folder(own)
+            case .section(.all): .all
+            default: nil
+            }
+        }.last
+        if inside != model.inside { model.inside = inside }
     }
 }
 #endif
-
-/// 平板、展开的折叠屏和电脑。
-private struct Desk: View {
-    @Environment(AppModel.self) private var model
-    @Environment(\.skin) private var skin
-    @State private var columns = NavigationSplitViewVisibility.automatic
-
-    var body: some View {
-        NavigationSplitView(columnVisibility: $columns) {
-            Sidebar().navigationSplitViewColumnWidth(min: 210, ideal: 232, max: 300)
-        } detail: {
-            NavigationStack {
-                GeometryReader { room in
-                    // 放得下就列表和正文并排，放不下一次看一样。
-                    let isWide = room.size.width >= 860 && model.section != .shelf
-                    HStack(spacing: 0) {
-                        if isWide || model.doc == nil {
-                            middle.frame(width: isWide ? 300 : nil)
-                        }
-                        if isWide { skin.color(.line).frame(width: skin.lineWidth).ignoresSafeArea() }
-                        if let doc = model.doc {
-                            EditorScreen(doc: doc, back: isWide ? nil : { model.doc = nil }, name: isWide ? model.section.map(model.title(of:)) : model.card(doc)?.stem).id(doc)
-                        } else if isWide {
-                            skin.color(.page).ignoresSafeArea().task(id: model.section) { model.showFirst() }
-                        }
-                    }
-                    .onChange(of: room.size.width >= 860, initial: true) { model.isSplit = $1 }
-                }
-            }
-        }
-        .navigationSplitViewStyle(.balanced)
-        #if os(macOS)
-        // 顶栏不另铺底色，接着纸的颜色。
-        .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
-        #endif
-    }
-
-    @ViewBuilder private var middle: some View {
-        switch model.section ?? .shelf {
-        case .shelf: ShelfScreen()
-        case .todos: TodoScreen()
-        case .search: SearchScreen()
-        case .bin: BinScreen()
-        case let section: DocList(section: section).id(section)
-        }
-    }
-}

@@ -4,10 +4,16 @@ import SwiftUI
 typealias PlatformColor = NSColor
 typealias PlatformFont = NSFont
 typealias PlatformImage = NSImage
+typealias PlatformView = NSView
+typealias PlatformBezier = NSBezierPath
+typealias PlatformEdits = NSTextStorageEditActions
 #else
 typealias PlatformColor = UIColor
 typealias PlatformFont = UIFont
 typealias PlatformImage = UIImage
+typealias PlatformView = UIView
+typealias PlatformBezier = UIBezierPath
+typealias PlatformEdits = NSTextStorage.EditActions
 #endif
 
 /// 一套主题。数据来自 `design/themes`，各平台读同一份，这里只负责变成系统的颜色和字体。

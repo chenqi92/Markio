@@ -71,12 +71,13 @@ enum Exporter {
 
     /// 选中了几段就只拷那几段。
     static func copy(_ editor: Editor, asCode: Bool) async {
-        let range = editor.surface?.selection ?? NSRange(), whole = editor.draft.text as NSString
-        let text = range.length > 0 && NSMaxRange(range) <= whole.length ? whole.substring(with: range) : editor.draft.text
+        let text = editor.picked
+        // 选中的全是账号块，剪贴板里原来的东西也别动。
+        guard text.contains(where: { !$0.isWhitespace }) else { return }
         let body = await write(text, editor, isPaper: false).trimmingCharacters(in: .newlines)
         let html = "<meta charset=\"utf-8\">" + body
         #if os(macOS)
-        let board = NSPasteboard.general
+        let board = Clip.board
         board.clearContents()
         if asCode { board.setString(body, forType: .string) } else {
             board.setString(html, forType: .html)

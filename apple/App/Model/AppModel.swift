@@ -15,6 +15,11 @@ final class AppModel {
         case book(Book.ID), place(Place.ID), tag(String)
     }
 
+    /// 打开哪一篇的哪里。写明是哪一篇，正让开的那一篇就不会抢先收走。
+    struct Goal: Equatable {
+        var doc: DocID, spot: Spot
+    }
+
     enum Spot: Equatable {
         case words(Range<Int>), heading(String)
     }
@@ -25,26 +30,91 @@ final class AppModel {
     var section: Section? = .shelf {
         didSet {
             switch section {
-            case .shelf, .all, .todos, .search: root = section ?? .shelf
+            case .shelf, .all, .todos, .search:
+                // 再点一下底栏的“文件”，回到最外面一层。
+                if section == .all { inside = nil }
+                root = section ?? .shelf
             default: break
             }
         }
     }
     /// 文集、标签这些是从哪一页走进去的，退出来还回到那里。
     private(set) var root = Section.shelf
-    /// 列表和正文并排放得下。
-    @ObservationIgnored var isSplit = false
-    /// 正打开的一篇。
-    var doc: DocID?
+    /// 手机上在“文件”里走到了哪一层。
+    var inside: Inside?
+    enum Inside: Hashable { case folder(Where), all }
+    /// 正打开的一篇。电脑和平板上，空的就是停在书架这一边。
+    var doc: DocID? {
+        didSet {
+            guard doc != oldValue else { return }
+            turned(oldValue, doc)
+            hurry()
+            if let doc, isDesk { tabs.use(doc) }
+            // 手机上没有标签，看完离开就是关掉，下次点进来还在原处。
+            if !isDesk, let oldValue, let card = known(oldValue) {
+                keepView(oldValue)
+                tabs.leave(card)
+            }
+            touched()
+        }
+    }
+    /// 从哪一篇换到哪一篇。由拿着编辑器的那一层给，不等界面来说。
+    @ObservationIgnored var turned: (_ old: DocID?, _ new: DocID?) -> Void = { _, _ in }
+    /// 只有一篇的窗口：没有侧栏、标签和书架。
+    let isAlone: Bool
+    /// 开着的标签。手机上没有，一次只看一篇。
+    let tabs = Tabs()
+    let side = SideState()
+    var isDesk = false
+    /// 第几个到前面来的，大的在前。没开着的、只有一篇的是零。
+    @ObservationIgnored var rank = 0
+    /// 把这个窗口拿到最前面来，由窗口自己给。
+    @ObservationIgnored var comeUp: () -> Void = {}
+    /// 上次开着的放回来过了，从这以后才记。
+    @ObservationIgnored var isRestored = false
+    /// 正在树里、搜索里一个一个点着看，光标留在那边。
+    @ObservationIgnored var isBrowsing = false
+    /// 打开过的、不在书架里的：文字文件，和单独打开的。
+    @ObservationIgnored private var papers: [DocID: DocCard] = [:]
+    private var trail = Trail()
+    /// 正要去的那一个。读得慢的回来时已经又点了别的，就不算了。
+    @ObservationIgnored private var heading: AnyHashable?
+    /// 正开着的那一篇，光标在哪里。
+    @ObservationIgnored var here: () -> Int = { 0 }
     /// 打开以后翻到哪里：搜索、反向链接、指到某一节的链接点进来用。
-    var spot: Spot?
+    var goal: Goal?
     /// 要起名字的新文集，放在哪个来源里。
     var naming: Place.ID?
     /// 正要改名的、正要删掉的文集。
     var renaming: Book?
     var trashing: Book?
+    /// 要删掉的文件，里面有装着东西的文件夹，等一句准话。
+    var throwing: [Where] = []
+    /// 正在挑移动到哪里。
+    var moving: [Where] = []
+    /// 正给哪个标题换说法。
+    var retitling: RetitleAsk?
+    /// 正要带走哪几篇。
+    var handing: HandoffAsk?
+    /// 打开以后顺手翻出以前的版本。
+    var historyOf: DocID?
+    #if os(iOS)
+    /// 正用系统的预览看着的文件。
+    var previewing: URL?
+    #endif
+    /// 开着快速打开那个框。
+    var quick: QuickOpen.Ask?
+    @ObservationIgnored var noting: Task<Void, Never>?
+    /// 正开着的那一篇停在哪里、用哪种看法，由拿着编辑器的那一层给。
+    @ObservationIgnored var stance: (DocID) -> Editor.Stance? = { _ in nil }
+    /// 要关的这几个标签里有没存的字，等人说存不存。
+    var closing: Set<DocID> = []
     /// 正在挑要打开的文件。
     var isPicking = false
+    #if os(iOS)
+    /// 正要另存的，挑好放在哪里就写。
+    var copying: Copying?
+    #endif
     /// 开着设置那一页。
     var isSetting = false
     /// 正在添加、修、断开哪个来源。
@@ -52,10 +122,7 @@ final class AppModel {
     /// 刚新建的那一篇，打开就能写，不用再点一下。
     @ObservationIgnored var fresh: DocID?
 
-    /// 正在扔掉的，列表里还没来得及去掉。
-    @ObservationIgnored private var going: DocID?
-
-    init(_ store: Store, doc: DocID? = nil) { (self.store, self.doc) = (store, doc) }
+    init(_ store: Store, doc: DocID? = nil) { (self.store, self.doc, isAlone) = (store, doc, doc != nil) }
 
     var library: Library { store.library }
     var places: [Place] { store.places }
@@ -81,7 +148,7 @@ final class AppModel {
 
     // MARK: 取
 
-    func card(_ id: DocID) -> DocCard? { docs.first { $0.id == id } }
+    func card(_ id: DocID) -> DocCard? { store.cards[id] }
 
     /// 合不上的另一份，原来那篇叫什么。
     func clashName(_ copy: DocCard) -> String { copy.original.flatMap(card)?.name ?? copy.name }
@@ -125,15 +192,6 @@ final class AppModel {
     /// 几个来源看着不一样时，才值得说一篇在哪里。
     var showsPlaces: Bool { Set(places.map(\.symbol)).count > 1 }
 
-    /// 列表和正文并排时，选了一栏就先摆出第一篇，不留一大片空白。
-    func showFirst() {
-        guard doc == nil, let section else { return }
-        switch section {
-        case .all, .book, .place: if let first = docs(in: section).first(where: { $0.id != going }) { show(first.id) }
-        default: break
-        }
-    }
-
     // MARK: 做
 
     private static let nowhere = "没有能写的来源，先添加一个文件夹"
@@ -147,20 +205,36 @@ final class AppModel {
         }
     }
 
-    /// 在正看着的那个文集里新建一篇。
+    /// 新的放到正看着的地方：停在哪个文集、哪个来源里，就在那里；不然是树里停着的那个文件夹。都不能写，才放到头一个能写的来源。
+    var room: Where? {
+        let isInside = switch section {
+        case .book, .place: doc == nil || !isDesk
+        default: false
+        }
+        if isInside, let own = room(in: section) { return Where(place: own.place, path: own.folder) }
+        if !isDesk, section == .all, case let .folder(own) = inside, isWritable(own.place) { return own }
+        if isDesk, let own = side.tree.room, isWritable(own.place), own.path.isEmpty || node(own)?.kind == .folder { return own }
+        return writable.first.map { Where(place: $0.id, path: "") }
+    }
+
+    /// 在正看着的地方新建一篇。
     func newDoc() async {
-        guard let room = room(in: section) ?? room(in: nil) else { return trouble = Self.nowhere }
-        await create(in: room.place, folder: room.folder, name: "未命名", text: "")
+        guard let room else { return trouble = Self.nowhere }
+        await create(in: room.place, folder: room.path, name: "未命名", text: "")
     }
 
     /// 今天的日记，有就打开，没有就新建。
     func today() async {
         guard let place = writable.first?.id else { return trouble = Self.nowhere }
-        let day = Date.now.formatted(.iso8601.year().month().day().dateSeparator(.dash))
-        if let card = docs.first(where: { $0.place == place && $0.path == "日记/\(day).md" }) { return show(card.id) }
+        let day = Self.day(.now)
+        // 刚同步下来、还没列进来的也算有了，不另外再建一篇。
+        if let id = try? await library.id(of: "日记/\(day).md", in: place) { return await head(for: id, nil, false) { id } }
         let title = Date.now.formatted(.dateTime.locale(Locale(identifier: "zh-Hans")).month().day().weekday(.wide))
         await create(in: place, folder: "日记", name: day, text: "# \(title)\n\n")
     }
+
+    /// 这里的日历上是哪一天。
+    static func day(_ date: Date, _ zone: TimeZone = .current) -> String { date.formatted(Date.ISO8601FormatStyle(timeZone: zone).year().month().day().dateSeparator(.dash)) }
 
     func create(in place: Place.ID, folder: String, name: String, text: String) async {
         let card = await attempt { try await library.create(in: place, folder: folder, name: name, text: text) }
@@ -173,14 +247,156 @@ final class AppModel {
     /// 写完离开了。没收拾成也不要紧，还是原来的样子。
     func tidy(_ id: DocID) async { try? await library.tidy(id) }
 
-    /// 去某一栏。列表和正文不能并排的时候，正开着的那一篇要让开。
+    /// 去某一页，正开着的那一篇让开。
     func go(to section: Section) {
-        self.section = section
-        if !isSplit || section == .shelf { doc = nil }
+        heading = nil
+        if doc != nil { trail.leave(step) }
+        (self.section, doc) = (section, nil)
     }
 
-    func show(_ id: DocID, at spot: Spot? = nil) { (self.spot, doc) = (spot, id) }
-    func show(_ id: DocID, at words: Range<Int>?) { show(id, at: words.map(Spot.words)) }
+    /// `isPassing` 是只看一眼，再点另一篇就换掉它。
+    func show(_ id: DocID, at spot: Spot? = nil, isPassing: Bool = false) {
+        heading = id
+        if known(id) != nil { return land(id, spot, isPassing) }
+        // 不在书架里的文字文件、单独打开的，先问清楚叫什么、在哪里。
+        Task { await head(for: id, spot, isPassing) { id } }
+    }
+
+    /// 要读一下才知道是哪一篇的。读的时候又点了别的，后点的算数。
+    func head(for goal: some Hashable, _ spot: Spot?, _ isPassing: Bool, _ find: () async throws -> DocID) async {
+        heading = goal
+        guard let id = await attempt(find) else { return }
+        // 不在书架里的先认识一下，标签上要写名字。
+        if known(id) == nil {
+            guard let card = await attempt({ try await self.find(id) }) else { return }
+            remember(card)
+        }
+        if heading == AnyHashable(goal) { land(id, spot, isPassing) }
+    }
+
+    private func land(_ id: DocID, _ spot: Spot?, _ isPassing: Bool) {
+        if doc != id || spot != nil { trail.leave(step) }
+        isBrowsing = isPassing
+        if isDesk { addTab(id, isPassing: isPassing) }
+        (goal, doc) = (spot.map { Goal(doc: id, spot: $0) }, id)
+    }
+
+    func show(_ id: DocID, at words: Range<Int>?, isPassing: Bool = false) { show(id, at: words.map(Spot.words), isPassing: isPassing) }
+
+    /// 打开它，顺手翻出以前的版本。
+    func showHistory(_ own: Where) async {
+        guard let id = await attempt({ try await library.id(of: own.path, in: own.place) }) else { return }
+        historyOf = id
+        show(id)
+    }
+
+    // MARK: 标签
+
+    /// 书架里的，和打开过的不在书架里的。
+    func known(_ id: DocID) -> DocCard? { card(id) ?? papers[id] }
+
+    private func addTab(_ id: DocID, isPassing: Bool = false) {
+        guard let card = known(id) else { return }
+        // 只看一眼的要让开了，记下它停在哪里。
+        if isPassing, tabs[id] == nil, let old = tabs.list.first(where: \.isPassing) { keepView(old.id) }
+        tabs.open(card, after: doc, isPassing: isPassing)
+    }
+
+    /// 记下这一篇现在停在哪里、用哪种看法，再打开时还在原处。
+    func keepView(_ id: DocID) {
+        guard let stance = stance(id), let card = known(id) else { return }
+        tabs.views[id] = Session.Tab(
+            doc: id, place: place(card.place) == nil ? nil : card.place, path: card.path, view: stance.mode.saved, select: [Range(stance.select) ?? 0..<0], top: stance.top, folded: stance.folded)
+    }
+
+    func remember(_ card: DocCard) { papers[card.id] = card }
+
+    /// 现在叫什么、在哪里。配置、日志这些不在书架里，编号还记着，文件也许已经没了，看一眼才知道。
+    func find(_ id: DocID) async throws -> DocCard {
+        if let card = card(id) { return card }
+        // 单独打开的也许是几十兆的日志，不为了问个名字读一遍。
+        let recents: [Recent] = await library.recents, url = try await library.url(of: id)
+        let loose = recents.first { $0.id == id && $0.place == nil }
+        let isThere = await Task.detached {
+            let opened = url.startAccessingSecurityScopedResource()
+            defer { if opened { url.stopAccessingSecurityScopedResource() } }
+            return FileManager.default.fileExists(atPath: url.path(percentEncoded: false))
+        }.value
+        guard isThere else { throw Trouble(.notFound, "“\(url.lastPathComponent)”不在了，可能在别处被删掉或挪走了") }
+        guard let loose else { return try await library.card(id) }
+        return DocCard(id: id, place: id, path: url.lastPathComponent, name: loose.name, excerpt: "", modified: loose.date)
+    }
+
+    /// 关掉几个。`isForgetting` 是文件要没了，不留着让人恢复。
+    func closeTabs(_ ids: Set<DocID>, isForgetting: Bool = false, isSure: Bool = false) async {
+        guard !ids.isEmpty else { return }
+        // 关了自动保存的，先问一句。
+        if !isForgetting, !isSure, !Editor.savesItself, store.editors(ids).contains(where: \.isWaiting) { return closing = ids }
+        for id in ids {
+            await store.saveOne(id)
+            // 恢复的时候光标还在原处。
+            keepView(id)
+        }
+        let isHere = doc.map(ids.contains) ?? false
+        isForgetting ? tabs.forget(ids) : tabs.close(ids)
+        // 回到上一个看着的，都关完了就是书架。
+        if isHere { (isBrowsing, doc) = (false, tabs.used.first) }
+    }
+
+    /// 最近关掉的那一个开回来。文件已经没了的跳过去，恢复再前面的一个。
+    func reopenTab() async {
+        while let last = tabs.closed.last?.tab.id {
+            let card = try? await find(last)
+            // 问的时候又关了、又恢复了别的，从头看起。
+            guard tabs.closed.last?.tab.id == last else { continue }
+            if let card { remember(card) }
+            tabs.reopen(as: card)
+            guard card != nil else { continue }
+            heading = nil
+            trail.leave(step)
+            (isBrowsing, doc) = (false, last)
+            return
+        }
+    }
+
+    /// 换到这一个标签，接着写。
+    func turn(to id: DocID?) {
+        heading = nil
+        guard id != doc else { return }
+        trail.leave(step)
+        (isBrowsing, doc) = (false, id)
+    }
+
+    private var step: Trail.Step { Trail.Step(doc: doc, place: doc == nil ? 0 : here()) }
+    var canGoBack: Bool { trail.canGoBack }
+    var canGoAhead: Bool { trail.canGoAhead }
+
+    /// 在同一篇里跳走之前，记下从哪里来的。
+    func leaving() { trail.leave(step) }
+
+    func travel(back: Bool) {
+        // 已经没了的跳过去。
+        guard let next = trail.go(back: back, from: step, isThere: { $0.doc.map { known($0) != nil } ?? true }) else { return }
+        (heading, isBrowsing) = (nil, false)
+        guard let id = next.doc else { return doc = nil }
+        // 关掉了的重新开，还只是看一眼，不会越退标签越多。
+        if isDesk { addTab(id, isPassing: tabs[id]?.isPassing ?? true) }
+        (goal, doc) = (Goal(doc: id, spot: .words(next.place..<next.place)), id)
+    }
+
+    /// 改了名、挪了位置的，标签上跟着变。没了的就当不认识，后退时不再去。
+    func follow() async {
+        for (id, card) in papers where !card.isLoose { papers[id] = try? await find(id) }
+        tabs.follow(known)
+    }
+
+    /// 在树里出现一行，就地起名。
+    func startNaming(in own: Where?, isFolder: Bool) {
+        guard let own = own ?? room, isWritable(own.place) else { return trouble = Self.nowhere }
+        side.show(.files)
+        side.tree.expose(own)
+        side.tree.naming = .new(in: own, isFolder: isFolder)
+    }
 
     /// 接着写没存进去的那一篇。原来的打不开了，就照样另写一篇，字都在。
     func resume(_ one: Rescue) async {
@@ -203,8 +419,10 @@ final class AppModel {
                 (doc, section) = (nil, .place(place.id))
                 return nil
             }
-            if let id = await library.find(url) { return id }
+            // 在哪个来源里的就是那里的那一个，不只文档；藏着的、不算那里的，才单独打开。
+            if let spot = await library.spot(of: url), let id = try? await library.id(of: spot.path, in: spot.place) { return id }
             let card = try await library.open(file: url)
+            remember(card)
             try await refresh()
             return card.id
         } ?? nil
@@ -224,15 +442,27 @@ final class AppModel {
         #endif
     }
 
-    /// 拖进来的文档抄一份放进这个文件夹，原来的不动。
+    /// 拖进来的抄一份放进这个文件夹，原来的不动。文件夹连里面的一起抄。
     func bring(_ urls: [URL], to place: Place.ID, folder: String) async {
-        await attempt {
-            for url in urls where Library.isDoc(url) {
+        // 有一个抄不了，别的照样抄。
+        for url in urls {
+            await attempt {
                 let opened = url.startAccessingSecurityScopedResource()
                 defer { if opened { url.stopAccessingSecurityScopedResource() } }
-                try await library.bring(url, to: place, folder: folder)
+                try await copy(url, to: place, folder: folder)
             }
-            try await refresh()
+        }
+        await attempt { try await refresh() }
+    }
+
+    private func copy(_ url: URL, to place: Place.ID, folder: String) async throws {
+        let name = url.lastPathComponent
+        if try url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true {
+            let own = try await library.makeFolder(path: folder.isEmpty ? name : folder + "/" + name, in: place)
+            for each in try FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: nil, options: .skipsHiddenFiles) { try await copy(each, to: place, folder: own) }
+        } else {
+            // 是什么文件还是什么文件，一个字节也不换。
+            _ = try await library.attach(Data(contentsOf: url), name: name, folder: folder, in: place)
         }
     }
 
@@ -277,14 +507,35 @@ final class AppModel {
             let unsent = await library.unsent(place.id)
             if unsent > 0 { return placing = .leave(place, unsent) }
         }
-        if let doc, card(doc)?.place == place.id { self.doc = nil }
+        // 几个窗口都要让开，断开也许是在设置里点的。
+        for window in store.windows.allObjects { await window.clear(place) }
+        await attempt { try await library.remove(place: place.id) }
+        await attempt { try await refresh() }
+    }
+
+    /// 这个来源要没了，正看着它的地方都让开。
+    private func clear(_ place: Place) async {
         switch section {
         case .place(place.id): section = .shelf
         case let .book(id) where book(id)?.place == place.id: section = .shelf
         default: break
         }
-        await attempt { try await library.remove(place: place.id) }
-        await attempt { try await refresh() }
+        if case let .folder(own) = inside, own.place == place.id { inside = nil }
+        if side.tree.place == place.id { side.tree.place = nil }
+        switch side.sweep.reach {
+        case .place(place.id): side.sweep.reach = .all
+        case let .folder(own) where own.place == place.id: side.sweep.reach = .all
+        default: break
+        }
+        await clear { $0.place == place.id }
+    }
+
+    /// 要没了的那几篇，标签收掉，正看着的让开。
+    func clear(_ isGone: (Tabs.Tab) -> Bool) async {
+        var gone = Set((tabs.list + tabs.closed.map(\.tab)).filter(isGone).map(\.id))
+        if let doc, let card = known(doc), isGone(Tabs.Tab(card)) { gone.insert(doc) }
+        await closeTabs(gone, isForgetting: true)
+        papers = papers.filter { !gone.contains($0.key) && !isGone(Tabs.Tab($0.value)) }
     }
 
     // MARK: 文集
@@ -318,18 +569,18 @@ final class AppModel {
     }
 
     func trash(_ book: Book) async {
-        if let doc, card(doc).map(Book.id(of:)) == book.id { self.doc = nil }
-        if section == .book(book.id) { section = .shelf }
+        for window in store.windows.allObjects {
+            if window.section == .book(book.id) { window.section = .shelf }
+            await window.clear { Where(place: $0.place, path: $0.path).isInside(Where(place: book.place, path: book.folder)) }
+        }
         await attempt { try await library.trashFolder(book.folder, in: book.place) }
         await attempt { try await refresh() }
     }
 
     func trash(_ card: DocCard) async {
-        going = card.id
-        if doc == card.id { doc = nil }
+        for window in store.windows.allObjects { await window.clear { $0.id == card.id } }
         await attempt { try await library.trash(card.id) }
         await attempt { try await refresh() }
-        going = nil
     }
 
     func move(_ card: DocCard, to path: String) async {
@@ -338,9 +589,5 @@ final class AppModel {
     }
 
     /// 只改名，还留在原来的文件夹里。
-    func rename(_ card: DocCard, to name: String) async {
-        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty else { return }
-        await move(card, to: (card.folder.isEmpty ? "" : card.folder + "/") + name + ".md")
-    }
+    func rename(_ card: DocCard, to name: String) async { await rename(Where(place: card.place, path: card.path), to: name) }
 }

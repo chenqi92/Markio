@@ -70,7 +70,7 @@ final class TourTests: XCTestCase {
         sleep(1)
         shoot("横屏-大纲")
         app.buttons["大纲和链接"].firstMatch.tap()
-        go("文档")
+        go("文件")
         shoot("横屏-并排")
         go("书架")
         shoot("横屏-书架")

@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 在这一篇里找。界面用系统自带的那一条。
+/// 菜单和快捷键里的几步。
 enum FindStep: CaseIterable, Identifiable {
     case find, replace, next, previous
     var id: Self { self }

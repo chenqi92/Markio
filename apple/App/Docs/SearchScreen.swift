@@ -78,8 +78,8 @@ struct FoundRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             // 命中的就是标题时，标在标题上，底下换成开头几句。
-            let isTitle = found.snippet == found.card.name, below = isTitle ? AttributedString(found.card.lead) : marked
-            Text(isTitle ? marked : AttributedString(found.card.name)).themed(.text, skin.type.rowSize, weight: 600).lineLimit(1)
+            let isTitle = found.snippet == found.card.name, below = isTitle ? AttributedString(found.card.lead) : found.marked(skin)
+            Text(isTitle ? found.marked(skin) : AttributedString(found.card.name)).themed(.text, skin.type.rowSize, weight: 600).lineLimit(1)
             if !below.characters.isEmpty { Text(below).themed(.ui, 14, .ink2).lineLimit(isTitle ? 2 : 3).lineSpacing(3) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -87,9 +87,13 @@ struct FoundRow: View {
         .contentShape(.rect)
     }
 
-    private var marked: AttributedString {
-        var text = AttributedString(found.snippet)
-        for mark in found.marks {
+}
+
+extension Found {
+    /// 前后文，找到的字标出来。
+    func marked(_ skin: Skin) -> AttributedString {
+        var text = AttributedString(snippet)
+        for mark in marks {
             guard let range = Range(NSRange(mark), in: text) else { continue }
             text[range].backgroundColor = skin.color(.mark)
             text[range].foregroundColor = skin.color(.ink)
@@ -101,7 +105,7 @@ struct FoundRow: View {
 struct TodoScreen: View {
     @Environment(AppModel.self) private var model
     @Environment(\.skin) private var skin
-    @State private var todos: [Todo]?
+    @State private var chores = Chores()
 
     #if os(macOS)
     private static let box: CGFloat = 16, reach: CGFloat = 32
@@ -112,18 +116,9 @@ struct TodoScreen: View {
     private static let lead: CGFloat = 20
     #endif
 
-    private var groups: [(card: DocCard, todos: [Todo])] {
-        var order: [DocCard] = [], groups: [DocID: [Todo]] = [:]
-        for todo in todos ?? [] {
-            if groups[todo.card.id] == nil { order.append(todo.card) }
-            groups[todo.card.id, default: []].append(todo)
-        }
-        return order.map { ($0, groups[$0.id] ?? []) }
-    }
-
     var body: some View {
         List {
-            ForEach(groups, id: \.card.id) { group in
+            ForEach(chores.groups ?? []) { group in
                 Section {
                     ForEach(group.todos) { todo in
                         row(todo).ruled(isFirst: todo.id == group.todos.first?.id)
@@ -140,22 +135,29 @@ struct TodoScreen: View {
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .background(skin.color(.list).ignoresSafeArea())
-        .overlay { if todos?.isEmpty == true { ContentUnavailableView("没有没做完的事", systemImage: "checkmark.circle") } }
+        .overlay { if chores.groups?.isEmpty == true { ContentUnavailableView("没有没做完的事", systemImage: "checkmark.circle") } }
         .screenTitle("待办")
-        .task(id: model.docs) { todos = await model.attempt { try await model.library.todos() } ?? [] }
+        .task(id: model.docs) { await chores.load(model) }
+        .onDisappear { Task { await chores.save() } }
     }
 
     private func row(_ todo: Todo) -> some View {
+        let isDone = chores.ticked.contains(todo.id), shape = RoundedRectangle(cornerRadius: min(skin.shape.radius, 5))
         // 方框画得小，点得着的地方大。
-        HStack(alignment: .top, spacing: 0) {
-            Button { Task { await finish(todo) } } label: {
-                RoundedRectangle(cornerRadius: min(skin.shape.radius, 5)).strokeBorder(skin.color(model.isWritable(todo.card.place) ? .edge : .line), lineWidth: 1.6)
+        return HStack(alignment: .top, spacing: 0) {
+            Button { withAnimation(.snappy(duration: 0.18)) { chores.tick(todo) } } label: {
+                shape.fill(isDone ? skin.color(.accent) : .clear)
+                    .overlay {
+                        if isDone { Image(systemName: "checkmark").font(.system(size: Self.box * 0.6, weight: .bold)).foregroundStyle(skin.color(.onAccent)) } else {
+                            shape.strokeBorder(skin.color(model.isWritable(todo.card.place) ? .edge : .line), lineWidth: 1.6)
+                        }
+                    }
                     .frame(width: Self.box, height: Self.box).frame(width: Self.reach, height: Self.reach).contentShape(.rect)
             }
             .disabled(!model.isWritable(todo.card.place))
-            .accessibilityLabel("做完了：\(todo.text)")
+            .accessibilityLabel(isDone ? "还没做完：\(todo.text)" : "做完了：\(todo.text)")
             Button { model.show(todo.card.id, at: todo.mark..<todo.mark) } label: {
-                Text(todo.text).themed(.text, skin.type.rowSize)
+                Text(todo.text).strikethrough(isDone).themed(.text, skin.type.rowSize, isDone ? .ink3 : .ink)
                     .frame(maxWidth: .infinity, minHeight: Self.box, alignment: .leading)
                     .padding(.vertical, (Self.reach - Self.box) / 2).contentShape(.rect)
             }
@@ -163,20 +165,5 @@ struct TodoScreen: View {
         .buttonStyle(.plain)
         .listRowInsets(EdgeInsets(top: 0, leading: Self.lead - (Self.reach - Self.box) / 2, bottom: 0, trailing: 20))
         .listRowBackground(Color.clear)
-    }
-
-    /// 只改方括号里那一个字。文档在这期间变过，就不动它，重新取一遍。
-    private func finish(_ todo: Todo) async {
-        await model.attempt {
-            let opened = try await model.library.open(todo.card.id)
-            let text = NSMutableString(string: opened.text)
-            if todo.mark > 0, todo.mark + 1 < text.length, text.substring(with: NSRange(location: todo.mark - 1, length: 3)) == "[ ]" {
-                text.replaceCharacters(in: NSRange(location: todo.mark, length: 1), with: "x")
-                _ = try await model.library.save(todo.card.id, text: text as String, from: opened.version)
-                // 旁边也许正开着这一篇。
-                model.store.wrote(todo.card.id, by: nil)
-            }
-            try await model.refresh()
-        }
     }
 }

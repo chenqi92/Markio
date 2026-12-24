@@ -22,8 +22,8 @@ struct FormatItem: Identifiable {
         FormatItem(name: "强调", symbol: "italic", key: .emphasis, shortcut: .init("i")),
         FormatItem(name: "划重点", symbol: "highlighter", key: .highlight, shortcut: .init("h", modifiers: [.command, .shift])),
         FormatItem(name: "删除线", symbol: "strikethrough", key: .strike, shortcut: .init("x", modifiers: [.command, .shift])),
-        FormatItem(name: "代码", symbol: "chevron.left.forwardslash.chevron.right", key: .code, shortcut: .init("e")),
-        FormatItem(name: "链接", symbol: "link", key: .link, shortcut: .init("l", modifiers: [.command, .shift])),
+        FormatItem(name: "代码", symbol: "chevron.left.forwardslash.chevron.right", key: .code, shortcut: .init("e", modifiers: [.command, .option])),
+        FormatItem(name: "链接", symbol: "link", key: .link, shortcut: .init("k", modifiers: [.command, .option])),
     ]
     static let blocks = [
         FormatItem(name: "列表", symbol: "list.bullet", key: .dots, shortcut: .init("8", modifiers: [.command, .shift]), aliases: ["list", "ul"]),
@@ -53,6 +53,33 @@ struct FormatItem: Identifiable {
         return Array(heading.dropFirst()) + blocks + extras + inserts
     }()
 }
+
+#if os(macOS)
+/// 顶栏里的格式图标，放得下几个放几个，剩下的收进最后的菜单。
+struct FormatTools: ToolbarContent {
+    let editor: Editor
+    let room: CGFloat
+    let addPicture: () -> Void
+
+    private static let items = FormatItem.words + FormatItem.blocks + FormatItem.inserts
+
+    var body: some ToolbarContent {
+        let fits = max(0, min(Self.items.count, Int((room - 620) / 36.5)))
+        ToolbarItemGroup(placement: .automatic) {
+            Menu("标题", systemImage: "textformat.size") { ForEach(FormatItem.heading) { button($0) } }.menuIndicator(.hidden).help("标题").disabled(isOff)
+            ForEach(Self.items.prefix(fits)) { button($0) }
+            Menu("更多格式", systemImage: "chevron.right.2") {
+                ForEach(Self.items.dropFirst(fits)) { button($0) }
+                Button("图片", systemImage: "photo", action: addPicture)
+            }
+            .menuIndicator(.hidden).help("更多格式").disabled(isOff)
+        }
+    }
+
+    private var isOff: Bool { editor.isLocked || !editor.isDoc }
+    private func button(_ item: FormatItem) -> some View { Button(item.name, systemImage: item.symbol) { editor.tap(item) }.help(item.name).disabled(isOff) }
+}
+#endif
 
 #if os(iOS)
 /// 写字时浮在键盘上面的一条，常用的不用切键盘。

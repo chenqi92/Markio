@@ -32,6 +32,14 @@ final class WriteTests: XCTestCase {
         wait(for: [isReady], timeout: 5)
     }
 
+    private var isPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
+
+    /// 平板竖着的时候侧栏是收起来的。
+    private func showSide(_ button: String) {
+        if !app.buttons[button].firstMatch.waitForExistence(timeout: 2) || !app.buttons[button].firstMatch.isHittable { app.navigationBars.buttons.firstMatch.tap() }
+        XCTAssertTrue(app.buttons[button].firstMatch.waitForExistence(timeout: 5))
+    }
+
     func testWelcome() {
         app.staticTexts["从这里开始"].tap()
         XCTAssertTrue(page.waitForExistence(timeout: 8))
@@ -52,8 +60,8 @@ final class WriteTests: XCTestCase {
         newDoc()
         page.typeText("- [ ] 浇花\n取快递")
         XCTAssertEqual(text, "- [ ] 浇花\n- [ ] 取快递")
-        // 方框在行首。
-        page.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 32, dy: 148)).tap()
+        // 方框在行首。平板上字不铺满，离纸边远一些。
+        if isPad { app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 96, dy: 177)).tap() } else { page.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 32, dy: 148)).tap() }
         shoot("勾上")
         XCTAssertEqual(text, "- [x] 浇花\n- [ ] 取快递")
         // 光标还在后面那一行，接着写就是。
@@ -93,16 +101,20 @@ final class WriteTests: XCTestCase {
         sleep(2)
         app.terminate()
         app.launch()
-        let title = app.staticTexts["夜里的灯"]
-        XCTAssertTrue(title.waitForExistence(timeout: 15))
-        title.tap()
+        // 平板上关之前开着的标签照样开着。
+        if !isPad {
+            let title = app.staticTexts["夜里的灯"]
+            XCTAssertTrue(title.waitForExistence(timeout: 15))
+            title.tap()
+        }
         XCTAssertTrue(page.waitForExistence(timeout: 8))
         XCTAssertEqual(text, "# 夜里的灯\n\n关了又开。")
     }
 
     func testSearch() {
+        if isPad { showSide("搜索") }
         app.buttons["搜索"].firstMatch.tap()
-        let field = app.searchFields.firstMatch
+        let field = isPad ? app.textFields.firstMatch : app.searchFields.firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 5))
         field.tap()
         field.typeText("对象存储")

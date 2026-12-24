@@ -88,8 +88,9 @@ struct DocList: View {
                     .ruled(isFirst: card.id == cards.first?.id)
                     .contextMenu { DocMenu(card: card) { renaming = card } }
                     .onDrag {
-                        model.store.dragging = card
-                        return NSItemProvider(object: "[[\(card.stem)]]" as NSString)
+                        let own = Where(place: card.place, path: card.path)
+                        model.store.dragging = [own]
+                        return NSItemProvider(object: model.store.link(to: own) as NSString)
                     }
                     .swipeActions {
                         if model.isWritable(card.place) {
@@ -149,7 +150,8 @@ struct DocMenu: View {
                 }
             }
         }
-        Button("拷贝双链", systemImage: "link") { Clipboard.put("[[\(card.stem)]]") }
+        Button("拷贝双链", systemImage: "link") { Clipboard.put(model.store.link(to: Where(place: card.place, path: card.path))) }
+        Button("带走一份…", systemImage: "shippingbox") { Task { await model.handOff([Where(place: card.place, path: card.path)]) } }
         #if os(macOS)
         Button("在访达中显示", systemImage: "folder") { Task { await model.reveal(card.id) } }
         #endif
@@ -183,11 +185,12 @@ extension View {
     func renaming(_ card: Binding<DocCard?>) -> some View { modifier(Renaming(card: card)) }
 }
 
+@MainActor
 enum Clipboard {
     static func put(_ text: String) {
         #if os(macOS)
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
+        Clip.board.clearContents()
+        Clip.board.setString(text, forType: .string)
         #else
         UIPasteboard.general.string = text
         #endif
@@ -201,7 +204,7 @@ private struct Bringing: ViewModifier {
     func body(content: Content) -> some View {
         if let goal, model.writable.contains(where: { $0.id == goal.place }) {
             content.dropDestination(for: URL.self) { urls, _ in
-                let docs = urls.filter { $0.isFileURL && Library.isDoc($0) }
+                let docs = urls.filter(\.isFileURL)
                 guard !docs.isEmpty else { return false }
                 Task { await model.bring(docs, to: goal.place, folder: goal.folder) }
                 return true

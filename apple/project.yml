@@ -33,9 +33,13 @@ targets:
             UTTypeDescription: Markdown 文档
             UTTypeConformsTo: [public.plain-text]
             UTTypeTagSpecification: { public.filename-extension: [md, markdown, mdown, mkd], public.mime-type: [text/markdown] }
+        # 应用里自己拖来拖去的文件和标签。
+        UTExportedTypeDeclarations:
+          - { UTTypeIdentifier: com.welape.markio.files, UTTypeDescription: Markio 里的文件, UTTypeConformsTo: [public.data] }
+          - { UTTypeIdentifier: com.welape.markio.tab, UTTypeDescription: Markio 的标签, UTTypeConformsTo: [public.data] }
         CFBundleDocumentTypes:
           - { CFBundleTypeName: Markdown 文档, CFBundleTypeRole: Editor, LSHandlerRank: Default, LSItemContentTypes: [net.daringfireball.markdown] }
-          - { CFBundleTypeName: 纯文本, CFBundleTypeRole: Editor, LSHandlerRank: Alternate, LSItemContentTypes: [public.plain-text] }
+          - { CFBundleTypeName: 纯文本, CFBundleTypeRole: Editor, LSHandlerRank: Alternate, LSItemContentTypes: [public.text] }
           - { CFBundleTypeName: 文件夹, CFBundleTypeRole: Viewer, LSHandlerRank: Alternate, LSItemContentTypes: [public.folder] }
         # 没开着的时候，系统隔一阵让它去看看别处写了什么。
         UIBackgroundModes: [fetch]

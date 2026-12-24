@@ -186,8 +186,9 @@ final class Diagrams: NSObject {
         """
 
     /// 照主题的颜色和字体来。
-    private static func look(_ skin: Skin, size: CGFloat, isDark: Bool) -> [String: Any] {
-        let colors = isDark ? skin.dark : skin.light, covers = isDark ? skin.coversDark : skin.covers
+    static func look(_ skin: Skin, size: CGFloat, isDark: Bool) -> [String: Any] {
+        let colors = isDark ? skin.dark : skin.light, covers = isDark ? skin.coversDark : skin.covers, tones = DiagramTones(skin, isDark: isDark)
+        let stages = tones.stages(.init(colors[Skin.Use.line.rawValue] ?? "#808080"))
         func hex(_ use: Skin.Use) -> String { colors[use.rawValue] ?? "#808080" }
         let fonts = (skin.fonts.ui.map { $0.hasPrefix("-") ? $0 : "\"\($0)\"" } + ["sans-serif"]).joined(separator: ", ")
         var theme: [String: Any] = [
@@ -201,15 +202,16 @@ final class Diagrams: NSObject {
             "actorBkg": hex(.sunk), "actorBorder": hex(.edge), "actorTextColor": hex(.ink), "actorLineColor": hex(.edge), "signalColor": hex(.ink2), "signalTextColor": hex(.ink),
             "labelBoxBkgColor": hex(.sunk), "labelBoxBorderColor": hex(.edge), "loopTextColor": hex(.ink), "activationBkgColor": hex(.wash), "activationBorderColor": hex(.edge),
             "sectionBkgColor": hex(.sunk), "altSectionBkgColor": hex(.page), "sectionBkgColor2": hex(.sunk), "gridColor": hex(.line), "todayLineColor": hex(.need),
-            "taskBkgColor": covers[0], "taskBorderColor": covers[0], "taskTextColor": hex(.coverInk), "taskTextLightColor": hex(.coverInk), "taskTextOutsideColor": hex(.ink), "taskTextDarkColor": hex(.ink),
-            "activeTaskBkgColor": covers[1 % covers.count], "activeTaskBorderColor": covers[1 % covers.count], "doneTaskBkgColor": hex(.line), "doneTaskBorderColor": hex(.edge),
-            "critBkgColor": hex(.bad), "critBorderColor": hex(.bad), "pieTitleTextColor": hex(.ink), "pieSectionTextColor": hex(.coverInk), "pieLegendTextColor": hex(.ink),
+            "taskBkgColor": tones.blocks[0].hex, "taskBorderColor": tones.blocks[0].hex, "taskTextColor": tones.common.hex, "taskTextLightColor": tones.common.hex, "taskTextOutsideColor": hex(.ink), "taskTextDarkColor": hex(.ink),
+            // 做着的、做完的，它写的都是正文的颜色。
+            "activeTaskBkgColor": stages.active.hex, "activeTaskBorderColor": tones.blocks[1 % tones.blocks.count].hex, "doneTaskBkgColor": stages.done.hex, "doneTaskBorderColor": hex(.edge),
+            "critBkgColor": tones.block(DiagramTones.Tone(hex(.bad)), for: tones.common).hex, "critBorderColor": hex(.bad), "pieTitleTextColor": hex(.ink), "pieSectionTextColor": tones.common.hex, "pieLegendTextColor": hex(.ink),
             "pieStrokeColor": hex(.page), "pieOuterStrokeColor": hex(.page), "pieOpacity": "1", "pieTitleTextSize": "\(Int(size))px", "pieSectionTextSize": "\(Int(size * 0.85))px", "pieLegendTextSize": "\(Int(size * 0.85))px",
         ]
         for index in 0..<12 {
-            let color = covers[index % covers.count]
-            (theme["pie\(index + 1)"], theme["cScale\(index)"], theme["cScaleLabel\(index)"]) = (color, color, hex(.coverInk))
-            if index < 8 { (theme["git\(index)"], theme["gitBranchLabel\(index)"], theme["fillType\(index)"]) = (color, hex(.coverInk), color) }
+            let (block, text) = tones.pair(index)
+            (theme["pie\(index + 1)"], theme["cScale\(index)"], theme["cScaleLabel\(index)"]) = (tones.blocks[index % tones.blocks.count].hex, block.hex, text.hex)
+            if index < 8 { (theme["git\(index)"], theme["gitBranchLabel\(index)"], theme["fillType\(index)"]) = (block.hex, text.hex, tones.inked(index).hex) }
         }
         theme["xyChart"] = [
             "backgroundColor": hex(.page), "titleColor": hex(.ink), "xAxisLabelColor": hex(.ink2), "yAxisLabelColor": hex(.ink2), "xAxisTitleColor": hex(.ink), "yAxisTitleColor": hex(.ink),
@@ -218,6 +220,8 @@ final class Diagrams: NSObject {
         let plain = ["htmlLabels": false, "useMaxWidth": false]
         return [
             "startOnLoad": false, "securityLevel": "strict", "suppressErrorRendering": true, "theme": "base", "themeVariables": theme, "fontFamily": fonts, "htmlLabels": false,
+            // 时间线那根轴它拿块上字的颜色画，落在纸上看不见；事件那一排它又自己调亮，字就不清楚了。
+            "themeCSS": ".lineWrapper line{stroke:\(hex(.ink2))}.eventWrapper{filter:none}",
             "flowchart": plain, "sequence": ["useMaxWidth": false], "gantt": ["useMaxWidth": false, "useWidth": 720], "class": plain, "state": plain, "er": ["useMaxWidth": false],
             "pie": ["useMaxWidth": false], "mindmap": ["useMaxWidth": false], "timeline": ["useMaxWidth": false], "journey": ["useMaxWidth": false], "gitGraph": ["useMaxWidth": false],
         ]

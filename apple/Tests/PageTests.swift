@@ -178,6 +178,102 @@ final class PageTests: XCTestCase {
     func testAnyEdits2() async throws { try await shake(2) }
     func testAnyEdits3() async throws { try await shake(3, skin: "manuscript") }
 
+    // MARK: 输入法
+
+    /// 换候选、取消、选定、撤销，夹着生僻字、组合音标，停在记号旁边，两面都一样。
+    func testComposingAtTheEdges() async throws {
+        let text = "看**重点**和`代码`，𠮷e\u{301}。\n\n- [ ] 事\n", whole = text as NSString
+        let (editor, page) = try await open(text), code = CodeView.make(editor), host = window.rootViewController!.view!
+        editor.codeSheet = code
+        code.frame = host.bounds
+        host.addSubview(code)
+        host.layoutIfNeeded()
+        func check(_ what: String, _ want: String) {
+            XCTAssertEqual(editor.draft.text, want, what)
+            XCTAssertEqual(page.textStorage.string, want, "排版，\(what)")
+            XCTAssertEqual(code.own.string, want, "源码，\(what)")
+        }
+        let spots = ["**重点", "重点**", "`代码", "代码`", "𠮷", "e\u{301}", "。", "事"].flatMap { part -> [Int] in
+            let range = whole.range(of: part)
+            return [range.location, NSMaxRange(range)]
+        }
+        for (name, view) in [("排版", page as UITextView), ("源码", code)] {
+            XCTAssert(view.becomeFirstResponder())
+            for spot in spots + [0, whole.length] {
+                func compose(_ letters: String) { view.setMarkedText(letters, selectedRange: NSRange(location: letters.utf16.count, length: 0)) }
+                view.selectedRange = NSRange(location: spot, length: 0)
+                for letters in ["n", "ni", "ni'h", "你", "nihao"] { compose(letters) }
+                XCTAssertEqual(editor.draft.text, text, "没选定之前不算")
+                compose("")
+                view.unmarkText()
+                await Task.yield()
+                check("\(name)在 \(spot) 取消", text)
+                compose("nihao")
+                view.insertText("你好，𠮷")
+                check("\(name)在 \(spot) 选定", whole.replacingCharacters(in: NSRange(location: spot, length: 0), with: "你好，𠮷"))
+                XCTAssertEqual(view.selectedRange, NSRange(location: spot + 5, length: 0))
+                view.undoManager?.undo()
+                check("\(name)在 \(spot) 撤销", text)
+            }
+            // 打到一半换一种看法，打出来的字母留下。
+            view.selectedRange = NSRange(location: 1, length: 0)
+            view.setMarkedText("ma", selectedRange: NSRange(location: 2, length: 0))
+            editor.turn(to: view === page ? .code : .page)
+            XCTAssertNil(view.markedTextRange)
+            check("\(name)打到一半换看法", whole.replacingCharacters(in: NSRange(location: 1, length: 0), with: "ma"))
+            view.undoManager?.undo()
+            check("\(name)换完撤销", text)
+            // 新的一面上了屏才摆好，摆好之前没有人能在上面写。
+            _ = (editor.settled(.code), editor.settled(.page))
+        }
+    }
+
+    // MARK: 账号块
+
+    /// 旁白不念，系统改写要跳过，分享的原文里没有；两面都一样。
+    /// 接着上次的地方打开，只是来看的，键盘不自己冒出来；刚新建的马上能写。
+    func testKeyboardWaitsToBeAsked() async throws {
+        let place = try await model.library.addOwn(name: "测试"), host = window.rootViewController!.view!
+        for (mode, isNew) in [(ViewMode.page, false), (.code, false), (.page, true), (.code, true)] {
+            let card = try await model.library.create(in: place.id, folder: "", name: "\(mode) \(isNew)", text: "# 茶\n\n一段字。\n")
+            model.fresh = isNew ? card.id : nil
+            let editor = Editor(model: model, opened: try await model.library.open(card.id), page: PageStyle(skin: .named("native"), room: 390, isCompact: true))
+            editor.restore(mode, Perch(place: 3), NSRange(location: 3, length: 0))
+            let view: UIView = mode == .page ? PageView.make(editor) : CodeView.make(editor)
+            view.frame = host.bounds
+            host.addSubview(view)
+            host.layoutIfNeeded()
+            try await Task.sleep(for: .milliseconds(300))
+            XCTAssertEqual(view.isFirstResponder, isNew, "\(mode) \(isNew)")
+            view.removeFromSuperview()
+            await editor.close()
+        }
+    }
+
+    func testSecretsStayHome() async throws {
+        let text = "前面\n\n```server\nhost: nas\npassword: 春天的茶\n```\n\n后面\n", whole = text as NSString
+        let (editor, page) = try await open(text), code = CodeView.make(editor), host = window.rootViewController!.view!
+        editor.codeSheet = code
+        code.frame = host.bounds
+        host.addSubview(code)
+        host.layoutIfNeeded()
+        XCTAssertFalse(editor.handed.contains("春天的茶"))
+        for view in [page as UITextView, code] {
+            page.resignFirstResponder()
+            view.selectedRange = NSRange(location: 0, length: 0)
+            for words in [view.accessibilityValue, view.accessibilityAttributedValue?.string] {
+                XCTAssertFalse(words?.contains("春天的茶") == true, words ?? "")
+                XCTAssert(words?.contains("后面") == true)
+                XCTAssertEqual(words?.utf16.count, whole.length)
+            }
+            let skipped = view.delegate?.textView?(view, writingToolsIgnoredRangesInEnclosingRange: NSRange(location: 0, length: whole.length)).map(\.rangeValue) ?? []
+            XCTAssertTrue(skipped.contains { NSIntersectionRange($0, whole.range(of: "春天的茶")).length == 4 })
+            XCTAssertNotNil(view.textDragDelegate)
+            XCTAssertTrue(editor.holdsSecret(whole.range(of: "天的")))
+            XCTAssertFalse(editor.holdsSecret(whole.range(of: "后面")))
+        }
+    }
+
     // MARK: 存
 
     /// 等着存的有好几个，前一次存完，不许有谁在原地打转。

@@ -56,14 +56,17 @@ final class HandyTests: XCTestCase {
     func testSourceAndExport() {
         app.staticTexts["从这里开始"].firstMatch.tap()
         XCTAssertTrue(page.waitForExistence(timeout: 8))
-        app.buttons["更多"].firstMatch.tap()
-        XCTAssertTrue(app.buttons["源码"].waitForExistence(timeout: 4))
-        shoot("菜单")
-        app.buttons["源码"].tap()
-        sleep(1)
-        shoot("源码")
-        app.buttons["更多"].firstMatch.tap()
-        app.buttons["源码"].tap()
+        // 平板上三种看法摆在外面，手机上收在菜单里。
+        for name in ["源码", "排版"] {
+            if !isPad { app.buttons["更多"].firstMatch.tap() }
+            XCTAssertTrue(app.buttons[name].firstMatch.waitForExistence(timeout: 4))
+            if name == "源码" { shoot("菜单") }
+            // 顶栏上那一排，模拟出来的一碰就放有时不算数，照手指点一下的长短来。
+            app.buttons[name].firstMatch.press(forDuration: 0.1)
+            sleep(1)
+            shoot(name)
+            XCTAssertTrue(app.textViews[name == "源码" ? "code" : "page"].waitForExistence(timeout: 4))
+        }
         app.buttons["更多"].firstMatch.tap()
         app.buttons["导出"].firstMatch.tap()
         XCTAssertTrue(app.buttons["PDF…"].waitForExistence(timeout: 4))
@@ -75,26 +78,19 @@ final class HandyTests: XCTestCase {
     }
 
     func testMakesABook() throws {
-        if isPad {
-            if !app.buttons["新建文集"].firstMatch.waitForExistence(timeout: 2) { app.navigationBars.buttons.firstMatch.tap() }
-            app.buttons["新建文集"].firstMatch.tap()
-        } else {
-            app.buttons["更多"].firstMatch.tap()
-            app.buttons["新建文集"].firstMatch.tap()
-        }
+        if isPad { throw XCTSkip("平板上在文件树里新建文件夹") }
+        app.buttons["更多"].firstMatch.tap()
+        app.buttons["新建文集"].firstMatch.tap()
         let field = app.alerts.textFields.firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 5))
         field.typeText("川西")
         shoot("新文集")
         app.alerts.buttons["新建"].tap()
-        if !isPad { XCTAssertTrue(app.navigationBars["川西"].waitForExistence(timeout: 8)) }
+        XCTAssertTrue(app.navigationBars["川西"].waitForExistence(timeout: 8))
         // 页面还在滑过来，这时候点什么都不算。
         sleep(1)
-        // 平板竖着，侧栏还盖在上面，点旁边收起来。
-        if isPad, !app.buttons["新建"].firstMatch.isHittable { app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.6)).tap() }
         newDoc()
         page.typeText("第一天到新都桥")
-        if isPad { return shoot("新文集里一篇") }
         app.navigationBars.buttons.firstMatch.tap()
         sleep(2)
         shoot("新文集里一篇")

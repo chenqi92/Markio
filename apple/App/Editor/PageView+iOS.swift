@@ -12,7 +12,8 @@ final class PageView: UITextView, EditorSurface {
     private var before = NSRange()
 
     static func make(_ editor: Editor) -> PageView {
-        let view = PageView(usingTextLayoutManager: true)
+        // 不能用 `usingTextLayoutManager` 那个：它绕过子类，这里存的几样东西都是空的。不给容器，用的就是新的那套排版。
+        let view = PageView(frame: .zero, textContainer: nil)
         view.begin(editor)
         return view
     }
@@ -25,15 +26,16 @@ final class PageView: UITextView, EditorSurface {
         contentInsetAdjustmentBehavior = .never
         textContainer.lineFragmentPadding = 0
         allowsEditingTextAttributes = false
-        isFindInteractionEnabled = true
         // 记号要照原样写进文件，引号和横线不能替人换掉。
         (smartQuotesType, smartDashesType, smartInsertDeleteType) = (.no, .no, .no)
         dataDetectorTypes = []
         writingToolsBehavior = .limited
         allowedWritingToolsResultOptions = .plainText
         accessibilityIdentifier = "page"
+        addSubview(marks)
         delegate = self
         textDropDelegate = self
+        textDragDelegate = self
         textStorage.delegate = editor
         textLayoutManager?.delegate = editor
         tap.delegate = self
@@ -46,6 +48,22 @@ final class PageView: UITextView, EditorSurface {
     var words: NSTextStorage { textStorage }
     var selection: NSRange { selectedRange }
     var isComposing: Bool { markedTextRange != nil }
+    func finish() { unmarkText() }
+
+    /// 这一篇已经收掉了。
+    private var isRetired = false
+
+    func retire() {
+        isRetired = true
+        if window == nil { empty() }
+    }
+
+    /// 视图收掉以后，系统自己那几层还攥着整篇的字和样子，得先清空。
+    private func empty() {
+        textStorage.delegate = nil
+        marks.set([], now: nil, skin: editor.page.skin)
+        restyle { $0.setAttributedString(NSAttributedString()) }
+    }
 
     func rewrite(select: NSRange?, _ change: (NSTextStorage) -> Void) {
         inputDelegate?.textWillChange(self)
@@ -61,7 +79,12 @@ final class PageView: UITextView, EditorSurface {
             change(textStorage)
             textStorage.endEditing()
         }
+        // 不是在这里打的字，系统只把那几段作废，不会自己重排。
+        setNeedsLayout()
     }
+
+    let marks = Marks()
+    var origin: CGPoint { CGPoint(x: textContainerInset.left, y: textContainerInset.top) }
 
     func setTyping(_ attributes: [NSAttributedString.Key: Any]) { typingAttributes = attributes }
 
@@ -74,6 +97,11 @@ final class PageView: UITextView, EditorSurface {
         isEditable = !isLocked
     }
 
+    var isAtEnd: Bool {
+        let most = contentSize.height + contentInset.bottom - bounds.height
+        return most > -contentInset.top && contentOffset.y >= most - 1
+    }
+
     // MARK: 换地方
 
     /// 哪几层界面想要这张纸。
@@ -83,17 +111,19 @@ final class PageView: UITextView, EditorSurface {
 
     override func willMove(toWindow next: UIWindow?) {
         if next !== window, isFirstResponder { leftWriting = .now }
+        if next == nil, window != nil { editor.stash(.page) }
         super.willMove(toWindow: next)
     }
 
     /// 开合屏幕时搬到新的一层里，键盘跟着过来。
     override func didMoveToWindow() {
         super.didMoveToWindow()
+        if window == nil, isRetired { return empty() }
         guard window != nil, isEditable else { return }
         if editor.isFresh {
             editor.isFresh = false
             selectedRange = NSRange(location: textStorage.length, length: 0)
-        } else if leftWriting.timeIntervalSinceNow <= -1 { return }
+        } else if editor.wantsKeys, !editor.isCoding { editor.wantsKeys = false } else if leftWriting.timeIntervalSinceNow <= -1 { return }
         leftWriting = .distantPast
         becomeFirstResponder()
     }
@@ -103,12 +133,17 @@ final class PageView: UITextView, EditorSurface {
     /// 上一次排的时候多宽，那时最上面是哪个字。
     private var wide: CGFloat = 0
     private var topAt: Int?
+    /// 宽窄正在变，排好了还要翻回 `topAt`，中间露着的那几行不算。
+    private var isHolding = false
 
     /// 看得见的是哪一截，从正文顶上量起。
     var sight: Range<CGFloat> {
         let top = contentOffset.y + contentInset.top - textContainerInset.top
         return top..<max(top, top + bounds.height - contentInset.top - contentInset.bottom)
     }
+
+    /// 整张纸有多高。没排过的是估的，翻过去排好了还会变。
+    var tall: CGFloat { contentSize.height }
 
     /// 把正文的这一处放到最上面，那一带马上排好。已经在那里，或者到底了翻不动，就返回假。
     func scroll(to y: CGFloat) -> Bool {
@@ -143,19 +178,27 @@ final class PageView: UITextView, EditorSurface {
     }
 
     override func layoutSubviews() {
-        let isTurned = wide > 0 && wide != bounds.width
+        if wide > 0, wide != bounds.width, !isHolding {
+            isHolding = true
+            Task {
+                hold(topAt)
+                isHolding = false
+            }
+        }
         fit()
         super.layoutSubviews()
         wide = bounds.width
-        // 自己翻的时候会再来一次，那一次不算。
-        if isTurned { Task { [topAt] in hold(topAt) } } else if window != nil { topAt = topPlace }
+        layMarks()
+        if window != nil, wide > 0, editor.settled(.page) { grab() }
+        // 开合一次会连着排好几回，翻动的时候还会套着再排，都不能把开始的地方盖掉。
+        if window != nil, !isHolding { topAt = topPlace }
     }
 
     func fit() {
         guard bounds.width > 0, let editor else { return }
         let room = bounds.width - safeAreaInsets.left - safeAreaInsets.right
         let scale = UIFontMetrics.default.scaledValue(for: 100, compatibleWith: traitCollection) / 100
-        let page = PageStyle(skin: editor.page.skin, room: room, isCompact: traitCollection.horizontalSizeClass == .compact, scale: scale * editor.zoom, isSource: editor.isSource)
+        let page = PageStyle(skin: editor.page.skin, room: room, isCompact: traitCollection.horizontalSizeClass == .compact, scale: scale * editor.zoom)
         let inset = UIEdgeInsets(top: page.top, left: page.margin, bottom: 24, right: page.margin)
         if inset != textContainerInset { textContainerInset = inset }
         editor.use(page)
@@ -173,13 +216,33 @@ final class PageView: UITextView, EditorSurface {
 
     // MARK: 打字
 
+    /// 打字、贴、删、输入法、换掉建议的词，都先问这一句。
+    private var admits: Bool { editor?.admits(isComposing: markedTextRange != nil) ?? true }
+
+    override func setMarkedText(_ text: String?, selectedRange: NSRange) {
+        if admits { super.setMarkedText(text, selectedRange: selectedRange) }
+    }
+
+    override func setAttributedMarkedText(_ text: NSAttributedString?, selectedRange: NSRange) {
+        if admits { super.setAttributedMarkedText(text, selectedRange: selectedRange) }
+    }
+
+    override func replace(_ range: UITextRange, withText text: String) {
+        if admits { super.replace(range, withText: text) }
+    }
+
+    override func cut(_ sender: Any?) { if admits { super.cut(sender) } }
+    override func delete(_ sender: Any?) { if admits { super.delete(sender) } }
+
     override func insertText(_ text: String) {
+        guard admits else { return }
         if text == "\n", editor.choose(.accept) || editor.press(.enter) { return }
         if text == "\t", editor.choose(.accept) || editor.press(.tab) { return }
         super.insertText(text)
     }
 
     override func deleteBackward() {
+        guard admits else { return }
         if !editor.press(.backspace) { super.deleteBackward() }
     }
 
@@ -221,6 +284,7 @@ final class PageView: UITextView, EditorSurface {
     }
 
     override func paste(_ sender: Any?) {
+        guard admits else { return }
         let board = UIPasteboard.general
         guard !board.hasStrings, let image = board.image else { return super.paste(sender) }
         editor.insert(image: image)
@@ -238,15 +302,7 @@ final class PageView: UITextView, EditorSurface {
         set { super.accessibilityAttributedValue = newValue }
     }
 
-    // MARK: 找
-
-    func find(_ step: FindStep) {
-        switch step {
-        case .find, .replace: findInteraction?.presentFindNavigator(showingReplace: step == .replace)
-        case .next: findInteraction?.findNext()
-        case .previous: findInteraction?.findPrevious()
-        }
-    }
+    func grab() { if isEditable { becomeFirstResponder() } }
 
     var caretBox: CGRect? {
         selectedTextRange.map { caretRect(for: $0.end).offsetBy(dx: -contentOffset.x, dy: -contentOffset.y) }
@@ -286,8 +342,16 @@ final class PageView: UITextView, EditorSurface {
 
 extension PageView: UITextViewDelegate, UIGestureRecognizerDelegate {
     func textViewDidChange(_ view: UITextView) { editor.textChanged() }
+    func textView(_ view: UITextView, writingToolsIgnoredRangesInEnclosingRange range: NSRange) -> [NSValue] { editor.secrets.map { NSValue(range: NSRange($0)) } }
     func textViewDidChangeSelection(_ view: UITextView) { editor.selectionChanged() }
-    func textViewDidBeginEditing(_ view: UITextView) { editor.isWriting = true }
+    func scrollViewWillBeginDragging(_ view: UIScrollView) { editor.lead(.page) }
+    func scrollViewDidScroll(_ view: UIScrollView) { editor?.scrolled(.page) }
+
+    func textViewDidBeginEditing(_ view: UITextView) {
+        editor.isCoding = false
+        editor.lead(.page)
+        editor.isWriting = true
+    }
     func textViewDidEndEditing(_ view: UITextView) {
         editor.isWriting = false
         Task { await editor.save() }
@@ -314,9 +378,18 @@ extension PageView: UITextViewDelegate, UIGestureRecognizerDelegate {
     }
 }
 
+extension PageView: UITextDragDelegate {
+    /// 碰到账号块的拖不出去。
+    func textDraggableView(_ view: UIView & UITextDraggable, itemsForDrag drag: any UITextDragRequest) -> [UIDragItem] {
+        let start = offset(from: beginningOfDocument, to: drag.dragRange.start), end = offset(from: beginningOfDocument, to: drag.dragRange.end)
+        return editor.holdsSecret(NSRange(location: start, length: end - start)) ? [] : drag.suggestedItems
+    }
+}
+
 extension PageView: UITextDropDelegate {
     /// 拖进来的图片当附件放好，文字照系统的来。
     func textDroppableView(_ view: UIView & UITextDroppable, proposalForDrop drop: any UITextDropRequest) -> UITextDropProposal {
+        guard editor.isCurrent else { return UITextDropProposal(operation: .cancel) }
         guard !drop.isSameView, drop.dropSession.canLoadObjects(ofClass: UIImage.self) else { return drop.suggestedProposal }
         let proposal = UITextDropProposal(operation: .copy)
         proposal.dropPerformer = .delegate
@@ -348,7 +421,7 @@ struct Page: UIViewRepresentable {
     /// 界面的每一层有自己的一块地方，纸只有一张，铺在最后上屏的那一层里。
     /// 系统会多造几层却不放上屏，所以要等真的进了窗口才拿。
     final class Desk: UIView {
-        let sheet: PageView
+        private(set) var sheet: PageView
         /// 这一层的栏和键盘盖住上下多少。
         var covered = EdgeInsets() { didSet { cover() } }
 
@@ -360,6 +433,16 @@ struct Page: UIViewRepresentable {
 
         @available(*, unavailable)
         required init?(coder: NSCoder) { nil }
+
+        /// 同一层里换一篇。
+        func put(_ next: PageView) {
+            guard next !== sheet else { return }
+            sheet.desks.remove(self)
+            if sheet.superview === self { sheet.removeFromSuperview() }
+            sheet = next
+            sheet.desks.add(self)
+            if window != nil { take() }
+        }
 
         private func take() {
             addSubview(sheet)
@@ -384,13 +467,16 @@ struct Page: UIViewRepresentable {
         }
     }
 
-    func makeUIView(context: Context) -> Desk {
+    private var sheet: PageView {
         let sheet = editor.sheet ?? PageView.make(editor)
         editor.sheet = sheet
-        return Desk(sheet)
+        return sheet
     }
 
+    func makeUIView(context: Context) -> Desk { Desk(sheet) }
+
     func updateUIView(_ desk: Desk, context: Context) {
+        desk.put(sheet)
         editor.use(skin, fonts: fonts)
         (editor.zoom, editor.isFocusing) = (zoom, isFocusing)
         desk.covered = covered

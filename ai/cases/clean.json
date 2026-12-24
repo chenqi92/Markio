@@ -1,0 +1,72 @@
+{
+  "about": "发出去之前的清洗。out 是真正发出去的，count 是换掉了几处。text 是一串的，先连起来：里面有样子像真密钥的，拆开写免得被当成泄露。",
+  "cases": [
+    {
+      "name": "平常的字一个不动",
+      "text": "# 茶\r\n\r\n水温 85 度，电话 13800138000，邮箱 tea@example.com\n",
+      "out": "# 茶\r\n\r\n水温 85 度，电话 13800138000，邮箱 tea@example.com\n",
+      "count": 0
+    },
+    {
+      "name": "账号块整块换掉",
+      "text": "甲\n\n```server\nname: 家里\npassword: s3cret\n```\n\n乙\n",
+      "out": "甲\n\n［这里有一段账号信息，没有发送］\n\n乙\n",
+      "count": 1
+    },
+    {
+      "name": "没写结尾的，藏到文末",
+      "text": "甲\n\n```server\npassword: s3cret\n乙\n",
+      "out": "甲\n\n［这里有一段账号信息，没有发送］",
+      "count": 1
+    },
+    {
+      "name": "像密钥的长串",
+      "text": [
+        "用 sk-",
+        "ant-api03-AbCd1234EfGh5678IjKl9012 去连，别的照旧"
+      ],
+      "out": "用 ［像是密钥，没有发送］ 去连，别的照旧",
+      "count": 1
+    },
+    {
+      "name": "几种常见的开头",
+      "text": [
+        "gh",
+        "p_16C7e42F292c6912E7710c838347Ae178B4a\nAK",
+        "IAIOSFODNN7EXAMPLE\nxo",
+        "xb-123456789012-abcdefABCDEF\nAI",
+        "zaSyA1234567890abcdefghijklmnopqrstuv"
+      ],
+      "out": "［像是密钥，没有发送］\n［像是密钥，没有发送］\n［像是密钥，没有发送］\n［像是密钥，没有发送］",
+      "count": 4
+    },
+    {
+      "name": "密码后面写着的",
+      "text": "password: hunter2zz\n密码：abc12345\n口令 = \"x y\"\n密码学入门",
+      "out": "password: ［像是密钥，没有发送］\n密码：［像是密钥，没有发送］\n口令 = ［像是密钥，没有发送］\n密码学入门",
+      "count": 3
+    },
+    {
+      "name": "私钥整段",
+      "text": [
+        "前\n-----BEGIN OPENSSH PRI",
+        "VATE KEY-----\nabc\ndef\n-----END OPENSSH PRI",
+        "VATE KEY-----\n后"
+      ],
+      "out": "前\n［像是密钥，没有发送］\n后",
+      "count": 1
+    },
+    {
+      "name": "网址、编号、提交号不算",
+      "text": "https://example.com/a/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b 提交 7a014c3f 编号 550e8400-e29b-41d4-a716-446655440000",
+      "out": "https://example.com/a/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b 提交 7a014c3f 编号 550e8400-e29b-41d4-a716-446655440000",
+      "count": 0
+    },
+    {
+      "name": "网址里带的密码",
+      "text": "https://user:pa55word@nas.example.com/dav",
+      "out": "https://user:［像是密钥，没有发送］@nas.example.com/dav",
+      "count": 1
+    }
+  ]
+}

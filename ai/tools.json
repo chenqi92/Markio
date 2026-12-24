@@ -1,0 +1,166 @@
+{
+  "about": "让模型自己翻笔记时给它的工具。writes 的只是提议，要人点了才写；给别的软件用的时候不给这几个。",
+  "system": "你能翻这个人的笔记。先找再答，答案只根据读到的内容，每个说法后面写上是哪一篇，用双链 [[路径]]，不带 .md。没找到就直说没写过，不要编。要改笔记时用工具提出来，不要说已经改好了：改不改由他点头。",
+  "tools": [
+    {
+      "name": "search_notes",
+      "description": "在笔记里找。返回最相关的几段，每段带路径、小节和行号。换几种说法多找几次。",
+      "input": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "要找什么，可以是一句问话"
+          },
+          "folder": {
+            "type": "string",
+            "description": "只在这个文件夹里找，例如 项目/甲"
+          },
+          "tag": {
+            "type": "string",
+            "description": "只在有这个标签的里面找，不带 #"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "read_note",
+      "description": "读一篇的全文。太长的分几次，返回里会说从哪一行接着读。",
+      "input": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "路径，例如 项目/周报.md"
+          },
+          "from": {
+            "type": "integer",
+            "description": "从第几行读起，不写就是开头"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "list_notes",
+      "description": "列出一个文件夹里有哪些笔记和文件夹。",
+      "input": {
+        "type": "object",
+        "properties": {
+          "folder": {
+            "type": "string",
+            "description": "不写就是最外面一层"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "list_tags",
+      "description": "列出全部标签，和每个有几篇。",
+      "input": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "list_tasks",
+      "description": "列出还没做完的待办，带路径和行号。",
+      "input": {
+        "type": "object",
+        "properties": {
+          "folder": {
+            "type": "string",
+            "description": "只看这个文件夹"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "edit_note",
+      "writes": true,
+      "description": "提议把一篇里的一处文字换掉。old 要和原文一字不差，并且在这一篇里只出现一次。",
+      "input": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "路径"
+          },
+          "old": {
+            "type": "string",
+            "description": "原来的文字"
+          },
+          "new": {
+            "type": "string",
+            "description": "换成的文字，空的就是删掉"
+          }
+        },
+        "required": [
+          "path",
+          "old",
+          "new"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "append_note",
+      "writes": true,
+      "description": "提议在一篇的末尾加一段。",
+      "input": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "路径"
+          },
+          "text": {
+            "type": "string",
+            "description": "要加的 Markdown"
+          }
+        },
+        "required": [
+          "path",
+          "text"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "create_note",
+      "writes": true,
+      "description": "提议新建一篇。已经有同名的就换个名字。",
+      "input": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "路径，例如 会议/十二月复盘.md"
+          },
+          "text": {
+            "type": "string",
+            "description": "全文，Markdown"
+          }
+        },
+        "required": [
+          "path",
+          "text"
+        ],
+        "additionalProperties": false
+      }
+    }
+  ]
+}

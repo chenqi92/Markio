@@ -1,0 +1,65 @@
+{
+  "about": "换掉原文之前，把模型多说的去掉。before 是原来那一段。",
+  "cases": [
+    {
+      "name": "原样",
+      "before": "水温八十",
+      "text": "水温八十五度",
+      "out": "水温八十五度"
+    },
+    {
+      "name": "头尾的空行去掉，原来那段末尾的换行补回来",
+      "before": "水温八十\n",
+      "text": "\n\n水温八十五度\n\n",
+      "out": "水温八十五度\n"
+    },
+    {
+      "name": "整个包着围栏的拆开",
+      "before": "水温",
+      "text": "```markdown\n水温八十五度\n```",
+      "out": "水温八十五度"
+    },
+    {
+      "name": "原来就是代码块的不拆",
+      "before": "```swift\nlet a = 1\n```",
+      "text": "```swift\nlet a = 2\n```",
+      "out": "```swift\nlet a = 2\n```"
+    },
+    {
+      "name": "里面有别的围栏的不拆",
+      "before": "水温",
+      "text": "```\na\n```\n\n```\nb\n```",
+      "out": "```\na\n```\n\n```\nb\n```"
+    },
+    {
+      "name": "开场白",
+      "before": "水温",
+      "text": "好的，以下是改写后的内容：\n\n水温八十五度",
+      "out": "水温八十五度"
+    },
+    {
+      "name": "英文的开场白",
+      "before": "water",
+      "text": "Here is the revised text:\n\nWater at 85°C",
+      "out": "Water at 85°C"
+    },
+    {
+      "name": "正文自己以冒号结尾的第一行不算",
+      "before": "要带的东西：\n茶",
+      "text": "要带的东西：\n茶叶",
+      "out": "要带的东西：\n茶叶"
+    },
+    {
+      "name": "整个包着引号的拆开",
+      "before": "水温",
+      "text": "“水温八十五度”",
+      "out": "水温八十五度"
+    },
+    {
+      "name": "原来就有引号的不拆",
+      "before": "“水温”",
+      "text": "“水温八十五度”",
+      "out": "“水温八十五度”"
+    }
+  ]
+}

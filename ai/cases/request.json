@@ -1,0 +1,523 @@
+{
+  "about": "一串话要变成什么样的请求。没写 key 的密钥是 K，没写 base 的照 providers.json。from 是这句话当时是哪一家哪个模型说的：同一家同一个模型才带思考和 extra。body 里多一个字段少一个字段都算错。",
+  "cases": [
+    {
+      "name": "一问一答",
+      "provider": "anthropic",
+      "model": "m",
+      "system": "规矩",
+      "messages": [
+        {
+          "role": "user",
+          "text": "你好"
+        }
+      ],
+      "url": "https://api.anthropic.com/v1/messages",
+      "headers": {
+        "x-api-key": "K",
+        "anthropic-version": "2026-10-21",
+        "content-type": "application/json"
+      },
+      "body": {
+        "model": "m",
+        "max_tokens": 16000,
+        "stream": true,
+        "system": [
+          {
+            "type": "text",
+            "text": "规矩",
+            "cache_control": {
+              "type": "ephemeral"
+            }
+          }
+        ],
+        "messages": [
+          {
+            "role": "user",
+            "content": "你好"
+          }
+        ]
+      }
+    },
+    {
+      "name": "带工具：结果放在同一条里，思考原样带回",
+      "provider": "anthropic",
+      "model": "m",
+      "tools": [
+        {
+          "name": "list_tags",
+          "description": "列出标签",
+          "input": {
+            "type": "object",
+            "properties": {},
+            "required": [],
+            "additionalProperties": false
+          }
+        }
+      ],
+      "messages": [
+        {
+          "role": "user",
+          "text": "有哪些标签"
+        },
+        {
+          "role": "assistant",
+          "from": [
+            "anthropic",
+            "m"
+          ],
+          "content": [
+            {
+              "type": "thinking",
+              "thinking": "想",
+              "signature": "s"
+            },
+            {
+              "type": "tool_use",
+              "id": "t1",
+              "name": "list_tags",
+              "input": {}
+            },
+            {
+              "type": "tool_use",
+              "id": "t2",
+              "name": "list_tags",
+              "input": {}
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "results": [
+            {
+              "id": "t1",
+              "text": "茶 3"
+            },
+            {
+              "id": "t2",
+              "text": "找不到",
+              "isError": true
+            }
+          ]
+        }
+      ],
+      "url": "https://api.anthropic.com/v1/messages",
+      "headers": {
+        "x-api-key": "K",
+        "anthropic-version": "2026-10-21",
+        "content-type": "application/json"
+      },
+      "body": {
+        "model": "m",
+        "max_tokens": 16000,
+        "stream": true,
+        "tools": [
+          {
+            "name": "list_tags",
+            "description": "列出标签",
+            "input_schema": {
+              "type": "object",
+              "properties": {},
+              "required": [],
+              "additionalProperties": false
+            }
+          }
+        ],
+        "messages": [
+          {
+            "role": "user",
+            "content": "有哪些标签"
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "type": "thinking",
+                "thinking": "想",
+                "signature": "s"
+              },
+              {
+                "type": "tool_use",
+                "id": "t1",
+                "name": "list_tags",
+                "input": {}
+              },
+              {
+                "type": "tool_use",
+                "id": "t2",
+                "name": "list_tags",
+                "input": {}
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "tool_result",
+                "tool_use_id": "t1",
+                "content": "茶 3"
+              },
+              {
+                "type": "tool_result",
+                "tool_use_id": "t2",
+                "content": "找不到",
+                "is_error": true
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "换了模型：思考不带，工具照带",
+      "provider": "anthropic",
+      "model": "n",
+      "messages": [
+        {
+          "role": "user",
+          "text": "问"
+        },
+        {
+          "role": "assistant",
+          "from": [
+            "anthropic",
+            "m"
+          ],
+          "content": [
+            {
+              "type": "thinking",
+              "thinking": "想",
+              "signature": "s"
+            },
+            {
+              "type": "text",
+              "text": "答"
+            }
+          ]
+        },
+        {
+          "role": "user",
+          "text": "再问"
+        }
+      ],
+      "url": "https://api.anthropic.com/v1/messages",
+      "headers": {
+        "x-api-key": "K",
+        "anthropic-version": "2026-10-21",
+        "content-type": "application/json"
+      },
+      "body": {
+        "model": "n",
+        "max_tokens": 16000,
+        "stream": true,
+        "messages": [
+          {
+            "role": "user",
+            "content": "问"
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "type": "text",
+                "text": "答"
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": "再问"
+          }
+        ]
+      }
+    },
+    {
+      "name": "一问一答",
+      "provider": "openai",
+      "model": "m",
+      "system": "规矩",
+      "messages": [
+        {
+          "role": "user",
+          "text": "你好"
+        }
+      ],
+      "url": "https://api.openai.com/v1/chat/completions",
+      "headers": {
+        "authorization": "Bearer K",
+        "content-type": "application/json"
+      },
+      "body": {
+        "model": "m",
+        "max_completion_tokens": 16000,
+        "stream": true,
+        "stream_options": {
+          "include_usage": true
+        },
+        "messages": [
+          {
+            "role": "system",
+            "content": "规矩"
+          },
+          {
+            "role": "user",
+            "content": "你好"
+          }
+        ]
+      }
+    },
+    {
+      "name": "不要用量的家，上限叫 max_tokens",
+      "provider": "mistral",
+      "model": "m",
+      "messages": [
+        {
+          "role": "user",
+          "text": "你好"
+        }
+      ],
+      "url": "https://api.mistral.ai/v1/chat/completions",
+      "headers": {
+        "authorization": "Bearer K",
+        "content-type": "application/json"
+      },
+      "body": {
+        "model": "m",
+        "max_tokens": 16000,
+        "stream": true,
+        "messages": [
+          {
+            "role": "user",
+            "content": "你好"
+          }
+        ]
+      }
+    },
+    {
+      "name": "带工具，附带的东西原样带回",
+      "provider": "gemini",
+      "model": "g",
+      "tools": [
+        {
+          "name": "list_tags",
+          "description": "列出标签",
+          "input": {
+            "type": "object",
+            "properties": {},
+            "required": [],
+            "additionalProperties": false
+          }
+        }
+      ],
+      "messages": [
+        {
+          "role": "user",
+          "text": "有哪些标签"
+        },
+        {
+          "role": "assistant",
+          "from": [
+            "gemini",
+            "g"
+          ],
+          "text": "我看看",
+          "calls": [
+            {
+              "id": "a",
+              "name": "list_tags",
+              "input": {},
+              "extra": {
+                "extra_content": {
+                  "google": {
+                    "thought_signature": "sg"
+                  }
+                }
+              }
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "results": [
+            {
+              "id": "a",
+              "text": "茶 3"
+            }
+          ]
+        }
+      ],
+      "url": "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+      "headers": {
+        "authorization": "Bearer K",
+        "content-type": "application/json"
+      },
+      "body": {
+        "model": "g",
+        "max_tokens": 16000,
+        "stream": true,
+        "stream_options": {
+          "include_usage": true
+        },
+        "tools": [
+          {
+            "type": "function",
+            "function": {
+              "name": "list_tags",
+              "description": "列出标签",
+              "parameters": {
+                "type": "object",
+                "properties": {},
+                "required": [],
+                "additionalProperties": false
+              }
+            }
+          }
+        ],
+        "messages": [
+          {
+            "role": "user",
+            "content": "有哪些标签"
+          },
+          {
+            "role": "assistant",
+            "content": "我看看",
+            "tool_calls": [
+              {
+                "id": "a",
+                "type": "function",
+                "function": {
+                  "name": "list_tags",
+                  "arguments": "{}"
+                },
+                "extra_content": {
+                  "google": {
+                    "thought_signature": "sg"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "tool_call_id": "a",
+            "content": "茶 3"
+          }
+        ]
+      }
+    },
+    {
+      "name": "换了一家：只带文字和工具",
+      "provider": "openai",
+      "model": "m",
+      "messages": [
+        {
+          "role": "user",
+          "text": "问"
+        },
+        {
+          "role": "assistant",
+          "from": [
+            "anthropic",
+            "x"
+          ],
+          "content": [
+            {
+              "type": "thinking",
+              "thinking": "想",
+              "signature": "s"
+            },
+            {
+              "type": "text",
+              "text": "答"
+            },
+            {
+              "type": "tool_use",
+              "id": "t1",
+              "name": "list_tags",
+              "input": {}
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "results": [
+            {
+              "id": "t1",
+              "text": "茶"
+            }
+          ]
+        }
+      ],
+      "url": "https://api.openai.com/v1/chat/completions",
+      "headers": {
+        "authorization": "Bearer K",
+        "content-type": "application/json"
+      },
+      "body": {
+        "model": "m",
+        "max_completion_tokens": 16000,
+        "stream": true,
+        "stream_options": {
+          "include_usage": true
+        },
+        "messages": [
+          {
+            "role": "user",
+            "content": "问"
+          },
+          {
+            "role": "assistant",
+            "content": "答",
+            "tool_calls": [
+              {
+                "id": "t1",
+                "type": "function",
+                "function": {
+                  "name": "list_tags",
+                  "arguments": "{}"
+                }
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "tool_call_id": "t1",
+            "content": "茶"
+          }
+        ]
+      }
+    },
+    {
+      "name": "自己填的地址：末尾的斜杠不算，没填密钥就不带",
+      "provider": "custom",
+      "model": "m",
+      "base": "http://192.168.1.9:8000/v1/",
+      "key": "",
+      "messages": [
+        {
+          "role": "user",
+          "text": "你好"
+        }
+      ],
+      "url": "http://192.168.1.9:8000/v1/chat/completions",
+      "headers": {
+        "content-type": "application/json"
+      },
+      "body": {
+        "model": "m",
+        "max_tokens": 16000,
+        "stream": true,
+        "stream_options": {
+          "include_usage": true
+        },
+        "messages": [
+          {
+            "role": "user",
+            "content": "你好"
+          }
+        ]
+      }
+    }
+  ]
+}

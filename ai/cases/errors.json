@@ -1,0 +1,111 @@
+{
+  "about": "没成的时候怎么说、要不要自己再试。status 是 HTTP 状态，0 是连不上；wait 是等几秒再试，retry-after 说多久就多久，超过 20 秒就不试了。tries 是已经试过几次。没写 retry 就是不试。",
+  "cases": [
+    {
+      "name": "密钥不对",
+      "status": 401,
+      "body": "{\"type\":\"error\",\"error\":{\"type\":\"authentication_error\",\"message\":\"invalid x-api-key\"}}",
+      "say": "密钥不对，或者没有权限"
+    },
+    {
+      "name": "没有权限",
+      "status": 403,
+      "body": "{\"error\":{\"message\":\"region\"}}",
+      "say": "密钥不对，或者没有权限",
+      "more": "region"
+    },
+    {
+      "name": "余额不够",
+      "status": 402,
+      "body": "{\"error\":{\"message\":\"Insufficient Balance\"}}",
+      "say": "账户里的余额不够了"
+    },
+    {
+      "name": "没有这个模型",
+      "status": 404,
+      "body": "{\"error\":{\"message\":\"model not found\"}}",
+      "say": "没有这个模型，或者地址不对"
+    },
+    {
+      "name": "太长",
+      "status": 413,
+      "body": "",
+      "say": "太长了，它装不下"
+    },
+    {
+      "name": "太长：有的家用 400 说",
+      "status": 400,
+      "body": "{\"error\":{\"message\":\"maximum context length is 8192 tokens\",\"code\":\"context_length_exceeded\"}}",
+      "say": "太长了，它装不下"
+    },
+    {
+      "name": "请求不对，原话给人看",
+      "status": 400,
+      "body": "{\"error\":{\"message\":\"unknown field foo\"}}",
+      "say": "它不认这个请求",
+      "more": "unknown field foo"
+    },
+    {
+      "name": "问得太快",
+      "status": 429,
+      "body": "{\"error\":{\"message\":\"rate\"}}",
+      "say": "问得太快了，等一会儿再试",
+      "retry": true,
+      "wait": 1
+    },
+    {
+      "name": "问得太快：说了等几秒",
+      "status": 429,
+      "after": "7",
+      "body": "",
+      "say": "问得太快了，等一会儿再试",
+      "retry": true,
+      "wait": 7
+    },
+    {
+      "name": "问得太快：要等太久",
+      "status": 429,
+      "after": "60",
+      "body": "",
+      "say": "问得太快了，等一会儿再试"
+    },
+    {
+      "name": "余额不够：有的家用 429 说",
+      "status": 429,
+      "body": "{\"error\":{\"code\":\"insufficient_quota\",\"message\":\"You exceeded your current quota\"}}",
+      "say": "账户里的余额不够了"
+    },
+    {
+      "name": "对面忙",
+      "status": 529,
+      "body": "",
+      "say": "对面太忙了，等一会儿再试",
+      "retry": true,
+      "wait": 1
+    },
+    {
+      "name": "对面忙，第二次等久一点",
+      "status": 503,
+      "body": "<html>",
+      "tries": 1,
+      "say": "对面太忙了，等一会儿再试",
+      "retry": true,
+      "wait": 3
+    },
+    {
+      "name": "试过两次就算了",
+      "status": 500,
+      "body": "",
+      "tries": 2,
+      "say": "对面出错了，等一会儿再试"
+    },
+    {
+      "name": "连不上",
+      "status": 0,
+      "body": "",
+      "say": "连不上，看看网络和地址",
+      "retry": true,
+      "wait": 1
+    }
+  ]
+}

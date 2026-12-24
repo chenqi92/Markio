@@ -1,0 +1,112 @@
+{
+  "about": "能替人做的几件事。on 是给它看什么：selection 选中的（没选就是光标所在的一段），page 整篇，before 光标前面的。put 是结果怎么放：replace 换掉，after 放在后面，show 只看。say 是对模型说的话，{language} 换成挑的语言，{ask} 换成人写的要求。keys 是用拼音、英文也找得到。",
+  "system": "你在帮一个人写他自己的笔记。用原文的语言回答，除非要求翻译。不确定的事不要编。",
+  "languages": [
+    "英文",
+    "简体中文",
+    "繁体中文",
+    "日文",
+    "韩文",
+    "法文",
+    "德文",
+    "西班牙文"
+  ],
+  "tasks": [
+    {
+      "id": "polish",
+      "name": "改写",
+      "keys": "gaixie polish rewrite",
+      "on": "selection",
+      "put": "replace",
+      "say": "把下面这段改得更通顺、更清楚，意思和语气不变，长短差不多。只给出改好的文字，不要解释，不要开场白，不要用代码围栏包起来。保留原来的 Markdown 写法：链接、双链 [[…]]、图片、表格、待办、公式和代码原样留着。"
+    },
+    {
+      "id": "shorten",
+      "name": "精简",
+      "keys": "jingjian shorten",
+      "on": "selection",
+      "put": "replace",
+      "say": "把下面这段改短，去掉重复和废话，要紧的信息一条不丢。只给出改好的文字，不要解释，不要开场白，不要用代码围栏包起来。保留原来的 Markdown 写法：链接、双链 [[…]]、图片、表格、待办、公式和代码原样留着。"
+    },
+    {
+      "id": "expand",
+      "name": "扩写",
+      "keys": "kuoxie expand",
+      "on": "selection",
+      "put": "replace",
+      "say": "把下面这段写得更具体、更展开。只展开原文已有的意思，不要添原文没有的事实、数字和名字。只给出改好的文字，不要解释，不要开场白，不要用代码围栏包起来。保留原来的 Markdown 写法：链接、双链 [[…]]、图片、表格、待办、公式和代码原样留着。"
+    },
+    {
+      "id": "proof",
+      "name": "校对",
+      "keys": "jiaodui proofread",
+      "on": "selection",
+      "put": "replace",
+      "say": "只改下面这段里的错别字、标点和语病，别的一个字都不要动。没有错就原样给回来。只给出改好的文字，不要解释，不要开场白，不要用代码围栏包起来。保留原来的 Markdown 写法：链接、双链 [[…]]、图片、表格、待办、公式和代码原样留着。"
+    },
+    {
+      "id": "translate",
+      "name": "翻译",
+      "keys": "fanyi translate",
+      "on": "selection",
+      "put": "after",
+      "say": "把下面这段翻译成{language}。译文要自然，专有名词保留原文。只给出改好的文字，不要解释，不要开场白，不要用代码围栏包起来。保留原来的 Markdown 写法：链接、双链 [[…]]、图片、表格、待办、公式和代码原样留着。"
+    },
+    {
+      "id": "continue",
+      "name": "续写",
+      "keys": "xuxie continue",
+      "on": "before",
+      "put": "after",
+      "say": "接着下面的文字往下写一小段，语气和写法跟前面一样，不要重复前面说过的。只给出新写的部分。"
+    },
+    {
+      "id": "points",
+      "name": "列要点",
+      "keys": "yaodian points",
+      "on": "selection",
+      "put": "after",
+      "say": "把下面的内容列成几条要点，用 - 开头，每条一句话。只给出改好的文字，不要解释，不要开场白，不要用代码围栏包起来。"
+    },
+    {
+      "id": "tasks",
+      "name": "找出要做的事",
+      "keys": "daiban tasks todo",
+      "on": "page",
+      "put": "after",
+      "say": "从下面的笔记里找出还没做、需要有人去做的事，每件写成一行 - [ ] 开头的待办，原文写了谁做、什么时候就带上。一件都没有就只回答“没有”。只给出改好的文字，不要解释，不要开场白，不要用代码围栏包起来。"
+    },
+    {
+      "id": "summary",
+      "name": "总结",
+      "keys": "zongjie summary",
+      "on": "page",
+      "put": "show",
+      "say": "用几句话总结下面的笔记，先说结论。最后单独列出原文里没说清楚、还悬着的问题，没有就不列。"
+    },
+    {
+      "id": "explain",
+      "name": "解释",
+      "keys": "jieshi explain",
+      "on": "selection",
+      "put": "show",
+      "say": "用简单的话解释下面这段在说什么，难懂的词单独说一句。"
+    },
+    {
+      "id": "titles",
+      "name": "起标题",
+      "keys": "biaoti title",
+      "on": "page",
+      "put": "show",
+      "say": "给下面的笔记起五个标题，每行一个，不要编号，不要引号，每个不超过二十个字。"
+    },
+    {
+      "id": "ask",
+      "name": "自己说要怎么改",
+      "keys": "zidingyi ask custom",
+      "on": "selection",
+      "put": "replace",
+      "say": "照这个要求改下面这段：{ask}\n只给出改好的文字，不要解释，不要开场白，不要用代码围栏包起来。保留原来的 Markdown 写法：链接、双链 [[…]]、图片、表格、待办、公式和代码原样留着。"
+    }
+  ]
+}

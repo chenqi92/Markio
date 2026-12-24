@@ -1,0 +1,167 @@
+{
+  "about": "名单怎么读。out 是 [编号, 显示的名字, 上下文多长]，没说的是 null；不是拿来聊天的（providers.json 的 hides）不列。next 是还有下一页，接着要的地址。",
+  "cases": [
+    {
+      "name": "anthropic",
+      "provider": "anthropic",
+      "url": "https://api.anthropic.com/v1/models?limit=1000",
+      "body": {
+        "data": [
+          {
+            "type": "model",
+            "id": "m-2",
+            "display_name": "M 2",
+            "created_at": "2026-11-01T00:00:00Z",
+            "max_input_tokens": 1000000
+          },
+          {
+            "type": "model",
+            "id": "m-1",
+            "display_name": "M 1",
+            "created_at": "2025-11-01T00:00:00Z"
+          }
+        ],
+        "has_more": false,
+        "last_id": "m-1"
+      },
+      "out": [
+        [
+          "m-2",
+          "M 2",
+          1000000
+        ],
+        [
+          "m-1",
+          "M 1",
+          null
+        ]
+      ]
+    },
+    {
+      "name": "anthropic 还有下一页",
+      "provider": "anthropic",
+      "url": "https://api.anthropic.com/v1/models?limit=1000",
+      "body": {
+        "data": [
+          {
+            "id": "m-2",
+            "display_name": "M 2"
+          }
+        ],
+        "has_more": true,
+        "last_id": "m-2"
+      },
+      "out": [
+        [
+          "m-2",
+          "M 2",
+          null
+        ]
+      ],
+      "next": "https://api.anthropic.com/v1/models?limit=1000&after_id=m-2"
+    },
+    {
+      "name": "openai：新的在前，不聊天的不列",
+      "provider": "openai",
+      "url": "https://api.openai.com/v1/models",
+      "body": {
+        "object": "list",
+        "data": [
+          {
+            "id": "chat-a",
+            "created": 1
+          },
+          {
+            "id": "chat-b",
+            "created": 9
+          },
+          {
+            "id": "text-embedding-3",
+            "created": 10
+          },
+          {
+            "id": "tts-1",
+            "created": 11
+          }
+        ]
+      },
+      "out": [
+        [
+          "chat-b",
+          "chat-b",
+          null
+        ],
+        [
+          "chat-a",
+          "chat-a",
+          null
+        ]
+      ]
+    },
+    {
+      "name": "openrouter 说了多长",
+      "provider": "openrouter",
+      "url": "https://openrouter.ai/api/v1/models",
+      "body": {
+        "data": [
+          {
+            "id": "a/x",
+            "name": "A: X",
+            "context_length": 131072
+          }
+        ]
+      },
+      "out": [
+        [
+          "a/x",
+          "A: X",
+          131072
+        ]
+      ]
+    },
+    {
+      "name": "gemini 的编号带 models/，去掉",
+      "provider": "gemini",
+      "url": "https://generativelanguage.googleapis.com/v1beta/openai/models",
+      "body": {
+        "data": [
+          {
+            "id": "models/g-3",
+            "object": "model"
+          }
+        ]
+      },
+      "out": [
+        [
+          "g-3",
+          "g-3",
+          null
+        ]
+      ]
+    },
+    {
+      "name": "together 直接给一个数组",
+      "provider": "together",
+      "url": "https://api.together.ai/v1/models",
+      "body": [
+        {
+          "id": "x/y",
+          "display_name": "Y",
+          "type": "chat",
+          "context_length": 8192
+        },
+        {
+          "id": "x/z",
+          "type": "embedding"
+        }
+      ],
+      "out": [
+        [
+          "x/y",
+          "Y",
+          8192
+        ]
+      ]
+    }
+  ]
+}

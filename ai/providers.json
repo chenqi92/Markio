@@ -1,0 +1,23 @@
+{
+  "about": "能接哪几家。wire 是说话的方式；base 后面接着写 /chat/completions、/models 或 /v1/messages；keys 是去哪里拿密钥；cn 是大陆能直接用的；limitKey 是上限写在哪个名字里；usage 是能不能要用量。keyless 的可以不填密钥，local 的是本机或家里的，允许 http。最后那一个地址自己填。",
+  "providers": [
+    { "id": "anthropic", "name": "Anthropic", "wire": "anthropic", "base": "https://api.anthropic.com", "keys": "https://platform.claude.com/settings/keys" },
+    { "id": "openai", "name": "OpenAI", "wire": "openai", "base": "https://api.openai.com/v1", "keys": "https://platform.openai.com/api-keys", "limitKey": "max_completion_tokens" },
+    { "id": "gemini", "name": "Google Gemini", "wire": "openai", "base": "https://generativelanguage.googleapis.com/v1beta/openai", "keys": "https://aistudio.google.com/apikey" },
+    { "id": "deepseek", "name": "DeepSeek", "wire": "openai", "base": "https://api.deepseek.com", "keys": "https://platform.deepseek.com/api_keys", "cn": true },
+    { "id": "qwen", "name": "通义千问", "wire": "openai", "base": "https://dashscope.aliyuncs.com/compatible-mode/v1", "keys": "https://bailian.console.aliyun.com/?tab=model#/api-key", "cn": true },
+    { "id": "kimi", "name": "Kimi", "wire": "openai", "base": "https://api.moonshot.cn/v1", "keys": "https://platform.moonshot.cn/console/api-keys", "cn": true },
+    { "id": "zhipu", "name": "智谱", "wire": "openai", "base": "https://open.bigmodel.cn/api/paas/v4", "keys": "https://open.bigmodel.cn/usercenter/apikeys", "cn": true },
+    { "id": "mimo", "name": "小米 MiMo", "wire": "openai", "base": "https://api.xiaomimimo.com/v1", "keys": "https://platform.xiaomimimo.com", "cn": true },
+    { "id": "siliconflow", "name": "硅基流动", "wire": "openai", "base": "https://api.siliconflow.cn/v1", "keys": "https://cloud.siliconflow.cn/account/ak", "cn": true },
+    { "id": "openrouter", "name": "OpenRouter", "wire": "openai", "base": "https://openrouter.ai/api/v1", "keys": "https://openrouter.ai/keys" },
+    { "id": "xai", "name": "xAI", "wire": "openai", "base": "https://api.x.ai/v1", "keys": "https://console.x.ai" },
+    { "id": "groq", "name": "Groq", "wire": "openai", "base": "https://api.groq.com/openai/v1", "keys": "https://console.groq.com/keys" },
+    { "id": "mistral", "name": "Mistral", "wire": "openai", "base": "https://api.mistral.ai/v1", "keys": "https://console.mistral.ai/api-keys", "usage": false },
+    { "id": "together", "name": "Together", "wire": "openai", "base": "https://api.together.ai/v1", "keys": "https://api.together.ai/settings/api-keys" },
+    { "id": "nvidia", "name": "NVIDIA", "wire": "openai", "base": "https://integrate.api.nvidia.com/v1", "keys": "https://build.nvidia.com" },
+    { "id": "ollama", "name": "Ollama", "wire": "openai", "base": "http://127.0.0.1:11434/v1", "keyless": true, "local": true, "cn": true },
+    { "id": "custom", "name": "别的", "wire": "openai", "base": "", "keyless": true, "local": true, "cn": true }
+  ],
+  "hides": ["embed", "rerank", "whisper", "tts", "speech", "transcribe", "asr", "audio", "realtime", "dall-e", "image", "imagen", "video", "veo", "sora", "moderation", "guard", "ocr"]
+}

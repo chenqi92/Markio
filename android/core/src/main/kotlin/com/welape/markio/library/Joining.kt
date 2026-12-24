@@ -1,6 +1,8 @@
 package com.welape.markio.library
 
 import java.util.UUID
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /** 连上、断开一处来源。 */
@@ -16,11 +18,7 @@ internal class Joining(private val sites: Sites) {
 
     /** 用户选的文件夹。 */
     suspend fun folder(tree: String, name: String): Place {
-        for (place in sites.places) {
-            val there = (place.origin as? Place.Origin.Folder)?.tree ?: continue
-            if (there == tree) throw Trouble(Trouble.Code.Exists, "已经加过了，就是“${place.name}”")
-            if (isInside(there, tree) || isInside(tree, there)) throw Trouble(Trouble.Code.Exists, "和“${place.name}”是套在一起的两个文件夹，同一篇会出现两次")
-        }
+        checkApart(tree)
         val origin = Place.Origin.Folder(tree)
         val old = sites.left.firstOrNull { it.place.origin == origin }
         val entry = Roster.Entry(Place(old?.place?.id ?: UUID.randomUUID(), label(name), origin))
@@ -29,32 +27,110 @@ internal class Joining(private val sites: Sites) {
         return sites.join(entry)
     }
 
-    /** 系统给的地址里，斜杠写成 `%2F`。整张卡的地址以冒号结尾。 */
-    private fun isInside(inner: String, outer: String): Boolean =
-        inner.startsWith(outer) && (inner.startsWith("%2F", outer.length, ignoreCase = true) || inner.startsWith("/", outer.length) || outer.endsWith("%3A", ignoreCase = true))
+    /** 和别的来源不能是同一个文件夹，也不能套着。`own` 是正要换地方的那一处，不和自己比。 */
+    fun checkApart(tree: String, own: PlaceID? = null) {
+        for (place in sites.places) {
+            val there = (place.origin as? Place.Origin.Folder)?.tree
+            if (there == null || place.id == own) continue
+            if (there == tree) throw Trouble(Trouble.Code.Exists, "已经加过了，就是“${place.name}”")
+            if (isInside(there, tree) || isInside(tree, there)) throw Trouble(Trouble.Code.Exists, "和“${place.name}”是套在一起的两个文件夹，同一篇会出现两次")
+        }
+    }
+
+    /** 换到这个文件夹的话，原来的文档里有几篇在那里找得到。 */
+    suspend fun overlap(place: PlaceID, tree: String): Overlap {
+        val known = sites.records.catalog.rows(place).values.map { it.path }
+        val found = sites.probe(Roster.Entry(sites.place(place).copy(origin = Place.Origin.Folder(tree)))).run {
+            it.peek()
+            it.taken(known).size
+        }
+        return Overlap(found, known.size)
+    }
+
+    /** 文件夹挪了地方、权限没了，重新指给它。还是原来那一处，以前的版本都还在。 */
+    suspend fun relocate(place: PlaceID, tree: String) {
+        val origin = Place.Origin.Folder(tree)
+        if (sites.place(place).origin !is Place.Origin.Folder) throw Trouble(Trouble.Code.Other, "“${sites.place(place).name}”不是选来的文件夹")
+        checkApart(tree, own = place)
+        // 看得到才换过去。
+        sites.probe(Roster.Entry(sites.place(place).copy(origin = origin))).run { it.peek() }
+        swap(place) { sites.change(sites.place(place).copy(origin = origin)) }
+    }
+
+    /** 手上的停稳了再换。换的时候别的都不许开始，不然新旧两边会同时动同一批文件。 */
+    suspend fun swap(place: PlaceID, work: () -> Unit) = withContext(NonCancellable) {
+        val site = sites.site(place)
+        if (site.isSwapping) throw Trouble(Trouble.Code.Other, "“${sites.place(place).name}”正在换，稍等一下")
+        site.isSwapping = true
+        try {
+            site.rest()
+            // 停的这会儿也可能被断开了。
+            if (sites.find(place) !== site) throw Sites.unknown()
+            work()
+            sites.update(place) { PlaceStatus(lastSynced = site.ledger?.let(Keeper::synced)) }
+        } finally {
+            site.folder = null
+            site.engine = null
+            site.isSurveyed = false
+            site.isSwapping = false
+            // 换的这会儿可能又叫醒过，别留下两个在看。
+            site.doze()
+            if (sites.find(place) === site) sites.keeper.mind(place)
+        }
+        sites.hub.docsChanged(place)
+    }
 
     /** 先连上试一遍（能列、能写、认得版本），不行就说清楚哪里不行。 */
-    suspend fun remote(name: String, origin: Place.Origin, secret: String): Place {
+    private suspend fun probed(origin: Place.Origin, secret: String, isWriting: Boolean): Pair<Remote, RemoteTraits> {
         val address = ((origin as? Place.Origin.WebDAV)?.address ?: (origin as? Place.Origin.S3)?.endpoint)?.trim()?.toHttpUrlOrNull()
         // 地址会记在名单里，密码不能跟着进去。
         if (address != null && address.username + address.password != "") throw Trouble(Trouble.Code.BadServer, "账号和密码不要写在地址里，请单独填")
         val remote = sites.remote(origin, secret) ?: throw Trouble(Trouble.Code.BadServer, "服务器的地址不对")
-        val label = label(name)
-        val traits = try {
-            remote.probe(isWriting = true)
+        return remote to try {
+            remote.probe(isWriting)
         } catch (refused: Refused) {
             throw refused.trouble
         }
+    }
+
+    private fun isAt(place: Place, remote: Remote) = sites.remote(place.origin, "")?.identity == remote.identity
+
+    private fun checkFree(remote: Remote, own: PlaceID? = null) {
+        sites.places.firstOrNull { it.id != own && isAt(it, remote) }?.let { throw Trouble(Trouble.Code.Exists, "已经连着了，就是“${it.name}”") }
+    }
+
+    /** 连得上才加进来。以前连过的接着用。 */
+    suspend fun remote(name: String, origin: Place.Origin, secret: String): Place {
+        val label = label(name)
+        val (remote, traits) = probed(origin, secret, isWriting = true)
         // 试的这会儿也可能又点了一次。
-        fun isSame(place: Place) = sites.remote(place.origin, "")?.identity == remote.identity
-        sites.places.firstOrNull(::isSame)?.let { throw Trouble(Trouble.Code.Exists, "已经连着了，就是“${it.name}”") }
-        val id = sites.left.firstOrNull { isSame(it.place) }?.place?.id ?: UUID.randomUUID()
+        checkFree(remote)
+        val id = sites.left.firstOrNull { isAt(it.place, remote) }?.place?.id ?: UUID.randomUUID()
         sites.setSecret(secret, id)
         sites.openLedger(id).use {
             it.belong(remote.identity)
             it.setTraits(traits)
         }
         return sites.join(Roster.Entry(Place(id, label, origin)))
+    }
+
+    /** 改地址、换密码。`secret` 空着就用原来的。不成就还是老样子。 */
+    suspend fun reconnect(place: PlaceID, origin: Place.Origin, secret: String) {
+        val about = sites.place(place)
+        if (!sites.isRemote(place)) throw Trouble(Trouble.Code.Other, "“${about.name}”不是连着服务器的")
+        val key = secret.ifEmpty { sites.secret(place) } ?: throw Trouble(Trouble.Code.BadCredentials, "要填密码")
+        val (remote, traits) = probed(origin, key, isWriting = !about.isReadOnly)
+        checkFree(remote, own = place)
+        swap(place) {
+            sites.setSecret(key, place)
+            sites.change(sites.place(place).copy(origin = origin))
+            sites.ledger(place)?.let {
+                // 换到了别处，以前说好的就都不算数，两边重新对一遍。
+                it.belong(remote.identity)
+                if (!about.isReadOnly) it.setTraits(traits)
+            }
+            sites.site(place).written += 1
+        }
     }
 
     fun rename(place: PlaceID, name: String) {
@@ -85,5 +161,11 @@ internal class Joining(private val sites: Sites) {
         sites.records.catalog.close(place)
         passing { sites.records.index.remove(place) }
         sites.hub.tell(LibraryEvent.Docs(place))
+    }
+
+    companion object {
+        /** 系统给的地址里，斜杠写成 `%2F`。整张卡的地址以冒号结尾。 */
+        fun isInside(inner: String, outer: String): Boolean =
+            inner.startsWith(outer) && (inner.startsWith("%2F", outer.length, ignoreCase = true) || inner.startsWith("/", outer.length) || outer.endsWith("%3A", ignoreCase = true))
     }
 }

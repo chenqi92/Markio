@@ -155,7 +155,7 @@ class FolderTest : Bench() {
 
     @Test
     fun 不正经的路径都不认() {
-        for (path in listOf("", "/茶.md", "a//b.md", "../茶.md", "a/../b.md", ".markio/x", "a/.藏.md", "a\u0000b.md", "茶.md/")) {
+        for (path in listOf("", "/茶.md", "a//b.md", "../茶.md", "a/../b.md", ".markio/x", "a/.藏.md", "a\u0000b.md", "茶.md/", "#recycle/茶.md")) {
             assertEquals(Trouble.Code.InvalidName, throws<Trouble> { Paths.check(path) }.code, path)
         }
     }

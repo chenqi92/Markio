@@ -21,9 +21,9 @@ class LookTest {
 
     @Test fun 行内的样子和收起来的标记() {
         val text = "这是**重点**、*斜*、~~删~~、==亮==、`码`、\$x^2$ 和 #茶/绿茶 😀**粗**"
-        assertEquals("这是重点、斜、删、亮、码、x^2 和 #茶/绿茶 😀粗", shown(text))
+        assertEquals("这是重点、斜、删、亮、码、 和 #茶/绿茶 😀粗", shown(text))
         val want = listOf(
-            "**重点** Strong", "*斜* Emphasis", "~~删~~ Strike", "==亮== Highlight", "`码` Code", "\$x^2$ Math", "#茶/绿茶 Tag", "**粗** Strong",
+            "**重点** Strong", "*斜* Emphasis", "~~删~~ Strike", "==亮== Highlight", "`码` Code", "\$x^2$ Formula(source=x^2)", "#茶/绿茶 Tag", "**粗** Strong",
         )
         assertEquals(want, runs(text))
         assertEquals("都要 和 里面有码 *不是斜体*", shown("***都要*** 和 **里面有`码`** \\*不是斜体\\*"))
@@ -71,11 +71,52 @@ class LookTest {
         val text = "---\ntitle: 茶\n---\n# 茶经 #\n\n正文\n第二行\n\n```rust\nlet a = 1;\n```\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n---\n\n" +
             "$$\nx\n$$\n\n\$\$E=mc^2$$\n\n<div>\n</div>\n\n[^1]: 注\n\n小标题\n---\n"
         val want = "Front Front Front Heading(level=1) Gap Body Body Gap Fence Code Fence Gap TableHead TableRule Table Gap Rule Gap " +
-            "Fence Math Fence Gap Math Gap Html Html Gap Footnote Gap Heading(level=2) Heading(level=2) Blank"
-        assertEquals(want, kinds(text).joinToString(" "))
+            "Drawing Drawing Drawing Gap Drawing Gap Html Html Gap Footnote Gap Heading(level=2) Heading(level=2) Blank"
+        assertEquals(want, kinds(text).joinToString(" ") { if (it is PaintKind.Drawing) "Drawing" else "$it" })
         val seen = shown(text)
         assertTrue("\n茶经\n" in seen && "\nlet a = 1;\n" in seen && "rust" !in seen)
-        assertTrue("\n小标题\n\n" in seen && "\nE=mc^2\n" in seen)
+        assertTrue("\n小标题\n\n" in seen && "mc" !in seen)
+        assertTrue(PaintKind.Drawing(false, "E=mc^2", isFirst = true, isLast = true, isFence = false) in kinds(text))
+    }
+
+    @Test fun 公式和图表整块收放() {
+        val text = "上\n\n$$\na\n\n+ b\n$$\n\n```mermaid\ngraph TD\n```\n\n$\\无 x$ 和 \$a$"
+        fun open(caret: Int?) = painted(text, caret?.let(Span::at)).mapNotNull { line ->
+            (line.kind as? PaintKind.Drawing)?.let { "${if (it.isDiagram) "图表" else "公式"} ${if (it.isOpen) "开" else "收"} ${line.hidden.size} ${line.shown.size}" }
+        }
+        val shut = listOf("公式 收 1 0", "公式 收 1 0", "公式 收 0 0", "公式 收 1 0", "公式 收 1 0")
+        val wide = List(3) { "图表 收 1 0" }
+        assertEquals(shut + wide, open(null))
+        assertEquals(shut + wide, open(0))
+        // 光标在里面空着的一行，整块都露出来。
+        assertEquals(listOf("公式 开 0 1", "公式 开 0 1", "公式 开 0 0", "公式 开 0 1", "公式 开 0 1") + wide, open(8))
+        // 排不出来的照原文放着，不认得的图表照代码放着。
+        assertTrue(shown(text).endsWith("\\无 x 和 "))
+        assertEquals("Fence Code Fence", kinds("```dot\ndigraph {}\n```").joinToString(" "))
+        assertEquals("Fence Math Fence", kinds("$$\n\\没有这个命令\n$$").joinToString(" "))
+    }
+
+    @Test fun 光标进出公式只重涂那一块() {
+        val text = "上 \$a$ 下\n\n$$\nx\n\ny\n$$\n\n尾"
+        val draft = Draft(text)
+        val first = draft.paint(0, Span.at(0))
+        val inside = draft.paint(first.ticket, before("y", text))
+        assertEquals(5, inside.lines.size)
+        assertTrue(inside.lines.all { (it.kind as PaintKind.Drawing).isOpen })
+        val out = draft.paint(inside.ticket, Span.at(3))
+        assertEquals(6, out.lines.size)
+        assertEquals(listOf(Span(2, 5)), out.lines[0].shown)
+    }
+
+    @Test fun 去掉打的几个字再换样子算一步() {
+        val draft = Draft("上\n\n/待\n\n下")
+        val change = draft.instead(TextKey.Tasks, Span(3, 5))
+        assertEquals("上\n\n- [ ] \n\n下", draft.text)
+        assertEquals(Span.at(9), change.select)
+        assertEquals("上\n\n/待\n\n下", Edits.apply(draft.undo()!!.edits, "上\n\n- [ ] \n\n下"))
+        assertEquals(false, draft.canUndo)
+        draft.instead(null, Span(3, 5))
+        assertEquals("上\n\n\n\n下", draft.text)
     }
 
     @Test fun 空行是段距还是真的空着() {

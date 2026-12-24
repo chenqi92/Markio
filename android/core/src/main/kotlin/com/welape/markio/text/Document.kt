@@ -1,8 +1,13 @@
 package com.welape.markio.text
 
-/** 一篇文字和它的语法树。改了哪里就只重算碰到的那几块，其余的原样接着用。 */
-internal class Document(text: String) {
-    private val units = CharList(text)
+/**
+ * 一篇文字和它的语法树。改了哪里就只重算碰到的那几块，其余的原样接着用。
+ *
+ * [isPlain] 的不是 Markdown，或者太大了，只当一串字：没有语法树，块都是空的。
+ */
+internal class Document(text: String, val isPlain: Boolean = false) {
+    // 大文件多留一点地方，头一次打字不用把整篇搬走。
+    private val units = CharList(text, spare = if (isPlain) 1 shl 16 else 0)
 
     /** 每一块从哪里开始，和 `chunks` 一一对应。两个都是换新的，不在原来的上面改，屏幕那边留着旧的在比。 */
     var starts = IntArray(0)
@@ -16,7 +21,7 @@ internal class Document(text: String) {
     private var hidden: List<Span> = emptyList()
 
     init {
-        parseAll()
+        if (!isPlain) parseAll()
     }
 
     val front: Front? get() = chunks.firstOrNull()?.front
@@ -45,7 +50,7 @@ internal class Document(text: String) {
             sketches.add(sketch)
             at += sketch.chunk.length
         }
-        settle(emptyList(), sketches, emptyList())
+        settle(listOf(Piece(fresh = sketches)))
     }
 
     private fun sketch(front: Front): Sketch = Sketch(0).also {
@@ -54,87 +59,130 @@ internal class Document(text: String) {
     }
 
     // endregion
-    // region 改一处
+    // region 改几处
+
+    fun edit(range: Span, new: String) = edit(listOf(Step.Patch(range.start, string(range), new)))
 
     /** 几处从前往后排，位置都按改之前的算。 */
     fun edit(patches: List<Step.Patch>) {
-        // 改的地方多了，不如从头来。
-        if (patches.size > 8) {
-            for (patch in patches.asReversed()) units.replace(patch.at, patch.end, patch.new)
-            return parseAll()
-        }
-        for (patch in patches.asReversed()) edit(Span(patch.at, patch.end), patch.new)
-    }
-
-    fun edit(range: Span, new: String) {
-        var first = firstTouched(range)
-        units.replace(range.start, range.end, new)
+        if (patches.isEmpty()) return
+        if (isPlain) return units.splice(patches)
+        // 每一处从哪一块开始重算，要看改之前那一行到哪里为止。
+        val firsts = firstChunks(patches)
+        units.splice(patches)
         val text = text
-        val delta = new.length - range.length
-        val changedEnd = range.start + new.length
+
         // 属性整块有没有、到哪里为止变了，正文的起点就变了，不如从头来。
         // 开头是 `---` 的，后面哪里补上了结尾，前面一整段就成了属性。
+        val pieces = ArrayList<Piece>()
+        var done = 0
+        var shift = 0
         val old = front
-        val mayTouchFront = if (old != null) range.start <= old.body else range.start < 5 || text.has("---", 0) || text[0] == '\uFEFF'
-        if (mayTouchFront) {
+        val start = patches[0].at
+        if (if (old != null) start <= old.body else start < 5 || text.has("---", 0) || text[0] == '\uFEFF') {
             val front = Front.read(text)
             if ((front == null) != (old == null)) return parseAll()
             if (old != null && front != null) {
-                if (range.end >= old.body || front.body != old.body + delta) return parseAll()
-                return settle(emptyList(), listOf(sketch(front)), plain.subList(1, plain.size))
+                while (done < patches.size && patches[done].at <= old.body) {
+                    val patch = patches[done++]
+                    if (patch.end >= old.body) return parseAll()
+                    shift += patch.new.length - patch.old.length
+                }
+                if (front.body != old.body + shift) return parseAll()
+                pieces.add(Piece(fresh = listOf(sketch(front))))
             }
         }
-        first = reopened(text, first, range.start, changedEnd)
-        if (old != null) first = maxOf(first, 1)
+        // 前面有没写完的 `$$`，后面哪一处补上了结尾，就从那里重算。
+        val open = plain.indexOfFirst { it.hasOpenMath }
+        if (open >= 0) reopen(open, patches, firsts, text)
+
+        // 前几块照旧，碰到的重算，算到开头和原来对上了，又照旧，直到下一处。
+        var next = if (pieces.isEmpty()) 0 else 1
+        val floor = if (old == null) 0 else 1
         val parser = BlockParser(text)
-        val sketches = ArrayList<Sketch>()
-        var next = first
-        var at = if (first < starts.size) starts[first] else 0
-        var isJoined = false
-        while (at < text.count && !isJoined) {
-            val sketch = parser.parse(at)
-            sketches.add(sketch)
-            at += sketch.chunk.length
-            if (at < changedEnd) continue
-            // 后面的开头和原来对上了，剩下的照旧。
-            while (next < starts.size && starts[next] + delta < at) next++
-            isJoined = next < starts.size && starts[next] >= range.end && starts[next] + delta == at
+        while (done < patches.size) {
+            val first = maxOf(firsts[done], next, floor)
+            if (first > next) pieces.add(Piece(kept = plain.subList(next, first)))
+            next = first
+            val sketches = ArrayList<Sketch>()
+            var at = if (first < starts.size) starts[first] + shift else text.count
+            var isMet = false
+            while (at < text.count && !isMet) {
+                val sketch = parser.parse(at)
+                sketches.add(sketch)
+                at += sketch.chunk.length
+                while (done < patches.size && patches[done].at + shift + patches[done].new.length <= at) shift += patches[done++].let { it.new.length - it.old.length }
+                if (done < patches.size && patches[done].at + shift < at) continue
+                // 后面的开头和原来对上了，剩下的照旧。
+                while (next < starts.size && starts[next] + shift < at) next++
+                isMet = next < starts.size && starts[next] + shift == at && (done == 0 || starts[next] >= patches[done - 1].end)
+            }
+            pieces.add(Piece(fresh = sketches))
+            if (!isMet) {
+                done = patches.size
+                next = starts.size
+            }
         }
-        settle(plain.subList(0, first), sketches, if (isJoined) plain.subList(next, plain.size) else emptyList())
+        if (next < plain.size) pieces.add(Piece(kept = plain.subList(next, plain.size)))
+        settle(pieces)
     }
 
-    /** 从哪一块开始重算。要在改之前问。 */
-    private fun firstTouched(range: Span): Int {
-        val first = starts.lastAt(range.start)
-        // 一块的第一行变了，可能就并到前一块里去了；公式少了结尾，也会变回普通文字并过去。
-        val line = LineCursor(text, starts[first])
-        line.read()
-        val mayJoin = range.start < line.next || line.next == count || plain[first].nodes.firstOrNull()?.kind == Kind.MATH
-        return if (mayJoin) maxOf(0, first - 1) else first
+    /** 每一处从哪一块开始重算。要在改之前问。 */
+    private fun firstChunks(patches: List<Step.Patch>): IntArray {
+        val line = LineCursor(text)
+        var chunk = -1
+        return IntArray(patches.size) { index ->
+            val patch = patches[index]
+            val first = starts.lastAt(patch.at)
+            if (first != chunk) {
+                chunk = first
+                line.next = starts[first]
+                line.read()
+            }
+            // 一块的第一行变了，可能就并到前一块里去了；公式少了结尾，也会变回普通文字并过去。
+            val isNear = patch.at < line.next || line.next == count || plain[first].nodes.firstOrNull()?.kind == Kind.MATH
+            if (isNear) maxOf(0, first - 1) else first
+        }
     }
 
-    /** 第 `first` 块之前有没写完的 `$$`，这里补上了结尾，就要从它那里重算。 */
-    private fun reopened(text: Units, first: Int, start: Int, end: Int): Int {
-        val open = (0 until first).firstOrNull { plain[it].hasOpenMath } ?: return first
-        val line = LineCursor(text, start)
-        while (line.next > 0 && !text[line.next - 1].isNewline) line.next--
-        while (line.next < text.count && line.next <= end) {
-            line.read()
-            if (line.start <= end && line.isMathFence) return open
+    /** 改过的几行里有 `$$` 的，从 `open` 那一块重算。 */
+    private fun reopen(open: Int, patches: List<Step.Patch>, firsts: IntArray, text: Units) {
+        var shift = 0
+        patches.forEachIndexed { index, patch ->
+            val start = patch.at + shift
+            val end = start + patch.new.length
+            shift += patch.new.length - patch.old.length
+            if (firsts[index] <= open) return@forEachIndexed
+            val line = LineCursor(text, start)
+            while (line.next > 0 && !text[line.next - 1].isNewline) line.next--
+            while (line.next < text.count && line.next <= end) {
+                line.read()
+                if (line.start <= end && line.isMathFence) firsts[index] = open
+            }
         }
-        return first
+        // 前面几处也要跟着从那里算起。
+        for (index in firsts.size - 2 downTo 0) firsts[index] = minOf(firsts[index], firsts[index + 1])
     }
+
+    /** 照旧的几块，或者重算出来的几块。 */
+    private class Piece(val kept: List<Chunk> = emptyList(), val fresh: List<Sketch> = emptyList())
 
     // endregion
     // region 拼起来
 
-    /** 前后的照旧，中间换成新的。引用的名字变了的，用到它的也要重算。 */
-    private fun settle(before: List<Chunk>, fresh: List<Sketch>, after: List<Chunk>) {
+    /** 照旧的和新的接在一起。引用的名字变了的，用到它的也要重算。 */
+    private fun settle(pieces: List<Piece>) {
         val text = text
-        val all = ArrayList<Chunk>(before.size + fresh.size + after.size + 1)
-        all.addAll(before)
-        fresh.mapTo(all) { it.chunk }
-        all.addAll(after)
+        val most = pieces.sumOf { it.kept.size + it.fresh.size } + 1
+        val all = ArrayList<Chunk>(most)
+        val isFresh = BooleanArray(most)
+        for (piece in pieces) {
+            all.addAll(piece.kept)
+            for (sketch in piece.fresh) {
+                isFresh[all.size] = true
+                all.add(sketch.chunk)
+            }
+        }
         if (all.isNotEmpty() && all[all.size - 1].length == 0) all.removeAt(all.size - 1)
         // 以换行结尾的，后面还有一行可以写字。原来就有的接着用，屏幕上才知道后面没变。
         if (text.count == 0 || text[text.count - 1].isNewline) all.add(plain.lastOrNull()?.takeIf { it.length == 0 } ?: Chunk())
@@ -144,13 +192,10 @@ internal class Document(text: String) {
         hidden = if (all.any { it.strays.isNotEmpty() }) hiddenRanges(all) else emptyList()
         val old = names
         names = names(all)
-        for (sketch in fresh) if (sketch.chunk.front == null) ChunkBuilder(sketch, text, names, emptyList()).build()
+        for (piece in pieces) for (sketch in piece.fresh) if (sketch.chunk.front == null) ChunkBuilder(sketch, text, names, emptyList()).build()
         val changed = if (old == names) emptySet() else difference(old, names)
         if (changed.isNotEmpty()) {
-            val isFresh = before.size until before.size + fresh.size
-            for (index in all.indices) {
-                if (index !in isFresh && all[index].asked.any { it in changed }) all[index] = rebuild(starts[index], text, emptyList())
-            }
+            for (index in all.indices) if (!isFresh[index] && all[index].asked.any { it in changed }) all[index] = rebuild(starts[index], text, emptyList())
         }
         val views = chunks
         val bases = plain

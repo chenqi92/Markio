@@ -1,112 +1,291 @@
 package com.welape.markio.library
 
-import com.welape.markio.text.Links
 import com.welape.markio.text.TextCodec
 import java.time.Instant
 
-/** 文档和附件。每一步都先动文件，再记账。 */
+/** 文档、别的文字文件和附件。每一步都先动文件，再记账。 */
 internal class Docs(private val sites: Sites) {
     private val records get() = sites.records
 
-    /** 这次打开以后扔进回收站的。编辑器收尾时可能还有几个字要存。 */
-    private val binned = HashSet<DocID>()
+    /** 人指定过照什么编码读的，存过一次就不用再记。 */
+    val codings = HashMap<DocID, TextCodec.Encoding>()
 
-    private fun card(id: DocID): DocCard = records.catalog.card(id) ?: throw gone()
+    suspend fun card(id: DocID): DocCard {
+        val lone = sites.lones.find(id)
+        if (lone != null) return lone.folder.run { lone.card(Coding.read(it.read(lone.name), lone.name).text) }
+        return shown(id)
+    }
+
+    /** 只看记着的，不读文件。不在了的、来源断开了的是空的。 */
+    fun known(id: DocID): DocCard? {
+        sites.marks.lone(id)?.let { return DocCard(id, id, it.name, FileNode(it.name).name, "", it.date) }
+        val known = records.catalog.known(id)?.takeIf { !it.isGone && sites.find(it.place) != null } ?: return null
+        return if (records.catalog.isMissing(known.path, known.place)) null else shown(id)
+    }
+
+    /** 来源里的一篇，不用去看磁盘。 */
+    private fun shown(id: DocID): DocCard = records.catalog.paper(id)?.let(::card) ?: records.catalog.card(id) ?: throw gone()
+
+    private fun card(paper: Catalog.Paper): DocCard {
+        val original = Paths.clashOriginal(paper.path)?.takeIf { !records.catalog.isMissing(it, paper.place) }?.let { records.catalog.paper(it, paper.place).id }
+        val modified = records.catalog.node(paper.path, paper.place)?.modified ?: Instant.now()
+        return DocCard(paper.id, paper.place, paper.path, FileNode(paper.path).name, "", modified, original = original)
+    }
 
     /** 名字撞了自动加编号。`folder` 不在就建。 */
     suspend fun create(place: PlaceID, folder: String, name: String, text: String): DocCard {
         val goal = Paths.check(Paths.join(folder, Paths.clean(name).ifEmpty { Paths.UNNAMED } + ".md"))
         val data = utf8(text)
-        val id = sites.writable(place).run { records.note(it.add(data, goal), data, place, null, it).id }
-        binned.remove(id)
+        val id = sites.writable(place).run { records.note(it.add(data, goal), data, place, null, it).id } ?: throw gone()
+        sites.binned.remove(id)
         wrote(place)
-        return card(id)
+        return shown(id)
     }
 
     suspend fun setAside(id: DocID, text: String): DocCard {
-        val row = records.catalog.last(id) ?: throw gone()
-        return create(row.place, Paths.folder(row.path), Paths.clashName(row.path, sites.device), text)
+        val lone = sites.lones.find(id)
+        if (lone != null) {
+            // 旁边写不了东西，合不上的另一份留在以前的版本里。
+            away { records.keep(utf8(text), id, isAlways = true) }
+            return lone.card(text)
+        }
+        val known = records.catalog.known(id) ?: throw gone()
+        val name = Paths.clashName(known.path, sites.device)
+        if (Paths.isDoc(known.path)) return create(known.place, Paths.folder(known.path), name, text)
+        // 配置、日志这些，另一份还是原来那种文件。
+        val ext = Paths.ext(known.path).let { if (it.isEmpty()) "" else ".$it" }
+        return shown(id(attach(utf8(text), name + ext, Paths.folder(known.path), known.place), known.place))
     }
 
-    suspend fun open(id: DocID): OpenedDoc {
-        val row = records.catalog.last(id) ?: throw gone()
-        val folder = sites.folder(row.place)
+    suspend fun isWritable(id: DocID): Boolean {
+        sites.lones.find(id)?.let { return away(it.file::isWritable) }
+        val place = records.catalog.known(id)?.place
+        return sites.places.any { it.id == place && !it.isReadOnly }
+    }
+
+    /** 一个文件的编号。同一个文件每次都一样，改了名也还是它。 */
+    suspend fun id(path: String, place: PlaceID): DocID {
+        Paths.check(path)
+        val folder = sites.folder(place)
+        records.catalog.id(path, place)?.let { return it }
+        return folder.run {
+            val item = it.item(path) ?: throw Trouble(Trouble.Code.NotFound, "“${Paths.name(path)}”不在了")
+            // 刚冒出来、还没读到的文档。代码工程里的依赖不进书架，当文字文件看。
+            val isShelved = Paths.isDoc(path) && records.catalog.node(path, place)?.isAside != true
+            if (isShelved) records.shelve(item, it.read(path), place, null).id else records.catalog.paper(path, place).id
+        }
+    }
+
+    /** 打开来源里的任何一个文字文件，文档也行。`encoding` 是认不出来的时候人指定的。 */
+    suspend fun open(path: String, place: PlaceID, encoding: TextCodec.Encoding?): OpenedDoc {
+        val id = id(path, place)
+        return if (encoding == null) open(id) else reopen(id, encoding).also { visit(it.card) }
+    }
+
+    /** 从系统来的一个文件。在哪个来源里的，就是那里的那一篇。 */
+    suspend fun openLone(address: String): OpenedDoc {
+        for (place in sites.places) {
+            val tree = (place.origin as? Place.Origin.Folder)?.tree ?: continue
+            val path = Lones.inside(address, tree) ?: continue
+            try {
+                if (sites.folder(place.id).run { it.item(path) } != null) return open(path, place.id, null)
+            } catch (trouble: Trouble) {
+                // 那一处这会儿够不着，或者名字是藏着的，就单独打开。
+                if (trouble.code == Trouble.Code.Unreadable || trouble.code == Trouble.Code.TooLarge) throw trouble
+            }
+        }
+        val lone = sites.lones.open(address)
+        // 打得开才记下来，重新打开应用以后还找得到它。
+        return open(lone.id, isQuiet = true).also { sites.marks.visit(lone.id, null, address, lone.name) }
+    }
+
+    private suspend fun open(lone: Lone, encoding: TextCodec.Encoding?): OpenedDoc = lone.folder.run {
+        val data = readable(lone.name, it)
+        val read = read(data, lone.name, lone.id, encoding)
+        lone.version = Digest.version(data)
+        OpenedDoc(lone.card(read.text), read.text, lone.version, coding = read.coding)
+    }
+
+    private fun visit(card: DocCard) {
+        if (card.isLoose) return sites.marks.lone(card.id)?.let { sites.marks.visit(it.id, null, it.path, it.name) } ?: Unit
+        records.catalog.open(card.id)
+        sites.marks.visit(card.id, card.place, card.path, card.stem)
+    }
+
+    /** 照人指定的读，没有就照上次指定的，再没有就自己认。 */
+    private fun read(data: ByteArray, path: String, id: DocID, encoding: TextCodec.Encoding?): Coding.Read =
+        if (encoding != null) Coding.readAs(encoding, data, path) else Coding.readHinted(codings[id], data, path)
+
+    // 底稿
+
+    suspend fun rescue(one: Rescue) {
+        // 边写边留的，名单上早就有它了，不用回回都让界面重取一遍。
+        if (sites.rescues.keep(one)) sites.hub.docsChanged(one.place)
+    }
+
+    suspend fun forgetRescue(id: DocID, last: Instant = Instant.MAX) {
+        sites.rescues.drop(id, last)?.let { sites.hub.docsChanged(it.place) }
+    }
+
+    /** 照原来的名字另写一篇。没说放在哪里，就挨个试能写的来源，有的可能这会儿够不着。 */
+    suspend fun rebuild(one: Rescue, place: PlaceID?): DocCard {
+        var why = Trouble(Trouble.Code.ReadOnly, "没有能写的来源，先添加一个文件夹")
+        for (goal in if (place == null) sites.places.filter { !it.isReadOnly }.map { it.id } else listOf(place)) {
+            val card = try {
+                // 盘拔了的，写进去也只是凭空多出一个文件夹。
+                sites.writable(goal).run { it.peek() }
+                // 配置、日志这些还是原来那种文件。
+                if (Paths.isDoc(one.path)) create(goal, "", Paths.stem(one.path), one.text) else shown(id(attach(utf8(one.text), Paths.name(one.path), "", goal), goal))
+            } catch (trouble: Trouble) {
+                why = trouble
+                continue
+            }
+            forgetRescue(one.id, one.date)
+            return card
+        }
+        throw why
+    }
+
+    /** 不管为什么打不开，都先让人拿到自己写的字。书架上的那一份可能旧了，照最后留下的写。 */
+    suspend fun resume(one: Rescue): OpenedDoc = try {
+        open(one.id)
+    } catch (_: Trouble) {
+        open(rebuild(sites.rescues.find(one.id) ?: one, null).id)
+    }
+
+    /** `isQuiet` 是不算“最近打开过”，换掉正开着的那一份时用。 */
+    suspend fun open(id: DocID, isQuiet: Boolean = false): OpenedDoc {
+        val opened = fetch(id, null)
+        if (!isQuiet) visit(opened.card)
+        val rescue = sites.rescues.find(id)
+        if (rescue?.text != opened.text) return opened.copy(rescue = rescue)
+        // 其实写进去了，或者别处已经有了。
+        forgetRescue(id, rescue.date)
+        return opened
+    }
+
+    /** 用别的编码重新读。这次打开应用期间都照它读。 */
+    suspend fun reopen(id: DocID, encoding: TextCodec.Encoding): OpenedDoc {
+        val opened = fetch(id, encoding).copy(rescue = sites.rescues.find(id))
+        codings[id] = encoding
+        return opened
+    }
+
+    private suspend fun fetch(id: DocID, encoding: TextCodec.Encoding?): OpenedDoc {
+        sites.lones.find(id)?.let { return open(it, encoding) }
+        val known = records.catalog.known(id) ?: throw gone()
+        val folder = sites.folder(known.place)
         return try {
-            open(row, folder)
+            open(known, folder, encoding)
         } catch (trouble: Trouble) {
             if (trouble.code != Trouble.Code.NotFound) throw trouble
             // 也许刚在别处改了名，也许整个文件夹改了名。
-            sites.keeper.survey(row.place)
-            val now = records.catalog.row(id) ?: throw gone()
-            if (now.path == row.path && sites.folder(row.place) === folder) throw gone()
-            open(now, sites.folder(row.place))
+            sites.keeper.survey(known.place)
+            val now = records.catalog.known(id)?.takeIf { !it.isGone } ?: throw gone()
+            if (now.path == known.path && sites.folder(known.place) === folder) throw gone()
+            open(now, sites.folder(known.place), encoding)
         }
     }
 
-    private suspend fun open(row: Catalog.Row, folder: Folder): OpenedDoc = folder.run {
-        val data = folder.read(row.path)
+    private suspend fun open(known: Catalog.Known, folder: Folder, encoding: TextCodec.Encoding?): OpenedDoc = folder.run {
+        val data = readable(known.path, folder)
         val version = Digest.version(data)
-        val text = text(data, row.path)
-        if (version != row.hash) {
-            records.note(row.path, data, row.place, row.id, folder)
-            sites.hub.docsChanged(row.place)
+        val read = read(data, known.path, known.id, encoding)
+        if (version != known.hash) {
+            records.note(known.path, data, known.place, known.id, folder)
+            if (Paths.isDoc(known.path)) sites.hub.docsChanged(known.place)
             // 别的窗口也许正开着它。
-            if (row.hash.isNotEmpty()) sites.hub.tell(LibraryEvent.Incoming(row.id))
+            if (known.hash.isNotEmpty()) sites.hub.tell(LibraryEvent.Incoming(known.id))
         }
-        records.catalog.open(row.id)
-        OpenedDoc(card(row.id), text, version)
+        OpenedDoc(shown(known.id), read.text, version, coding = read.coding)
     }
 
-    /** `version` 是打开或上次存完时的那一版，磁盘上已经不是它就不写。 */
-    suspend fun save(id: DocID, text: String, version: String): SaveResult {
-        var row = records.catalog.last(id) ?: throw gone()
-        val folder = sites.writable(row.place)
-        if (id in binned) {
-            // 刚被扔掉，手上还有几个字没存：跟着放进回收站。
-            val data = utf8(text)
-            folder.run { it.trash(data, row.path) }
-            return SaveResult.Written(Digest.version(data))
+    private fun readable(path: String, folder: Folder): ByteArray {
+        checkSize(folder.item(path)?.size ?: 0)
+        return try {
+            folder.read(path)
+        } catch (trouble: Trouble) {
+            throw if (trouble.code == Trouble.Code.TooLarge) Trouble(Trouble.Code.TooLarge, TOO_LARGE, trouble) else trouble
         }
-        var done = folder.run { write(text, version, row, it) }
+    }
+
+    /** 要存的一份。[version] 是从哪一版改来的，[coding] 是人选的，[reading] 是人指定过照什么编码读。 */
+    private class Saving(val text: String, val version: String, val coding: Coding?, val reading: TextCodec.Encoding?) {
+        /** 原来那份已经没有了的时候写成什么。 */
+        fun fresh(): ByteArray = coding?.data(text) ?: utf8(text)
+
+        /** 原来是什么编码还写成什么编码。没有指定、又有字写不进去的，改用 UTF-8。 */
+        fun over(old: ByteArray, path: String): ByteArray {
+            if (coding != null) return coding.data(text)
+            return try {
+                TextCodec.encode(text, Coding.readHinted(reading, old, path).coding.encoding)
+            } catch (_: TextCodec.Failure) {
+                utf8(text)
+            } catch (_: Trouble) {
+                utf8(text)
+            }
+        }
+    }
+
+    /**
+     * `version` 是打开或上次存完时的那一版，磁盘上已经不是它就不写。
+     *
+     * `coding` 平常不用给，原来是什么编码还是什么编码；人选了别的才给，换行也照它统一。有字存不进去就报 `Unencodable`，一个字也不写。
+     */
+    suspend fun save(id: DocID, text: String, version: String, coding: Coding? = null): SaveResult {
+        val done = put(id, Saving(text, version, coding, codings[id]))
+        if (done is SaveResult.Written && coding != null) codings[id] = coding.encoding
+        return done
+    }
+
+    private suspend fun put(id: DocID, job: Saving): SaveResult {
+        val lone = sites.lones.find(id)
+        if (lone != null) {
+            val done = lone.folder.run { write(job, id, lone.name, it) { data -> lone.version = Digest.version(data) } }
+            return done ?: throw Trouble(Trouble.Code.NotFound, "“${lone.name}”不在了")
+        }
+        var known = records.catalog.known(id) ?: throw gone()
+        val folder = sites.writable(known.place)
+        if (id in sites.binned) {
+            // 刚被扔掉，手上还有几个字没存：跟着放进回收站。
+            return folder.run { bin -> job.fresh().let { bin.trash(it, known.path); SaveResult.Written(Digest.version(it)) } }
+        }
+        var done = folder.run { write(job, known, it) }
         if (done == null) {
             // 文件不见了。看看是不是改了名，真没了就照原来的位置重新写一份，字不能丢。
-            sites.keeper.survey(row.place)
-            row = records.catalog.last(id) ?: row
-            done = sites.writable(row.place).run { again ->
-                (if (row.gone == null) write(text, version, row, again) else null) ?: utf8(text).let { data ->
-                    records.note(again.add(data, row.path), data, row.place, id, again)
+            sites.keeper.survey(known.place)
+            known = records.catalog.known(id) ?: known
+            done = sites.writable(known.place).run { again ->
+                (if (known.isGone) null else write(job, known, again)) ?: job.fresh().let { data ->
+                    records.note(again.add(data, known.path), data, known.place, id, again)
                     SaveResult.Written(Digest.version(data))
                 }
             }
         }
-        if (done is SaveResult.Written) wrote(row.place)
+        if (done is SaveResult.Written) wrote(known.place)
         return done
     }
 
-    /** 文件不见了时返回空的。 */
-    private fun write(text: String, version: String, row: Catalog.Row, folder: Folder): SaveResult? {
-        if (folder.item(row.path) == null) return null
-        val old = folder.read(row.path)
-        if (Digest.version(old) != version) return changed(old, row.path)
-        // 原来是什么编码还写成什么编码。有字写不进去的，改用 UTF-8。
-        val data = encoded(text, decoded(old)?.encoding ?: TextCodec.Encoding.UTF8)
-        if (data.contentEquals(old)) return SaveResult.Written(version)
-        records.keep(old, row.id)
+    private fun write(job: Saving, known: Catalog.Known, folder: Folder): SaveResult? =
+        write(job, known.id, known.path, folder) { records.note(known.path, it, known.place, known.id, folder) }
+
+    /** 文件不见了时返回空的。`noted` 是写好以后记账。 */
+    private fun write(job: Saving, id: DocID, path: String, folder: Folder, noted: (ByteArray) -> Unit): SaveResult? {
+        if (folder.item(path) == null) return null
+        fun changed(now: ByteArray) = SaveResult.ChangedOnDisk(Coding.readHinted(job.reading, now, path).text, Digest.version(now))
+        // 刚看过还在，这会儿也可能被别的程序拿走了。
+        val old = folder.calmly(path) ?: return null
+        if (Digest.version(old) != job.version) return changed(old)
+        val data = job.over(old, path)
+        if (data.contentEquals(old)) return SaveResult.Written(job.version)
+        records.keep(old, id)
         try {
-            folder.write(data, row.path, version)
+            folder.write(data, path, job.version)
         } catch (error: Folder.Changed) {
-            return error.now?.let { changed(it, row.path) }
+            return error.now?.let(::changed)
         }
-        records.note(row.path, data, row.place, row.id, folder)
+        noted(data)
         return SaveResult.Written(Digest.version(data))
-    }
-
-    private fun changed(now: ByteArray, path: String) = SaveResult.ChangedOnDisk(text(now, path), Digest.version(now))
-
-    private fun encoded(text: String, encoding: TextCodec.Encoding): ByteArray = try {
-        TextCodec.encode(text, encoding)
-    } catch (_: TextCodec.Failure) {
-        utf8(text)
     }
 
     /** 写完离开时收拾一下还叫“未命名”的：一个字都没写过就不留，写了的拿开头那句当名字。 */
@@ -122,7 +301,7 @@ internal class Docs(private val sites: Sites) {
             folder.run {
                 try {
                     it.remove(row.path, Digest.version(data))
-                    records.forget(id)
+                    records.forget(row.path, row.place)
                 } catch (_: Folder.Changed) {
                 }
             }
@@ -132,7 +311,7 @@ internal class Docs(private val sites: Sites) {
         val path = Paths.join(Paths.folder(row.path), "$name.${Paths.ext(row.path)}")
         for (goal in Paths.numbered(path).take(99)) {
             try {
-                Moving(sites, id).run(goal)
+                Moving(sites).run(id, goal)
                 return
             } catch (trouble: Trouble) {
                 if (trouble.code != Trouble.Code.Exists) throw trouble
@@ -144,20 +323,28 @@ internal class Docs(private val sites: Sites) {
 
     /** 进这个来源的回收站，能还原。 */
     suspend fun trash(id: DocID) {
-        val row = records.catalog.row(id) ?: throw gone()
-        val folder = sites.writable(row.place)
-        sites.allow(row.path, row.place)
-        binned.add(id)
+        val known = records.catalog.known(id)?.takeIf { !it.isGone } ?: throw gone()
+        trash(known.path, id, known.place)
+    }
+
+    /** 任何一个文件都行，不只文档。 */
+    suspend fun trash(path: String, place: PlaceID) = trash(Paths.check(path), records.catalog.id(path, place), place)
+
+    private suspend fun trash(path: String, id: DocID?, place: PlaceID) {
+        val folder = sites.writable(place)
+        sites.allow(path, place)
+        id?.let(sites.binned::add)
         try {
             folder.run {
-                it.trash(row.path)
-                records.forget(id)
+                if (id == null && it.item(path) == null) throw Trouble(Trouble.Code.NotFound, "“${Paths.name(path)}”不在了")
+                it.trash(path)
+                records.forget(path, place)
             }
         } catch (error: Exception) {
-            binned.remove(id)
+            id?.let(sites.binned::remove)
             throw error
         }
-        wrote(row.place)
+        wrote(place)
     }
 
     suspend fun trashed(place: PlaceID): List<Folder.Trashed> = sites.folder(place).run { it.trashed() }
@@ -181,9 +368,9 @@ internal class Docs(private val sites: Sites) {
         val id = sites.writable(place).run { folder ->
             val goal = folder.restore(path, date)
             passing { ledger?.disallow(goal) }
-            if (Paths.isDoc(goal)) records.note(goal, folder.read(goal), place, null, folder).id else null.also { records.catalog.addOther(goal, place) }
+            records.note(goal, if (Paths.isDoc(goal)) folder.read(goal) else ByteArray(0), place, null, folder).id ?: records.catalog.id(goal, place)
         }
-        binned.remove(id)
+        id?.let(sites.binned::remove)
         wrote(place)
     }
 
@@ -216,7 +403,7 @@ internal class Docs(private val sites: Sites) {
             } catch (_: Folder.Changed) {
                 throw Trouble(Trouble.Code.Other, "刚刚又被改过，请再看一眼")
             }
-            records.forget(copy)
+            records.forget(row.path, row.place)
             records.note(original.path, new, row.place, original.id, folder)
         }
         sites.hub.tell(LibraryEvent.Incoming(original.id))
@@ -227,29 +414,37 @@ internal class Docs(private val sites: Sites) {
 
     /** 放进去，返回在来源里的位置。名字撞了自动加编号。 */
     suspend fun attach(data: ByteArray, name: String, folder: String, place: PlaceID): String {
+        if (sites.lones.find(place) != null) throw Trouble(Trouble.Code.NoPermission, "图片没有地方放：先把这个文件所在的文件夹添加进来")
         val goal = Paths.check(Paths.join(folder, Paths.clean(name).ifEmpty { "附件" }))
-        val path = sites.writable(place).run { files -> files.add(data, goal).also { put(it, data, place, files) } }
-        settled(path, place)
+        val path = sites.writable(place).run { files -> files.add(data, goal).also { records.note(it, data, place, null, files) } }
+        wrote(place)
         return path
     }
 
     suspend fun write(data: ByteArray, path: String, place: PlaceID) {
         Paths.check(path)
-        sites.writable(place).run { files ->
+        val isNew = sites.writable(place).run { files ->
             val old = files.overwrite(data, path)
-            if (old != null && Paths.isDoc(path)) records.keep(old, path, place)
-            put(path, data, place, files)
+            if (old != null) records.keep(old, path, place)
+            records.note(path, data, place, records.catalog.id(path, place), files)
+            old == null
         }
-        settled(path, place)
+        // 一笔一笔地重画同一张图，列表没有变。
+        if (isNew || Paths.isDoc(path)) wrote(place) else sites.keeper.syncSoon(place)
     }
 
     suspend fun read(path: String, place: PlaceID): ByteArray = sites.folder(place).run { it.read(Paths.check(path)) }
 
-    private fun put(path: String, data: ByteArray, place: PlaceID, files: Folder) {
-        if (Paths.isDoc(path)) records.note(path, data, place, null, files) else records.catalog.addOther(path, place)
+    /** 再来一份，放在旁边，名字往后编号。返回放在了哪里。 */
+    suspend fun duplicate(path: String, place: PlaceID): String {
+        Paths.check(path)
+        val copy = sites.writable(place).run { folder ->
+            val data = folder.read(path)
+            folder.add(data, path).also { records.note(it, data, place, null, folder) }
+        }
+        wrote(place)
+        return copy
     }
-
-    private fun settled(path: String, place: PlaceID) = if (Paths.isDoc(path)) wrote(place) else sites.keeper.syncSoon(place)
 
     /** 列表变了，也该同步出去了。 */
     fun wrote(place: PlaceID) {
@@ -260,13 +455,17 @@ internal class Docs(private val sites: Sites) {
     companion object {
         fun gone() = Trouble(Trouble.Code.NotFound, "这一篇不在了，可能在别处被删掉或挪走了")
 
-        private fun utf8(text: String): ByteArray = TextCodec.encode(text, TextCodec.Encoding.UTF8)
+        private const val TOO_LARGE = "这个文件太大，用别的软件打开"
 
-        private fun text(data: ByteArray, path: String): String = try {
-            TextCodec.decode(data).text
-        } catch (error: TextCodec.Failure) {
-            val why = if (error.reason == TextCodec.Failure.Reason.BINARY) "不是文字文件" else "认不出是什么编码，硬打开会写坏"
-            throw Trouble(Trouble.Code.Unreadable, "“${Paths.name(path)}”$why", error)
+        /** 一个文字文件读进来，字节、文字、排版各要一份。装不下的不硬读，读了会把应用撑垮。 */
+        private val most = minOf(History.MOST.toLong(), Runtime.getRuntime().maxMemory() / 10)
+
+        fun isTooLarge(size: Long): Boolean = size > most
+
+        fun checkSize(size: Long) {
+            if (isTooLarge(size)) throw Trouble(Trouble.Code.TooLarge, TOO_LARGE)
         }
+
+        private fun utf8(text: String): ByteArray = TextCodec.encode(text, TextCodec.Encoding.UTF8)
     }
 }

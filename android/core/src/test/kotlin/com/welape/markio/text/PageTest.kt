@@ -32,6 +32,7 @@ class PageTest {
         "- 绿茶|" to "- 绿茶\n- |",
         "  * 绿|茶" to "  * 绿\n  * |茶",
         "- [x] 买茶|" to "- [x] 买茶\n- [ ] |",
+        "1. [x] 买茶|\n2. [ ] 烧水\n3. 坐下" to "1. [x] 买茶\n2. [ ] |\n3. [ ] 烧水\n4. 坐下",
         "1. 温杯|\n2. 投茶\n3. 冲水\n" to "1. 温杯\n2. |\n3. 投茶\n4. 冲水\n",
         "1. 温杯|\n   - 用沸水\n2. 投茶" to "1. 温杯\n2. |\n   - 用沸水\n3. 投茶",
         "> 山水上|" to "> 山水上\n>\n> |",
@@ -178,12 +179,13 @@ class PageTest {
             val select = Span(minOf(one, other), maxOf(one, other))
             for (key in keys) {
                 val draft = Draft(text)
-                val (edits, caret) = draft.press(key, select) ?: continue
+                val (edits, carets) = draft.press(key, select) ?: continue
+                val caret = carets.single()
                 val about = "$key ${text.quoted()} $select"
                 assertTrue(edits.zipWithNext().all { (later, earlier) -> earlier.range.end <= later.range.start }, "从后往前，互不重叠：$about")
                 val now = text.with(edits)
                 assertEquals(now, draft.text, about)
-                assertTrue(now.isEdge(caret!!.start) && now.isEdge(caret.end), about)
+                assertTrue(now.isEdge(caret.start) && now.isEdge(caret.end), about)
                 // 选了字再按回车，选中的那几个本来就要换掉。
                 if (key != TextKey.Enter || select.isEmpty) assertEquals(words(text), words(now), about)
                 draft.undo()

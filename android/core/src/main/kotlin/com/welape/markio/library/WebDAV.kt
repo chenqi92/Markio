@@ -68,7 +68,7 @@ internal class WebDAV(
         for ((entry, parts) in all) {
             if (parts.size != own.size + 1 || parts.subList(0, own.size) != own) continue
             val name = parts.last()
-            if (name.startsWith(".") || '/' in name) continue
+            if (Skipped.hides(name) || '/' in name) continue
             val path = Paths.join(folder, name)
             when {
                 !isSound(name) -> out.unclear[path] = "“$name”这个名字放不进文件夹"

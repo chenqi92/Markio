@@ -4,6 +4,7 @@ import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFails
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 
@@ -20,6 +21,13 @@ class DialectTest {
     @Test fun 文件一个没漏() {
         val found = File(dialect, "markdown").list()!!.filter { it.endsWith(".json") }.sorted()
         assertEquals(markdown.map { "$it.json" }, found)
+    }
+
+    /** 新加了一份用例，这里会先说出来：要么写上由谁来跑，要么写进欠着的。 */
+    @Test fun 别的用例也一个没漏() {
+        val found = dialect.list()!!.filter { it.endsWith(".json") }.sorted()
+        assertEquals((others.keys + owed).sorted(), found)
+        if (owed.isNotEmpty()) println("还没有实现的用例：${owed.joinToString("、")}")
     }
 
     /** `html` 和 `public_html` 是渲染器的事，这里不看。 */
@@ -67,6 +75,53 @@ class DialectTest {
                 val (before, after) = texts(texts)!!.also { assertEquals(2, it.size) }
                 val changed = Links.retarget(before, path, item.text("from"), item.text("to"), files)
                 check("${item.name} $path", after.takeIf { it != before }, changed)
+            }
+        }
+        report()
+    }
+
+    @Test fun 标题换了说法链接怎么跟() {
+        for (item in cases("heading.json", setOf("path", "files", "aliases", "heading", "to", "documents", "left", "error"))) {
+            val path = item.text("path")
+            val documents = fieldsOf(item["documents"]!!).mapValues { (_, texts) -> texts(texts)!!.also { assertEquals(2, it.size) } }
+            val own = documents.getValue(path)[0]
+            val at = (item["heading"] as Double).toInt()
+            if ("error" in item) {
+                assertEquals(Edits.Failure.Reason.INVALID, assertFailsWith<Edits.Failure>(item.name) { Edits.setHeading(at, item.text("to"), own) }.reason, item.name)
+                continue
+            }
+            val edited = Edits.apply(Edits.setHeading(at, item.text("to"), own), own)
+            val job = assertNotNull(Reheading.of(path, analyze(own).headings, analyze(edited).headings, item.catalog()), item.name)
+            for ((place, texts) in documents) {
+                val text = if (place == path) edited else texts[0]
+                val change = job.change(text, place)
+                check("${item.name} $place", texts[1], Edits.apply(change.edits, text))
+                check("${item.name} $place", texts(fieldsOf(item["left"])[place]).orEmpty(), change.left.map(text::cut))
+            }
+        }
+        report()
+    }
+
+    @Test fun 带走几篇抄成什么样() {
+        for (item in cases("handoff.json", setOf("files", "aliases", "docs", "linked", "without", "out", "left", "secrets"))) {
+            val all = fieldsOf(item["files"]!!)
+            val files = Links.Catalog(all.keys)
+            for ((path, names) in fieldsOf(item["aliases"])) texts(names)!!.forEach { files.addAlias(it, path) }
+            val without = texts(item["without"]).orEmpty().toSet()
+            val job = Handoff(item.strings("docs"), item["linked"] == true, files) { all[it] as String? }
+            val out = job.copies.filter { it.from !in without }.associate { it.to to if (it.isDoc) job.text(it.from, without) else it.from }
+            check(item.name, item["out"], out)
+            check(item.name, item["left"] ?: emptyList<Any>(), job.left.map { listOf(it.path, it.link, it.why.code) })
+            check(item.name, item["secrets"] ?: 0.0, job.secrets.toDouble())
+            // 只看抄出去的这些，每个链接都找得到。
+            for (copy in job.copies) {
+                val text = out[copy.to]?.takeIf { copy.isDoc } ?: continue
+                for (link in analyze(text).links) {
+                    if (link.isExternal || link.target.isEmpty()) continue
+                    val goal = Links.join(Links.folder(copy.to), Target.decode(link.target)) ?: continue
+                    val isSaid = without.isNotEmpty() || job.left.any { it.link == text.cut(link.range) }
+                    if (goal !in out && !isSaid) wrong.add("${item.name}：${copy.to} 里的 ${text.cut(link.range)} 指空了")
+                }
             }
         }
         report()
@@ -132,5 +187,16 @@ class DialectTest {
         val markdown = listOf(
             "basics", "callouts", "cjk", "code", "credentials", "footnotes", "ignored", "links", "math", "properties", "public", "safety", "tags", "tasks",
         )
+
+        /** 哪一份由哪个测试跑。 */
+        val others = mapOf(
+            "anchors.json" to "DialectTest", "carets.json" to "CaretTest", "compare.json" to "DialectTest", "edit.json" to "DialectTest", "encoding.json" to "DialectTest",
+            "find.json" to "FinderTest", "lines.json" to "LineTest", "quick.json" to "GuessTest", "rename.json" to "DialectTest", "resolve.json" to "DialectTest",
+            "skipped.json" to "SkippedTest", "history.json" to "HistoryTest", "retag.json" to "ReplaceTest", "tree.json" to "FileTreeTest",
+            "heading.json" to "DialectTest", "handoff.json" to "DialectTest",
+        )
+
+        /** 欠着的，做完一份挪一份。 */
+        val owed = emptySet<String>()
     }
 }

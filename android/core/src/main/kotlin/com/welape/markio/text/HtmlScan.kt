@@ -55,9 +55,9 @@ internal object HtmlScan {
     // endregion
     // region 行内
 
-    private class Name(val text: String, val end: Int)
+    class Name(val text: String, val end: Int)
 
-    private fun tagName(text: Units, from: Int, to: Int): Name {
+    fun tagName(text: Units, from: Int, to: Int): Name {
         if (from >= to || !text[from].isAsciiLetter) return Name("", from)
         var at = from
         while (at < to && isNameUnit(text[at])) at++
@@ -111,7 +111,7 @@ internal object HtmlScan {
     class Tag(val name: String, val isClosing: Boolean, val range: Span)
 
     /** 这些标签里面是别的语言，或者内容不该显示，连同内容一起略过。 */
-    private val opaque = names("script style textarea title xmp iframe noembed noframes noscript template plaintext")
+    val opaque = names("script style textarea title xmp iframe noembed noframes noscript template plaintext")
 
     /** 断行的标签，取纯文字时换成空白，免得前后两个词连起来。 */
     private val breaking = names(
@@ -119,7 +119,7 @@ internal object HtmlScan {
     )
 
     /** 从头到尾看一遍，分别给出文字和标签。注释、声明、脚本的内容都不给。 */
-    private inline fun walk(text: Units, from: Int, end: Int, words: (Int, Int) -> Unit, tag: (Tag) -> Unit) {
+    inline fun walk(text: Units, from: Int, end: Int, words: (Int, Int) -> Unit, tag: (Tag) -> Unit) {
         var at = from
         while (at < end) {
             if (text[at] != '<') {
@@ -152,9 +152,9 @@ internal object HtmlScan {
         }
     }
 
-    private fun Int.orElse(other: Int): Int = if (this < 0) other else this
+    fun Int.orElse(other: Int): Int = if (this < 0) other else this
 
-    private fun comment(text: Units, at: Int, end: Int): Int {
+    fun comment(text: Units, at: Int, end: Int): Int {
         if (text[at + 4] == '>') return at + 5
         if (text.has("->", at + 4)) return at + 6
         val close = (at + 4 until end - 2).firstOrNull { text.has("-->", it) } ?: return end
@@ -162,7 +162,7 @@ internal object HtmlScan {
     }
 
     /** 标签到哪个 `>` 为止，引号里的不算。 */
-    private fun tagEnd(text: Units, from: Int, to: Int): Int {
+    fun tagEnd(text: Units, from: Int, to: Int): Int {
         var quote = END
         var isValue = false
         for (at in from until to) {
@@ -179,7 +179,7 @@ internal object HtmlScan {
         return -1
     }
 
-    private fun closing(name: String, text: Units, from: Int, to: Int): Int {
+    fun closing(name: String, text: Units, from: Int, to: Int): Int {
         var at = text.find('<', from, to)
         while (at >= 0) {
             if (text[at + 1] == '/' && tagName(text, at + 2, to).text == name) return at
@@ -189,7 +189,7 @@ internal object HtmlScan {
     }
 
     /** 属性的值在哪里，不含引号。重复的以第一个为准。 */
-    private fun attribute(name: String, tag: Tag, text: Units): Span? {
+    fun attribute(name: String, tag: Tag, text: Units): Span? {
         val end = tag.range.end
         var at = tag.range.start + 1
         while (at < end && isNameUnit(text[at])) at++

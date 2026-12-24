@@ -1,5 +1,9 @@
 package com.welape.markio.library
 
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.net.SocketTimeoutException
 import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -97,7 +101,7 @@ class NetworkTest : Bench() {
         val door = door(FakeDAV())
         val remote = remote(door)
         door.trick = { Doorway.Trick.Silent }
-        throws<Trouble> { remote.list() }.let { assertEquals(Trouble.Code.Offline to "等了很久，服务器没有回应", it.code to it.message) }
+        throws<Trouble> { remote.list() }.let { assertEquals(Trouble.Code.Slow to "等了很久，服务器没有回应", it.code to it.message) }
         door.trick = { Doorway.Trick.None }
         assertTrue(remote.list().files.isEmpty())
         // 正等着的时候取消，马上就停。
@@ -108,6 +112,27 @@ class NetworkTest : Bench() {
         throws<CancellationException> { waiting.await() }
         door.close()
         assertEquals("连不上这台服务器", throws<Trouble> { remote.list() }.message)
+    }
+
+    @Test
+    fun 敲不开门的是连不上不是回得慢() = test {
+        // 门口排满了，后来的连门都进不去。
+        val full = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))
+        val queue = List(4) { Socket() }
+        try {
+            for (one in queue) {
+                try {
+                    one.connect(full.localSocketAddress, 100)
+                } catch (_: SocketTimeoutException) {
+                    // 排满了。
+                }
+            }
+            val remote = WebDAV("http://127.0.0.1:${full.localPort}/dav/笔记".toHttpUrl(), "小陈", "密码", web)
+            assertEquals(Trouble.Code.Offline to "连不上这台服务器", throws<Trouble> { remote.list() }.let { it.code to it.message })
+        } finally {
+            queue.forEach { it.close() }
+            full.close()
+        }
     }
 
     @Test

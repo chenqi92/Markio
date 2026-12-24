@@ -5,7 +5,7 @@ package com.welape.markio.text
  *
  * 不用系统的 `BreakIterator`：各版安卓带的表不一样，同一篇在两台手机上会比出不同的改动。
  */
-internal object Graphemes {
+object Graphemes {
     /** 从 `at` 开始的一个字到哪里为止。 */
     fun next(text: String, at: Int): Int {
         var code = text.codePointAt(at)

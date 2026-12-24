@@ -130,6 +130,7 @@ internal class Chunk {
     var front: Front? = null
 
     private var painted: List<Row>? = null
+    val isPainted: Boolean get() = painted != null
 
     /** 这一块画出来的每一行，用到时才算。`source` 是这一块自己的原文。 */
     fun rows(source: Units): List<Row> = painted ?: LookBuilder(this, source).build().also { painted = it }

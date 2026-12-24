@@ -15,7 +15,10 @@ import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.suspendCancellableCoroutine
 import okhttp3.Call
 import okhttp3.Callback
+import okhttp3.Connection
 import okhttp3.Dispatcher
+import okhttp3.Dns
+import okhttp3.EventListener
 import okhttp3.Headers
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -24,11 +27,12 @@ import okhttp3.Response
 import okio.Buffer
 import okio.BufferedSink
 
-/** 真的走网络。 */
-internal class Web(timeout: Long = 30, private val most: Long = roomy()) : Transport, AutoCloseable {
+/** 真的走网络。`mayReachLocal` 是系统让不让连本地网络里的机器。 */
+internal class Web(timeout: Long = 30, private val most: Long = roomy(), names: Dns = Dns.SYSTEM, private val mayReachLocal: () -> Boolean = { true }) : Transport, AutoCloseable {
     private val client = OkHttpClient.Builder()
+        .dns { host -> names.lookup(host).also { if (LocalNetwork.isBarred(it) && !mayReachLocal()) throw Barred() } }
         .connectTimeout(timeout, TimeUnit.SECONDS).readTimeout(timeout, TimeUnit.SECONDS).writeTimeout(timeout, TimeUnit.SECONDS)
-        .callTimeout(600, TimeUnit.SECONDS)
+        // 整个要多久不限：大文件慢慢来，半天没有动静才算断了。
         .followRedirects(false).followSslRedirects(false)
         .dispatcher(Dispatcher().apply { maxRequestsPerHost = 16 })
         .build()
@@ -39,25 +43,42 @@ internal class Web(timeout: Long = 30, private val most: Long = roomy()) : Trans
     }
 
     override suspend fun send(request: HttpRequest): HttpReply {
+        // 不先看一眼的话，系统只是不让包出去，要等很久才说连不上。
+        if (LocalNetwork.isLocal(request.url.host) && !mayReachLocal()) throw explain(Barred(), false)
         val headers = Headers.Builder().add("User-Agent", "Markio")
         request.headers.forEach { (name, value) -> headers.addUnsafeNonAscii(name, value) }
         val call = client.newCall(Request.Builder().url(request.url).headers(headers.build()).method(request.method, body(request)).build())
+        val contact = Contact()
+        call.addEventListener(contact)
         return suspendCancellableCoroutine { done ->
             done.invokeOnCancellation { call.cancel() }
             call.enqueue(object : Callback {
-                override fun onFailure(call: Call, e: IOException) = done.resumeWithException(explain(e))
+                override fun onFailure(call: Call, e: IOException) = done.resumeWithException(explain(e, contact.isMade))
 
                 override fun onResponse(call: Call, response: Response) {
                     val reply = try {
                         response.use(::take)
                     } catch (error: IOException) {
-                        return done.resumeWithException(explain(error))
+                        return done.resumeWithException(explain(error, contact.isMade))
                     } catch (trouble: Trouble) {
                         return done.resumeWithException(trouble)
                     }
                     done.resume(reply)
                 }
             })
+        }
+    }
+
+    /** 系统没让连本地网络。 */
+    private class Barred : IOException("本地网络")
+
+    /** 连上过没有。敲不开门，和进了门等不到回应，是两回事。 */
+    private class Contact : EventListener() {
+        @Volatile var isMade = false
+            private set
+
+        override fun connectionAcquired(call: Call, connection: Connection) {
+            isMade = true
         }
     }
 
@@ -90,12 +111,13 @@ internal class Web(timeout: Long = 30, private val most: Long = roomy()) : Trans
 
         fun tooLarge(what: String) = Trouble(Trouble.Code.TooLarge, "${what}太大，这台设备放不下")
 
-        private fun explain(error: IOException): Trouble {
+        private fun explain(error: IOException, isMade: Boolean): Trouble {
             fun offline(text: String) = Trouble(Trouble.Code.Offline, text, error)
             return when {
+                error is Barred -> Trouble(Trouble.Code.NoPermission, LocalNetwork.BARRED, error)
                 error is UnknownHostException -> offline("找不到这台服务器，看看地址对不对")
-                error is ConnectException || error is NoRouteToHostException -> offline("连不上这台服务器")
-                error is InterruptedIOException -> offline("等了很久，服务器没有回应")
+                error is InterruptedIOException && isMade -> Trouble(Trouble.Code.Slow, "等了很久，服务器没有回应", error)
+                error is ConnectException || error is NoRouteToHostException || error is InterruptedIOException -> offline("连不上这台服务器")
                 error is SSLHandshakeException || error is SSLPeerUnverifiedException || error.cause is CertificateException ->
                     Trouble(Trouble.Code.BadServer, "服务器的证书有问题，不敢连", error)
                 error is UnknownServiceException -> Trouble(Trouble.Code.BadServer, "连不上：系统不让用这种连接", error)

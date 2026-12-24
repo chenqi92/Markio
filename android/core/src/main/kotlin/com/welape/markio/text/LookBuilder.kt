@@ -1,5 +1,7 @@
 package com.welape.markio.text
 
+import com.welape.markio.math.Formula
+
 /** 照语法树算出一块里每一行的样子。`text` 是这一块的原文。 */
 internal class LookBuilder(private val chunk: Chunk, private val text: Units) {
     /** 还在写的一行。位置和 [Row] 一样，`length` 含换行符。 */
@@ -22,6 +24,9 @@ internal class LookBuilder(private val chunk: Chunk, private val text: Units) {
 
     /** 到这个下标为止都在链接的文字里，那里的井号不算标签。 */
     private var linkStop = 0
+
+    /** 到这个下标为止都在一张画好的图里，不用再算样子。 */
+    private var drawnStop = 0
     private var near = 0
 
     fun build(): List<Row> {
@@ -62,9 +67,13 @@ internal class LookBuilder(private val chunk: Chunk, private val text: Units) {
             Kind.LIST -> for (row in lines(start, end)) rows[row].level++
             Kind.ITEM, Kind.TASK -> addItem(node)
             Kind.TABLE -> addTable(at, start, end)
-            Kind.CODE, Kind.DIAGRAM -> addFenced(start, end, PaintKind.Code)
+            Kind.CODE -> {
+                addFenced(start, end, PaintKind.Code)
+                dye(start, end)
+            }
+            Kind.DIAGRAM -> if (language(start).lowered() == "mermaid") draw(start, end, words(node), isDiagram = true, isFenced = true) else addFenced(start, end, PaintKind.Code)
             Kind.INDENTED -> paint(start, end, PaintKind.Code)
-            Kind.MATH -> addFenced(start, end, PaintKind.Math)
+            Kind.MATH -> words(node).let { if (Formula.of(it) != null) draw(start, end, it, isDiagram = false, isFenced = true) else addFenced(start, end, PaintKind.Math) }
             Kind.HTML -> paint(start, end, PaintKind.Html)
             Kind.CREDENTIAL, Kind.RULE -> {
                 paint(start, end, if (node.kind == Kind.RULE) PaintKind.Rule else PaintKind.Credential)
@@ -80,7 +89,7 @@ internal class LookBuilder(private val chunk: Chunk, private val text: Units) {
             // 转义用的反斜杠。
             Kind.ESCAPE -> hide(start, start + 1, start, start + 2)
             Kind.CODE_SPAN -> addQuoted(start, end, '`', PaintRun.Kind.Code)
-            Kind.MATH_SPAN -> addQuoted(start, end, '$', PaintRun.Kind.Math)
+            Kind.MATH_SPAN -> if (at >= drawnStop) addFormula(node, start, end)
             Kind.HTML_SPAN -> mark(start, end, PaintRun.Kind.Html)
             Kind.STRONG -> addInline(at, start, end, PaintRun.Kind.Strong)
             Kind.EMPHASIS -> addInline(at, start, end, PaintRun.Kind.Emphasis)
@@ -98,8 +107,13 @@ internal class LookBuilder(private val chunk: Chunk, private val text: Units) {
     // region 块
 
     private fun addParagraph(at: Int, start: Int, end: Int) {
-        if (chunk.isFormula(at)) return paint(start, end, PaintKind.Math)
         val node = chunk.nodes[at]
+        if (chunk.isFormula(at)) {
+            val source = words(chunk.nodes[at + 1])
+            if (Formula.of(source) == null) return paint(start, end, PaintKind.Math)
+            drawnStop = node.stop
+            return draw(start, end, source, isDiagram = false, isFenced = false)
+        }
         val child = if (node.stop > at + 1) chunk.nodes[at + 1] else return
         if (child.kind != Kind.LINK || child.stop != node.stop) return
         if (child.start != start || child.end != text.trim(start, end).end) return
@@ -223,6 +237,56 @@ internal class LookBuilder(private val chunk: Chunk, private val text: Units) {
         hide(from, row.end, start, end)
     }
 
+    /** 整块画成一张图，光标进来才露出原文。 */
+    private fun draw(start: Int, end: Int, source: String, isDiagram: Boolean, isFenced: Boolean) {
+        val span = lines(start, end)
+        for (at in span) {
+            val row = rows[at]
+            val (isFirst, isLast) = (at == span.first) to (at == span.last)
+            row.kind = PaintKind.Drawing(isDiagram, source, isFirst, isLast, isFenced && (isFirst || isLast))
+            val from = if (isFirst) maxOf(row.inner, minOf(start, row.end)) else row.inner
+            // 空着的一行没有东西可收，也要知道光标在不在这一块里。
+            row.marks.add(Row.Mark(from - row.start, maxOf(from, row.end) - row.start, start, end))
+        }
+    }
+
+    private fun words(node: Node) = chunk.words(node, text).string()
+
+    /** 围栏后面写的是什么语言。 */
+    private fun language(start: Int): String {
+        val from = text.skipBlanks(start + text.run(text[start], start), text.count)
+        var to = from
+        while (to < text.count && !text[to].isSpace && text[to] != '{' && text[to] != ',') to++
+        return text.string(from, to)
+    }
+
+    /** 代码照语言分色。引用、列表里的，每行开头的记号不算在内。 */
+    private fun dye(start: Int, end: Int) {
+        val language = CodeLanguage.named(language(start)) ?: return
+        val codes = lines(start, end).map { rows[it] }.filter { it.kind == PaintKind.Code }
+        val units = CharList()
+        val places = codes.map { row ->
+            units.count.also {
+                units.add(text, row.inner, row.end)
+                units.add('\n')
+            }
+        }
+        var near = 0
+        for (token in language.tokens(units.view())) {
+            while (near + 1 < places.size && places[near + 1] <= token.range.start) near++
+            // 跨了几行的，一行一段。
+            var index = near
+            while (index < places.size && places[index] < token.range.end) {
+                val row = codes[index]
+                val lead = row.inner - row.start - places[index]
+                val from = maxOf(token.range.start, places[index]) + lead
+                val to = minOf(token.range.end + lead, row.end - row.start)
+                if (from < to) row.runs.add(PaintRun(Span(from, to), PaintRun.Kind.Ink(token.ink)))
+                index++
+            }
+        }
+    }
+
     // endregion
     // region 行内
 
@@ -238,6 +302,14 @@ internal class LookBuilder(private val chunk: Chunk, private val text: Units) {
         chunk.forChildren(at) { last = it }
         hide(start, chunk.nodes[at + 1].start, start, end)
         hide(chunk.nodes[last].end, end, start, end)
+    }
+
+    /** 写在一行里、排得出来的公式整个收起来。 */
+    private fun addFormula(node: Node, start: Int, end: Int) {
+        val source = words(node)
+        if (lines(start, end).run { last > first } || Formula.of(source) == null) return addQuoted(start, end, '$', PaintRun.Kind.Math)
+        mark(start, end, PaintRun.Kind.Formula(source))
+        hide(start, end, start, end)
     }
 
     /** 行内代码和公式：两头一样多的记号。 */

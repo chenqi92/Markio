@@ -1,7 +1,11 @@
 package com.welape.markio.library
 
+import com.welape.markio.text.Glob
+import com.welape.markio.text.Heading
+import com.welape.markio.text.Query
+import com.welape.markio.text.TextCodec
 import java.io.File
-import java.util.UUID
+import java.io.OutputStream
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
@@ -13,12 +17,22 @@ import kotlinx.coroutines.withContext
  * 两处都可以整个挪走再打开：里面只记相对的位置。
  */
 class FileLibrary internal constructor(home: File, files: File, device: String, secrets: SecretStore, trees: Trees, transport: Transport, pace: Pace) : Library {
-    constructor(home: File, files: File, device: String, secrets: SecretStore, trees: Trees) : this(home, files, device, secrets, trees, Web(), Pace())
+    /** `mayReachLocal` 是系统让不让连本地网络里的机器，每次要连之前都会问。 */
+    constructor(home: File, files: File, device: String, secrets: SecretStore, trees: Trees, mayReachLocal: () -> Boolean = { true }) :
+        this(home, files, device, secrets, trees, Web(mayReachLocal = mayReachLocal), Pace())
 
     internal val sites = Sites(home, files, device, secrets, trees, transport, pace)
     private val docs = Docs(sites)
+    private val moving = Moving(sites)
+    private val folders = Folders(sites, docs)
+    private val marking = Marking(sites, docs)
+    private val grep = Grep(sites)
+    private val replacing = Replacing(sites, docs)
+    private val headings = Headings(sites, docs, replacing)
+    private val handing = Handing(sites, docs, trees)
     private val lookup = Lookup(sites)
     private val joining = Joining(sites)
+    private val rehoming = Rehoming(sites, joining)
 
     override val events get() = sites.hub.events
 
@@ -42,20 +56,36 @@ class FileLibrary internal constructor(home: File, files: File, device: String, 
     override suspend fun addOwn(name: String) = writing { joining.own(name) }
     override suspend fun addFolder(tree: String, name: String) = writing { joining.folder(tree, name) }
     override suspend fun addRemote(name: String, origin: Place.Origin, secret: String) = seeing { joining.remote(name, origin, secret) }
+    override suspend fun reconnect(place: PlaceID, origin: Place.Origin, secret: String) = seeing { joining.reconnect(place, origin, secret) }
+    override suspend fun overlap(place: PlaceID, tree: String) = seeing { joining.overlap(place, tree) }
+    override suspend fun relocate(place: PlaceID, tree: String) = seeing { joining.relocate(place, tree) }
+    override suspend fun rehome(place: PlaceID, tree: String) = seeing { rehoming.run(place, tree) }
     override suspend fun rename(place: PlaceID, name: String) = writing { joining.rename(place, name) }
     override suspend fun setReadOnly(place: PlaceID, isReadOnly: Boolean) = writing { joining.setReadOnly(place, isReadOnly) }
     override suspend fun remove(place: PlaceID) = writing { joining.remove(place) }
     override suspend fun refresh(place: PlaceID) = seeing { sites.keeper.refresh(place) }
+    override suspend fun unsent(place: PlaceID) = seeing { sites.keeper.unsent(place) }
     override suspend fun answerHeld(place: PlaceID, isGone: Boolean) = writing { sites.keeper.answerHeld(place, isGone) }
 
     // 文档
 
     override suspend fun docs() = seeing { sites.records.catalog.cards() }
     override suspend fun create(place: PlaceID, folder: String, name: String, text: String) = writing { docs.create(place, folder, name, text) }
-    override suspend fun open(id: DocID) = seeing { docs.open(id) }
-    override suspend fun save(id: DocID, text: String, version: String) = writing { docs.save(id, text, version) }
+    override suspend fun open(id: DocID, isQuiet: Boolean) = seeing { docs.open(id, isQuiet) }
+    override suspend fun open(path: String, place: PlaceID, encoding: TextCodec.Encoding?) = seeing { docs.open(path, place, encoding) }
+    override suspend fun openFile(address: String) = seeing { docs.openLone(address) }
+    override suspend fun reopen(id: DocID, encoding: TextCodec.Encoding) = seeing { docs.reopen(id, encoding) }
+    override suspend fun id(path: String, place: PlaceID) = seeing { docs.id(path, place) }
+    override suspend fun card(id: DocID) = seeing { docs.known(id) }
+    override suspend fun isWritable(id: DocID) = seeing { docs.isWritable(id) }
+    override suspend fun save(id: DocID, text: String, version: String, coding: Coding?) = writing { docs.save(id, text, version, coding) }
+    override suspend fun rescue(one: Rescue) = writing { docs.rescue(one) }
+    override suspend fun rescues() = seeing { sites.rescues.list() }
+    override suspend fun forgetRescue(id: DocID) = writing { docs.forgetRescue(id) }
+    override suspend fun resume(one: Rescue) = writing { docs.resume(one) }
+    override suspend fun rebuild(one: Rescue, place: PlaceID?) = writing { docs.rebuild(one, place) }
     override suspend fun setAside(id: DocID, text: String) = writing { docs.setAside(id, text) }
-    override suspend fun move(id: DocID, path: String) = writing { Moving(sites, id).run(path) }
+    override suspend fun move(id: DocID, path: String) = writing { moving.run(id, path) }
     override suspend fun trash(id: DocID) = writing { docs.trash(id) }
     override suspend fun tidy(id: DocID) = writing { docs.tidy(id) }
     override suspend fun binned() = seeing { docs.binned() }
@@ -67,6 +97,38 @@ class FileLibrary internal constructor(home: File, files: File, device: String, 
     override suspend fun write(data: ByteArray, path: String, place: PlaceID) = writing { docs.write(data, path, place) }
     override suspend fun read(path: String, place: PlaceID) = seeing { docs.read(path, place) }
 
+    // 任何一个文件
+
+    override suspend fun tree(place: PlaceID): FileTree = seeing {
+        sites.site(place)
+        // 几万个文件要摆一会儿，不占着资料库。
+        val tree = away { sites.records.catalog.tree(place) }
+        if (tree.isPartial) sites.keeper.lookOnce(place)
+        tree
+    }
+    override suspend fun move(path: String, goal: String, place: PlaceID) = writing { moving.run(path, goal, place) }
+    override suspend fun trash(path: String, place: PlaceID) = writing { docs.trash(path, place) }
+    override suspend fun duplicate(path: String, place: PlaceID) = writing { docs.duplicate(path, place) }
+    override suspend fun makeFolder(path: String, place: PlaceID) = writing { folders.make(path, place) }
+    override suspend fun moveFolder(path: String, goal: String, place: PlaceID) = writing { moving.folder(path, goal, place) }
+    override suspend fun trashFolder(path: String, place: PlaceID) = writing { folders.trash(path, place) }
+    override suspend fun stars() = seeing { marking.stars() }
+    override suspend fun setStar(path: String, place: PlaceID, isOn: Boolean) = writing { marking.setStar(path, place, isOn) }
+    override suspend fun recents() = seeing { marking.recents() }
+    override suspend fun forgetRecent(id: DocID?) = writing { marking.forget(id) }
+    override suspend fun lastSession() = seeing { sites.seats.last() }
+    override suspend fun remember(now: Session) = seeing { sites.seats.remember(now) }
+    override suspend fun grep(query: Query, scope: Scope, glob: Glob) = seeing { grep.run(query, scope, glob) }
+    override suspend fun replace(files: List<FileHits>, query: Query, words: String, goesOn: () -> Boolean) = writing { replacing.replace(files, query, words, goesOn) }
+    override suspend fun undo(report: ReplaceReport) = writing { replacing.undo(report) }
+    override suspend fun renameTag(old: String, new: String) = writing { replacing.retag(old, new) }
+    override suspend fun retitling(id: DocID, heading: Int, name: String) = seeing { headings.plan(id, heading, name) }
+    override suspend fun retitling(id: DocID, was: List<Heading>) = seeing { headings.plan(id, was) }
+    override suspend fun retitle(plan: Retitling, leaving: Set<String>) = writing { headings.apply(plan, leaving) }
+    override suspend fun outgoing(docs: List<DocID>, withLinked: Boolean) = seeing { handing.plan(docs, withLinked) }
+    override suspend fun handOff(plan: Outgoing, tree: String, name: String, leaving: Set<String>, progress: (Int, Int) -> Unit) = seeing { handing.run(plan, tree, name, leaving, progress) }
+    override suspend fun handOff(plan: Outgoing, out: OutputStream, name: String, leaving: Set<String>, progress: (Int, Int) -> Unit) = seeing { handing.run(plan, out, name, leaving, progress) }
+
     internal suspend fun trashed(place: PlaceID) = seeing { docs.trashed(place) }
     internal suspend fun restore(path: String, place: PlaceID) = writing { docs.restore(path, place) }
 
@@ -74,7 +136,7 @@ class FileLibrary internal constructor(home: File, files: File, device: String, 
 
     override suspend fun locate(target: String, from: DocID) = seeing { lookup.locate(target, from) }
     override suspend fun follow(target: String, from: DocID) = seeing { lookup.follow(target, from) }
-    override suspend fun search(query: String, limit: Int) = seeing { lookup.search(query, limit) }
+    override suspend fun search(query: String, limit: Int, place: PlaceID?) = seeing { lookup.search(query, limit, place) }
     override suspend fun backlinks(id: DocID) = seeing { lookup.backlinks(id) }
     override suspend fun tags() = seeing { lookup.tags() }
     override suspend fun docs(tag: String) = seeing { lookup.docs(tag) }
@@ -82,17 +144,35 @@ class FileLibrary internal constructor(home: File, files: File, device: String, 
 
     // 跟上外面的变化
 
-    override fun start() {
-        sites.scope.launch {
-            try {
-                plainly { sites.keeper.start() }
-            } catch (_: Trouble) {
-                // 打不开的，界面取列表时会说原因。
-            }
-        }
+    override fun start() = telling {
+        sites.keeper.start()
+        rehoming.clear()
+    }
+    override fun pause() = telling {
+        sites.keeper.pause()
+        sites.marks.settle()
+        sites.seats.write()
+    }
+    override suspend fun lookAgain() = seeing { sites.lones.changed().forEach { sites.hub.tell(LibraryEvent.Incoming(it)) } }
+    override fun wake() = telling { sites.keeper.wake() }
+    override suspend fun flush() = withContext(sites.lane) { quietly { sites.keeper.flush() } }
+
+    /** 说一声就走，按说的先后来。 */
+    private fun telling(work: suspend () -> Unit) {
+        sites.scope.launch { quietly(work) }
     }
 
-    override suspend fun stop() = writing { sites.keeper.stop() }
+    /** 资料库打不开的不抛，界面取列表时会说原因。 */
+    private suspend fun quietly(work: suspend () -> Unit) = try {
+        plainly(work)
+    } catch (_: Trouble) {
+    }
+
+    override suspend fun stop() = writing {
+        sites.marks.settle()
+        sites.seats.write()
+        sites.keeper.stop()
+    }
 
     /** 不再用了。应用里它跟着进程活着，只有测试要关。 */
     internal suspend fun close() {

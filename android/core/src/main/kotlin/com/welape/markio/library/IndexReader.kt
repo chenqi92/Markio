@@ -14,7 +14,7 @@ internal class IndexReader(private val db: Database) {
     class Mention(val doc: DocID, val target: String, val range: Span, val block: Passage?)
 
     /** 空格隔开的几个词都要有。名字对得上的排在前面。 */
-    fun search(query: String, limit: Int): List<Hit> {
+    fun search(query: String, limit: Int, place: PlaceID? = null): List<Hit> {
         val words = query.words().map(::Fold).filter { !it.isEmpty }
         if (words.isEmpty() || limit <= 0) return emptyList()
         val all = words.joinToString(" AND ") { it.phrase }
@@ -22,7 +22,8 @@ internal class IndexReader(private val db: Database) {
         for (match in listOf("names : ($all)", all)) {
             if (found.size >= limit) break
             db.rows(
-                "SELECT docs.key, docs.doc FROM words JOIN docs ON docs.key = words.rowid WHERE words MATCH ? ORDER BY bm25(words, 10.0, 1.0) LIMIT ?", match, limit,
+                "SELECT docs.key, docs.doc FROM words JOIN docs ON docs.key = words.rowid WHERE words MATCH ? ${if (place == null) "" else "AND docs.place = ? "}" +
+                    "ORDER BY bm25(words, 10.0, 1.0) LIMIT ?", *listOfNotNull<Any>(match, place, limit).toTypedArray(),
             ) { row -> row.id(1)?.let { found.putIfAbsent(row.long(0), it) } }
         }
         return found.entries.take(limit).map { (key, doc) -> Hit(doc, best(words, key)) }

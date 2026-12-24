@@ -150,12 +150,20 @@ class PlaceSyncTest : Bench() {
     @Test
     fun 只看不改的只取不传() = test {
         val kit = kit(mapOf("一.md" to "春茶"))
+        val id = kit.id("一.md")
+        assertTrue(kit.library.isWritable(id))
         kit.library.setReadOnly(kit.place, true)
+        assertFalse(kit.library.isWritable(id))
         kit.server.forgetRequests()
         kit.server.put("秋茶", "一.md")
         kit.sync()
         assertEquals("秋茶", kit.library.open(kit.id("一.md")).text)
         assertTrue(kit.server.requests.all { it.method in setOf("GET", "PROPFIND", "HEAD") })
+        kit.library.setReadOnly(kit.place, false)
+        assertTrue(kit.library.isWritable(id))
+        kit.library.addOwn("随手记")
+        kit.library.remove(kit.place)
+        assertFalse(kit.library.isWritable(id), "断开了的也写不了")
     }
 
     @Test
@@ -172,10 +180,6 @@ class PlaceSyncTest : Bench() {
         kit.server.put("黄酒", "二.md")
         again.refresh(kit.place)
         assertEquals(2, again.docs().size)
-    }
-
-    private suspend fun until(isDone: suspend () -> Boolean) {
-        while (!isDone()) delay(10)
     }
 
     @Test

@@ -10,13 +10,13 @@ data class DecodedText(val text: String, val encoding: TextCodec.Encoding, val n
 
 /** 字节和文字之间的转换。没改过的内容读成文字再写回去，逐字节相同；做不到的一律不当文字打开。 */
 object TextCodec {
-    /** `code` 是存进资料库的写法，各个平台一样。 */
-    enum class Encoding(val code: String, internal val mark: List<Int>) {
-        UTF8("utf8", emptyList()),
-        UTF8_BOM("utf8_bom", listOf(0xEF, 0xBB, 0xBF)),
-        UTF16_LE("utf16_le", listOf(0xFF, 0xFE)),
-        UTF16_BE("utf16_be", listOf(0xFE, 0xFF)),
-        GB18030("gb18030", emptyList());
+    /** `code` 是存进资料库的写法，各个平台一样；`title` 是给人看的。 */
+    enum class Encoding(val code: String, val title: String, internal val mark: List<Int>) {
+        UTF8("utf8", "UTF-8", emptyList()),
+        UTF8_BOM("utf8_bom", "UTF-8 带 BOM", listOf(0xEF, 0xBB, 0xBF)),
+        UTF16_LE("utf16_le", "UTF-16 LE", listOf(0xFF, 0xFE)),
+        UTF16_BE("utf16_be", "UTF-16 BE", listOf(0xFE, 0xFF)),
+        GB18030("gb18030", "GB18030", emptyList());
 
         internal val charset: Charset
             get() = when (this) {
@@ -28,12 +28,12 @@ object TextCodec {
     }
 
     /** 原文用的换行符。文字里保留着原来的，这里只说明新加的行该用哪种。 */
-    enum class Newline(val code: String) {
-        LF("lf"),
-        CRLF("cr_lf"),
+    enum class Newline(val code: String, val title: String) {
+        LF("lf", "LF"),
+        CRLF("cr_lf", "CRLF"),
 
         /** 两种都有，或者有单独的回车。 */
-        MIXED("mixed");
+        MIXED("mixed", "混着");
 
         val text: String get() = if (this == CRLF) "\r\n" else "\n"
     }
@@ -102,7 +102,13 @@ object TextCodec {
     }
 
     /** 有一个字节不合规矩就是空的。 */
-    internal fun strictly(bytes: ByteArray, charset: Charset): String? = try {
+    internal fun strictly(bytes: ByteArray, charset: Charset): String? {
+        if (charset != Charsets.UTF_8) return slowly(bytes, charset)
+        // 不合规矩的字节都会变成 U+FFFD。一个也没有就是对的，不用再细看一遍。
+        return String(bytes, charset).takeIf { Units.BROKEN.toChar() !in it } ?: slowly(bytes, charset)
+    }
+
+    private fun slowly(bytes: ByteArray, charset: Charset): String? = try {
         charset.newDecoder().onMalformedInput(CodingErrorAction.REPORT).onUnmappableCharacter(CodingErrorAction.REPORT)
             .decode(ByteBuffer.wrap(bytes)).toString()
     } catch (_: CharacterCodingException) {
@@ -129,11 +135,23 @@ object TextCodec {
         )
 
     /** 一处换行都没有时按 LF 算。 */
-    private fun newline(text: String): Newline {
-        val pairs = text.windowed(2).count { it == "\r\n" }
-        val feeds = text.count { it == '\n' }
-        val returns = text.count { it == '\r' }
-        return if (returns == 0) Newline.LF else if (feeds == pairs && returns == pairs) Newline.CRLF else Newline.MIXED
+    internal fun newline(text: String): Newline {
+        var hasPair = false
+        var hasFeed = false
+        var hasReturn = false
+        var at = 0
+        while (at < text.length) {
+            val unit = text[at++]
+            if (unit == '\n') hasFeed = true
+            if (unit != '\r') continue
+            if (at < text.length && text[at] == '\n') {
+                hasPair = true
+                at++
+            } else {
+                hasReturn = true
+            }
+        }
+        return if (!hasPair && !hasReturn) Newline.LF else if (hasFeed || hasReturn) Newline.MIXED else Newline.CRLF
     }
 }
 

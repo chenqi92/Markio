@@ -13,6 +13,7 @@ internal class Screen(document: Document, val ticket: Int, private val select: S
 
     /** 涂好以后又改过的一段，按现在的位置算。新打的字还没有样子，这一段总要重涂。 */
     private var touched: Span? = null
+    val isTouched: Boolean get() = touched != null
 
     fun edit(range: Span, count: Int) {
         val old = touched ?: range
@@ -63,6 +64,10 @@ internal class Screen(document: Document, val ticket: Int, private val select: S
         return !before.isBlank || !after.isBlank
     }
 
+    /** 旁边的几行那时都画过，才说得出它是不是间隔。 */
+    private fun knowsGap(chunk: Int, index: Int): Boolean =
+        (index > 0 || chunk == 0 || chunks[chunk - 1].isPainted) && (index + 1 < rows(chunk).size || chunk + 1 == chunks.size || chunks[chunk + 1].isPainted)
+
     /** 选了一大段时只看两头：全选不该让整篇的标记一起冒出来。 */
     private fun shows(mark: Row.Mark, chunk: Int): Boolean {
         if (select == null) return false
@@ -74,7 +79,7 @@ internal class Screen(document: Document, val ticket: Int, private val select: S
         val row = rows(chunk)[index]
         val twin = old.rows(oldChunk)[oldIndex]
         if (row !== twin && (row.line != twin.line || row.marks.size != twin.marks.size)) return false
-        if (row.isBlank && isGap(chunk, index) != old.isGap(oldChunk, oldIndex)) return false
+        if (row.isBlank && (!old.knowsGap(oldChunk, oldIndex) || isGap(chunk, index) != old.isGap(oldChunk, oldIndex))) return false
         return row.marks.indices.all { at ->
             val mark = row.marks[at]
             val other = twin.marks[at]
@@ -85,11 +90,15 @@ internal class Screen(document: Document, val ticket: Int, private val select: S
     private fun draw(chunk: Int, index: Int): PaintLine {
         val row = rows(chunk)[index]
         val start = starts[chunk] + row.start
-        val line = look(chunk, index).shifted(start)
+        val line = look(chunk, index).shifted(start).let {
+            val drawing = it.kind as? PaintKind.Drawing ?: return@let it
+            it.copy(kind = drawing.copy(isOpen = row.marks.any { mark -> shows(mark, chunk) }))
+        }
         if (row.marks.isEmpty()) return line
         val hidden = ArrayList<Span>()
         val shown = ArrayList<Span>(0)
-        for (mark in row.marks) add(Span(start + mark.start, start + mark.end), if (shows(mark, chunk)) shown else hidden)
+        // 图表里空着的一行，收的是零个字。
+        for (mark in row.marks) if (mark.start < mark.end) add(Span(start + mark.start, start + mark.end), if (shows(mark, chunk)) shown else hidden)
         return line.copy(hidden = hidden, shown = shown)
     }
 
@@ -108,6 +117,21 @@ internal class Screen(document: Document, val ticket: Int, private val select: S
     /** 整篇。 */
     fun lines(): List<PaintLine> = chunks.indices.flatMap { chunk -> rows(chunk).indices.map { draw(chunk, it) } }
 
+    /** `range` 碰到的几行。 */
+    fun lines(range: Span): List<PaintLine> {
+        val out = ArrayList<PaintLine>()
+        for (chunk in chunk(range.start)..chunk(range.end)) {
+            val rows = rows(chunk)
+            for (index in row(maxOf(range.start, starts[chunk]), chunk) until rows.size) {
+                val start = starts[chunk] + rows[index].start
+                // 篇末那个空行也要给出去。
+                if (start >= range.end && start > range.start && start < text.count) break
+                out.add(draw(chunk, index))
+            }
+        }
+        return out
+    }
+
     /** 和 `old` 那一次不一样的几行。 */
     fun lines(old: Screen): List<PaintLine> {
         val count = chunks.size
@@ -119,8 +143,10 @@ internal class Screen(document: Document, val ticket: Int, private val select: S
         while (tail < shared - head && chunks[count - 1 - tail] === old.chunks[before - 1 - tail]) tail++
         val near = near(old, head, tail)
         val out = ArrayList<PaintLine>()
+        // 那时没轮到它画的，现在原文已经不在了，比不出来，整个重画。
+        val isKnown = (head until before - tail).all { old.chunks[it].isPainted }
         for (chunk in near) if (chunk in 0 until head) compare(chunk, old, chunk, out)
-        changed(head until count - tail, old, head until before - tail, out)
+        if (isKnown) changed(head until count - tail, old, head until before - tail, out) else for (now in places(head until count - tail)) out.add(draw(now.chunk, now.index))
         for (chunk in near) if (chunk in count - tail until count) compare(chunk, old, chunk - count + before, out)
         return out
     }

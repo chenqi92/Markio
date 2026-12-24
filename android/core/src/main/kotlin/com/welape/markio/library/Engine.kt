@@ -22,6 +22,8 @@ internal class Engine(
     val now: () -> Instant = Instant::now,
     /** 覆盖、删除之前留一份底。 */
     val keep: (path: String, old: ByteArray) -> Unit = { _, _ -> },
+    /** 这一趟要动手的有多少件，做完了多少件。 */
+    private val progress: (done: Int, all: Int) -> Unit = { _, _ -> },
 ) {
     class Report {
         /** 本地内容被换过的。 */
@@ -47,8 +49,22 @@ internal class Engine(
         var hash: String? = null
         var remote: RemoteFile? = null
         var isUnclear = false
+
+        /** 本地什么时候写的。 */
+        var written: Instant? = null
         val isRemoval: Boolean get() = base != null && (local == null || remote == null)
+
+        /** 只是把对面的取进来，本地没有要传的。 */
+        private val isTaking: Boolean get() = remote != null && (local == null || base != null && hash == base?.hash)
+
+        /** 附件先传出去，再传引用它们的文档，别处看到时图已经在了。取进来的反过来，先看得到字，大文件慢慢来。最后才删。 */
+        val stage: Stage get() = if (isRemoval) Stage.Removing else if (Paths.isDoc(path)) Stage.Docs else if (isTaking) Stage.Taking else Stage.Sending
+
+        /** 两边哪一份更新，按那一份的时间。 */
+        val touched: Instant get() = maxOf(written ?: Instant.MIN, remote?.version?.modified ?: Instant.MIN)
     }
+
+    enum class Stage { Sending, Docs, Taking, Removing }
 
     /** 一趟里大家共用的。 */
     class Pass(
@@ -132,13 +148,22 @@ internal class Engine(
         report.held = holdBack(items, pass)
         pass.held = report.held.toSet()
 
-        // 先传附件，再传引用它们的文档，最后才删。
-        val stages = items.groupBy { if (it.isRemoval) 2 else if (Paths.isDoc(it.path)) 1 else 0 }
-        for (stage in 0..2) work(stages[stage].orEmpty(), pass, report, again)
+        val busy = items.filterTo(HashSet()) { isBusy(it, pass) }
+        val stages = items.sortedByDescending { it.touched }.groupBy { it.stage }
+        var done = 0
+        for (stage in Stage.entries) work(stages[stage].orEmpty(), pass, report, again) { if (it in busy) progress(++done, busy.size) }
         return again
     }
 
-    private suspend fun work(items: List<Item>, pass: Pass, report: Report, again: MutableSet<String>) = coroutineScope {
+    /** 真要取、要写、要删的，不是看一眼就过去的。 */
+    private fun isBusy(item: Item, pass: Pass): Boolean {
+        val file = item.remote
+        val base = item.base ?: return file != null || writes
+        if (item.local == null || file == null) return item.path !in pass.held && (item.local != null || file != null)
+        return !base.isAt(file) || writes && item.hash != base.hash
+    }
+
+    private suspend fun work(items: List<Item>, pass: Pass, report: Report, again: MutableSet<String>, tell: (Item) -> Unit) = coroutineScope {
         val rest = items.iterator()
         var offline = 0
         repeat(minOf(width, items.size)) {
@@ -161,11 +186,13 @@ internal class Engine(
                             else -> {
                                 val trouble = trouble(failure)
                                 report.troubles[item.path] = trouble.message
-                                if (trouble.code == Trouble.Code.Offline) offline += 1
+                                // 一个大文件取太久，不等于网断了。
+                                if (trouble.isAway && (trouble.code == Trouble.Code.Offline || item.stage != Stage.Taking)) offline += 1
                                 // 连着几次连不上，继续下去只会更糟。
                                 if (trouble.code == Trouble.Code.BadCredentials || offline >= 3) report.stopped = trouble
                             }
                         }
+                        tell(item)
                     }
                 }
             }
@@ -186,40 +213,19 @@ internal class Engine(
         error
     }
 
-    /** 本地每个文件的内容。大小、时间和编号都没变的用上次算好的。 */
+    /** 列完以后又没了的、读不出来的，这一趟先不管。 */
     private suspend fun hash(local: Folder.Listing, report: Report): Map<String, String> = folder.run { folder ->
-        val known = ledger.hashes()
-        val out = HashMap<String, String>()
-        val new = HashMap<String, Ledger.Hash>()
-        for (item in local.items) {
-            if (item.isAway) continue
-            val path = item.path.canon()
-            val ready = known[path]
-            if (ready != null && ready.stamp == item.stamp && item.stamp.isNotEmpty()) {
-                out[path] = ready.hash
-                continue
-            }
-            val data = try {
-                folder.read(item.path)
-            } catch (trouble: Trouble) {
-                // 列完以后又没了的、读不出来的，这一趟先不管。
-                if (trouble.code == Trouble.Code.TooLarge) report.troubles[path] = trouble.message
-                continue
-            }
-            val hash = Digest.version(data)
-            out[path] = hash
-            // 刚写的这一刻还可能再变一次而看不出来，下趟再记。
-            if (since(item.modified) > 2) new[path] = Ledger.Hash(item.stamp, hash)
-        }
-        ledger.setHashes(new, known.keys.filter { it !in out })
-        out
+        hashes(folder, ledger, local.items, now()) { path, trouble -> if (trouble.code == Trouble.Code.TooLarge) report.troubles[path] = trouble.message }
     }
 
     /** 把说好的、本地、对面三份名单里同一篇放到一起。有一边没看清楚的不管。 */
     private fun pair(bases: Map<String, Ledger.Base>, local: Folder.Listing, there: RemoteListing, pass: Pass, report: Report): MutableList<Item> {
         val items = HashMap<String, Item>()
         fun item(path: String) = path.canon().let { key -> items.getOrPut(key) { Item(key) } }
-        for ((path, base) in bases) item(path).base = base
+        for ((path, base) in bases) {
+            // 从前同步过、现在不管了的：两边都看不见，不等于两边都删了。
+            if (Skipped.hidesPath(path)) ledger.forget(path) else item(path).base = base
+        }
         for (one in local.items.sortedWith(compareBy(byCode.thenBy { it }) { it.path })) {
             val item = item(one.path)
             if (item.local != null) {
@@ -227,6 +233,7 @@ internal class Engine(
                 continue
             }
             item.local = one.path
+            item.written = one.modified
             item.hash = pass.hashes[item.path]
             // 没下载的、读不出来的，内容不知道，先不动它。
             if (item.hash == null) item.isUnclear = true
@@ -274,6 +281,40 @@ internal class Engine(
 
         /** 像是只传了一半的，最多等这么久（秒）。 */
         const val HALF_SENT = 600
+
+        /** 本地每个文件的内容。大小、时间和编号都没变的用上次算好的。 */
+        fun hashes(folder: Folder, ledger: Ledger, items: List<Folder.Item>, now: Instant, missed: (String, Trouble) -> Unit): Map<String, String> {
+            val known = ledger.hashes()
+            val out = HashMap<String, String>()
+            val new = HashMap<String, Ledger.Hash>()
+            for (item in items) {
+                if (item.isAway) continue
+                val path = item.path.canon()
+                val ready = known[path]
+                if (ready != null && ready.stamp == item.stamp && item.stamp.isNotEmpty()) {
+                    out[path] = ready.hash
+                    continue
+                }
+                val data = try {
+                    folder.read(item.path)
+                } catch (trouble: Trouble) {
+                    missed(path, trouble)
+                    continue
+                }
+                val hash = Digest.version(data)
+                out[path] = hash
+                // 刚写的这一刻还可能再变一次而看不出来，下趟再记。
+                if (Duration.between(item.modified, now).toMillis() > 2_000) new[path] = Ledger.Hash(item.stamp, hash)
+            }
+            ledger.setHashes(new, known.keys.filter { it !in out })
+            return out
+        }
+
+        /** 和说好的不一样的有几个。只看这台设备上的，不用问对面。 */
+        fun unsent(folder: Folder, ledger: Ledger): Int {
+            val bases = ledger.bases()
+            return hashes(folder, ledger, folder.list().items, Instant.now()) { _, _ -> }.count { (path, hash) -> bases[path]?.hash != hash }
+        }
 
         fun trouble(error: Exception): Trouble = when (error) {
             is Trouble -> error

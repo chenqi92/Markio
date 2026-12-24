@@ -122,6 +122,28 @@ class LibraryTest : Bench() {
     }
 
     @Test
+    fun 正要存的时候被别处拿走了也写得回来() = test {
+        var isTaken = false
+        val desk = desk("茶.md" to "春茶", trees = { root ->
+            val real = disks.open(root)
+            object : Tree by real {
+                // 刚看过还在，转眼就没了。
+                override fun look(path: String) = real.look(path).also {
+                    if (isTaken && path == "茶.md") {
+                        isTaken = false
+                        real.remove(path)
+                    }
+                }
+            }
+        })
+        val opened = desk.library.open(desk.card("茶.md").id)
+        isTaken = true
+        assertIs<SaveResult.Written>(desk.library.save(opened.card.id, "夏茶", opened.version))
+        assertEquals("夏茶", desk.folder.text("茶.md"))
+        assertEquals(listOf(opened.card.id), desk.library.docs().map { it.id })
+    }
+
+    @Test
     fun 刚扔掉的还有几个字没存就跟进回收站() = test {
         val desk = desk("茶.md" to "春茶")
         val id = desk.card("茶.md").id
@@ -301,6 +323,23 @@ class LibraryTest : Bench() {
             // 坏的那份挪到一边，没有扔。
             assertTrue(desk.home.root.list()!!.any { it.startsWith("$name.坏的") })
         }
+    }
+
+    @Test
+    fun 内容没变的日子不变() = test {
+        val desk = desk("茶.md" to "春茶", "酒.md" to "黄酒")
+        val old = desk.card("茶.md").modified
+        // 同步盘、备份工具原样又写了一遍。
+        desk.folder.put("春茶", "茶.md")
+        desk.folder.file("茶.md").setLastModified(old.toEpochMilli() + 5_000)
+        desk.library.refresh(desk.place)
+        assertEquals(old, desk.card("茶.md").modified)
+        // 删了重新写一篇一样的，日子是新的。
+        desk.folder.put("老样子", "模板.md")
+        desk.folder.file("模板.md").setLastModified(1_700_000_000_000)
+        desk.library.refresh(desk.place)
+        desk.library.trash(desk.card("模板.md").id)
+        assertTrue(desk.library.create(desk.place, "", "模板", "老样子").modified > old)
     }
 
     @Test

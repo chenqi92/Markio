@@ -10,6 +10,10 @@ import kotlin.test.assertNotNull
 import kotlin.test.fail
 import kotlin.time.Duration.Companion.minutes
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 
@@ -50,7 +54,18 @@ class Secrets : SecretStore {
     }
 }
 
-val disks = Trees { DiskTree(File(it).toPath()) }
+/** 普通文件夹；单独打开一个文件，也只碰那一个。 */
+val disks = object : Trees {
+    override fun open(tree: String) = DiskTree(File(tree).toPath())
+
+    override fun file(address: String): LoneFile = object : LoneFile {
+        private val file = File(address)
+        private val folder = DiskTree(file.parentFile.toPath())
+        override fun look() = folder.look(file.name)
+        override fun read() = folder.read(file.name)
+        override fun replace(data: ByteArray) = folder.replace(file.name, data)
+    }
+}
 
 /** 哪也连不上。 */
 internal val nowhere = Transport { throw Trouble(Trouble.Code.Offline, "没有连上网络") }
@@ -74,6 +89,9 @@ abstract class Bench {
     internal fun library(
         home: File, files: File? = null, secrets: SecretStore = Secrets(), trees: Trees = disks, transport: Transport = nowhere, pace: Pace = Pace(),
     ) = FileLibrary(home, files ?: File(home, "随手记们"), "书房", secrets, trees, transport, pace).also { closeLater { it.close() } }
+
+    /** 说好要听到的那件事。先听上，再去做，做完等它。 */
+    fun CoroutineScope.hearing(library: FileLibrary, event: LibraryEvent) = async(start = CoroutineStart.UNDISPATCHED) { library.events.first { it == event } }
 
     suspend fun desk(vararg files: Pair<String, String>, trees: Trees = disks): Desk {
         val (home, folder) = scratch() to scratch()
@@ -115,6 +133,11 @@ internal suspend fun reason(work: suspend () -> Unit): Trouble = try {
     trouble
 } catch (refused: Refused) {
     refused.trouble
+}
+
+/** 等到成了为止。 */
+internal suspend fun until(isDone: suspend () -> Boolean) {
+    while (!isDone()) delay(10)
 }
 
 internal fun version(text: String) = Digest.version(text.toByteArray())

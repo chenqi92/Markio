@@ -17,7 +17,7 @@ internal fun Page.enter(select: Span): Typed? {
     if (bullet != null) {
         val next = nextSign(text.string(bullet.range), bullet.kind)
         val typed = Typed.put(newline + text.string(line.start, bullet.range.start) + next, select)
-        return if (bullet.kind == PaintBullet.Kind.Number) Typed(typed.edits + renumbered(at), typed.select) else typed
+        return Typed(typed.edits + renumbered(at), typed.select)
     }
     // 另起一段要空一行。还在引用、列表里，新的一段也留在里面。
     val margin = margin(line, line.inner)
@@ -25,13 +25,10 @@ internal fun Page.enter(select: Span): Typed? {
 }
 
 /** 下一项的记号。勾过的任务，下一项是没勾的。 */
-private fun nextSign(sign: String, kind: PaintBullet.Kind): String = when (kind) {
-    PaintBullet.Kind.Dot -> sign
-    is PaintBullet.Kind.Task -> sign.substringBefore('[') + "[ ] "
-    PaintBullet.Kind.Number -> {
-        val digits = sign.takeWhile { it.isAsciiDigit }
-        "${(digits.toIntOrNull() ?: 0) + 1}" + sign.drop(digits.length)
-    }
+private fun nextSign(sign: String, kind: PaintBullet.Kind): String {
+    val lead = if (kind is PaintBullet.Kind.Task) sign.substringBefore('[') + "[ ] " else sign
+    val digits = sign.takeWhile { it.isAsciiDigit }
+    return digits.toIntOrNull()?.let { "${it + 1}" + lead.drop(digits.length) } ?: lead
 }
 
 /** 中间多了一项，后面原来接着数的跟着加一。 */
@@ -53,7 +50,7 @@ private fun Page.renumbered(after: Int): List<TextEdit> {
 }
 
 private fun Page.number(line: Page.Line): Pair<Span, Int>? {
-    val bullet = line.bullet?.takeIf { it.kind == PaintBullet.Kind.Number } ?: return null
+    val bullet = line.bullet ?: return null
     var end = bullet.range.start
     while (end < bullet.range.end && text[end].isAsciiDigit) end++
     val range = Span(bullet.range.start, end)

@@ -49,7 +49,15 @@ class SizeTest : Bench() {
                 if (asked == null) assertTrue(used < 1000.milliseconds, "$query $used")
             }
             assertEquals(count, timed("标签") { library.tags() }.first.first().count)
-            assertEquals(minOf(200, (count + 2) / 3), timed("待办") { library.todos() }.first.size)
+            // 每三篇有一件没做完，一件不多一件不少，最后一件也做得完。
+            val todos = timed("待办") { library.todos() }.first
+            assertEquals((count + 2) / 3, todos.size)
+            assertEquals(todos.size, todos.map { it.card.id }.toSet().size)
+            val last = todos.last()
+            val doing = timed("打开最后一件") { library.open(last.card.id) }.first
+            assertEquals("[ ] ${last.text}", doing.text.substring(last.mark - 1).trimEnd())
+            timed("做完最后一件") { library.save(last.card.id, doing.text.replaceRange(last.mark, last.mark + 1, "x"), doing.version) }
+            assertEquals(todos.dropLast(1).map { it.card.id }.toSet(), library.todos().map { it.card.id }.toSet())
             val one = library.docs().first { it.path == "1/第1篇.md" }
             assertEquals(2, timed("反向链接") { library.backlinks(one.id) }.first.size)
             val opened = timed("打开") { library.open(one.id) }.first

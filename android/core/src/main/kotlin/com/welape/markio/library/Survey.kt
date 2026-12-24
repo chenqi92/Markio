@@ -23,19 +23,21 @@ internal class Survey(
         val listing = folder.run {
             // 先记下目录的样子再去看磁盘。这中间应用自己写过的会和它对不上，就不拿看到的去盖。
             known = catalog.rows(place)
+            catalog.look(place)
             it.list().also { states = states() }
         }
 
+        // 一看完名字就说一声，树先出来，内容慢慢读。
+        val settled = away { catalog.settle(listing, place) }
+        val aside = settled.aside
+        if (settled.isNew) changed()
         val docs = LinkedHashMap<String, Folder.Item>()
-        val others = HashSet<String>()
-        for (item in listing.items) {
-            // 两个名字只差重音字母拼法的，只认前一个。
-            if (Paths.isDoc(item.path)) docs.putIfAbsent(item.path.canon(), item) else others.add(item.path)
-        }
-        catalog.setOthers(others, place)
+        // 两个名字只差重音字母拼法的，只认前一个。
+        for (item in listing.items) if (Paths.isDoc(item.path) && item.path !in aside) docs.putIfAbsent(item.path.canon(), item)
 
         val lost = known.filter { (key, row) -> key !in docs && !listing.hides(row.path) }.values
-        val gone = if (lost.isEmpty()) emptyList() else folder.run { folder -> lost.filter { !folder.has(it.path) } }
+        // 文件还在、只是不归书架管了的，也算不在了。
+        val gone = if (lost.isEmpty()) emptyList() else folder.run { folder -> lost.filter { it.path in aside || Skipped.hidesPath(it.path) || !folder.has(it.path) } }
         val missing = gone.groupByTo(HashMap()) { it.hash }
         val work = docs.filter { (key, item) ->
             val row = known[key] ?: return@filter true
@@ -51,7 +53,29 @@ internal class Survey(
             passing { records.index.remove(stale) }
             if (gone.isNotEmpty() || stale.isNotEmpty()) changed()
         }
-        return incoming
+        return incoming + papers(listing)
+    }
+
+    /** 打开过的文字文件里，内容在别处变过的。 */
+    private suspend fun papers(listing: Folder.Listing): List<DocID> {
+        val known = catalog.papers(place).filter { it.hash.isNotEmpty() }.associateBy { it.path }
+        if (known.isEmpty()) return emptyList()
+        val work = listing.items.filter { item -> known[item.path]?.let { !item.isAway && (item.stamp.isEmpty() || it.stamp != item.stamp) } ?: false }
+        if (work.isEmpty()) return emptyList()
+        return folder.run { folder ->
+            work.mapNotNull { item ->
+                val paper = known.getValue(item.path)
+                val hash = try {
+                    Digest.version(folder.read(item.path))
+                } catch (_: Trouble) {
+                    return@mapNotNull null
+                }
+                // 看的这会儿应用自己又存过，那不算别处改的。
+                if (catalog.paper(paper.id) != paper) return@mapNotNull null
+                catalog.note(item, hash, paper.id)
+                paper.id.takeIf { hash != paper.hash }
+            }
+        }
     }
 
     /** 索引开不了的时候只管目录，不能每一遍都把全部文件重读一次。 */

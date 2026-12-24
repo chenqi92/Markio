@@ -6,6 +6,9 @@ kotlin {
 }
 java { targetCompatibility = JavaVersion.VERSION_17 }
 
+// 排公式的字体各平台读同一份，不另抄。许可要跟着字体一起发。
+tasks.processResources { from("../../design/fonts") { include("markio-math.woff2", "OFL.txt", "NOTICE.md"); into("markio") } }
+
 dependencies {
     api("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0")
     // 各版安卓自带的 SQLite 新旧不一，搜索要用的功能不一定有，自己带一份。
@@ -18,5 +21,7 @@ dependencies {
 
 tasks.test {
     useJUnitPlatform()
+    // 只改了用例也要重跑，不然会拿上次的结果说通过。
+    inputs.dir(rootProject.file("../dialect")).withPathSensitivity(PathSensitivity.RELATIVE)
     maxHeapSize = "1g"
 }

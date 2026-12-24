@@ -1,5 +1,6 @@
 package com.welape.markio.library
 
+import com.welape.markio.text.cases
 import java.time.Instant
 import java.util.UUID
 import kotlin.test.Test
@@ -44,7 +45,33 @@ class HistoryTest : Bench() {
     fun 一样的空的太大的不留() {
         val history = history()
         val doc = UUID.randomUUID()
-        for (text in listOf("茶", "茶", "", "茶".repeat(2 shl 20))) history.keep(text, doc, start)
+        for (text in listOf("茶", "茶", "", "a".repeat(History.MOST + 1))) history.keep(text, doc, start)
         assertEquals(listOf("茶"), history.versions(doc).map { it.text })
+    }
+
+    /** `dialect/history.json`：每一份是 [多少秒的时候, 多少 KB]。 */
+    @Test
+    fun 几端一样的用例() {
+        for (item in cases("history.json", setOf("now", "versions", "kept"))) {
+            val all = (item["versions"] as List<*>).mapIndexed { index, one -> (one as List<*>).map { (it as Double).toLong() }.let { (at, size) -> History.Kept(at * 1000, size shl 10, index.toLong()) } }
+            val kept = History.thin(all, (item["now"] as Double).toLong() * 1000).map { it.at / 1000.0 }.sorted()
+            assertEquals(item["kept"], kept, item.name)
+        }
+    }
+
+    @Test
+    fun 大文件反复存涨不起来() {
+        val history = history()
+        val doc = UUID.randomUUID()
+        // 3 MB 的，每分钟存一次，存了半小时。
+        for (at in 0 until 30) history.keep("茶".repeat(1 shl 20) + at, doc, start.plusSeconds(at * 60L))
+        assertEquals(3, history.versions(doc).size)
+        // 一次改了很多的，不管隔了多久都留。
+        history.keep("酒".repeat(1 shl 20), doc, start.plusSeconds(1_795), isAlways = true)
+        assertEquals('酒', history.versions(doc).first().text[0])
+        // 小的照旧，两分钟内每次都留。
+        val small = UUID.randomUUID()
+        for (at in 0 until 5) history.keep("茶 $at", small, start.plusSeconds(at.toLong()))
+        assertEquals(5, history.versions(small).size)
     }
 }

@@ -38,7 +38,7 @@ internal class DavList(private val dav: WebDAV, private val width: Int) {
             }
             val trouble = answer.failure!!
             // 最外面都列不出来，或者账号不对、网断了，别的也不用问了。
-            if (answer.folder.isEmpty() || trouble.code == Trouble.Code.Offline || trouble.code == Trouble.Code.BadCredentials) throw trouble
+            if (answer.folder.isEmpty() || trouble.isAway || trouble.code == Trouble.Code.BadCredentials) throw trouble
             out.unseen[answer.folder] = trouble.message
         }
         out

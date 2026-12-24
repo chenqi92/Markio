@@ -2,6 +2,7 @@ package com.welape.markio.text
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 
 private fun catalog(files: String) = Links.Catalog(files.split(' '))
@@ -127,6 +128,16 @@ class LinksTest {
         assertEquals(4, Links.heading("小-结", headings))
         assertNull(Links.heading("没有", headings))
         assertNull(Links.heading("", headings))
+    }
+
+    @Test
+    fun 找到那一节在哪里() {
+        val text = "---\ntitle: 部署手册\n---\n# 部署手册\n\n先备份。\n\n## 回滚\n\n倒着来。\n\n```\n## 不是标题\n```\n"
+        val span = assertNotNull(Links.section("回滚", text))
+        assertEquals("## 回滚", text.substring(span.start, span.end).trim())
+        assertEquals(text.indexOf("# 部署手册"), Links.section("部署手册", text)?.start)
+        assertNull(Links.section("不是标题", text))
+        assertNull(Links.section("没有这一节", text))
     }
 }
 

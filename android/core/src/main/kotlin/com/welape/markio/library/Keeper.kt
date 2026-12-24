@@ -4,6 +4,7 @@ import java.time.Instant
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -15,15 +16,52 @@ import kotlinx.coroutines.withContext
 internal class Keeper(private val sites: Sites) {
     private var isStarted = false
 
+    /** 应用在后台，先不看着了。 */
+    private var isAway = false
+
+    /** 上次叫醒是什么时候。 */
+    private var woken: Long? = null
+
     fun start() {
         if (isStarted) return
         isStarted = true
+        isAway = false
         for (place in sites.places) mind(place.id)
     }
 
     suspend fun stop() {
         isStarted = false
         sites.rest()
+    }
+
+    /** 应用到后台去了：不再隔一会儿看一眼。手上的同步照样做完。 */
+    fun pause() {
+        isAway = true
+        for (place in sites.places) sites.find(place.id)?.doze()
+    }
+
+    /** 回到前台了、网又通了：不管等到了哪里，马上看一遍，同步一趟。刚叫过的，只是接着看。 */
+    fun wake() {
+        val now = System.nanoTime() / 1_000_000
+        val isFresh = woken?.let { now - it < sites.pace.doze } ?: false
+        if (!isStarted || isFresh && !isAway) return
+        isAway = false
+        if (!isFresh) woken = now
+        for (place in sites.places) {
+            sites.find(place.id)?.doze()
+            mind(place.id, isEager = !isFresh)
+        }
+    }
+
+    /** 写过还没传出去的，不等了，现在就传一趟。没传成的原因在状态里，下次接着来。 */
+    suspend fun flush() = coroutineScope {
+        for (place in sites.places) {
+            val site = sites.find(place.id) ?: continue
+            if (!site.isDirty || site.isLockedOut) continue
+            site.waiting?.cancel()
+            site.waiting = null
+            launch { isDone { sync(place.id) } }
+        }
     }
 
     /** 看一遍磁盘，远端的再同步一次。 */
@@ -46,6 +84,11 @@ internal class Keeper(private val sites: Sites) {
 
     suspend fun survey(place: PlaceID) = sites.site(place).surveys.join { look(place) }.finish()
 
+    /** 没人在看磁盘的话，去看一遍，不等它。 */
+    fun lookOnce(place: PlaceID) {
+        if (!isStarted) sites.scope.launch { isDone { survey(place) } }
+    }
+
     /** 名单要全才说得准的时候用：刚打开应用，第一遍还没看完就等一等。 */
     suspend fun surveyed(place: PlaceID) {
         if (!sites.site(place).isSurveyed) survey(place)
@@ -60,6 +103,7 @@ internal class Keeper(private val sites: Sites) {
     }
 
     private suspend fun look(place: PlaceID) {
+        if (sites.site(place).isSwapping) throw CancellationException()
         // 多数时候一眨眼就看完了，不用让界面跟着闪。
         val slow = sites.scope.launch {
             delay(400)
@@ -76,7 +120,7 @@ internal class Keeper(private val sites: Sites) {
                 walk(place)
             }
             sites.find(place)?.isSurveyed = true
-            if (sites.find(place) != null && !sites.isRemote(place)) sites.update(place) { it.copy(trouble = null) }
+            if (sites.find(place) != null && !sites.isRemote(place)) sites.update(place) { it.copy(trouble = null, kind = null) }
             incoming.forEach { sites.hub.tell(LibraryEvent.Incoming(it)) }
         } catch (error: Exception) {
             throw noted(error, place)
@@ -91,7 +135,9 @@ internal class Keeper(private val sites: Sites) {
     private fun noted(error: Exception, place: PlaceID): Exception {
         if (error is CancellationException) return error
         val trouble = Engine.trouble(error)
-        sites.update(place) { it.copy(trouble = trouble.message) }
+        // 别家网盘的文件夹一时没取完，它不同步，说不上多久没成了。等等就好，不用人管。
+        val kind = if (trouble.isAway && sites.find(place) != null && !sites.isRemote(place)) Trouble.Code.Other else trouble.code
+        sites.update(place) { it.copy(trouble = trouble.message, kind = kind) }
         return trouble
     }
 
@@ -100,21 +146,39 @@ internal class Keeper(private val sites: Sites) {
     suspend fun sync(place: PlaceID) = sites.site(place).syncs.join { exchange(place) }.finish()
 
     private suspend fun exchange(place: PlaceID) {
+        val site = sites.site(place)
+        if (site.isSwapping) throw CancellationException()
+        // 传着的时候又写的，算下一趟的。
+        val written = site.written
         sites.update(place) { it.copy(isSyncing = true) }
         try {
             val engine = sites.engine(place)
             val report = withContext(Dispatchers.Default) { engine.run() }
             if (report.didWork || report.pulled.isNotEmpty() || report.clashes.isNotEmpty()) survey(place)
             val stopped = report.stopped
-            sites.update(place) { it.copy(held = report.held, trouble = words(report), lastSynced = if (stopped == null) Instant.now() else it.lastSynced) }
+            sites.update(place) { it.copy(held = report.held, trouble = words(report), kind = null, lastSynced = if (stopped == null) Instant.now() else it.lastSynced) }
             if (stopped != null) throw stopped
+            if (report.troubles.isEmpty()) site.sent = written
             passing { engine.ledger.setFact(SYNCED, "${Instant.now().toEpochMilli()}") }
             recheck(place)
         } catch (error: Exception) {
             throw noted(error, place)
         } finally {
-            sites.update(place) { it.copy(isSyncing = false) }
+            sites.update(place) { it.copy(isSyncing = false, progress = null) }
         }
+    }
+
+    /** 做到第几件了。几千件的时候，一件说一次也太吵。 */
+    fun told(done: Int, all: Int, place: PlaceID) {
+        if (all < 10 || done % maxOf(1, all / 100) != 0 && done != all) return
+        sites.update(place) { it.copy(progress = Progress(done, all)) }
+    }
+
+    /** 这台设备上写过、还没传出去的有几个。 */
+    suspend fun unsent(place: PlaceID): Int {
+        val ledger = sites.ledger(place)
+        if (ledger == null || sites.place(place).isReadOnly) return 0
+        return sites.folder(place).run { Engine.unsent(it, ledger) }
     }
 
     private fun words(report: Engine.Report): String? {
@@ -126,10 +190,12 @@ internal class Keeper(private val sites: Sites) {
 
     // 一直看着
 
-    fun mind(place: PlaceID) {
-        if (!isStarted) return
+    /** `isEager` 是马上就看第一遍，不是的话先等一会儿。 */
+    fun mind(place: PlaceID, isEager: Boolean = true) {
+        if (!isStarted || isAway) return
         val site = sites.site(place)
         site.minding += sites.scope.launch {
+            if (!isEager) delay(sites.pace.look)
             while (isActive) {
                 val began = System.nanoTime()
                 // 没看成的原因已经写在状态里。
@@ -141,9 +207,11 @@ internal class Keeper(private val sites: Sites) {
         if (!sites.isRemote(place)) return
         site.minding += sites.scope.launch {
             var pause = sites.pace.sync
+            if (!isEager) delay(pause)
             while (isActive) {
-                // 连不上就越等越久，别一直敲门。
-                pause = if (isDone { sync(place) }) sites.pace.sync else minOf(pause * 2, sites.pace.sync * 15)
+                val longest = sites.pace.sync * 15
+                // 连不上就越等越久，别一直敲门。密码不对的，敲多了会被对面拉黑，等人来填。
+                pause = if (isDone { sync(place) }) sites.pace.sync else if (site.isLockedOut) longest else minOf(pause * 2, longest)
                 delay(pause)
             }
         }
@@ -170,7 +238,9 @@ internal class Keeper(private val sites: Sites) {
     /** 应用里刚写过，过一会儿同步出去。 */
     fun syncSoon(place: PlaceID) {
         val site = sites.find(place) ?: return
-        if (!isStarted || !sites.isRemote(place)) return
+        if (!sites.isRemote(place)) return
+        site.written += 1
+        if (!isStarted || site.isLockedOut) return
         site.waiting?.cancel()
         site.waiting = sites.scope.launch {
             delay(sites.pace.settle)
@@ -181,6 +251,9 @@ internal class Keeper(private val sites: Sites) {
     }
 
     companion object {
-        const val SYNCED = "synced"
+        private const val SYNCED = "synced"
+
+        /** 上次同步成是什么时候。 */
+        fun synced(ledger: Ledger): Instant? = ledger.fact(SYNCED)?.toLongOrNull()?.let(Instant::ofEpochMilli)
     }
 }

@@ -134,6 +134,29 @@ class SearchTest : Bench() {
     }
 
     @Test
+    fun 待办再多也都列出来() = test {
+        val desk = desk(*(1..3).map { at -> "$at.md" to (1..100).joinToString("\n") { "- [ ] 第 $at 篇第 $it 件" } }.toTypedArray())
+        assertEquals(300, desk.library.todos().size)
+        assertEquals(300, desk.library.todos().map { it.text }.toSet().size)
+    }
+
+    /** 以前悄悄截在两百条。正好在边上的几个数，一条不多一条不少，最后一条也做得完。 */
+    @Test
+    fun 待办在两百条上下都不多不少() = test {
+        for (count in listOf(199, 200, 201)) {
+            val desk = desk("一.md" to (0 until count - 1).joinToString("") { "- [ ] 第 $it 件\n- [x] 做过的 $it\n" }, "二.md" to "- [ ] 最后一件\n")
+            val todos = desk.library.todos()
+            assertEquals(count, todos.size)
+            assertEquals(count, todos.map { it.card.id to it.mark }.toSet().size)
+            assertEquals(count - 1, desk.library.todos(count - 1).size)
+            val last = todos.last()
+            val opened = desk.library.open(last.card.id)
+            desk.library.save(last.card.id, opened.text.replaceRange(last.mark, last.mark + 1, "x"), opened.version)
+            assertEquals(todos.dropLast(1).map { it.text }.sorted(), desk.library.todos().map { it.text }.sorted())
+        }
+    }
+
+    @Test
     fun 索引坏了自己重建不影响读写() = test {
         val desk = desk("甲.md" to "春茶", "乙.md" to "黄酒")
         assertEquals(listOf("甲.md"), desk.found("春茶"))

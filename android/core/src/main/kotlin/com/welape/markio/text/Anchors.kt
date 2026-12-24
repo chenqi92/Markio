@@ -70,6 +70,20 @@ internal class HeadingIndex(headings: List<Heading>) {
         return at
     }
 
+    /** 一层里写的是什么，是第几个标题。 */
+    class Step(val part: String, val at: Int)
+
+    /** 一层层写的，每一层各是哪个标题。本来就是一整个的只有一层，找不到就是空的。 */
+    fun chain(wanted: String): List<Step> {
+        after(0, wanted)?.let { return listOf(Step(wanted, it)) }
+        val out = ArrayList<Step>()
+        for (part in wanted.split('#')) {
+            if (part.all { isWhite(it.code) }) continue
+            out.add(Step(part, after(if (out.isEmpty()) 0 else out.last().at + 1, part) ?: return emptyList()))
+        }
+        return out
+    }
+
     /** 从第 `from` 个标题往后找。 */
     private fun after(from: Int, words: String): Int? {
         val wanted = words.trimmed()

@@ -60,6 +60,7 @@ internal class FakeS3(private val manner: Manner = Manner(), val prefix: String 
             when (fault) {
                 // 对面整个收好才算数，断在半路就是没写。
                 Fault.Lost, Fault.Cut -> throw broken()
+                Fault.Silent -> throw silent()
                 Fault.Login -> login
                 is Fault.Status -> HttpReply(fault.code)
                 Fault.HalfList -> answer(request).let { if (isList(request)) HttpReply(it.status, it.headers, it.body.copyOf(it.body.size * 2 / 3)) else it }

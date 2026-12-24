@@ -7,6 +7,9 @@ sealed class Fault {
     /** 没到对面。 */
     data object Lost : Fault()
 
+    /** 连上了，等很久也不回话。 */
+    data object Silent : Fault()
+
     /** 对面做完了，回应丢了。 */
     data object ReplyLost : Fault()
 
@@ -57,6 +60,7 @@ internal abstract class FakeServer : Transport {
         val login = HttpReply(200, mapOf("content-type" to "text/html"), "<html><body>请登录</body></html>".toByteArray())
 
         fun broken() = Trouble(Trouble.Code.Offline, "断了")
+        fun silent() = Trouble(Trouble.Code.Slow, "等了很久")
     }
 }
 

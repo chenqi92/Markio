@@ -13,7 +13,10 @@ internal class Ledger(file: File) : AutoCloseable {
         val there: String,
         val hash: String,
         val version: RemoteVersion,
-    )
+    ) {
+        /** 对面还是说好的那一版，不用再读。 */
+        fun isAt(file: RemoteFile): Boolean = version.isSame(file.version) && version.isSettled && there == file.path
+    }
 
     /** 写过去、还没把握的一次。 */
     data class Sent(
@@ -100,7 +103,7 @@ internal class Ledger(file: File) : AutoCloseable {
     // 原文
 
     private fun keep(text: ByteArray?, hash: String) {
-        if (text != null && text.size <= History.MOST_TEXT) db.run("INSERT OR IGNORE INTO texts VALUES (?, ?)", hash, text)
+        if (text != null && text.size <= History.MOST_MERGED) db.run("INSERT OR IGNORE INTO texts VALUES (?, ?)", hash, text)
     }
 
     fun text(hash: String): ByteArray? = db.rows("SELECT text FROM texts WHERE hash = ?", hash) { it.data(0) }.firstOrNull()

@@ -10,6 +10,9 @@ internal class Rig(bench: Bench, val server: FakeServer) {
 
     /** 换下来之前留过底的。 */
     val kept: MutableList<String> = Collections.synchronizedList(ArrayList())
+
+    /** 报过的进度。 */
+    val steps: MutableList<Pair<Int, Int>> = Collections.synchronizedList(ArrayList())
     val folder = Folder(DiskTree(disk.root.toPath()))
 
     suspend fun sync(remote: Remote? = null, over: Transport = server, isApproving: Boolean = false): Engine.Report {
@@ -29,9 +32,15 @@ internal class Rig(bench: Bench, val server: FakeServer) {
     }
 
     private fun engine(remote: Remote) =
-        Engine(folder, remote, Ledger(books.file("同步.sqlite")), "书房", width = 1, now = { clock.now }) { _, old -> kept.add(String(old)) }
+        Engine(
+            folder, remote, Ledger(books.file("同步.sqlite")), "书房", width = 1, now = { clock.now }, keep = { _, old -> kept.add(String(old)) },
+            progress = { done, all -> steps.add(done to all) },
+        )
 
     fun loseBooks() = Database.delete(books.file("同步.sqlite"))
+
+    /** 直接翻账本。 */
+    fun books(work: (Ledger) -> Unit) = Ledger(books.file("同步.sqlite")).use(work)
 
     fun put(vararg files: Pair<String, String>) = put(files.toMap())
 

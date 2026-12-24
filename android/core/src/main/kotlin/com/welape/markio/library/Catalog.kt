@@ -37,6 +37,19 @@ internal class Catalog(file: File) : AutoCloseable {
         val state: String get() = "$hash $path"
     }
 
+    /** 有编号的一个：文档，或者打开过的文字文件。[isGone] 是不见了，还在等它回来。 */
+    class Known(val id: DocID, val place: PlaceID, val path: String, val hash: String, val isGone: Boolean)
+
+    /** 打开过的、不是文档的文字文件。编号由位置算出来，记下来是为了改名以后还是它。 */
+    data class Paper(
+        val id: DocID,
+        val place: PlaceID,
+        val path: String,
+        val stamp: String = "",
+        /** 上次看的时候是哪一版。只在内存里，重新打开应用以后要再读一次才知道。 */
+        val hash: String = "",
+    )
+
     /** 在盘上看到的一篇。没下载的没有内容。 */
     class Seen(val item: Folder.Item, val reading: Reading? = null)
 
@@ -45,7 +58,10 @@ internal class Catalog(file: File) : AutoCloseable {
 
     private data class Spot(val place: PlaceID, val name: String)
 
-    private val db = Database.precious(file, layout = 1, schema = listOf(SCHEMA))
+    /** 上次看磁盘是什么样，和里面的依赖和产物。没变就不用再算一遍。 */
+    private class Seeing(val listing: Folder.Listing, val aside: Set<String>)
+
+    private val db = Database.precious(file, layout = 1, schema = listOf(SCHEMA)).also { it.run("CREATE TABLE IF NOT EXISTS papers (id TEXT PRIMARY KEY, place TEXT, path TEXT, stamp TEXT)") }
     private val lock = ReentrantLock()
     private var isLoaded = false
     private val rows = HashMap<DocID, Row>()
@@ -57,7 +73,13 @@ internal class Catalog(file: File) : AutoCloseable {
 
     /** 冲突副本，和它原来那一篇的位置。 */
     private val copies = HashMap<DocID, String>()
-    private val others = HashMap<PlaceID, HashSet<String>>()
+    private val papers = HashMap<DocID, Paper>()
+    private val paperSpots = HashMap<Spot, DocID>()
+    private val files = HashMap<PlaceID, Files>()
+    private val seeings = HashMap<PlaceID, Seeing>()
+
+    /** 正看着磁盘的这会儿，应用自己动过什么。 */
+    private val steps = HashMap<PlaceID, ArrayList<(Files) -> Unit>>()
     private val names = HashMap<PlaceID, Links.Catalog>()
     private var sorted: List<DocCard>? = null
 
@@ -71,16 +93,18 @@ internal class Catalog(file: File) : AutoCloseable {
 
     private fun load() {
         isLoaded = true
-        val all = try {
-            db.rows("SELECT $COLUMNS FROM docs") { row ->
-                Row(
-                    row.id(0) ?: return@rows null, row.id(1) ?: return@rows null, row.text(2), row.text(3), row.text(4), row.maybe(5), row.text(6), row.int(7),
-                    row.text(8).split('\n').filter { it.isNotEmpty() }, row.date(9) ?: Instant.EPOCH, row.date(10), row.date(11),
-                )
-            }
+        val (known, all) = try {
+            db.rows("SELECT id, place, path, stamp FROM papers") { row -> Paper(row.id(0) ?: return@rows null, row.id(1) ?: return@rows null, row.text(2), row.text(3)) } to
+                db.rows("SELECT $COLUMNS FROM docs") { row ->
+                    Row(
+                        row.id(0) ?: return@rows null, row.id(1) ?: return@rows null, row.text(2), row.text(3), row.text(4), row.maybe(5), row.text(6), row.int(7),
+                        row.text(8).split('\n').filter { it.isNotEmpty() }, row.date(9) ?: Instant.EPOCH, row.date(10), row.date(11),
+                    )
+                }
         } catch (_: Database.Failure) {
             return
         }
+        known.filterNotNull().forEach(::insert)
         val oldest = Instant.now().minusSeconds(PATIENCE)
         for (row in all.filterNotNull()) {
             if (row.gone != null && row.gone < oldest) passing { db.run("DELETE FROM docs WHERE id = ?", row.id) } else insert(row)
@@ -95,6 +119,10 @@ internal class Catalog(file: File) : AutoCloseable {
     fun last(id: DocID): Row? = use { rows[id] }
 
     fun row(path: String, place: PlaceID): Row? = use { at(path, place) }
+
+    fun known(id: DocID): Known? = use {
+        papers[id]?.let { Known(id, it.place, it.path, it.hash, isGone = false) } ?: rows[id]?.let { Known(id, it.place, it.path, it.hash, it.gone != null) }
+    }
 
     private fun at(path: String, place: PlaceID): Row? = paths[place]?.get(path.canon())?.let { rows[it] }
 
@@ -118,7 +146,8 @@ internal class Catalog(file: File) : AutoCloseable {
     fun links(place: PlaceID): Links.Catalog = use {
         names.getOrPut(place) {
             val docs = paths[place].orEmpty().values.map { rows.getValue(it) }
-            val out = Links.Catalog(docs.map { it.path } + others[place].orEmpty())
+            val others = files[place]?.all().orEmpty().filter { !it.isFolder && it.kind != FileNode.Kind.DOC && !it.isAside }
+            val out = Links.Catalog(docs.map { it.path } + others.map { it.path })
             for (doc in docs) for (alias in doc.aliases) out.addAlias(alias, doc.path)
             out
         }
@@ -153,13 +182,43 @@ internal class Catalog(file: File) : AutoCloseable {
 
     /** 应用自己刚写好的一篇。 */
     fun note(item: Folder.Item, reading: Reading, place: PlaceID, id: DocID? = null): Row = use {
-        put(Seen(item, reading), place, id?.let { rows[it] } ?: at(item.path, place)).also { store(listOf(it)) }
+        val known = id?.let { rows[it] } ?: at(item.path, place)
+        if (id != null) forgetPaper(id)
+        put(Seen(item, reading), place, known ?: id?.let { Row(it, place, item.path) }).also { store(listOf(it)) }
     }
 
     fun rename(id: DocID, item: Folder.Item): Unit = use {
+        val paper = papers[id]
+        if (paper != null) {
+            drop(paper.path, paper.place)
+            put(item, paper.place)
+            return keep(paper.copy(path = item.path, stamp = item.stamp))
+        }
         val row = rows[id]?.copy(path = item.path, stamp = item.stamp, gone = null) ?: return
         insert(row)
         store(listOf(row))
+    }
+
+    /** 一个文件挪过去了，有没有编号都行。 */
+    fun rename(old: String, item: Folder.Item, place: PlaceID): Unit = use {
+        val id = id(old, place)
+        if (id != null) return rename(id, item)
+        drop(old, place)
+        put(item, place)
+    }
+
+    /** 整个文件夹挪过去了。`there` 是挪完以后里面有什么。 */
+    fun renameFolder(old: String, new: String, there: Folder.Listing, place: PlaceID): Unit = use {
+        val items = there.items.associateBy { it.path }
+        val all = shelf(place).all(old)
+        put(FileNode(new, FileNode.Kind.FOLDER), place)
+        // 文件夹先放好，里面空着的才不会漏。
+        for (node in all.sortedBy { !it.isFolder }) put(node.copy(path = Links.moved(node.path, old, new)), place)
+        for ((id, path) in paths[place].orEmpty().values.map { it to rows.getValue(it).path } + papers.values.filter { it.place == place }.map { it.id to it.path }) {
+            val goal = Links.moved(path, old, new)
+            if (goal != path) items[goal]?.let { rename(id, it) }
+        }
+        drop(old, place)
     }
 
     /** 不在了。`known` 给了的，这期间又变过的不算。 */
@@ -180,37 +239,165 @@ internal class Catalog(file: File) : AutoCloseable {
         store(listOf(row))
     }
 
-    /** 文档以外的文件。只在内存里，看一遍磁盘就有了。 */
-    fun setOthers(paths: HashSet<String>, place: PlaceID) {
-        use {
-            if (others[place] == paths) return
-            others[place] = paths
-            names.remove(place)
-        }
-    }
-
-    fun addOther(path: String, place: PlaceID) {
-        use {
-            if (!others.getOrPut(place) { HashSet() }.add(path)) return
-            // 给出去的那一份可能正有人在查，不能动它。
-            names[place]?.let { names[place] = it.copy().apply { add(path) } }
-        }
-    }
-
     /** 断开了一处。行还留着，再连上时认得。 */
     fun close(place: PlaceID) = use {
         lose(paths[place].orEmpty().values.toList())
         paths.remove(place)
-        others.remove(place)
+        files.remove(place)
         names.remove(place)
+        seeings.remove(place)
+        steps.remove(place)
+    }
+
+    // 文件树
+
+    fun tree(place: PlaceID): FileTree = use { shelf(place).tree(place) }
+
+    /** 刚打开应用、还没看完磁盘时，拿刚列出来的摆一份，不记下来。 */
+    fun tree(listing: Folder.Listing, place: PlaceID): FileTree {
+        val aside = Skipped.aside(listing.items.map { it.path })
+        return use { lay(listing, aside, place).tree(place) }
+    }
+
+    /** 要去看磁盘了。从这时起应用自己动过的，都以应用的为准：看到的可能是动之前的样子。 */
+    fun look(place: PlaceID) = use { steps[place] = ArrayList() }
+
+    /** 看过一遍磁盘。[aside] 是里面的依赖和产物，[isNew] 是有没有哪里和上次不一样。 */
+    class Settled(val aside: Set<String>, val isNew: Boolean)
+
+    fun settle(listing: Folder.Listing, place: PlaceID): Settled {
+        use {
+            val last = seeings[place]
+            if (last != null && steps[place]?.isEmpty() == true && files[place]?.isWhole == true && last.listing.isSame(listing)) {
+                steps.remove(place)
+                return Settled(last.aside, isNew = false)
+            }
+        }
+        val aside = Skipped.aside(listing.items.map { it.path })
+        return use {
+            val new = lay(listing, aside, place)
+            steps.remove(place)?.forEach { it(new) }
+            names.remove(place)
+            seeings[place] = Seeing(listing, aside)
+            val isNew = files.getOrPut(place, ::Files).replace(new)
+            follow(listing, place)
+            Settled(aside, isNew)
+        }
+    }
+
+    private fun lay(listing: Folder.Listing, aside: Set<String>, place: PlaceID): Files {
+        val new = Files()
+        new.isWhole = true
+        for (path in listing.folders) new.put(FileNode(path, FileNode.Kind.FOLDER))
+        // 没列成的文件夹，还照上次记得的摆。
+        for (path in listing.unseen) shelf(place).all(path).forEach(new::put)
+        val known = paths[place].orEmpty()
+        val seen = HashSet<String>()
+        for (item in listing.items) {
+            // 两个名字只差重音字母拼法的，只认前一个。
+            if (!seen.add(item.path.canon())) continue
+            val node = FileNode(item).copy(isAside = item.path in aside)
+            val row = if (node.kind == FileNode.Kind.DOC && !node.isAside) known[item.path.canon()]?.let(rows::getValue) else null
+            // 书架上记的日子是真写过它的那天，树里也照它。
+            new.put(if (row == null) node else node.copy(doc = row.id, modified = if (row.stamp == item.stamp) row.modified else item.modified))
+        }
+        return new
+    }
+
+    /** 一个文件夹下面的全部文件，依赖和产物也算。 */
+    fun files(folder: String, place: PlaceID): List<String> = use { shelf(place).all(folder).filter { !it.isFolder }.map { it.path } }
+
+    /** 看过磁盘，确实没有。 */
+    fun isMissing(path: String, place: PlaceID): Boolean = use { files[place]?.let { it.isWhole && it.node(path) == null } ?: false }
+
+    fun node(path: String, place: PlaceID): FileNode? = use { shelf(place).node(path) }
+
+    /** 刚放进来、刚改过的一个，文档以外的。 */
+    fun put(item: Folder.Item, place: PlaceID) = use { put(FileNode(item).copy(isAside = shelf(place).node(item.path)?.isAside ?: false), place) }
+
+    fun putFolder(path: String, place: PlaceID) = use { put(FileNode(path, FileNode.Kind.FOLDER), place) }
+
+    /** 拿走一个文件，或者整个文件夹。文档另外用 [lose]。 */
+    fun drop(path: String, place: PlaceID): Unit = use {
+        val shelf = shelf(place)
+        if (shelf.node(path) == null) return
+        shelf.drop(path)
+        steps[place]?.add { it.drop(path) }
+        names.remove(place)
+    }
+
+    private fun put(node: FileNode, place: PlaceID) {
+        val shelf = shelf(place)
+        val isNew = shelf.node(node.path) == null
+        shelf.put(node)
+        steps[place]?.add { it.put(node) }
+        if (!isNew || node.isFolder || node.kind == FileNode.Kind.DOC) return
+        // 给出去的那一份可能正有人在查，不能动它。
+        names[place]?.let { names[place] = it.copy().apply { add(node.path) } }
+    }
+
+    /** 还没看过磁盘的，先照记得的文档摆一份。 */
+    private fun shelf(place: PlaceID): Files = files.getOrPut(place) { Files().also { new -> for (id in paths[place].orEmpty().values) new.put(node(rows.getValue(id))) } }
+
+    private fun node(row: Row) = FileNode(row.path, FileNode.Kind.DOC, row.stamp.substringBefore('-').toLongOrNull() ?: 0, row.modified, row.id, isAway = row.stamp.isEmpty() && row.hash.isEmpty())
+
+    // 文档以外的文字文件
+
+    fun paper(id: DocID): Paper? = use { papers[id] }
+
+    fun papers(place: PlaceID): List<Paper> = use { papers.values.filter { it.place == place } }
+
+    /** 这个位置上的有没有编号。 */
+    fun id(path: String, place: PlaceID): DocID? = use { paths[place]?.get(path.canon()) ?: paperSpots[Spot(place, path.canon())] }
+
+    /** 第一次打开的给它一个编号，以后一直是它。 */
+    fun paper(path: String, place: PlaceID): Paper = use {
+        paperSpots[Spot(place, path.canon())]?.let { papers[it] } ?: Paper(fresh(path, place), place, path).also(::keep)
+    }
+
+    /** 读过、写过一次。`hash` 是那时的内容。 */
+    fun note(item: Folder.Item, hash: String, id: DocID): Unit = use {
+        val paper = papers[id] ?: return
+        keep(paper.copy(path = item.path, stamp = item.stamp, hash = hash))
+        put(item, paper.place)
+    }
+
+    private fun keep(paper: Paper) {
+        insert(paper)
+        passing { db.run("INSERT OR REPLACE INTO papers VALUES (?, ?, ?, ?)", paper.id, paper.place, paper.path, paper.stamp) }
+    }
+
+    private fun insert(paper: Paper) {
+        papers[paper.id]?.let { paperSpots.remove(Spot(it.place, it.path.canon()), it.id) }
+        papers[paper.id] = paper
+        paperSpots[Spot(paper.place, paper.path.canon())] = paper.id
+    }
+
+    private fun forgetPaper(id: DocID) {
+        val paper = papers.remove(id) ?: return
+        paperSpots.remove(Spot(paper.place, paper.path.canon()), id)
+        passing { db.run("DELETE FROM papers WHERE id = ?", id) }
+    }
+
+    /** 在别处改了名的：大小、时间和文件编号都没变，那就还是它。说不出文件编号的不猜。 */
+    private fun follow(listing: Folder.Listing, place: PlaceID) {
+        val lost = papers(place).filter { files[place]?.node(it.path) == null && Folder.lasting(it.stamp) != null }
+        if (lost.isEmpty()) return
+        val items = listing.items.groupBy { Folder.lasting(it.stamp) }
+        for (paper in lost) {
+            val found = items[Folder.lasting(paper.stamp)]?.singleOrNull() ?: continue
+            if (Spot(place, found.path.canon()) !in paperSpots) rename(paper.id, found)
+        }
     }
 
     // 里面
 
     private fun put(seen: Seen, place: PlaceID, old: Row?): Row {
         val item = seen.item
-        val base = old ?: found(item, seen.reading?.hash.orEmpty(), place) ?: Row(fresh(item.path, place), place, item.path)
-        var row = base.copy(path = item.path, gone = null, modified = if (item.isAway && old != null) base.modified else item.modified)
+        val base = old ?: found(item, seen.reading?.hash.orEmpty(), place) ?: adopted(item.path, place) ?: Row(fresh(item.path, place), place, item.path)
+        // 内容没变，只是文件被抄了一份、搬了地方，写它的日子还是原来那天。
+        val isSame = old != null && (seen.reading == null || seen.reading.hash == old.hash)
+        var row = base.copy(path = item.path, gone = null, modified = if (isSame) base.modified else item.modified)
         seen.reading?.let {
             row = row.copy(stamp = item.stamp, hash = it.hash, title = it.title, excerpt = it.excerpt, words = it.words, aliases = it.aliases)
         }
@@ -224,18 +411,26 @@ internal class Catalog(file: File) : AutoCloseable {
         return id?.let { rows[it] }
     }
 
+    /** 原来是文字文件，改名成了文档：编号跟着过来，以前的版本才接得上。 */
+    private fun adopted(path: String, place: PlaceID): Row? {
+        val id = paperSpots[Spot(place, path.canon())] ?: return null
+        forgetPaper(id)
+        return Row(id, place, path)
+    }
+
     /** 从位置算出来：目录万一没了，重新建的还是同一个，历史也还对得上。 */
     private fun fresh(path: String, place: PlaceID): DocID {
         val bytes = ByteBuffer.wrap(Digest.sha256("$place ${path.canon()}".toByteArray()))
         val id = UUID(bytes.getLong(), bytes.getLong())
-        return if (id in rows) UUID.randomUUID() else id
+        return if (id in rows || id in papers) UUID.randomUUID() else id
     }
 
     /** 放进内存里的几份名单。 */
     private fun insert(row: Row) {
         val old = rows[row.id]
         if (old != null) {
-            paths[old.place]?.remove(old.path.canon(), old.id)
+            val wasHere = paths[old.place]?.remove(old.path.canon(), old.id) == true
+            if (wasHere && old.place in files && (row.gone != null || row.path != old.path)) drop(old.path, old.place)
             lostPaths.remove(Spot(old.place, old.path.canon()), old.id)
             lostHashes.remove(Spot(old.place, old.hash), old.id)
         }
@@ -248,6 +443,11 @@ internal class Catalog(file: File) : AutoCloseable {
             // 这个位置上原来记着别的一篇，它已经被盖掉了。
             paths[row.place]?.get(row.path.canon())?.let { if (it != row.id) lose(listOf(it)) }
             paths.getOrPut(row.place) { HashMap() }[row.path.canon()] = row.id
+            files[row.place]?.let { shelf ->
+                val seen = shelf.node(row.path)
+                // 没下载的、说不清变没变的，大小只有看磁盘时才知道。
+                put(if (seen != null && row.stamp.isEmpty()) seen.copy(doc = row.id) else node(row), row.place)
+            }
         }
         val original = Paths.clashOriginal(row.path)
         if (original == null) copies.remove(row.id) else copies[row.id] = original.canon()

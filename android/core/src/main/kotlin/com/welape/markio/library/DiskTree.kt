@@ -1,10 +1,12 @@
 package com.welape.markio.library
 
 import java.io.IOException
+import java.io.InputStream
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import java.nio.file.AccessDeniedException
 import java.nio.file.DirectoryIteratorException
+import java.nio.file.DirectoryNotEmptyException
 import java.nio.file.FileAlreadyExistsException
 import java.nio.file.FileSystemException
 import java.nio.file.Files
@@ -20,6 +22,14 @@ import java.nio.file.attribute.BasicFileAttributes
 import java.nio.file.attribute.FileTime
 import java.time.Instant
 import java.util.UUID
+
+/** 读到这么多为止，不够就读完。`readNBytes` 要新一点的安卓才有。 */
+fun InputStream.readSome(most: Int): ByteArray {
+    val out = ByteArray(most)
+    var size = 0
+    while (size < most) size += read(out, size, most - size).also { if (it < 0) return out.copyOf(size) }
+    return out
+}
 
 /** 普通文件夹。先写到旁边再换上去，写到一半断了也不会坏掉原来的。 */
 class DiskTree(private val root: Path) : Tree {
@@ -39,6 +49,13 @@ class DiskTree(private val root: Path) : Tree {
 
     override fun read(path: String): ByteArray = guard(path) { Files.readAllBytes(it) }
 
+    override fun glance(path: String, most: Int): ByteArray = guard(path) { file -> Files.newInputStream(file).use { it.readSome(most) } }
+
+    override fun makeFolder(folder: String): Unit = guard(folder) { at ->
+        Files.createDirectories(at.parent)
+        Files.createDirectory(at)
+    }
+
     override fun create(path: String, data: ByteArray) = drafting(path, data) { draft, goal -> place(draft, goal) }
 
     override fun replace(path: String, data: ByteArray) = drafting(path, data) { draft, goal -> Files.move(draft, goal, ATOMIC_MOVE) }
@@ -57,6 +74,15 @@ class DiskTree(private val root: Path) : Tree {
     }
 
     override fun remove(path: String) = guard(path) { delete(it) }
+
+    override fun prune(folder: String): Boolean = guard(folder) { at ->
+        try {
+            // 里面还有东西，系统自己就不让删。
+            Files.isDirectory(at, NOFOLLOW_LINKS) && Files.deleteIfExists(at)
+        } catch (_: DirectoryNotEmptyException) {
+            false
+        }
+    }
 
     private fun delete(file: Path) {
         if (Files.isDirectory(file, NOFOLLOW_LINKS)) Files.newDirectoryStream(file).use { it.forEach(::delete) }

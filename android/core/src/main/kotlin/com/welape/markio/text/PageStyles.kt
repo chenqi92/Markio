@@ -181,8 +181,8 @@ internal fun Page.check(at: Int): Typed? {
     return Typed(listOf(TextEdit(Span(task.mark, task.mark + 1), if (task.isDone) " " else "x")), Span.at(at))
 }
 
-/** 把 `block` 单独放成一段：图片、手写、表格都这么放。光标停在它后面的新一段。 */
-internal fun Page.insert(block: String, select: Span): Typed {
+/** 把 `block` 单独放成一段：图片、手写、表格都这么放。光标停在它后面的新一段，或者里面第 `inside` 个字。 */
+internal fun Page.insert(block: String, select: Span, inside: Int? = null): Typed {
     val at = line(select.end)
     val line = this[at]
     val range: Span
@@ -199,7 +199,7 @@ internal fun Page.insert(block: String, select: Span): Typed {
     val below = line(range.end) + 1
     val put = above + block + newline + newline
     val isApart = below >= count || this[below].isBlank
-    return Typed(listOf(TextEdit(range, if (isApart) put else put + newline)), Span.at(range.start + put.length))
+    return Typed(listOf(TextEdit(range, if (isApart) put else put + newline)), Span.at(range.start + (inside?.plus(above.length) ?: put.length)))
 }
 
 /** 光标所在的一段、一张表、一个代码块、整个列表，到哪里结束。 */

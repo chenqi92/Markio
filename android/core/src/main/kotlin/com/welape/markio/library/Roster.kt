@@ -104,10 +104,13 @@ internal class Roster(private val home: File, private val files: File, private v
     /** 应用自己建的文件夹里放着它的编号。用户给它改了名，也还认得是哪一处。 */
     private fun mark(folder: File): UUID? = File(folder, MARK).takeIf { it.isFile }?.let { uuid(it.readText()) }
 
-    private companion object {
+    /** 搬走以后，旧的那份还在哪里。 */
+    fun leftover(id: UUID): File? = File(copies, "$id").takeIf { it.isDirectory } ?: names(files).map { File(files, it) }.firstOrNull { mark(it) == id }
+
+    companion object {
         const val MARK = ".markio/编号"
-        const val MOST = 1000
-        const val SCHEMA = "CREATE TABLE places (at INTEGER, id TEXT PRIMARY KEY, name TEXT, kind TEXT, address TEXT, account TEXT, region TEXT, bucket TEXT, " +
+        private const val MOST = 1000
+        private const val SCHEMA = "CREATE TABLE places (at INTEGER, id TEXT PRIMARY KEY, name TEXT, kind TEXT, address TEXT, account TEXT, region TEXT, bucket TEXT, " +
             "prefix TEXT, readonly INTEGER, folder TEXT, isleft INTEGER)"
     }
 }

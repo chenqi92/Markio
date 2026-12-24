@@ -5,8 +5,11 @@ package com.welape.markio.text
  *
  * 没有特别的就返回空的，照系统平常的来。回车是另起一段，不是换行：Markdown 里只换一行，前后还是同一段。
  */
-internal class Page(document: Document) {
+internal class Page(document: Document, newline: String? = null) {
     val text = document.text
+
+    /** 换行符照这一篇原来的写法。只拿一篇里的几行来看的，要说整篇用的是哪种。 */
+    val newline: String = newline ?: text.newline
     private val screen = Screen(document, 0, null)
 
     /** 每一块的第一行是全篇第几行，最后多一个总数。 */
@@ -31,7 +34,7 @@ internal class Page(document: Document) {
         /** 正文是原样照抄的，里面的记号不当记号。 */
         val isVerbatim: Boolean
             get() = when (kind) {
-                PaintKind.Code, PaintKind.Credential, PaintKind.Fence, PaintKind.Front, PaintKind.Html, PaintKind.Math -> true
+                PaintKind.Code, PaintKind.Credential, PaintKind.Fence, PaintKind.Front, PaintKind.Html, PaintKind.Math, is PaintKind.Drawing -> true
                 else -> false
             }
         val isTable: Boolean get() = kind == PaintKind.TableHead || kind == PaintKind.TableRule || kind == PaintKind.Table
@@ -51,20 +54,13 @@ internal class Page(document: Document) {
     }
 
     /** 选区要在文字里面，不能切开一个字。 */
-    private fun holds(select: Span): Boolean {
+    fun holds(select: Span): Boolean {
         fun isWhole(at: Int) = at == text.count || at < text.count && !text[at].isLowSurrogate()
         return select.start >= 0 && isWhole(select.start) && isWhole(select.end)
     }
 
     /** 引用、列表记号和缩进过去以后，什么都没写。 */
     fun isEmpty(line: Line): Boolean = text.trim(line.inner, line.tail).start >= line.tail
-
-    /** 换行符照这一篇原来的写法。 */
-    val newline: String
-        get() {
-            val first = text.find('\n', 0, text.count)
-            return if (first > 0 && text[first - 1] == '\r') "\r\n" else "\n"
-        }
 
     /** 从行首到 `to`，引用的记号照抄，别的都换成空格：下一行用它开头，还在同一层里。 */
     fun margin(line: Line, to: Int): String = text.string(line.start, to).replace(notMargin, " ")
@@ -119,6 +115,7 @@ internal class Page(document: Document) {
             TextKey.Link -> link(select)
             TextKey.Check -> check(select.start)
             is TextKey.Insert -> insert(key.block, select)
+            is TextKey.Open -> insert(key.block, select, key.caret)
             TextKey.Body, is TextKey.Heading, TextKey.Dots, TextKey.Numbers, TextKey.Tasks, TextKey.Quote -> setBlock(key, select)
         }
     }
@@ -134,8 +131,9 @@ internal class Typed(val edits: List<TextEdit>, val select: Span) {
         /** 光标跟着文字走。 */
         fun keeping(edits: List<TextEdit>, select: Span): Typed {
             val sorted = edits.inOrder()
-            val start = follow(sorted, select.start)
-            return Typed(sorted, Span(start, maxOf(start, follow(sorted, select.end))))
+            val trail = Trail(sorted)
+            val start = trail.place(select.start)
+            return Typed(sorted, Span(start, maxOf(start, trail.place(select.end))))
         }
 
         /** 只挪光标。 */
@@ -143,19 +141,6 @@ internal class Typed(val edits: List<TextEdit>, val select: Span) {
 
         /** 换掉一处，光标停在新字后面。 */
         fun put(text: String, range: Span): Typed = Typed(listOf(TextEdit(range, text)), Span.at(range.start + text.length))
-
-        /** 改完以后，原来在 `at` 的光标到了哪里。正好插在光标上的，光标在新字后面。 */
-        private fun follow(edits: List<TextEdit>, at: Int): Int {
-            var shift = 0
-            for ((range, text) in edits) {
-                if (range.end <= at) {
-                    shift += text.length - range.length
-                } else if (range.start < at) {
-                    return range.start + shift + text.length
-                }
-            }
-            return at + shift
-        }
     }
 }
 

@@ -106,7 +106,10 @@ internal class Renames(private val engine: Engine, private val pass: Engine.Pass
         val local = old.local ?: return false
         val file = new.remote ?: return false
         try {
-            folder.run { it.move(local, file.path) }
+            folder.run {
+                it.move(local, file.path)
+                it.tidy(Paths.folder(local))
+            }
         } catch (_: Folder.Changed) {
             return false
         } catch (_: Trouble) {

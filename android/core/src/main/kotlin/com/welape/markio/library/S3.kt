@@ -71,7 +71,7 @@ internal class S3(
     private fun take(item: S3Page.Item, out: RemoteListing) {
         val path = item.key.removePrefix(prefix)
         // `/` 结尾的是假装的文件夹。
-        if (!item.key.startsWith(prefix) || path.isEmpty() || path.endsWith("/") || path.split('/').any { it.startsWith(".") }) return
+        if (!item.key.startsWith(prefix) || path.isEmpty() || path.endsWith("/") || Skipped.hidesPath(path)) return
         try {
             out.files += RemoteFile(Paths.check(path), version(item.tag, item.size, item.modified))
         } catch (_: Trouble) {
@@ -155,7 +155,7 @@ internal class S3(
             list()
         } catch (first: Trouble) {
             // 不认路径写法的，说法五花八门，干脆换另一种写法再试一次。
-            if (first.code == Trouble.Code.Offline || first.code == Trouble.Code.BadCredentials || isHostStyle) throw first
+            if (first.isAway || first.code == Trouble.Code.BadCredentials || isHostStyle) throw first
             isHostStyle = true
             try {
                 list()

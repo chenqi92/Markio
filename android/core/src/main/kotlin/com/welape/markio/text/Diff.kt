@@ -6,11 +6,17 @@ internal object Diff {
     data class Change(val old: Span, val new: Span)
 
     fun changes(old: List<String>, new: List<String>): List<Change> {
+        // 前后一样的先放一边，几十万行里只改了一行的，不用每一行都编号。
+        val least = minOf(old.size, new.size)
+        var head = 0
+        while (head < least && old[head] == new[head]) head++
+        var tail = 0
+        while (tail < least - head && old[old.size - 1 - tail] == new[new.size - 1 - tail]) tail++
         // 换成编号再比，长行只比一次。
         val numbers = HashMap<String, Int>()
         val number = { item: String -> numbers.getOrPut(item) { numbers.size } }
-        val a = IntArray(old.size) { number(old[it]) }
-        val b = IntArray(new.size) { number(new[it]) }
+        val a = IntArray(old.size - head - tail) { number(old[head + it]) }
+        val b = IntArray(new.size - head - tail) { number(new[head + it]) }
         val partners = Matcher(a, b).run()
         val out = ArrayList<Change>()
         var i = 0
@@ -18,7 +24,7 @@ internal object Diff {
         for (x in 0..a.size) {
             val y = if (x < a.size) partners[x] else b.size
             if (y < 0) continue
-            if (x > i || y > j) out.add(Change(Span(i, x), Span(j, y)))
+            if (x > i || y > j) out.add(Change(Span(head + i, head + x), Span(head + j, head + y)))
             i = x + 1
             j = y + 1
         }

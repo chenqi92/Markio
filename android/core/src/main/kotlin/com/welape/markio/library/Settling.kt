@@ -31,7 +31,7 @@ internal class Settling(private val engine: Engine, private val pass: Engine.Pas
     private suspend fun follow(old: Ledger.Base, local: String, file: RemoteFile) {
         var base = old
         var hash = item.hash
-        if (!old.version.isSame(file.version) || !old.version.isSettled || old.there != file.path) {
+        if (!old.isAt(file)) {
             val (theirs, version) = remote.read(file.path, file.version)
             base = Ledger.Base(path, file.path, Digest.version(theirs), version)
             hash = absorb(base, local, theirs)
@@ -118,7 +118,10 @@ internal class Settling(private val engine: Engine, private val pass: Engine.Pas
         if (remote.look(base.there) != null) throw Refused.Changed()
         // 先忘掉再扔。反过来的话断在中间，后来同名的新文件会被当成是从这一篇改出来的。
         ledger.forget(path)
-        folder.run { it.trash(local, base.hash) }
+        folder.run {
+            it.trash(local, base.hash)
+            it.tidy(Paths.folder(local))
+        }
         pulled()
     }
 
@@ -248,7 +251,7 @@ internal class Settling(private val engine: Engine, private val pass: Engine.Pas
     }
 
     private fun merged(mine: ByteArray, theirs: ByteArray, start: Traces.Start): ByteArray? {
-        if (!Paths.isDoc(path) || maxOf(mine.size, theirs.size) > History.MOST_TEXT) return null
+        if (!Paths.isDoc(path) || maxOf(mine.size, theirs.size) > History.MOST_MERGED) return null
         val own = decoded(mine) ?: return null
         val their = decoded(theirs) ?: return null
         fun whole(hash: String?) = if (hash == null) "" else ledger.text(hash)?.let(::words)
@@ -294,7 +297,7 @@ internal class Settling(private val engine: Engine, private val pass: Engine.Pas
     // 文字
 
     /** 要留原文的才给。别的合不了，留着没用。 */
-    private fun kept(data: ByteArray): ByteArray? = data.takeIf { Paths.isDoc(path) && data.size <= History.MOST_TEXT }
+    private fun kept(data: ByteArray): ByteArray? = data.takeIf { Paths.isDoc(path) && data.size <= History.MOST_MERGED }
 
     private fun words(data: ByteArray): String? = decoded(data)?.text
 }

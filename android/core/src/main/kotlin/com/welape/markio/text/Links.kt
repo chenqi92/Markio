@@ -116,13 +116,19 @@ object Links {
     }
 
     /** 一张图片的引用：`![说明](相对路径)`。 */
-    fun picture(goal: String, from: String, label: String = ""): String {
+    fun picture(goal: String, from: String, label: String = ""): String = "![${caption(label)}](${destination(goal, from)})"
+
+    /** 一个文件的引用：`[名字](相对路径)`。 */
+    fun file(goal: String, from: String): String = "[${caption(goal.substringAfterLast('/'))}](${destination(goal, from)})"
+
+    /** 放进 `[…]` 里的说明：会被当成记号的转义过，换行写成空格。 */
+    internal fun caption(label: String): String {
         val out = StringBuilder()
         for (letter in label.trimmed().replace("\r\n", "\n")) {
             if (letter in "\\[]`*_$<") out.append('\\')
             out.append(if (letter in newlines) ' ' else letter)
         }
-        return "![$out](${destination(goal, from)})"
+        return out.toString()
     }
 
     private const val newlines = "\n\u000B\u000C\r\u0085\u2028\u2029"
@@ -132,6 +138,9 @@ object Links {
 
     /** `#` 后面的部分指哪个标题，返回下标。锚点和标题的原文都认，`二章#小结` 是“二章”后面的“小结”。 */
     fun heading(anchor: String, headings: List<Heading>): Int? = HeadingIndex(headings).find(anchor)
+
+    /** `#` 后面说的那一节，在 `text` 的哪里。没有就是空的，停在开头。刚打开、大纲还没算好时用它。 */
+    fun section(anchor: String, text: String): Span? = analyze(text).headings.let { all -> heading(anchor, all)?.let { all[it].range } }
 
     // region 路径
 

@@ -66,7 +66,7 @@ internal class Lookup(private val sites: Sites) {
 
     private fun unusable(failure: Database.Failure) = Trouble(Trouble.Code.Other, "搜索暂时用不了：${failure.message}", failure)
 
-    suspend fun search(query: String, limit: Int): List<Found> = ask { it.search(query, limit) }.mapNotNull { hit ->
+    suspend fun search(query: String, limit: Int, place: PlaceID?): List<Found> = ask { it.search(query, limit, place) }.mapNotNull { hit ->
         val card = catalog.card(hit.doc) ?: return@mapNotNull null
         hit.block?.let { found(card, it, it.range) } ?: Found(card, card.excerpt, emptyList(), null)
     }

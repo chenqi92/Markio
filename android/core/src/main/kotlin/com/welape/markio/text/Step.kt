@@ -1,7 +1,12 @@
 package com.welape.markio.text
 
 /** 一次改动。几处从前往后排，位置都按改之前的算。 */
-internal data class Step(val patches: List<Patch>) {
+internal data class Step(
+    val patches: List<Patch>,
+    /** 改之前、改之后光标都在哪里。空的是没说，就放在最后一处改动的后面。 */
+    val before: List<Span> = emptyList(),
+    val after: List<Span> = emptyList(),
+) {
     data class Patch(val at: Int, val old: String, val new: String) {
         val end: Int get() = at + old.length
     }
@@ -14,25 +19,42 @@ internal data class Step(val patches: List<Patch>) {
                 patches.map { patch ->
                     Patch(patch.at + shift, patch.new, patch.old).also { shift += patch.new.length - patch.old.length }
                 },
+                after, before,
             )
         }
 
     /** 给界面照着改的：从后往前排。 */
     val edits: List<TextEdit> get() = patches.asReversed().map { TextEdit(Span(it.at, it.end), it.new) }
 
-    /** 改完以后，光标放在最后一处的后面。 */
-    val caret: Span get() = Span.at(inverse.patches.lastOrNull()?.end ?: 0)
+    /** 改完以后光标都在哪里。 */
+    val carets: List<Span> get() = after.ifEmpty { listOf(Span.at(inverse.patches.lastOrNull()?.end ?: 0)) }
 
-    /** 接着打的字并进来。碰不到一起就是空的。 */
-    fun join(next: Patch): Step? {
-        val last = patches.singleOrNull() ?: return null
-        val end = last.at + last.new.length
-        if (next.at > end || next.end < last.at) return null
-        val before = maxOf(0, last.at - next.at)
-        val after = maxOf(0, next.end - end)
-        val old = next.old.take(before) + last.old + next.old.takeLast(after)
-        val new = last.new.take(maxOf(0, next.at - last.at)) + next.new + last.new.takeLast(maxOf(0, end - next.end))
-        return Step(listOf(Patch(minOf(last.at, next.at), old, new)))
+    /** 占多少地方。 */
+    val weight: Int get() = patches.sumOf { it.old.length + it.new.length }
+
+    /** 接着打的字并进来，几个光标就一处接一处。有一处碰不到一起就是空的。 */
+    fun join(next: Step): Step? {
+        if (patches.size != next.patches.size) return null
+        val joined = ArrayList<Patch>(patches.size)
+        var shift = 0
+        var edge = 0
+        patches.forEachIndexed { index, last ->
+            val patch = next.patches[index]
+            val start = last.at + shift
+            val end = start + last.new.length
+            // 往前删到上一处里面去了，也分不清是谁的。
+            if (patch.at < edge || patch.at > end || patch.end < start) return null
+            val grown = last.new.length - last.old.length
+            if (index + 1 < patches.size && patch.end > patches[index + 1].at + shift + grown) return null
+            val before = maxOf(0, start - patch.at)
+            val after = maxOf(0, patch.end - end)
+            val old = patch.old.take(before) + last.old + patch.old.takeLast(after)
+            val new = last.new.take(maxOf(0, patch.at - start)) + patch.new + last.new.takeLast(maxOf(0, end - patch.end))
+            joined.add(Patch(last.at - before, old, new))
+            shift += grown
+            edge = maxOf(end, patch.end)
+        }
+        return Step(joined, before, next.after)
     }
 
     companion object {
@@ -74,9 +96,11 @@ internal data class Step(val patches: List<Patch>) {
         private fun join(parts: List<String>, range: Span): String = parts.subList(range.start, range.end).joinToString("")
 
         private fun closely(old: String, new: String, start: Int, out: ArrayList<Patch>) {
-            val a = Graphemes.split(old)
-            val b = Graphemes.split(new)
-            val isWhole = a.isEmpty() || b.isEmpty() || maxOf(a.size, b.size) > MOST
+            // 一个字再长也有个头，明显超过的不用拆开来数。
+            val isLong = maxOf(old.length, new.length) > MOST * 8
+            val a = if (isLong) listOf(old) else Graphemes.split(old)
+            val b = if (isLong) listOf(new) else Graphemes.split(new)
+            val isWhole = isLong || a.isEmpty() || b.isEmpty() || maxOf(a.size, b.size) > MOST
             val changes = if (isWhole) listOf(Diff.Change(Span(0, a.size), Span(0, b.size))) else merged(Diff.changes(a, b), a)
             var at = 0
             var place = start

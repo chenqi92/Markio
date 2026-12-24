@@ -31,10 +31,10 @@ internal object Paths {
         return if (ext.isEmpty()) name(path) else name(path).dropLast(ext.length + 1)
     }
 
-    /** 是不是正经的相对路径。点开头的归系统和同步用，不许碰。 */
+    /** 是不是正经的相对路径。点开头的归系统和同步用，不许碰；NAS 自己留着用的名字，放进去就看不见了。 */
     fun check(path: String): String {
         val isSound = path.split('/').all { part ->
-            part.isNotEmpty() && part[0] != '.' && bytes(part) <= 255 && part.none { it.code < 32 || it.code == 127 }
+            part.isNotEmpty() && !Skipped.hides(part) && bytes(part) <= 255 && part.none { it.code < 32 || it.code == 127 }
         }
         if (!isSound) throw Trouble(Trouble.Code.InvalidName, "“$path”不能当文件名")
         return path

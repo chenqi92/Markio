@@ -35,12 +35,27 @@ sealed interface PaintKind {
     data object Body : PaintKind
     data class Heading(val level: Int) : PaintKind
 
-    /** 代码、图表的内容。 */
+    /** 代码的内容。画不出来的图表也照代码来。 */
     data object Code : PaintKind
 
     /** 围栏那一行。 */
     data object Fence : PaintKind
+
+    /** 排不出来的公式，照原文放着。 */
     data object Math : PaintKind
+
+    /** 单独一段的公式、图表。收着的时候画成一张图，光标进去才露出原文，图移到原文下面。 */
+    data class Drawing(
+        val isDiagram: Boolean,
+        val source: String,
+        /** 是不是这一块的头一行、末一行。收着的时候图画在头一行，露着的时候画在末一行下面。 */
+        val isFirst: Boolean,
+        val isLast: Boolean,
+        /** 这一行是围栏。 */
+        val isFence: Boolean,
+        /** 露着原文。 */
+        val isOpen: Boolean = false,
+    ) : PaintKind
     data object TableHead : PaintKind
     data object TableRule : PaintKind
     data object Table : PaintKind
@@ -82,9 +97,15 @@ data class PaintRun(val range: Span, val kind: Kind) {
         data object Highlight : Kind
         data object Code : Kind
         data object Math : Kind
+
+        /** 排得出来的公式，整个收着。 */
+        data class Formula(val source: String) : Kind
         data object Html : Kind
         data object Tag : Kind
         data object Footnote : Kind
+
+        /** 代码里分颜色的几个字。 */
+        data class Ink(val ink: CodeInk) : Kind
 
         /** 夹在字里的图。 */
         data class Image(val target: String) : Kind
@@ -112,9 +133,14 @@ data class TextEdit(val range: Span, val text: String)
 data class TextChange(
     /** 从后往前，互不重叠，挨个改过去位置不会错。 */
     val edits: List<TextEdit>,
-    /** 改完以后选中哪里。空的就让光标跟着原来的字走。 */
-    val select: Span? = null,
-)
+    /** 改完以后光标都在哪里，从前往后排。空的就让光标跟着原来的字走。 */
+    val carets: List<Span> = emptyList(),
+) {
+    constructor(edits: List<TextEdit>, select: Span?) : this(edits, listOfNotNull(select))
+
+    /** 只要一个的地方用。 */
+    val select: Span? get() = carets.firstOrNull()
+}
 
 /** 有特别意思的按键和按钮。 */
 sealed interface TextKey {
@@ -140,6 +166,9 @@ sealed interface TextKey {
 
     /** 另起一段放进去：一张图、一张手写、一个表格。 */
     data class Insert(val block: String) : TextKey
+
+    /** 也是另起一段放进去，光标停在里面第 `caret` 个字，接着写。 */
+    data class Open(val block: String, val caret: Int) : TextKey
 }
 
 /** 整行往后挪 `by` 个字，行里的位置跟着挪。 */

@@ -29,7 +29,29 @@ data class PlaceStatus(
     val trouble: String? = null,
     /** 对面少了一大批，等人确认是不是真删了：确认之前两边都不删。 */
     val held: List<String> = emptyList(),
-)
+    /** 没同步成是哪一种原因，照它带人去修。只是一两个文件的事，这里是空的。 */
+    val kind: Trouble.Code? = null,
+    /** 这一趟要做的不少，做到第几件了。几件小事一眨眼就完，不说。 */
+    val progress: Progress? = null,
+) {
+    /** 要不要人来管。密码不对、文件夹没了，等多久都好不了；连不上的多半过一会儿自己就好，一整天都没好才说。 */
+    fun needsYou(now: Instant = Instant.now()): Boolean = when (kind) {
+        Trouble.Code.BadCredentials, Trouble.Code.NotFound, Trouble.Code.NoPermission -> true
+        Trouble.Code.Offline, Trouble.Code.Slow, Trouble.Code.BadServer -> lastSynced == null || lastSynced < now.minusSeconds(86_400)
+        else -> false
+    }
+}
+
+/** 换到另一个文件夹的话，原来的 [known] 篇里有 [found] 篇在那里找得到。 */
+data class Overlap(val found: Int, val known: Int) {
+    /** 多半指错了地方，先问一句。 */
+    val isDoubtful: Boolean get() = found * 2 < known
+}
+
+/** 挪到了哪里，改了几篇里的链接。 */
+data class Moved(val path: String, val links: Int)
+
+data class Progress(val done: Int, val all: Int)
 
 /** 列表和书架上的一篇。 */
 data class DocCard(
@@ -50,7 +72,18 @@ data class DocCard(
 ) {
     /** 所在的文件夹，最外面是空的。 */
     val folder: String get() = path.substringBeforeLast('/', "")
+
+    /** 文件名，带扩展名。 */
     val file: String get() = path.substringAfterLast('/')
+
+    /** 文件名，不带扩展名。 */
+    val stem: String get() = Paths.stem(path)
+
+    /** 是 Markdown。别的文字文件只有源码可看。 */
+    val isDoc: Boolean get() = Paths.isDoc(path)
+
+    /** 直接打开的一个文件，不在哪个来源里。 */
+    val isLoose: Boolean get() = place == id
 }
 
 /** 搜到、引用到的一处。 */
@@ -79,7 +112,15 @@ data class Binned(val place: PlaceID, val path: String, val date: Instant, val t
 data class OldVersion(val id: Long, val date: Instant, val text: String)
 
 /** 打开的一篇：文字，和它对应磁盘上的哪一版。 */
-data class OpenedDoc(val card: DocCard, val text: String, val version: String)
+data class OpenedDoc(
+    val card: DocCard,
+    val text: String,
+    val version: String,
+    /** 上次没存进去的字。接着它写：正写着的是它的 `text`，存的时候从它的 `base`、`version` 算起，磁盘上的当成别处来的。 */
+    val rescue: Rescue? = null,
+    /** 磁盘上是什么编码、怎么换行。 */
+    val coding: Coding = Coding(),
+)
 
 sealed interface SaveResult {
     data class Written(val version: String) : SaveResult
@@ -99,7 +140,15 @@ sealed interface LibraryEvent {
 
 /** 说得清楚的错误，`message` 直接给人看。 */
 class Trouble(val code: Code, override val message: String, cause: Throwable? = null) : Exception(message, cause) {
-    enum class Code { NotFound, Exists, InvalidName, NoPermission, ReadOnly, Offline, BadCredentials, BadServer, TooLarge, Unreadable, Other }
+    /** `Offline` 是根本连不上，`Slow` 是连上了，等很久也没有回应。 */
+    enum class Code { NotFound, Exists, InvalidName, NoPermission, ReadOnly, Offline, Slow, BadCredentials, BadServer, TooLarge, Unreadable, Other,
+
+        /** 有字存不进这种编码。 */
+        Unencodable,
+    }
+
+    /** 对面够不着，不是哪个文件的事。 */
+    internal val isAway: Boolean get() = code == Code.Offline || code == Code.Slow
 }
 
 /** 放密码的地方。安卓上是系统的密钥库。 */

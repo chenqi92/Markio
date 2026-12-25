@@ -34,6 +34,12 @@ internal sealed partial class Engine(Folder folder, IRemote remote, Ledger ledge
 
         /// <summary>本地有要传的，这一趟说好了先不传。</summary>
         public bool IsWaiting { get; set; }
+
+        /// <summary>只发的时候，对面多出来、改过、删掉的，没有跟，和原因。</summary>
+        public List<Untouched> Left { get; } = [];
+
+        /// <summary>先没取的附件有几个。</summary>
+        public int Later { get; set; }
     }
 
     /// <summary>写完隔这么久再看还在，才算没被同时写的人盖掉。看过之前少了的都补回去，不去猜是谁删的。</summary>
@@ -42,8 +48,11 @@ internal sealed partial class Engine(Folder folder, IRemote remote, Ledger ledge
     /// <summary>像是只传了一半的，最多等这么久。</summary>
     public static readonly TimeSpan HalfSent = TimeSpan.FromMinutes(10);
 
-    /// <summary>只读的来源只取不传。</summary>
-    public bool IsWriting { get; init; } = true;
+    /// <summary>不往对面写：只看不改的，说好了只收的。</summary>
+    public bool IsWriting { get => field && habits.Direction != Direction.Receive; init; } = true;
+
+    /// <summary>对面的要不要拿过来。</summary>
+    private bool IsTaking => habits.Direction != Direction.Send;
 
     /// <summary>同时处理几篇。</summary>
     public int Width { get; init; } = 4;
@@ -56,6 +65,22 @@ internal sealed partial class Engine(Folder folder, IRemote remote, Ledger ledge
     /// <summary>覆盖、删除之前留一份底，给的是位置和原来的内容。</summary>
     public Action<string, byte[]> Keep { get; init; } = (_, _) => { };
 
+    /// <summary>这台设备上怎么同步。</summary>
+    public Habits Habits { get => habits; init => habits = value; }
+    private Habits habits = new();
+
+    /// <summary>应用里给勾过的文件夹改了名：下一轮照新的来。</summary>
+    public void Adopt(Habits now) => habits = now;
+
+    /// <summary>勾过的文件夹改了名，跟着改的。存好了才接着做。</summary>
+    public Func<Habits, Task> Rechoose { get; init; } = _ => Task.CompletedTask;
+
+    /// <summary>这会儿的网是不是按流量算钱。取每一个以前都问，半路换了网也算数。</summary>
+    public Func<bool> IsMetered { get; init; } = () => false;
+
+    /// <summary>同步记录。不给就不记。</summary>
+    public Journal? Journal { get; init; }
+
     /// <summary>这一趟要动手的里做完了第几件，一共几件。只看一眼就过去的不算。</summary>
     public Action<int, int> Progress { get; init; } = (_, _) => { };
 
@@ -64,8 +89,51 @@ internal sealed partial class Engine(Folder folder, IRemote remote, Ledger ledge
     /// <param name="pause">这么久之内刚写过的先不传，多半是别的程序正写着。</param>
     public async Task<Report> Run(CancellationToken cancel = default, bool isHolding = false, TimeSpan pause = default)
     {
-        ledger.Belong(remote.Identity);
-        remote.Use(ledger, IsWriting);
+        try
+        {
+            var report = await Go(isHolding, pause, cancel);
+            isBusy = false;
+            Journal?.End(report.Stopped is { } stopped ? Plainly(stopped) : null, report.Troubles);
+            return report;
+        }
+        catch (Exception error) when (error is not OperationCanceledException)
+        {
+            Journal?.End(Plainly(Trouble.Of(error, "同步")));
+            throw;
+        }
+        catch (OperationCanceledException)
+        {
+            Journal?.Close();
+            throw;
+        }
+        finally
+        {
+            isBusy = false;
+        }
+    }
+
+    /// <summary>还要歇几秒每次都不一样，不能每次都当成另一个原因。</summary>
+    private static string Plainly(Trouble trouble) => trouble.Code == TroubleCode.Busy && trouble.Message.IndexOf('，') is > 0 and var end ? trouble.Message[..end] : trouble.Message;
+
+    /// <summary>对着对面开工以前要认的几样，单独取一个的时候也要。</summary>
+    private void Meet()
+    {
+        lock (gate)
+        {
+            ledger.Belong(remote.Identity);
+            remote.Use(ledger, IsWriting);
+        }
+    }
+
+    private readonly Lock gate = new();
+
+    /// <summary>正有一趟在跑。</summary>
+    private volatile bool isBusy;
+
+    private async Task<Report> Go(bool isHolding, TimeSpan pause, CancellationToken cancel)
+    {
+        Meet();
+        isBusy = true;
         turn++;
         var (traits, report) = (await Connect(cancel), new Report { Refused = Refusal });
         const int most = 6;
@@ -118,10 +186,32 @@ internal sealed partial class Engine(Folder folder, IRemote remote, Ledger ledge
     /// <summary>一趟里大家共用的。</summary>
     /// <param name="Leaving">上次去删、没等到回音的。</param>
     /// <param name="Heavy">单独推也太大的，和当时的内容。</param>
-    /// <param name="Hashes">本地每个文件的内容。</param>
+    /// <param name="Before">上一趟本地有哪些，内容是什么。</param>
     private sealed record Pass(
-        RemoteTraits Traits, Dictionary<string, List<Ledger.Sent>> Sent, HashSet<string> Leaving, Dictionary<string, string> Heavy, Dictionary<string, string> Hashes)
+        RemoteTraits Traits, Dictionary<string, List<Ledger.Sent>> Sent, HashSet<string> Leaving, Dictionary<string, string> Heavy, Dictionary<string, Ledger.Known> Before)
     {
+        /// <summary>归不归这台设备管。跟着改名的，原来那里的还算。</summary>
+        public Func<string, bool> Holds { get; init; } = _ => true;
+
+        /// <summary>本地每个文件的内容。</summary>
+        public Dictionary<string, string> Hashes { get; set; } = [];
+
+        /// <summary>不归这里管的，本地的、对面的。只拿来认挪没挪过去。</summary>
+        public List<Item> Outside { get; } = [];
+        public List<Item> Beyond { get; } = [];
+
+        /// <summary>这一趟刚不归这里管的。</summary>
+        public HashSet<string> Released { get; } = Paths.Set();
+
+        /// <summary>对面有、说好了先不取的，照对面的位置放。</summary>
+        public Dictionary<string, Ledger.Later> Laters { get; } = Paths.Table<Ledger.Later>();
+
+        /// <summary>它们这会儿在对面是哪一版。</summary>
+        public Dictionary<string, RemoteVersion> Pending { get; } = Paths.Table<RemoteVersion>();
+
+        /// <summary>只发的时候没有跟的。</summary>
+        public Dictionary<string, (string Why, string Print)> Left { get; } = Paths.Table<(string, string)>();
+
         public HashSet<string> Held { get; set; } = [];
 
         /// <summary>只取不传：还没到推的时候，或者对面不让写了。本地删的、改名的也都先放着。</summary>
@@ -141,6 +231,12 @@ internal sealed partial class Engine(Folder folder, IRemote remote, Ledger ledge
 
         /// <summary>其中最早的那一条是什么时候的。</summary>
         public long Since { get; set; }
+
+        /// <summary>本地改过名的：原来在哪里，现在在哪里。</summary>
+        public List<(string Old, string Now)> Shifts { get; } = [];
+
+        /// <summary>这一夹本地还在。</summary>
+        public Func<string, bool> IsHere { get; init; } = _ => true;
 
         /// <summary>换了名字的，旧名字不算丢了。</summary>
         public HashSet<string> Renamed { get; } = Paths.Set();
@@ -190,26 +286,38 @@ internal sealed partial class Engine(Folder folder, IRemote remote, Ledger ledge
         var local = folder.List();
         var there = await remote.List(cancel);
         var bases = Respelled(ledger.Bases(), local, there);
-        var pass = new Pass(traits, ledger.AllSent(), ledger.Leaving(), ledger.Heavy(), Hashes(folder, ledger, local.Items, Now(), cancel))
+        var known = ledger.Hashes();
+        var (aliases, followed) = (Aliases(local, bases, there), await Follow(bases, known, local, there));
+        var reach = new Realm(habits, remote.IsCaseBlind || folder.IsCaseBlind);
+        var pass = new Pass(traits, ledger.AllSent(), ledger.Leaving(), ledger.Heavy(), known)
         {
-            IsHolding = isHolding || report.Refused is not null, Pause = pause, Hides = local.Hides,
+            IsHolding = isHolding || report.Refused is not null, Pause = pause, Hides = local.Hides, IsHere = path => local.Folders.Exists(folder => Paths.Same(folder, path)),
+            // 整夹改了名的，原来那里说好过的还要管到底：跟着改名，不是放下不管。
+            Holds = path => reach.Holds(path) || followed.Count > 0 && bases.ContainsKey(path) && followed.Any(folder => Paths.IsInside(path, folder)),
         };
+        pass.Hashes = Hashes(folder, ledger, known, reach.IsWhole ? local.Items : local.Items.FindAll(item => pass.Holds(aliases?.GetValueOrDefault(item.Path) ?? item.Path)), Now(), cancel);
         report.Untouched.Clear();
-        if (there.IsWhole) report.Untouched.AddRange(there.Unseen.OrderBy(one => one.Key, Paths.Sorting).Select(one => new Untouched(one.Key, one.Value)));
-        var items = Pair(bases, local, there, pass, report);
+        if (there.IsWhole) report.Untouched.AddRange(there.Unseen.Where(one => reach.Holds(one.Key)).OrderBy(one => one.Key, Paths.Sorting).Select(one => new Untouched(one.Key, one.Value)));
+        var items = Pair(bases, local, there, aliases, pass, report);
+        Remember(there, reach);
         try
         {
-            return await Go(items, pass, report, isLast, cancel);
+            var again = await Go(items, pass, report, isLast, cancel);
+            Tell(pass, report);
+            return again;
         }
         finally
         {
             Record(pass);
+            Journal?.Flush();
         }
     }
 
     private async Task<HashSet<string>> Go(List<Item> items, Pass pass, Report report, bool isLast, CancellationToken cancel)
     {
         var again = await FollowRenames(items, pass, report, cancel);
+        // 刚开始往那边走的，这以前少了的不算是删。
+        Turn(items, pass);
         // 本地已经挪了，账本马上跟上：后面传大文件要好几分钟，断在那里的话，改过的就没有原来的可比了。
         Record(pass);
         // 仓库里写明了不要的，新的不传。早就在里面的、从里面挪过去的照常。
@@ -233,6 +341,7 @@ internal sealed partial class Engine(Folder folder, IRemote remote, Ledger ledge
             }
             // 取下来的字先记好，再去等大文件。
             Record(pass);
+            Journal?.Flush();
             // 推不上去的，剩下的重看一趟再说。
             if (!await Work(stage, pass, report, again, Tell, cancel)) return again;
         }
@@ -249,9 +358,11 @@ internal sealed partial class Engine(Folder folder, IRemote remote, Ledger ledge
     /// <summary>真要取、要写、要删的，不是看一眼就过去的。</summary>
     private bool IsBusy(Item item, Pass pass) => item switch
     {
+        { Base: null, Local: null } => IsTaking && !IsLater(item, pass),
         { Base: null } => item.Remote is not null || IsWriting,
         { Local: null, Remote: null } => false,
-        { Base: { } agreed, Local: not null, Remote: { } file } => !agreed.IsAt(file) || IsWriting && item.Hash != agreed.Hash,
+        { Base: { } agreed, Local: not null, Remote: { } file } => IsTaking && !agreed.IsAt(file) || IsWriting && item.Hash != agreed.Hash,
+        { Remote: null } when !IsTaking => false,
         _ => !pass.Held.Contains(item.Path),
     };
 
@@ -302,6 +413,10 @@ internal sealed partial class Engine(Folder folder, IRemote remote, Ledger ledge
                 report.DidWork |= outcome.DidWork;
                 report.IsWaiting |= outcome.IsWaiting;
             }
+            // 要等不按流量算钱的网，或者等人点开，不算没成。
+            else if (done.Error is Postponed)
+            {
+            }
             // 列完目录以后又有人动过，再看一趟就好。
             else if (done.Error is Folder.Changed or Refused { IsChanged: true }) again.Add(path);
             else
@@ -313,23 +428,25 @@ internal sealed partial class Engine(Folder folder, IRemote remote, Ledger ledge
                 // 一个大文件取太久，不等于网断了。
                 if (trouble.Code == TroubleCode.Offline || trouble.IsAway && done.Item.Stage != Stage.Taking) offline++;
                 // 连着几次连不上，继续下去只会更糟。
-                if (trouble.Code == TroubleCode.BadCredentials || offline >= 3) report.Stopped ??= trouble;
+                if (trouble.Code is TroubleCode.BadCredentials or TroubleCode.Untrusted || offline >= 3) report.Stopped ??= trouble;
             }
         }, cancel);
     }
 
     /// <summary>和说好的不一样的有几个。只看这台电脑上的，不用问对面。</summary>
-    public static int Unsent(Folder folder, Ledger ledger)
+    public static int Unsent(Folder folder, Ledger ledger, Habits? habits = null)
     {
-        var (bases, isIgnored) = (ledger.Bases(), GitRemote.IgnoringOf(ledger));
-        return Hashes(folder, ledger, folder.List().Items, DateTimeOffset.UtcNow, default)
+        var (bases, isIgnored, reach) = (ledger.Bases(), GitRemote.IgnoringOf(ledger), new Realm(habits ?? new Habits(), folder.IsCaseBlind));
+        return Hashes(folder, ledger, ledger.Hashes(), folder.List().Items.FindAll(item => reach.Holds(item.Path)), DateTimeOffset.UtcNow, default, isPeek: true)
             .Count(one => bases.GetValueOrDefault(one.Key) is { } agreed ? agreed.Hash != one.Value : !isIgnored(one.Key));
     }
 
     /// <summary>本地每个文件的内容。大小和时间都没变的用上次算好的。</summary>
-    private static Dictionary<string, string> Hashes(Folder folder, Ledger ledger, List<Folder.Item> items, DateTimeOffset now, CancellationToken cancel)
+    /// <param name="isPeek">只是数一数，不在名单里的先不忘。</param>
+    private static Dictionary<string, string> Hashes(
+        Folder folder, Ledger ledger, Dictionary<string, Ledger.Known> known, List<Folder.Item> items, DateTimeOffset now, CancellationToken cancel, bool isPeek = false)
     {
-        var (known, all, found) = (ledger.Hashes(), Paths.Table<string>(), new List<Ledger.Known>());
+        var (all, found) = (Paths.Table<string>(), new List<Ledger.Known>());
         foreach (var item in items)
         {
             if (item.IsAway) continue;
@@ -354,7 +471,7 @@ internal sealed partial class Engine(Folder folder, IRemote remote, Ledger ledge
             // 刚写的这一刻还可能再变一次而看不出来，下趟再记。
             if (now - item.Modified > TimeSpan.FromSeconds(2)) found.Add(new Ledger.Known(item.Path, item.Stamp, hash));
         }
-        ledger.SetHashes(found, [.. known.Keys.Where(path => !all.ContainsKey(path))]);
+        ledger.SetHashes(found, isPeek ? [] : [.. known.Keys.Where(path => !all.ContainsKey(path))]);
         return all;
     }
 }

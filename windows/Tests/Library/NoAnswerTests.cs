@@ -244,4 +244,124 @@ public class NoAnswerTests : Bench
 
         static string? Fill(string before, string mine, string theirs) => Traces.Weave(new Traces.Start.Overrun("旧"), before, mine, theirs);
     }
+
+    /// <summary>写过去的一句没核实成，接着自己又删了它、也没等到回音，别处又添了一句：对面少了我那一句是我删的，不是被谁盖掉的，不能又回来。</summary>
+    [Theory, InlineData(true), InlineData(false)]
+    public async Task 写完没核实成又删掉的一句不会回来(bool isHeard)
+    {
+        var server = new FakeDav();
+        var one = Rig(server);
+        one.Put("茶.md", Handy.Lines(1, 5));
+        await one.Sync();
+        one.Clock.Pass(60);
+        await one.Sync();
+
+        // 换上去了，读回来核对的那一下断了。
+        one.Put("茶.md", Handy.Lines(1, 5) + "书房添的一句\n");
+        server.Plan = ask => ask.Method == "GET" ? new Fault.Lost() : null;
+        await one.Sync();
+        Assert.Contains("书房添的一句", server.All["茶.md"]);
+        one.Clock.Pass(1);
+        one.Put("茶.md", Handy.Lines(1, 5));
+        var once = Once();
+        server.Plan = ask => ask.Method == "MOVE" && !isHeard && once() ? new Fault.ReplyLost() : null;
+        await one.TrySync();
+        server.Plan = null;
+        Assert.Equal(Handy.Lines(1, 5), server.All["茶.md"]);
+        server.Put("手机添的一句\n\n" + Handy.Lines(1, 5), "茶.md");
+        for (var turn = 0; turn < 3; turn++)
+        {
+            one.Clock.Pass(1);
+            await one.Sync();
+        }
+        Assert.Equal(("手机添的一句\n\n" + Handy.Lines(1, 5), "手机添的一句\n\n" + Handy.Lines(1, 5)), (one.Disk.Text("茶.md"), server.All["茶.md"]));
+    }
+
+    /// <summary>我写好的一版没核实成，别处接着添了一句，收进来以后又被别处删掉，对面正好回到我写的那个样子：是删了，不能当成还没人动过、又给添回去。</summary>
+    [Fact]
+    public async Task 别处添了又删正好回到我写的样子()
+    {
+        var server = new FakeDav();
+        var one = Rig(server);
+        one.Put("茶.md", Handy.Lines(1, 5));
+        await one.Sync();
+        one.Clock.Pass(60);
+        await one.Sync();
+        var mine = Handy.Lines(1, 5) + "书房写的\n";
+        one.Put("茶.md", mine);
+        server.Plan = ask => ask.Method == "GET" ? new Fault.Lost() : null;
+        await one.Sync();
+        server.Plan = null;
+        server.Put("手机添的\n\n" + mine, "茶.md");
+        one.Clock.Pass(1);
+        await one.Sync();
+        Assert.StartsWith("手机添的", one.Disk.Text("茶.md"));
+        server.Put(mine, "茶.md");
+        one.Put("茶.md", one.Disk.Text("茶.md") + "书房又写的\n");
+        for (var turn = 0; turn < 3; turn++)
+        {
+            one.Clock.Pass(1);
+            await one.Sync();
+        }
+        Assert.Equal((mine + "书房又写的\n", mine + "书房又写的\n"), (one.Disk.Text("茶.md"), server.All["茶.md"]));
+    }
+
+    /// <summary>没等到回音的一版其实写成了，别处又删掉了最后一句：剩下的正好是我那一版的前半截。整个写好才换上去的服务器上不会有半个，这是删了。</summary>
+    [Fact]
+    public async Task 别处删掉最后一句不当成只写了一半()
+    {
+        var server = new FakeDav();
+        var one = Rig(server);
+        one.Put("茶.md", "一\n二\n三\n");
+        await one.Sync();
+        one.Clock.Pass(60);
+        await one.Sync();
+        one.Put("茶.md", "书房写的\n一\n二\n三\n");
+        server.Plan = ask => ask.Method == "MOVE" ? new Fault.ReplyLost() : null;
+        await one.TrySync();
+        server.Plan = null;
+        server.Put("书房写的\n一\n二\n", "茶.md");
+        one.Put("茶.md", "书房又写的\n书房写的\n一\n二\n三\n");
+        for (var turn = 0; turn < 3; turn++)
+        {
+            one.Clock.Pass(1);
+            await one.Sync();
+        }
+        Assert.Equal(("书房又写的\n书房写的\n一\n二\n", "书房又写的\n书房写的\n一\n二\n"), (one.Disk.Text("茶.md"), server.All["茶.md"]));
+    }
+
+    /// <summary>
+    /// 我添的一句没核实成，别处接着添了一句，我收进来，又删掉自己那一句，没等到回音；别处也删掉了它那一句。
+    /// 少了我那一句是我自己删的，不能当成被盖掉、从最早那一版重新合：那样别处删掉的会算成是我添的，又回来。
+    /// </summary>
+    [Fact]
+    public async Task 我删了我的别处删了别处的都不回来()
+    {
+        var (server, start) = (new FakeDav(), Handy.Lines(1, 5));
+        var one = Rig(server);
+        one.Put("茶.md", start);
+        await one.Sync();
+        one.Clock.Pass(60);
+        await one.Sync();
+        one.Put("茶.md", start + "\n书房添的\n");
+        server.Plan = ask => ask.Method == "GET" ? new Fault.Lost() : null;
+        await one.Sync();
+        server.Plan = null;
+        server.Put("手机添的\n\n" + start + "\n书房添的\n", "茶.md");
+        one.Clock.Pass(1);
+        await one.Sync();
+        one.Put("茶.md", "手机添的\n\n" + start);
+        var once = Once();
+        server.Plan = ask => ask.Method == "MOVE" && once() ? new Fault.ReplyLost() : null;
+        await one.TrySync();
+        server.Plan = null;
+        Assert.Equal("手机添的\n\n" + start, server.All["茶.md"]);
+        server.Put(start + "\n手机又添的\n", "茶.md");
+        for (var turn = 0; turn < 3; turn++)
+        {
+            one.Clock.Pass(1);
+            await one.Sync();
+        }
+        Assert.Equal((start + "\n手机又添的\n", start + "\n手机又添的\n"), (one.Disk.Text("茶.md"), server.All["茶.md"]));
+    }
 }

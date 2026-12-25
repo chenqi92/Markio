@@ -25,8 +25,16 @@ public interface ILibrary : IAsyncDisposable
     /// <param name="name">不给就用文件夹的名字。</param>
     Task<Place> AddFolder(string path, string? name = null);
 
-    /// <summary>连得上才加进来，密码不对、地址不通都会抛 <see cref="Trouble"/>。</summary>
-    Task<Place> AddRemote(string name, Origin origin, string secret);
+    /// <summary>
+    /// 连得上才加进来，密码不对、地址不通都会抛 <see cref="Trouble"/>。系统不信对面的证书时报 <see cref="TroubleCode.Untrusted"/>，密码还没有发出去：
+    /// 把 <see cref="Trouble.Certificate"/> 给人看，认了叫 <see cref="Trust"/>，再来一遍。
+    /// </summary>
+    /// <param name="habits">一连上就照它来。不给的，以前连过这一处的还照以前的，不然两边都同步。</param>
+    Task<Place> AddRemote(string name, Origin origin, string secret, Habits? habits = null);
+
+    /// <summary>就认这一张证书。</summary>
+    /// <param name="place">已经连着的来源要写明是哪一处，换过的证书只能这样认。认完马上接着同步。</param>
+    Task Trust(CertificateQuestion question, PlaceId? place = null);
 
     // 登录。换来的 Grant.Secret 当密码交给 AddRemote、Reconnect。
 
@@ -45,13 +53,13 @@ public interface ILibrary : IAsyncDisposable
     Task<GitRepo> Survey(Origin.Git origin, string secret, CancellationToken cancel = default);
 
     /// <summary>
-    /// 连接 OneDrive、Dropbox 之前挑文件夹：<paramref name="at"/> 里面这一层有哪些。从 <c>new Origin.OneDrive()</c>、<c>new Origin.Dropbox()</c> 起，点进哪个就把它的
+    /// 连接之前挑文件夹：<paramref name="at"/> 里面这一层有哪些。从 <c>new Origin.OneDrive()</c>、<c>new Origin.Dropbox()</c>、填好了地址的 WebDAV、S3、Git 起，点进哪个就把它的
     /// <see cref="CloudFolder.Origin"/> 再给过来；挑好了拿这个去 <see cref="AddRemote"/>。
     /// </summary>
-    /// <param name="secret">登录换来的 <see cref="Grant.Secret"/>。</param>
+    /// <param name="secret">人填的密码，或者登录换来的 <see cref="Grant.Secret"/>。</param>
     Task<IReadOnlyList<CloudFolder>> Folders(Origin at, string secret, CancellationToken cancel = default);
 
-    /// <summary>在 <paramref name="at"/> 里面新建一个文件夹。</summary>
+    /// <summary>在 <paramref name="at"/> 里面新建一个文件夹。Git 里没有空文件夹，放进第一个文件时才真的有。</summary>
     Task<CloudFolder> MakeFolder(string name, Origin at, string secret, CancellationToken cancel = default);
 
     /// <summary>已经连着的来源换个文件夹，不用重新登录。挑好了去 <see cref="Reconnect"/>，密码空着。</summary>
@@ -61,8 +69,13 @@ public interface ILibrary : IAsyncDisposable
     /// <summary>对面不让写、改成只收了的来源，再试一次能不能写。</summary>
     Task Retry(PlaceId place);
 
+    /// <summary>换到这个地址的话，是不是还是原来那一处。<see cref="Likeness.IsDoubtful"/> 的先问一句再 <see cref="Reconnect"/>。只是看看，什么都不动。</summary>
+    /// <param name="secret">空着就用原来的。</param>
+    Task<Likeness> Compare(PlaceId place, Origin origin, string? secret);
+
     /// <summary>
-    /// 改地址、换密码。先连上试一遍，成了才记下，不成就还是老样子。换到了另一处的，两边重新对一遍，谁也不删。编号不变，以前的版本都还在。
+    /// 改地址、换密码。先连上试一遍，成了才记下，不成就还是老样子。只是换了个地址、还是那一处的接着算；换到了另一处的，两边重新对一遍，谁也不删。
+    /// 编号不变，以前的版本都还在。
     /// </summary>
     /// <param name="secret">空着就是没换，用原来的。</param>
     Task Reconnect(PlaceId place, Origin origin, string? secret);
@@ -74,6 +87,35 @@ public interface ILibrary : IAsyncDisposable
     Task Relocate(PlaceId place, string path);
     Task Rename(PlaceId place, string name);
     Task SetReadOnly(PlaceId place, bool isReadOnly);
+
+    // 一处来源自己的设置
+
+    /// <summary>
+    /// 改这台设备上怎么同步，现在的在 <see cref="Place.Habits"/>。正传着的先停稳再换。两边的文件都不动：不管了的只是不再同步，重新管回来时两边合到一起。
+    /// </summary>
+    Task SetHabits(PlaceId place, Habits habits);
+
+    /// <summary>勾文件夹的那一页：两边一共有哪些文件夹，各自勾没勾、在不在。</summary>
+    Task<FolderChoices> FolderChoices(PlaceId place);
+
+    /// <summary>
+    /// 把没取的附件取下来，不管是不是按流量算钱。取好了会说一声 <see cref="LibraryEvent.Arrived"/>。已经在这台设备上的不用取。
+    /// </summary>
+    /// <param name="cancel">不要了。别的地方也在等同一个的，那边接着取。</param>
+    Task Fetch(string path, PlaceId place, IProgress<Fetched>? progress = null, CancellationToken cancel = default);
+
+    /// <summary>几个一起取，进度是合在一起的。</summary>
+    Task Fetch(IReadOnlyList<string> paths, PlaceId place, IProgress<Fetched>? progress = null, CancellationToken cancel = default);
+
+    /// <summary>同步记录，新的在前。什么都没做的不在里面，留三十天、最多两千趟。</summary>
+    /// <param name="before">往下翻：只要比这一趟更早的，写它的 <see cref="SyncPass.Id"/>。</param>
+    Task<IReadOnlyList<SyncPass>> SyncLog(PlaceId place, int most = 100, long? before = null);
+
+    /// <summary>那一趟里的一个个文件。</summary>
+    Task<IReadOnlyList<SyncStep>> SyncLog(PlaceId place, SyncPass pass);
+
+    /// <summary>整份记录写成文字，给人存成文件。没有正文、账号和令牌。</summary>
+    Task<string> SyncLogText(PlaceId place);
 
     /// <summary>断开。原来的文件都不动。</summary>
     Task Remove(PlaceId place);

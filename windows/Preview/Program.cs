@@ -35,5 +35,11 @@ public static class Program
         if (Environment.GetEnvironmentVariable("MARKIO_DEMO") is not { } demo || Directory.Exists(Platform.Home)) return;
         await using var library = new FileLibrary(Platform.Home, Platform.Files, "预览", Platform.Secrets);
         foreach (var folder in Directory.GetDirectories(demo)) await library.AddFolder(folder);
+        // 再连一台本机的服务器，附件点开才取：MARKIO_REMOTE=http://用户:密码@127.0.0.1:7420/dav/
+        if (Environment.GetEnvironmentVariable("MARKIO_REMOTE") is not { Length: > 0 } remote) return;
+        var at = new Uri(remote);
+        var who = at.UserInfo.Split(':', 2);
+        var place = await library.AddRemote("家里", new Origin.WebDav($"{at.Scheme}://{at.Authority}{at.AbsolutePath}", Uri.UnescapeDataString(who[0])), Uri.UnescapeDataString(who[^1]), new Habits { Attachments = Attaching.Asked });
+        await library.Refresh(place.Id);
     }
 }

@@ -5,7 +5,11 @@ namespace Markio;
 
 /// <summary>一处来源：一个文件夹，也许还和别处同步着。</summary>
 /// <param name="IsReadOnly">只看，不往原件写。</param>
-public sealed record Place(PlaceId Id, string Name, Origin Origin, bool IsReadOnly = false);
+public sealed record Place(PlaceId Id, string Name, Origin Origin, bool IsReadOnly = false)
+{
+    /// <summary>在这台设备上怎么同步。本机的文件夹用不上。</summary>
+    public Habits Habits { get; init => field = value ?? new(); } = new();
+}
 
 /// <summary>来源在哪里。</summary>
 [JsonDerivedType(typeof(Own), "own")]
@@ -69,6 +73,9 @@ public sealed record PlaceStatus
     /// <summary>对面让歇一会儿（<see cref="TroubleCode.Busy"/>），到这个时候自己再试。</summary>
     public DateTimeOffset? Until { get; init; }
 
+    /// <summary>还要歇几秒，一秒跳一次：跳的时候会说一声 <see cref="LibraryEvent.Status"/>，照着重画就行。不在歇着的是空的。</summary>
+    public int? Left { get; init; }
+
     /// <summary>还要歇几秒，不在歇着的是空的。到点了、还没开始试的那一下是零。</summary>
     public int? Seconds(DateTimeOffset? now = null) => Until is { } end ? (int)Math.Clamp(Math.Ceiling((end - (now ?? DateTimeOffset.UtcNow)).TotalSeconds), 0, int.MaxValue) : null;
 
@@ -81,6 +88,15 @@ public sealed record PlaceStatus
     /// <summary>对面少了一大批，等人确认是不是真删了：确认之前两边都不删。</summary>
     public Values<string> Held { get; init; }
 
+    /// <summary>系统不信对面的证书，等人看一眼。认了用 <see cref="ILibrary.Trust"/>。</summary>
+    public CertificateQuestion? Certificate { get; init; }
+
+    /// <summary>说好了只发的时候，对面多出来、改过、删掉的，都没有跟，和各自的原因。</summary>
+    public Values<Untouched> Unfollowed { get; init; }
+
+    /// <summary>还有几个附件没取到这台设备上。</summary>
+    public int Later { get; init; }
+
     /// <summary>对面有、这里不碰的：链接、别的仓库、名字看不懂的这些。原样留在对面，不算出错。</summary>
     public Values<Untouched> Untouched { get; init; }
 
@@ -89,7 +105,7 @@ public sealed record PlaceStatus
     /// </summary>
     public bool NeedsYou(DateTimeOffset? now = null) => Kind switch
     {
-        TroubleCode.BadCredentials or TroubleCode.NotFound or TroubleCode.NoPermission => true,
+        TroubleCode.BadCredentials or TroubleCode.NotFound or TroubleCode.NoPermission or TroubleCode.Untrusted => true,
         TroubleCode.Offline or TroubleCode.Slow or TroubleCode.BadServer => LastSynced is not { } last || last < (now ?? DateTimeOffset.UtcNow).AddDays(-1),
         TroubleCode.Busy => LastSynced < (now ?? DateTimeOffset.UtcNow).AddDays(-1),
         _ => false,
@@ -102,11 +118,23 @@ public sealed record Untouched(string Path, string Why);
 /// <summary>一共 <paramref name="All"/> 件，做完了 <paramref name="Done"/> 件。</summary>
 public sealed record Progress(int Done, int All);
 
+/// <summary>取附件取到了多少字节。<paramref name="All"/> 是一共多少，对面没说的是空的。</summary>
+public sealed record Fetched(long Done, long? All);
+
 /// <summary>换到另一个文件夹的话，原来的 <paramref name="Known"/> 篇里有 <paramref name="Found"/> 篇在那里找得到。</summary>
 public sealed record Overlap(int Found, int Known)
 {
     /// <summary>多半指错了地方，先问一句。</summary>
     public bool IsDoubtful => Found * 2 < Known;
+}
+
+/// <summary>换了地址以后，那里是不是还是原来那一处。</summary>
+/// <param name="IsSame">就是它：以前说好的都还算。</param>
+/// <param name="Found">原来的 <paramref name="Known"/> 个文件里，那里找得到几个，<paramref name="Equal"/> 是连版本都一样的。</param>
+public sealed record Likeness(bool IsSame, int Found, int Known, int Equal)
+{
+    /// <summary>多半指错了地方，先问一句。真换过去，两边会合到一起，谁也不删。</summary>
+    public bool IsDoubtful => !IsSame && Found * 2 < Known;
 }
 
 /// <summary>列表和书架上的一篇。</summary>
@@ -243,6 +271,9 @@ public abstract record LibraryEvent
     public sealed record Docs(PlaceId Place) : LibraryEvent;
 
     public sealed record Status(PlaceId Place) : LibraryEvent;
+
+    /// <summary>没取的附件取来了，用到它的地方可以重新画。</summary>
+    public sealed record Arrived(PlaceId Place, string Path) : LibraryEvent;
 
     /// <summary>这一篇在别处被改过，正开着的要并进来。</summary>
     public sealed record Incoming(DocId Doc) : LibraryEvent;

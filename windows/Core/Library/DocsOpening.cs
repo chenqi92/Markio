@@ -16,6 +16,7 @@ internal sealed partial class Docs
     {
         var records = Records;
         if (records.Shelf.IdAt(Paths.Check(path), place) is { } known) return known;
+        if (sites.LooseOf(place) is null && sites.LedgerOf(place)?.LaterAt(path) is not null) return records.Shelf.PaperAt(path, place).Id;
         return await sites.FolderOf(place).Run(folder =>
         {
             var item = folder.Find(path) ?? throw new Trouble(TroubleCode.NotFound, $"“{Paths.Name(path)}”不在了");
@@ -35,6 +36,12 @@ internal sealed partial class Docs
         var opened = await Reopen(id, own);
         Visit(opened.Card);
         return opened;
+    }
+
+    /// <summary>附件还没取下来的，说清楚：不是没了，点一下就能取。</summary>
+    private void CheckHere(string path, PlaceId place)
+    {
+        if (sites.LedgerOf(place)?.LaterAt(path) is not null) throw new Trouble(TroubleCode.Away, $"“{Paths.Name(path)}”还没取到这台设备上");
     }
 
     /// <param name="isQuiet">不算“最近打开过”，换掉正开着的那一份时用。</param>
@@ -85,6 +92,7 @@ internal sealed partial class Docs
     private async Task<OpenedDoc> Open(Shelf.Known known, Func<byte[], string, (string Text, Coding Coding)> decode)
     {
         var (records, hub) = (Records, sites.Hub);
+        CheckHere(known.Path, known.Place);
         var ((text, coding), version) = await sites.FolderOf(known.Place).Run(folder =>
         {
             CheckSize(folder.Find(known.Path)?.Size ?? 0);

@@ -10,7 +10,7 @@ namespace Markio;
 /// 文件的版本就是它的编号，编号又是内容的散列：内容一样不用取就知道，改过没有也不用猜。写、删、改名先放进篮子（<see cref="Write"/>），
 /// 一趟做完再合成一个提交推过去（<see cref="Submit"/>）。
 /// </remarks>
-internal sealed partial class GitRemote : IBatching
+internal sealed partial class GitRemote : IBatching, IBrowsing
 {
     /// <summary>打过招呼以后知道的：真正用的地址，和对面会什么。</summary>
     /// <param name="AsksKey">不加密的地址，要过密码。记下来，下次不用先碰一次壁。</param>
@@ -273,6 +273,31 @@ internal sealed partial class GitRemote : IBatching
         var folders = await Folders(refs.Branches.GetValueOrDefault(Branch), cancel);
         return new GitRepo((Origin.Git)Settled, [.. refs.Branches.Keys.Select(name => name[GitWire.Branches.Length..]).Order(Paths.Sorting)], folders);
     }
+
+    // 一层一层点着挑。分支没写的，用默认的那一条。
+
+    public async Task<IReadOnlyList<CloudFolder>> Folders(CancellationToken cancel)
+    {
+        home = null;
+        var refs = await Refs(null, cancel);
+        Settle(refs);
+        var tip = refs.Branches.GetValueOrDefault(Branch);
+        if (tip is null) return [];
+        if (!home!.CanFilter) throw new Trouble(TroubleCode.Other, "这台服务器不会只给目录，仓库里的文件夹要自己写");
+        sight = await See(tip, cancel);
+        var start = origin.Path.Length == 0 ? sight.Root : sight.Find(origin.Path) is { IsFolder: true } own ? own.Id : throw new Trouble(TroubleCode.NotFound, $"仓库里没有“{origin.Path}”这个文件夹");
+        if (start is null) return [];
+        return [.. sight.Entries(start)!.Where(entry => entry.IsFolder && entry.Text is { } name && Paths.IsSound(name)).Select(entry => entry.Text!).Order(Paths.Sorting).Select(Folder)];
+    }
+
+    /// <summary>仓库里没有空文件夹，推上第一个文件时才真的有。</summary>
+    public async Task<CloudFolder> MakeFolder(string name, CancellationToken cancel)
+    {
+        if (name.Contains('/') || !Paths.IsSound(name)) throw new Trouble(TroubleCode.InvalidName, name.Length == 0 ? "要有个名字" : $"“{name}”不能当文件夹的名字");
+        return (await Folders(cancel)).Any(one => Paths.Same(one.Name, name)) ? throw new Trouble(TroubleCode.Exists, $"已经有“{name}”了") : Folder(name);
+    }
+
+    private CloudFolder Folder(string name) => new(name, origin with { Path = Paths.Join(origin.Path, name) });
 
     /// <summary>有哪些文件夹。说不上来的是空值：不会只给目录的，看一眼就要把整个仓库取下来；太大的列不完。都不耽误连上。</summary>
     private async Task<IReadOnlyList<string>?> Folders(string? tip, CancellationToken cancel)

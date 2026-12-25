@@ -17,6 +17,9 @@ internal sealed class S3Page : XmlWalk
     private Item item = new();
     private int folders;
 
+    /// <summary>只看一层的时候，里面有哪些文件夹。</summary>
+    public List<string> Folders { get; } = [];
+
     public List<Item> Items { get; } = [];
 
     /// <summary>下一页从哪里起，没有了就是空的。</summary>
@@ -26,7 +29,9 @@ internal sealed class S3Page : XmlWalk
     {
         var page = new S3Page();
         if (!page.Run(body, "ListBucketResult")) return null;
-        if (page.IsEncoded) page.Items.ForEach(one => one.Key = Plain(one.Key));
+        if (!page.IsEncoded) return page;
+        page.Items.ForEach(one => one.Key = Plain(one.Key));
+        for (var at = 0; at < page.Folders.Count; at++) page.Folders[at] = Plain(page.Folders[at]);
         return page;
     }
 
@@ -70,6 +75,7 @@ internal sealed class S3Page : XmlWalk
                 item.Modified = DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var date) ? date : null;
                 break;
             case ("Contents", _): Items.Add(item); break;
+            case ("Prefix", "CommonPrefixes"): Folders.Add(text); break;
             case ("CommonPrefixes", _): folders++; break;
             case (_, "ListBucketResult"): fields[name] = text; break;
         }

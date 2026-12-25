@@ -27,10 +27,13 @@ internal sealed partial class Engine
     {
         full = null;
         ledger.Lighten();
+        // 会说哪里变了的，这一次也从头到尾看一遍。
+        (remote as WebDav)?.LookWhole();
     }
 
     private async Task<Outcome> Settle(Item item, Pass pass, CancellationToken cancel)
     {
+        if (!IsTaking) return await Hand(item, pass, cancel);
         switch (item)
         {
             case { Base: { } agreed, Local: { } local, Remote: { } file }: return await Follow(item, agreed, local, file, pass, cancel);
@@ -49,7 +52,7 @@ internal sealed partial class Engine
     private async Task<Outcome> Follow(Item item, Ledger.Base old, string local, RemoteFile file, Pass pass, CancellationToken cancel)
     {
         var (outcome, agreed, hash) = (new Outcome(), old, item.Hash);
-        if (!old.IsAt(file))
+        if (IsTaking && !old.IsAt(file))
         {
             var (theirs, version) = await Fetch(item, file, pass, cancel);
             (agreed, hash) = Absorb(item, local, file.Path, theirs, version, pass, outcome);
@@ -96,7 +99,11 @@ internal sealed partial class Engine
         {
             var next = new Ledger.Base(path, there, hash, await remote.Write(mine, there, over?.Version, pass.Traits, cancel));
             var text = TextOf(mine, path);
-            lock (pass.Basket) pass.Basket.Add(new Staged(path, () => ledger.Intend(sent, text), () => ledger.Agree(next, text), undo) { There = there, Hash = hash });
+            lock (pass.Basket) pass.Basket.Add(new Staged(path, () => ledger.Intend(sent, text), () =>
+            {
+                ledger.Agree(next, text);
+                Journal?.Add(StepKind.Sent, path);
+            }, undo) { There = there, Hash = hash });
             return;
         }
         ledger.Intend(sent, TextOf(mine, path));
@@ -122,6 +129,7 @@ internal sealed partial class Engine
         var isSure = pass.Traits.Guards(over?.Version) && pass.Traits.Protects(version);
         var agreed = new Ledger.Base(path, there, hash, version);
         ledger.Agree(agreed, TextOf(mine, path), isSure ? [] : [.. ledger.SentTo(path).Where(one => one.IsHeard), sent with { IsHeard = true, At = Now() }]);
+        Journal?.Add(StepKind.Sent, path);
     }
 
     /// <summary>本地的新文件。</summary>
@@ -141,6 +149,7 @@ internal sealed partial class Engine
     private async Task<Outcome> Take(Item item, RemoteFile file, Pass pass, CancellationToken cancel)
     {
         var path = file.Path;
+        if (IsLater(item, pass)) return PutOff(file, pass);
         CheckRoom(path);
         var (theirs, version) = await Fetch(item, file, pass, cancel);
         var agreed = new Ledger.Base(path, path, Digest.Version(theirs), version);
@@ -153,6 +162,7 @@ internal sealed partial class Engine
         WaitForRest(path, null, theirs, version, pass);
         Land(theirs, path);
         Note(pass, () => ledger.Agree(agreed, TextOf(theirs, path)));
+        Journal?.Add(StepKind.Taken, path);
         return new Outcome { Pulled = path, DidWork = true };
     }
 
@@ -200,6 +210,7 @@ internal sealed partial class Engine
         ledger.Forget(item.Path);
         folder.Trash(local, agreed.Hash);
         folder.Tidy(Paths.Folder(local));
+        Journal?.Add(StepKind.Trashed, item.Path);
         return new Outcome { Pulled = item.Path, DidWork = true };
     }
 
@@ -215,7 +226,7 @@ internal sealed partial class Engine
         }
         if (pass.IsHolding || pass.IsPausing) return new Outcome { IsWaiting = true };
         var version = file.Version;
-        if (!agreed.Version.IsSame(version) || !agreed.Version.IsSettled)
+        if (IsTaking && (!agreed.Version.IsSame(version) || !agreed.Version.IsSettled))
         {
             CheckRoom(file.Path);
             (var theirs, version) = await Fetch(item, file, pass, cancel);
@@ -225,19 +236,24 @@ internal sealed partial class Engine
                 WaitForRest(file.Path, ledger.Text(agreed.Hash), theirs, version, pass);
                 Land(theirs, file.Path);
                 ledger.Agree(new Ledger.Base(item.Path, file.Path, hash, version), TextOf(theirs, file.Path));
+                Journal?.Add(StepKind.Taken, item.Path);
                 return new Outcome { Pulled = item.Path, DidWork = true };
             }
         }
         // 只看大小写也一样的：改名只改了大小写时，旧名字问起来还是“在”。
         if (folder.Has(item.Path)) throw Refused.Changed();
-        if (pass.Kept.TryGetValue(item.Path, out var now)) throw new Trouble(TroubleCode.Other, $"挪到了“{now}”，那里{(batch is null ? "没传上去，对面" : "推不上去，仓库里")}原来那份还留着");
+        if (pass.Kept.TryGetValue(item.Path, out var now)) throw new Trouble(TroubleCode.Other, $"挪到了“{now}”，那里{(!pass.Holds(now) ? "不同步，对面" : batch is null ? "没传上去，对面" : "推不上去，仓库里")}原来那份还留着");
         var old = ledger.Text(agreed.Hash);
         // 上次去删也没有回音的，这一次没删，不等于那一次没删成。
         var isOld = pass.Leaving.Contains(item.Path);
         if (batch is not null)
         {
             await remote.Remove(file.Path, version, pass.Traits, cancel);
-            lock (pass.Basket) pass.Basket.Add(new Staged(item.Path, Leave, () => ledger.Forget(item.Path), () =>
+            lock (pass.Basket) pass.Basket.Add(new Staged(item.Path, Leave, () =>
+            {
+                ledger.Forget(item.Path);
+                Journal?.Add(StepKind.Removed, item.Path);
+            }, () =>
             {
                 if (!isOld) ledger.Stay(item.Path);
             }));
@@ -254,6 +270,7 @@ internal sealed partial class Engine
             throw;
         }
         ledger.Forget(item.Path);
+        Journal?.Add(StepKind.Removed, item.Path);
         return new Outcome { DidWork = true };
 
         void Leave()

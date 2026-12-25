@@ -2,9 +2,9 @@ namespace Markio;
 
 /// <summary>
 /// 是哪一种错。<c>Offline</c> 是根本连不上，<c>Slow</c> 是连上了，等很久也没有回应，<c>Unencodable</c> 是有字存不进这种编码，<c>Cancelled</c> 是人自己不要了，
-/// <c>Busy</c> 是对面让歇一会儿，<c>Full</c> 是对面没有空间了。
+/// <c>Busy</c> 是对面让歇一会儿，<c>Full</c> 是对面没有空间了，<c>Untrusted</c> 是系统不信对面的证书，<c>Away</c> 是附件还没取到这台设备上。
 /// </summary>
-public enum TroubleCode { NotFound, Exists, InvalidName, NoPermission, ReadOnly, Offline, Slow, BadCredentials, BadServer, TooLarge, Unreadable, Unencodable, Other, Cancelled, Busy, Full }
+public enum TroubleCode { NotFound, Exists, InvalidName, NoPermission, ReadOnly, Offline, Slow, BadCredentials, BadServer, TooLarge, Unreadable, Unencodable, Other, Cancelled, Busy, Full, Untrusted, Away }
 
 /// <summary>说得清楚的错误，<see cref="Exception.Message"/> 直接给人看。</summary>
 public sealed class Trouble(TroubleCode code, string message, Exception? cause = null) : Exception(message, cause)
@@ -13,6 +13,9 @@ public sealed class Trouble(TroubleCode code, string message, Exception? cause =
 
     /// <summary>对面让歇这么久，<see cref="TroubleCode.Busy"/> 才有。</summary>
     public TimeSpan? Wait { get; init; }
+
+    /// <summary>要人看一眼的证书，<see cref="TroubleCode.Untrusted"/> 才有。</summary>
+    public CertificateQuestion? Certificate { get; init; }
 
     /// <summary>对面够不着，不是哪个文件的事。</summary>
     internal bool IsAway => code is TroubleCode.Offline or TroubleCode.Slow;

@@ -65,6 +65,8 @@ internal sealed class Moving(Sites sites, Keeper keeper, Lookup lookup, Docs doc
     {
         var records = Records;
         Paths.Check(path);
+        sites.Writable(place);
+        await keeper.Fetch([path], place, null, CancellationToken.None);
         var copy = await sites.Writable(place).Run(folder =>
         {
             var data = folder.Read(path);
@@ -84,6 +86,12 @@ internal sealed class Moving(Sites sites, Keeper keeper, Lookup lookup, Docs doc
         if (now == old) return 0;
         await keeper.Surveyed(place);
         var (records, shelf, names) = (Records, Records.Shelf, Records.Shelf.Links(place));
+        // 没取的附件本地没有文件，只在账上挪，对面下一趟跟上。整夹都没取的，本地连那一夹都没有。
+        var ledger = sites.LedgerOf(place);
+        if (ledger?.LaterAt(now) is not null || isFolder && ledger?.LatersIn(now).Count > 0 && !Paths.IsInside(now, old)) throw Taken(now, isFolder);
+        var laters = ledger is null ? [] : isFolder ? ledger.LatersIn(old) : ledger.LaterAt(old) is { } own ? [own] : new List<Ledger.Later>();
+        var isVirtual = laters.Count > 0 && await files.Run(folder => isFolder ? !folder.IsFolder(old) : folder.Find(old) is null);
+        if (isVirtual && await files.Run(folder => folder.Find(now) is not null || !isFolder && folder.IsFolder(now) || isFolder && folder.IsFolder(now) && folder.Names(now).Count > 0)) throw Taken(now, isFolder);
         var inside = isFolder ? shelf.FilesUnder(old, place) : [old];
         var known = inside.Select(path => shelf.IdAt(path, place)).OfType<DocId>().ToList();
         var moved = shelf.Rows(place).Values.Where(row => Links.Moved(row.Path, old, now) != row.Path).ToList();
@@ -92,20 +100,36 @@ internal sealed class Moving(Sites sites, Keeper keeper, Lookup lookup, Docs doc
         var mentions = (await lookup.Ask(index => index.Mentions(tails, place), isWaiting: true)).Select(mention => mention.Doc).ToHashSet();
         // 应用里改的名，旧名字不见了不用再问。
         sites.Move([.. inside.Select(path => (path, Links.Moved(path, old, now)))], place);
-        await files.Run(folder =>
+        if (isFolder) sites.MoveFolder(old, now, place);
+        else if (laters.Count > 0) ledger!.MoveLaters([(old, now)]);
+        try
         {
-            try
+            await files.Run(folder =>
             {
-                if (isFolder) folder.MoveFolder(old, now);
-                else folder.Move(old, now);
-            }
-            catch (Folder.Changed)
-            {
-                var isDoc = !isFolder && Paths.IsDoc(now);
-                throw new Trouble(TroubleCode.Exists, $"已经有一{(isDoc ? "篇" : "个")}叫“{(isDoc ? Paths.Stem(now) : Paths.Name(now))}”的了");
-            }
-            records.Moved(old, now, isFolder, place, folder);
-        });
+                if (isVirtual)
+                {
+                    records.Shelf.Shift(old, now, isFolder, place);
+                    return;
+                }
+                try
+                {
+                    if (isFolder) folder.MoveFolder(old, now);
+                    else folder.Move(old, now);
+                }
+                catch (Folder.Changed)
+                {
+                    throw Taken(now, isFolder);
+                }
+                records.Moved(old, now, isFolder, place, folder);
+            });
+        }
+        catch
+        {
+            // 没挪成，记着的也要回到原处。
+            if (isFolder) sites.MoveFolder(now, old, place);
+            else if (laters.Count > 0) ledger!.MoveLaters([(now, old)]);
+            throw;
+        }
         sites.Marks.Follow(old, now, place);
 
         // 自己写的相对路径也要跟着变。整个文件夹只换了名字的，里面到外面的走法没变。
@@ -136,6 +160,12 @@ internal sealed class Moving(Sites sites, Keeper keeper, Lookup lookup, Docs doc
             throw new Trouble(TroubleCode.Other, $"名字改好了，但“{first}”{more}里的链接没改成，还指着旧名字");
         }
         return count;
+    }
+
+    private static Trouble Taken(string now, bool isFolder)
+    {
+        var isDoc = !isFolder && Paths.IsDoc(now);
+        return new Trouble(TroubleCode.Exists, $"已经有一{(isDoc ? "篇" : "个")}叫“{(isDoc ? Paths.Stem(now) : Paths.Name(now))}”的了");
     }
 
     /// <summary>新名字按哪里都放得下的写。文档的扩展名没写就用原来的，别的文件写什么是什么。</summary>

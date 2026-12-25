@@ -232,6 +232,8 @@ internal sealed class Hands(MainWindow window, AppModel model, IMemory memory, A
     public Task Open(Where own, bool isPassing = false) => model.Attempt(async () =>
     {
         desk.Tuck();
+        // 附件还没取到这台设备上的，点开就是要取。
+        await model.Library.Fetch(own.Path, own.Place);
         if (await model.Open(own, isPassing: isPassing)) return;
         if (FileNode.KindOf(own.Path) == FileKind.Picture)
         {

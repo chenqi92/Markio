@@ -3,7 +3,7 @@ using System.Text.Json;
 namespace Markio;
 
 /// <summary>一处来源的同步记录。边同步边存，断在哪一步都能接着来。</summary>
-internal sealed class Ledger(string file) : IDisposable
+internal sealed partial class Ledger(string file) : IDisposable
 {
     /// <summary>
     /// 两边上次说好的一篇。对面的 <paramref name="Version"/> 那一版就是 <paramref name="Hash"/> 这份内容，而且本地已经包含它。
@@ -32,12 +32,14 @@ internal sealed class Ledger(string file) : IDisposable
     private static Database Open(string file)
     {
         // 后来才有的。不改结构的版本号：旧版本的应用照样打得开。
-        const string later = """
+        const string later = $"""
         CREATE TABLE IF NOT EXISTS trees (id TEXT PRIMARY KEY, data BLOB);
         CREATE TABLE IF NOT EXISTS strays (path TEXT PRIMARY KEY, hash TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS moves (path TEXT PRIMARY KEY, now TEXT);
         CREATE TABLE IF NOT EXISTS heavy (path TEXT PRIMARY KEY, hash TEXT);
         CREATE TABLE IF NOT EXISTS things (id TEXT PRIMARY KEY, up TEXT, name TEXT, kind INTEGER, etag TEXT, ctag TEXT, hash TEXT, size INTEGER, modified INTEGER, why TEXT);
+        {Waiting}
+        {Diary}
         """;
         var db = Database.Precious(file, layout: 1, $"""
         CREATE TABLE bases (path TEXT PRIMARY KEY, there TEXT, hash TEXT, tag TEXT, weak INTEGER, size INTEGER, modified INTEGER, settled INTEGER);
@@ -66,13 +68,31 @@ internal sealed class Ledger(string file) : IDisposable
 
     // 说好的
 
+    public string? Identity => Fact("identity");
+
+    /// <summary>
+    /// 换了地址，也许还是同一处。那里正是说好的那一版、本地也有的，说好的接着算；别的都忘掉，两边重新对一遍，谁也不删。
+    /// </summary>
+    public void Rebase(string identity, RemoteListing there, HashSet<string> here)
+    {
+        if (Identity == identity) return;
+        var (files, kept) = (Paths.Table<RemoteFile>(), new List<(Base Base, byte[]? Text)>());
+        foreach (var file in there.Files) files.TryAdd(file.Path, file);
+        foreach (var old in Bases().Values) if (here.Contains(old.Path) && files.TryGetValue(old.Path, out var file) && old.IsAt(file)) kept.Add((old, Text(old.Hash)));
+        db.Transaction(() =>
+        {
+            Belong(identity);
+            foreach (var (old, text) in kept) Agree(old, text);
+        });
+    }
+
     /// <summary>换了服务器、桶或账号，以前的记录一条都不能用：拿它去对，会以为文件全被删了。</summary>
     public void Belong(string identity)
     {
-        if (Fact("identity") == identity) return;
+        if (Identity == identity) return;
         db.Transaction(() =>
         {
-            foreach (var table in (string[])["bases", "sent", "texts", "allowed", "leaving", "facts", "trees", "strays", "moves", "heavy", "things"]) db.Run($"DELETE FROM {table}");
+            foreach (var table in (string[])["bases", "sent", "texts", "allowed", "leaving", "facts", "trees", "strays", "moves", "heavy", "things", "laters", "shadows", "passed"]) db.Run($"DELETE FROM {table}");
             SetFact("identity", identity);
         });
     }
@@ -119,7 +139,7 @@ internal sealed class Ledger(string file) : IDisposable
             db.Run("INSERT OR REPLACE INTO bases VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
                 path, agreed.There, agreed.Hash, version.Tag, version.IsWeak, version.Size, version.Modified, version.IsSettled);
             Keep(text, agreed.Hash);
-            foreach (var table in (string[])["allowed", "leaving", "sent"]) db.Run($"DELETE FROM {table} WHERE path = ?1", path);
+            foreach (var table in (string[])["allowed", "leaving", "sent", "laters"]) db.Run($"DELETE FROM {table} WHERE path = ?1", path);
             foreach (var one in sent) Insert(one);
         });
     }

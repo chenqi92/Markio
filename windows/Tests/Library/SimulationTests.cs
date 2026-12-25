@@ -11,13 +11,13 @@ public class SimulationTests
     internal static int Seeds { get; } = int.TryParse(Environment.GetEnvironmentVariable("MARKIO_SEEDS"), out var seeds) ? seeds : 2;
 
     /// <summary><paramref name="seed"/> 给了就只跑这一个。</summary>
-    internal static async Task Play(Func<Func<DateTimeOffset>, IFakeServer> server, bool losesBooks = false, int days = 30, ulong? seed = null, bool isMixed = false, bool isPlain = false)
+    internal static async Task Play(Func<Func<DateTimeOffset>, IFakeServer> server, bool losesBooks = false, int days = 30, ulong? seed = null, bool isMixed = false, bool isPlain = false, bool isRuled = false)
     {
-        var (failures, holds, cuts, isBatched, shuffles, cleans) = (new List<string>(), 0, 0, false, 0, 0);
+        var (failures, holds, cuts, isBatched, shuffles, cleans, changes, brought) = (new List<string>(), 0, 0, false, 0, 0, 0, 0);
         var (from, count) = seed is { } only ? (only, 1) : (From, Seeds);
         for (var next = from; next < from + (ulong)count; next++)
         {
-            using var world = new World(next, server, losesBooks, isMixed, isPlain);
+            using var world = new World(next, server, losesBooks, isMixed, isPlain, isRuled);
             try
             {
                 await world.Play(days);
@@ -28,11 +28,12 @@ public class SimulationTests
                 if (Environment.GetEnvironmentVariable("MARKIO_LOG") is { } file) File.WriteAllLines(file, world.Log);
             }
             (holds, cuts, isBatched) = (holds + world.Holds, cuts + world.Cuts, world.IsBatched);
-            shuffles += world.Shuffles;
+            (shuffles, changes, brought) = (shuffles + world.Shuffles, changes + world.Changes, brought + world.Brought);
             if (world.IsClean) cleans++;
         }
         Assert.True(failures.Count == 0, string.Join('\n', failures));
-        if (Environment.GetEnvironmentVariable("MARKIO_LOG") is { } counts) File.AppendAllText(counts + ".counts", $"{count} 个种子，半路关掉 {cuts} 次，整夹挪过 {shuffles} 次，没留过副本的 {cleans} 个\n");
+        if (Environment.GetEnvironmentVariable("MARKIO_LOG") is { } counts) File.AppendAllText(counts + ".counts", $"{count} 个种子，半路关掉 {cuts} 次，整夹挪过 {shuffles} 次，没留过副本的 {cleans} 个，换过 {changes} 次设置，点开取过 {brought} 个\n");
+        Assert.True(!isRuled || changes > 0, "没换过设置：没测到");
         Assert.True(!isBatched || holds > 0 && cuts > 0, $"只收不推 {holds} 趟，半路关掉 {cuts} 次：没测到");
     }
 
@@ -72,12 +73,20 @@ public class SimulationTests
     [GitTheory, InlineData(true), InlineData(false)]
     public Task 网盘和磁盘都不分大小写(bool isOne) => Play(_ => new FakeCloud(isOne), days: 40, isMixed: true);
 
-    /// <summary>只在说好的几篇里添行、换行、删行：没丢还不够，一句都不能写成两句，删掉的一句都不能回来（WebDAV 只看前一样）。</summary>
+    /// <summary>只在说好的几篇里添行、换行、删行：没丢还不够，一句都不能写成两句，删掉的一句都不能回来。</summary>
     [GitTheory, InlineData(0), InlineData(1), InlineData(2), InlineData(3), InlineData(4)]
     public Task 一句都不多一句都不少(int kind) => Play(now => kind switch
     {
         0 => new FakeCloud(isOne: true), 1 => new FakeCloud(isOne: true) { IsWork = true, IsMute = true }, 2 => new FakeCloud(isOne: false), 3 => new FakeGit(), _ => new FakeDav(now: now),
     }, days: 40, isPlain: true);
+
+    /// <summary>一边同步，一边随便换方向、勾文件夹、写不要哪些、附件什么时候取，还有点开取、挪没取的、半路被关掉：五种来源都一样，管着的一直和对面一样，都换回来以后一个字不少。最后两种是名字只差大小写的混着用。</summary>
+    [GitTheory, InlineData(0), InlineData(1), InlineData(2), InlineData(3), InlineData(4), InlineData(5), InlineData(6), InlineData(7), InlineData(8)]
+    public Task 设置一直在换(int kind) => Play(now => kind switch
+    {
+        0 or 7 => new FakeDav(now: now), 8 => new FakeCloud(isOne: true), 1 => new FakeS3(now: now), 2 => new FakeGit(), 3 => new FakeCloud(isOne: true), 4 => new FakeCloud(isOne: false),
+        5 => new FakeDav(new() { GuardsPut = false, GuardsDelete = false, GuardsMove = false, CanMove = false, Tears = true }, now), _ => new FakeS3(new() { GuardsPut = false, GuardsDelete = false }, now: now),
+    }, losesBooks: kind < 5, days: 40, isMixed: kind > 6, isRuled: true);
 
     [Fact]
     public Task 有的磁盘不分大小写() => Play(now => new FakeDav(now: now), isMixed: true);

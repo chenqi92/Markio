@@ -8,13 +8,36 @@ public sealed class Pictures(ILibrary library, DocCard card, Func<double> room)
     /// <param name="Ink">是手写的话，解开了的样子。</param>
     public sealed record Sight(string Path, byte[] Data, double Width, double Height, Handwriting.InkFile? Ink);
 
-    /// <summary>空的是正在取。</summary>
-    private readonly Dictionary<string, (bool IsReady, Sight? Sight)> slots = [];
+    /// <summary>没取到这台设备上的那一格有多高。</summary>
+    private const double Low = 64;
 
-    /// <summary>图来了，用到它的几行要重新排。</summary>
+    /// <param name="IsReady">假的是正在看。</param>
+    /// <param name="Later">附件还没取下来，它在来源里的位置。</param>
+    private sealed record Slot(bool IsReady, Sight? Sight = null, string? Later = null);
+
+    private readonly Dictionary<string, Slot> slots = [];
+
+    /// <summary>正取着的，取到了多少，和怎么停。</summary>
+    private readonly Dictionary<string, (Fetched Got, CancellationTokenSource Stop)> fetching = [];
+
+    /// <summary>图来了，用到它的几行要重新排。取着的时候每来一点也说一声。</summary>
     public event Action<string>? Arrived;
 
     public Sight? Find(string target) => slots.TryGetValue(target, out var slot) ? slot.Sight : null;
+
+    /// <summary>还没取到这台设备上的，它在来源里的位置。取来了的、根本没有的是空的。</summary>
+    public string? Later(string target) => slots.TryGetValue(target, out var slot) ? slot.Later : null;
+
+    /// <summary>正取着的，取到了多少。没在取是空的。</summary>
+    public Fetched? Got(string target) => fetching.TryGetValue(target, out var one) ? one.Got : null;
+
+    private int? Percent(string target) => Got(target) is not { } got ? null : got.All is > 0 and var all ? (int)Math.Clamp(got.Done * 100 / all, 0, 99) : 0;
+
+    /// <summary>别处取来了一个附件，用到它的重新看。</summary>
+    public void Came(string path)
+    {
+        foreach (var target in slots.Where(it => it.Value.Later == path && !fetching.ContainsKey(it.Key)).Select(it => it.Key).ToList()) Load(target);
+    }
 
     /// <summary>一行里放得下多大就多大。原图比一行窄的不放大。</summary>
     public Picture Of(string target)
@@ -22,11 +45,12 @@ public sealed class Pictures(ILibrary library, DocCard card, Func<double> room)
         var width = room();
         if (!slots.TryGetValue(target, out var slot))
         {
-            slots[target] = (false, null);
+            slots[target] = slot = new Slot(false);
             Load(target);
         }
-        if (!slots[target].IsReady) return new Picture(target, Width: width, Height: Math.Round(width / 2));
-        if (slots[target].Sight is not { } sight) return new Picture(target);
+        if (!slot.IsReady) return new Picture(target, Width: width, Height: Math.Round(width / 2));
+        if (slot.Later is not null) return new Picture(target, Width: width, Height: Low, IsLater: true, Percent: Percent(target));
+        if (slot.Sight is not { } sight) return new Picture(target);
         var scale = Math.Min(1, width / Math.Max(1, sight.Width));
         return new Picture(target, Width: Math.Round(sight.Width * scale), Height: Math.Round(sight.Height * scale), IsInk: sight.Ink is not null);
     }
@@ -41,30 +65,65 @@ public sealed class Pictures(ILibrary library, DocCard card, Func<double> room)
     {
         // 正在排版时来要的，就算当场取得到，也等这一遍排完再说。
         await Task.Yield();
-        slots[target] = (true, await Look(target));
+        slots[target] = await Look(target);
         Arrived?.Invoke(target);
     }
 
-    /// <summary>等它取来。打印、导出的时候用，那时候可能还没在屏幕上排过。</summary>
+    /// <summary>点开了才取的，现在就取，取好了自己画上。再叫一次 <see cref="Stop"/> 就不取了。没取成的抛 <see cref="Trouble"/>。</summary>
+    public async Task Fetch(string target)
+    {
+        if (Later(target) is not { } path || fetching.ContainsKey(target)) return;
+        using var stop = new CancellationTokenSource();
+        fetching[target] = (new Fetched(0, null), stop);
+        Arrived?.Invoke(target);
+        try
+        {
+            await library.Fetch(path, card.Place, new Progress<Fetched>(got =>
+            {
+                if (!fetching.TryGetValue(target, out var now) || now.Stop != stop) return;
+                fetching[target] = (got, stop);
+                Arrived?.Invoke(target);
+            }), stop.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            // 自己不要了。
+        }
+        finally
+        {
+            fetching.Remove(target);
+            slots[target] = await Look(target);
+            Arrived?.Invoke(target);
+        }
+    }
+
+    public void Stop(string target)
+    {
+        if (fetching.TryGetValue(target, out var one)) one.Stop.Cancel();
+    }
+
+    /// <summary>等它取来。打印、导出的时候用，那时候可能还没在屏幕上排过。没取到这台设备上的不去取，当成没有。</summary>
     public async Task<Sight?> Get(string target)
     {
-        if (!slots.TryGetValue(target, out var slot) || !slot.IsReady) slots[target] = slot = (true, await Look(target));
+        if (!slots.TryGetValue(target, out var slot) || !slot.IsReady) slots[target] = slot = await Look(target);
         return slot.Sight;
     }
 
-    private async Task<Sight?> Look(string target)
+    private async Task<Slot> Look(string target)
     {
         // 站外的图不去取：打开一篇文档不该让别人的网站知道。
-        if (target.Contains("://", StringComparison.Ordinal)) return null;
+        if (target.Contains("://", StringComparison.Ordinal)) return new Slot(true);
+        string? path = null;
         try
         {
-            if (await library.Locate(target, card.Id) is not { } path) return null;
+            path = await library.Locate(target, card.Id);
+            if (path is null) return new Slot(true);
             var data = await library.Read(path, card.Place);
-            return await Task.Run(() => Open(path, data));
+            return new Slot(true, await Task.Run(() => Open(path, data)));
         }
-        catch (Trouble)
+        catch (Trouble trouble)
         {
-            return null;
+            return new Slot(true, Later: trouble.Code == TroubleCode.Away ? path : null);
         }
     }
 

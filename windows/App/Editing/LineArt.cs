@@ -341,6 +341,22 @@ internal sealed class LineArt(Editor editor, Canvas below, Canvas above, Places 
                 over.Put(new Border { Width = picture.Width, Height = picture.Height, CornerRadius = corner, IsHitTestVisible = false, Background = new ImageBrush { ImageSource = Images.Of(sight), Stretch = Stretch.Fill } }, left, top)
                     .Named(picture.Label.Length > 0 ? picture.Label : "图片");
                 break;
+            // 附件还没取到这台设备上：点一下就取，取着的时候再点就不取了。
+            case null when picture.IsLater:
+                var name = editor.Pictures.Later(picture.Target) is { } path ? path[(path.LastIndexOf('/') + 1)..] : "";
+                var words = Make.Words(picture.Percent is { } percent ? $"{percent}%" : name, Voice.Ui, Math.Round(Size * 0.86), use: Use.Ink2);
+                var line = Make.Line("Auto,*", 10, Make.Icon(picture.Percent is null ? Glyph.PutDown : Glyph.Close, 18, Use.Ink2), words);
+                (line.Padding, line.VerticalAlignment) = (new Thickness(16, 0, 16, 0), VerticalAlignment.Center);
+                over.Put(new Flat(line, picture.Percent is null ? $"取下来：{name}" : $"不取了：{name}", () =>
+                {
+                    if (picture.Percent is not null) editor.Pictures.Stop(picture.Target);
+                    else _ = editor.Model.Attempt(() => editor.Pictures.Fetch(picture.Target));
+                })
+                {
+                    Width = picture.Width, Height = picture.Height, CornerRadius = corner, Background = Worn.Brush(Use.Sunk), HorizontalContentAlignment = HorizontalAlignment.Left,
+                    IsTabStop = false, AllowFocusOnInteraction = false,
+                }, left, top);
+                break;
             default:
                 under.Slab(left, top, left + picture.Width, top + picture.Height, page[Use.Sunk], corner);
                 break;

@@ -18,7 +18,9 @@ internal sealed class Lookup(Sites sites, Keeper keeper)
         if (target.Length == 0) return row.Path;
         // 多数是照着相对位置写的，直接去看一眼最快，也不用等名单。
         var spots = Links.Places(target, row.Path).Where(Paths.IsSound).ToList();
-        return await sites.FolderOf(row.Place).Run(folder => spots.Find(spot => IsThere(folder, spot))) ?? (await Resolve(target, row)).FirstOrDefault();
+        // 没取下来的附件磁盘上没有，也算在那里：不然会认成别处同名的另一个。
+        var ledger = sites.LedgerOf(row.Place);
+        return await sites.FolderOf(row.Place).Run(folder => spots.Find(spot => IsThere(folder, spot) || ledger?.LaterAt(spot) is not null)) ?? (await Resolve(target, row)).FirstOrDefault();
 
         // 正文里写什么都有，放不下的名字当然也就没有。
         static bool IsThere(Folder folder, string spot)

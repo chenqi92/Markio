@@ -25,6 +25,15 @@ internal sealed partial class Engine
         /// <summary>云盘里还没下载到这台电脑上的，一读就会去取，别碰。</summary>
         public bool IsAway { get; set; }
 
+        /// <summary>不归这台设备管的，只拿来认挪没挪过去。</summary>
+        public bool IsOutside { get; init; }
+
+        /// <summary>本地的大小和时间。</summary>
+        public string Stamp { get; init; } = "";
+
+        /// <summary>是不是还是上次看到的那一份。不管的不去读，看大小和时间。</summary>
+        public string Print => IsOutside ? $"={Stamp}" : Hash ?? "";
+
         public bool IsRemoval => Base is not null && (Local is null || Remote is null);
 
         /// <summary>只是把对面的取进来，本地没有要传的。</summary>
@@ -42,18 +51,28 @@ internal sealed partial class Engine
     private enum Stage { Sending, Docs, Taking, Removing }
 
     /// <summary>把说好的、本地、对面三份名单里同一篇放到一起。有一边没看清楚的不管。</summary>
-    private List<Item> Pair(Dictionary<string, Ledger.Base> bases, Folder.Listing local, RemoteListing there, Pass pass, Report report)
+    private List<Item> Pair(Dictionary<string, Ledger.Base> bases, Folder.Listing local, RemoteListing there, Dictionary<string, string>? aliases, Pass pass, Report report)
     {
         var items = Paths.Table<Item>();
-        // 从前的版本把 NAS 的回收站这些也同步过。现在两边都不列了，不能当成是被人删掉的，只把说好的忘掉。
-        var hidden = bases.Keys.Where(Skipped.HidesPath).ToList();
-        ledger.Forget(hidden);
-        foreach (var path in hidden) bases.Remove(path);
+        // 从前的版本把 NAS 的回收站这些也同步过，现在两边都不列了；不归这台设备管了的也一样。不能当成是被人删掉的，只把说好的忘掉。
+        var released = bases.Keys.Concat(pass.Sent.Keys).Where(path => Skipped.HidesPath(path) || !pass.Holds(path)).ToHashSet(Paths.It);
+        if (released.Count > 0) ledger.Forget(released);
+        foreach (var path in released)
+        {
+            bases.Remove(path);
+            pass.Sent.Remove(path);
+            pass.Released.Add(path);
+        }
         foreach (var (path, agreed) in bases) At(path).Base = agreed;
-        var aliases = Aliases(local, bases, there);
         foreach (var file in local.Items.OrderBy(file => file.Path, StringComparer.Ordinal))
         {
-            var item = At(aliases?.GetValueOrDefault(file.Path) ?? file.Path);
+            var place = aliases?.GetValueOrDefault(file.Path) ?? file.Path;
+            if (!pass.Holds(place))
+            {
+                pass.Outside.Add(new Item(place) { Local = file.Path, Written = file.Modified, Size = file.Size, IsAway = file.IsAway, IsOutside = true, Stamp = file.Stamp });
+                continue;
+            }
+            var item = At(place);
             if (item.Local is not null)
             {
                 report.Troubles[item.Path] = "这台设备上有两个名字看起来一样的文件，只同步了一个";
@@ -67,6 +86,11 @@ internal sealed partial class Engine
         var known = bases.Values.Select(agreed => agreed.There).ToHashSet(StringComparer.Ordinal);
         foreach (var file in there.Files.OrderBy(file => known.Contains(file.Path) ? 0 : 1))
         {
+            if (!pass.Holds(file.Path))
+            {
+                pass.Beyond.Add(new Item(file.Path) { Remote = file, IsOutside = true });
+                continue;
+            }
             var item = At(file.Path);
             if (item.Remote is null) item.Remote = file;
             else report.Troubles[file.Path] = "对面有两个名字看起来一样的文件，只同步了一个";
@@ -87,10 +111,11 @@ internal sealed partial class Engine
             // 两边都没有，也没说好过：那一次没写成，或者写完又删了。
             if (!items.ContainsKey(path) && there.Why(path) is null && !local.Hides(path)) ledger.Forget(path);
         }
+        SettleLaters(items, there, pass, report);
         // 攒着的那一种，去了收不了的地方另有办法认。
         pass.Unread.AddRange(items.Values.Where(item => item is { Base: null, Remote: null, Local: not null } && (item.Hash is null || batch is null && item.IsUnclear)));
         pass.Unsure.UnionWith(items.Values.Where(item => item is { Base: not null, IsUnclear: true }).Select(item => item.Path));
-        pass.Strays.AddRange(items.Values.Where(IsStray).OrderBy(item => item.Path, Paths.Sorting));
+        pass.Strays.AddRange(items.Values.Where(IsStray).Concat(pass.Outside).OrderBy(item => item.Path, Paths.Sorting));
         return [.. items.Values.Where(item => !item.IsUnclear).OrderBy(item => item.Path, Paths.Sorting)];
 
         Item At(string path)
@@ -160,7 +185,7 @@ internal sealed partial class Engine
         var open = Paths.Set((asked?.Split('\n') ?? []).Select(Mark));
         var known = items.FindAll(item => item.Base is not null && (item.Local is not null || item.Remote is not null));
         var held = new List<string>();
-        Look(known.Where(item => item.Remote is null));
+        if (IsTaking) Look(known.Where(item => item.Remote is null));
         if (IsWriting) Look(known.Where(item => item.Local is null));
         // 这一趟没看清楚的，不算答过。
         held.AddRange(pass.Unsure.Where(path => open.Contains(Mark(path)) && !allowed.Contains(path)));
@@ -173,7 +198,8 @@ internal sealed partial class Engine
         {
             var paths = missing.Select(item => item.Path).Where(path => !allowed.Contains(path) && !pass.Renamed.Contains(path)).ToList();
             if (paths.Count == 0) return;
-            held.AddRange(paths.Count == known.Count || paths.Count >= 5 && paths.Count * 10 > known.Count ? paths : paths.Where(path => open.Contains(Mark(path))));
+            // 剩下的都没了，可是别的认出来是改了名：文件夹还是好好的，不是全没了。
+            held.AddRange(paths.Count == known.Count && pass.Renamed.Count == 0 || paths.Count >= 5 && paths.Count * 10 > known.Count ? paths : paths.Where(path => open.Contains(Mark(path))));
         }
     }
 }

@@ -29,6 +29,11 @@ internal static partial class Platform
 
     public static ISecretStore Secrets { get; } = new Credentials();
 
+    public static INetwork Network { get; } = new Airwaves();
+
+    /// <summary>电脑要睡了、醒了叫一声，在后台线程上。</summary>
+    public static void Dozing(Action<bool> hear) => Airwaves.Dozing(hear);
+
     /// <summary>目录、索引、旧版本放在这里，丢了可以重建。</summary>
     public static string Home { get; } = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Markio");
 

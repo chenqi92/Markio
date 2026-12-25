@@ -17,7 +17,7 @@ public sealed record Outgoing
     /// <summary>没带上的，写在哪一篇里、原文、为什么。</summary>
     public IReadOnlyList<Handoff.Left> Missed => Job.Missed;
 
-    /// <summary>还没下载到这台电脑上的附件，带不了。</summary>
+    /// <summary>还没下载、还没取到这台电脑上的附件，带不了。先取下来再来一遍就带得走。</summary>
     public IReadOnlyList<string> Away { get; init; } = [];
 
     /// <summary>去掉了几块账号。</summary>

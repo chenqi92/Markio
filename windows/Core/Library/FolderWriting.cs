@@ -67,6 +67,7 @@ internal sealed partial class Folder
     {
         foreach (var name in Paths.Numbered(path))
         {
+            if (Reserved(name)) continue;
             try
             {
                 Write(data, name, version: null);
@@ -80,9 +81,11 @@ internal sealed partial class Folder
     }
 
     /// <summary><paramref name="to"/> 已经有东西就不动。只改大小写的不算撞名。</summary>
-    public void Move(string from, string to) => Change(to, file =>
+    /// <param name="isForced">对面自己挪过去的，那里没取的那一个已经不在了。</param>
+    public void Move(string from, string to, bool isForced = false) => Change(to, file =>
     {
         GuardLinks(from);
+        if (!isForced && Reserved(to)) throw new Changed(null);
         var old = Full(from);
         if (Disk.Look(old) is null) throw new Trouble(TroubleCode.NotFound, $"{Called(from)}不在了");
         Disk.MakeFolder(file);
@@ -102,7 +105,7 @@ internal sealed partial class Folder
     /// <summary>建一个文件夹，上面几层没有的一起建。那里已经有东西就不动。</summary>
     public void MakeFolder(string path) => Change(path, file =>
     {
-        if (IsTaken(path)) throw new Changed(null);
+        if (IsTaken(path) || Reserved(path)) throw new Changed(null);
         Directory.CreateDirectory(file);
         return true;
     });

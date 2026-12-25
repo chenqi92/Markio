@@ -24,6 +24,11 @@ internal sealed class Rig(IFakeServer server) : IDisposable
     public TimeSpan Gap { get; init; }
     public string Name { get; init; } = "书房";
 
+    /// <summary>这台怎么同步。勾过的文件夹改了名，它自己会跟着变。</summary>
+    public Habits Habits { get; set; } = new();
+    public bool IsMetered { get; set; }
+    public bool IsReadOnly { get; set; }
+
     public void Dispose()
     {
         Disk.Dispose();
@@ -33,11 +38,15 @@ internal sealed class Rig(IFakeServer server) : IDisposable
     /// <summary>翻开同步记录看一眼，用完要关。</summary>
     public Ledger Ledger() => new(Books.File("同步.sqlite"));
 
-    public async Task<Engine.Report> Sync(IRemote? remote = null, ITransport? over = null, bool isApproving = false, bool isHolding = false, TimeSpan pause = default)
+    private Engine Engine(Ledger ledger, IRemote? remote, ITransport? over)
     {
-        using var ledger = Ledger();
-        var engine = new Engine(Folder, remote ?? server.Over(over ?? server), ledger, Name)
+        return new Engine(Folder, remote ?? server.Over(over ?? server), ledger, Name)
         {
+            IsWriting = !IsReadOnly, Habits = Habits, IsMetered = () => IsMetered, Journal = new Journal(ledger, Clock.Now, () => []), Rechoose = habits =>
+            {
+                Habits = habits;
+                return Task.CompletedTask;
+            },
             Width = Width, Gap = Gap, Rest = (time, _) =>
             {
                 Rests.Add(time);
@@ -45,6 +54,26 @@ internal sealed class Rig(IFakeServer server) : IDisposable
                 return Task.CompletedTask;
             }, Now = Clock.Now, Keep = (_, old) => Kept.Add(old.Text()), Progress = (done, all) => Steps.Add((done, all)),
         };
+    }
+
+    /// <summary>点开了才取的那一个。</summary>
+    public async Task Bring(string path, ITransport? over = null, CancellationToken cancel = default)
+    {
+        using var ledger = Ledger();
+        await Engine(ledger, null, over).Bring(path, cancel);
+    }
+
+    /// <summary>没取的有哪些。</summary>
+    public List<string> Laters()
+    {
+        using var ledger = Ledger();
+        return ledger.Laters().ConvertAll(one => one.Path);
+    }
+
+    public async Task<Engine.Report> Sync(IRemote? remote = null, ITransport? over = null, bool isApproving = false, bool isHolding = false, TimeSpan pause = default)
+    {
+        using var ledger = Ledger();
+        var engine = Engine(ledger, remote, over);
         var report = await engine.Run(isHolding: isHolding, pause: pause);
         if (isApproving) engine.Approve(report.Held);
         return report;
@@ -87,6 +116,9 @@ public abstract class Bench : IDisposable
     private protected Rig Dav(FakeDav.Manner? manner = null) => Rig(new FakeDav(manner));
 
     private protected Scratch Scratch() => Own(new Scratch());
+
+    /// <summary>一个文件夹里看得见的文件，和它们的内容。</summary>
+    private protected static Dictionary<string, string> AllIn(string root) => Markio.Tests.Library.Scratch.All(root);
 
     private protected static Dictionary<string, string> Six { get; } = Enumerable.Range(0, 6).ToDictionary(at => $"{at}.md", at => $"第 {at} 篇", Paths.It);
 

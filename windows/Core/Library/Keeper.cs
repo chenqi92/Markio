@@ -54,13 +54,35 @@ internal sealed class Keeper(Sites sites)
     {
         if (sites.Find(place) is not { } site) return;
         site.Listening?.Cancel();
-        site.Listening = null;
+        (site.Listening, site.IsHearing) = (null, false);
+    }
+
+    /// <summary>说好了只在点了以后才同步。</summary>
+    private bool IsAsked(PlaceId place) => sites.Place(place).Habits.Rhythm == Rhythm.Asked;
+
+    /// <summary>刚换到不按流量算钱的网：等着取的附件可以取了。</summary>
+    public void Freed()
+    {
+        if (!isStarted) return;
+        foreach (var place in sites.Places) if (place.Habits.Attachments == Attaching.Thrifty && sites.Find(place.Id)?.Status.Later > 0) Again(place.Id);
+    }
+
+    /// <summary>人刚认了证书、网刚换过：不等下一次，现在就来一趟。</summary>
+    public void Again(PlaceId place)
+    {
+        if (!isStarted || sites.Find(place) is not { } site || IsAsked(place)) return;
+        site.Waiting?.Cancel();
+        site.Waiting = new Chore(sites.Lane, async _ =>
+        {
+            site.Waiting = null;
+            await IsDone(() => Hurry(place, site));
+        });
     }
 
     /// <summary>写过还没传出去的，不等了，现在就传一趟。没传成的原因在状态里，下次接着来。</summary>
     public Task Flush() => Task.WhenAll(sites.Places.Select(async place =>
     {
-        if (sites.Find(place.Id) is not { IsDirty: true, IsStuck: false } site) return;
+        if (sites.Find(place.Id) is not { IsDirty: true, IsStuck: false } site || IsAsked(place.Id)) return;
         await IsDone(() => Hurry(place.Id, site));
     }));
 
@@ -75,7 +97,7 @@ internal sealed class Keeper(Sites sites)
     /// <summary>离开了这一处的一篇。写过就推的早就在传了，攒着的这时候推。</summary>
     public void Depart(PlaceId place)
     {
-        if (!isStarted || sites.Find(place) is not { IsDirty: true, IsStuck: false } site || !sites.IsBatched(place)) return;
+        if (!isStarted || sites.Find(place) is not { IsDirty: true, IsStuck: false } site || !sites.IsBatched(place) || IsAsked(place)) return;
         site.Waiting?.Cancel();
         site.IsUrgent = true;
         site.Waiting = new Chore(sites.Lane, async _ =>
@@ -88,8 +110,9 @@ internal sealed class Keeper(Sites sites)
     /// <summary>这台电脑上写过、还没传出去的有几个。</summary>
     public async Task<int> Unsent(PlaceId place)
     {
-        if (sites.LedgerOf(place) is not { } ledger || sites.Place(place).IsReadOnly) return 0;
-        return await sites.FolderOf(place).Run(folder => Engine.Unsent(folder, ledger));
+        var about = sites.Place(place);
+        if (sites.LedgerOf(place) is not { } ledger || about.IsReadOnly) return 0;
+        return await sites.FolderOf(place).Run(folder => Engine.Unsent(folder, ledger, about.Habits));
     }
 
     /// <summary>看一遍磁盘，远端的再同步一次。</summary>
@@ -110,9 +133,65 @@ internal sealed class Keeper(Sites sites)
         if (held.Count == 0) return;
         var engine = sites.EngineOf(place);
         if (isGone) engine.Approve(held);
-        else engine.PutBack(held);
+        else
+        {
+            engine.PutBack(held);
+            // 只发的平常不拿对面的，这几个是人开口要的。
+            if (sites.Place(place).Habits.Direction == Direction.Send) await Task.Run(() => engine.Reclaim(held, CancellationToken.None));
+        }
         sites.Update(place, status => status with { Held = [] });
         await Hurry(place, sites.Site(place));
+    }
+
+    // 点开了才取的
+
+    /// <summary>
+    /// 现在就取这几个附件，不管是不是按流量算钱。几个窗口一起要同一个的，只取一次；要的人都走开了才停。
+    /// </summary>
+    public async Task Fetch(IReadOnlyList<string> paths, PlaceId place, IProgress<Fetched>? progress, CancellationToken cancel)
+    {
+        var (site, ledger) = (sites.Site(place), sites.LedgerOf(place));
+        if (site.IsSwapping) throw new Trouble(TroubleCode.Other, $"“{sites.Place(place).Name}”正在换，稍等一下");
+        // 取过的、本来就在这台设备上的，不用取。
+        var wanted = ledger is null ? [] : paths.Select(ledger.LaterAt).OfType<Ledger.Later>().ToList();
+        long? all = wanted.Exists(one => one.Version.Size < 0) ? null : wanted.Sum(one => one.Version.Size);
+        long done = 0;
+        foreach (var one in wanted)
+        {
+            cancel.ThrowIfCancellationRequested();
+            if (!site.Bringing.TryGetValue(one.Path, out var bringing))
+            {
+                var engine = sites.EngineOf(place);
+                bringing = site.Bringing[one.Path] = new Bringing((stop, tell) => Task.Run(() => Arriving.Heard(tell, () => engine.Bring(one.Path, stop)), CancellationToken.None));
+            }
+            var before = done;
+            try
+            {
+                await bringing.Join(progress is null ? null : (size, whole) =>
+                {
+                    Interlocked.Exchange(ref done, before + size);
+                    progress.Report(new Fetched(before + size, all ?? (wanted.Count == 1 ? whole : null)));
+                }, cancel);
+                done = before + Math.Max(0, one.Version.Size);
+            }
+            catch (OperationCanceledException) when (!cancel.IsCancellationRequested)
+            {
+                throw new Trouble(TroubleCode.Other, "刚好停下来了，再试一次");
+            }
+            catch (Refused refused)
+            {
+                throw refused.Trouble;
+            }
+            finally
+            {
+                if (bringing.IsOver && site.Bringing.GetValueOrDefault(one.Path) == bringing) site.Bringing.Remove(one.Path);
+            }
+            sites.Hub.Tell(new LibraryEvent.Arrived(place, one.Path));
+        }
+        if (wanted.Count == 0) return;
+        if (progress is not null && all is { } whole) progress.Report(new Fetched(whole, whole));
+        sites.Update(place, status => status with { Later = ledger!.Laters().Count });
+        await Survey(place);
     }
 
     /// <summary>被叫停的是那一趟，不是等它的人：等的人要知道没看成，不能悄悄跟着停。</summary>
@@ -176,7 +255,7 @@ internal sealed class Keeper(Sites sites)
 
     private Task<List<DocId>> Walk(PlaceId place, CancellationToken cancel)
     {
-        var survey = new Survey(place, sites.FolderOf(place), sites.Records, () => sites.Hub.DocsChanged(place));
+        var survey = new Survey(place, sites.FolderOf(place), sites.Records, () => sites.Hub.DocsChanged(place), sites.LedgerOf(place));
         return Task.Run(() => survey.Run(cancel), CancellationToken.None);
     }
 
@@ -184,7 +263,8 @@ internal sealed class Keeper(Sites sites)
     {
         var trouble = Trouble.Of(error, what);
         DateTimeOffset? until = trouble.Wait is { } wait ? DateTimeOffset.UtcNow + wait : null;
-        sites.Update(place, status => status with { Trouble = trouble.Message, Kind = trouble.Code, Until = until });
+        sites.Update(place, status => status with { Trouble = trouble.Message, Kind = trouble.Code, Until = until, Left = status.Left, Certificate = trouble.Certificate });
+        if (until is not null) Tick(place);
         return trouble;
     }
 
@@ -212,7 +292,8 @@ internal sealed class Keeper(Sites sites)
             sites.Update(place, status => status with
             {
                 Held = [.. report.Held], Trouble = Words(report), Kind = report.Stopped?.Code ?? (report.Refused is null ? null : TroubleCode.NoPermission), Refused = report.Refused,
-                Until = null, Untouched = [.. report.Untouched], LastSynced = report.Stopped is null ? now : status.LastSynced,
+                Until = null, Left = null, Untouched = [.. report.Untouched], LastSynced = report.Stopped is null ? now : status.LastSynced,
+                Certificate = report.Stopped?.Certificate, Unfollowed = [.. report.Left], Later = report.Later,
             });
             if (report.Stopped is { } stopped) throw stopped;
             if (report.Troubles.Count == 0 && (report.Refused is not null || !report.IsWaiting)) site.Sent = written;
@@ -267,15 +348,33 @@ internal sealed class Keeper(Sites sites)
         site.Minding.Add(new Chore(sites.Lane, async cancel =>
         {
             var pause = sites.Pace.Sync;
-            while (!cancel.IsCancellationRequested)
+            while (!cancel.IsCancellationRequested && !IsAsked(place))
             {
                 // 连不上就越等越久，别一直敲门。密码不对的，敲多了会被对面拉黑，等人来填。
                 var longest = sites.Pace.Sync * 15;
                 // 对面让歇一会儿的不算连不上，到点了自有人去试。
                 pause = site.IsOverfull || await IsDone(() => Sync(place)) || site.Status.Kind == TroubleCode.Busy ? sites.Pace.Sync : site.IsLockedOut ? longest : new[] { pause * 2, longest }.Min();
                 await Task.Delay(pause, cancel);
+                // 对面会说哪里变了的，隔很久才全看一遍；它一断，马上照平常的来。
+                for (var since = Stopwatch.GetTimestamp(); site.IsHearing && Stopwatch.GetElapsedTime(since) + pause < sites.Pace.Whole; ) await Task.Delay(sites.Pace.Sync, cancel);
             }
         }));
+    }
+
+    /// <summary>还要歇几秒，一秒说一次，看得见的窗口才数。</summary>
+    private void Tick(PlaceId place)
+    {
+        if (sites.Find(place) is not { } site) return;
+        site.Ticking?.Cancel();
+        site.Ticking = new Chore(sites.Lane, async cancel =>
+        {
+            while (!cancel.IsCancellationRequested && site.Status.Seconds() is { } left)
+            {
+                if (isFront) sites.Update(place, status => status with { Left = left });
+                if (left == 0) return;
+                await Task.Delay(TimeSpan.FromSeconds(1), cancel);
+            }
+        });
     }
 
     /// <summary>没在听、断了线、文件夹换了地方的，重新听起来。</summary>
@@ -352,7 +451,11 @@ internal sealed class Keeper(Sites sites)
     /// <summary>挂着等对面说变了，一变就同步，不用等到下一次去看。只有会这样说的来源才有。</summary>
     private void Hark(PlaceId place)
     {
-        if (!isStarted || !isFront || sites.Find(place) is not { Listening: null } site || sites.Place(place).Origin is not Origin.Dropbox) return;
+        if (!isStarted || !isFront || sites.Find(place) is not { Listening: null } site || IsAsked(place)) return;
+        var origin = sites.Place(place).Origin;
+        if (origin is not Origin.Dropbox && !(origin is Origin.WebDav dav && WebDav.MayListen(dav.Address))) return;
+        // 自己的服务端断了，最多隔一分钟就再来。
+        var longest = origin is Origin.Dropbox ? sites.Pace.Sync * 5 : sites.Pace.Sync;
         site.Listening = new Chore(sites.Lane, async cancel =>
         {
             var pause = TimeSpan.Zero;
@@ -363,12 +466,15 @@ internal sealed class Keeper(Sites sites)
                 var began = Stopwatch.GetTimestamp();
                 try
                 {
+                    // 问过了，对面不会说：照平常的节奏来。
+                    if (site.Engine?.Ear is WebDav { IsDeaf: true }) return;
                     // 还没列过、正等人来填密码的，过一会儿再看。
                     if (site.IsStuck || site.Engine?.Ear is not { IsReady: true } ear) pause = new[] { sites.Pace.Settle, Shortest }.Max();
                     else
                     {
                         var (hasChanged, rest) = await ear.Listen(cancel);
                         site.ListenAgain = Stopwatch.GetTimestamp() + (long)(rest.TotalSeconds * Stopwatch.Frequency);
+                        site.IsHearing = origin is Origin.WebDav && ear is not WebDav { IsDeaf: true };
                         // 只算挂着的时候：取目录等了很久才失败的，不是挂得稳。
                         var isSteady = Stopwatch.GetElapsedTime(began) > sites.Pace.Steady;
                         var isDone = !hasChanged || await IsDone(() => Sync(place));
@@ -379,7 +485,8 @@ internal sealed class Keeper(Sites sites)
                 }
                 catch (Trouble trouble)
                 {
-                    pause = trouble.Wait ?? new[] { new[] { pause * 2, sites.Pace.Settle, Shortest }.Max(), sites.Pace.Sync * 5 }.Min();
+                    site.IsHearing = false;
+                    pause = trouble.Wait ?? new[] { new[] { pause * 2, sites.Pace.Settle, Shortest }.Max(), longest }.Min();
                 }
                 await Task.Delay(pause, cancel);
             }
@@ -395,7 +502,7 @@ internal sealed class Keeper(Sites sites)
         site.Written++;
         site.LastWrite = Stopwatch.GetTimestamp();
         var isBatched = sites.IsBatched(place);
-        if (!isStarted || site.IsStuck) return;
+        if (!isStarted || site.IsStuck || IsAsked(place)) return;
         site.Waiting?.Cancel();
         site.Waiting = new Chore(sites.Lane, async cancel =>
         {

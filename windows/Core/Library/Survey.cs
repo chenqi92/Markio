@@ -2,7 +2,8 @@ namespace Markio;
 
 /// <summary>看一遍文件夹，把目录和索引补到和磁盘一样。没变的文件只看时间，不重读。</summary>
 /// <param name="changed">有新的可以看了。第一次文件很多时，边看边出来。</param>
-internal sealed class Survey(PlaceId place, Folder folder, Records records, Action changed)
+/// <param name="ledger">同步的来源才有：里面记着还有哪些附件没取。</param>
+internal sealed class Survey(PlaceId place, Folder folder, Records records, Action changed, Ledger? ledger = null)
 {
     private const int Batch = 32;
     private static readonly int Width = Math.Clamp(Environment.ProcessorCount - 1, 2, 6);
@@ -14,6 +15,7 @@ internal sealed class Survey(PlaceId place, Folder folder, Records records, Acti
         var known = records.Shelf.Rows(place);
         records.Shelf.Look(place);
         var listing = folder.List();
+        if (ledger is not null) Add(listing, ledger.Laters());
         // 索引开不了的时候只管目录，不能每一遍都把全部文件重读一次。
         Dictionary<DocId, string>? states = null;
         Passing.Try(() => states = records.Index.States(place));
@@ -54,6 +56,19 @@ internal sealed class Survey(PlaceId place, Folder folder, Records records, Acti
             Passing.Try(() => records.Index.Put([.. taken.Where(one => one.Reading is not null).Select(one => new SearchIndex.Entry(one.Row, one.Reading!))]));
             if (taken.Count > 0) changed();
             incoming.AddRange(taken.Where(one => one.IsIncoming).Select(one => one.Row.Id));
+        }
+    }
+
+    /// <summary>没取的附件也摆进名单：树上看得见，正文里的链接也认得出指的是它。</summary>
+    private static void Add(Folder.Listing listing, List<Ledger.Later> laters)
+    {
+        if (laters.Count == 0) return;
+        var (here, folders) = (Paths.Set(listing.Items.Select(item => item.Path)), Paths.Set(listing.Folders));
+        foreach (var later in laters)
+        {
+            if (!here.Add(later.Path)) continue;
+            listing.Items.Add(new Folder.Item(later.Path, later.Version.Size, "", later.Version.Modified ?? DateTimeOffset.MinValue, IsAway: true, IsLater: true));
+            for (var above = Paths.Folder(later.Path); above.Length > 0 && folders.Add(above); above = Paths.Folder(above)) listing.Folders.Add(above);
         }
     }
 

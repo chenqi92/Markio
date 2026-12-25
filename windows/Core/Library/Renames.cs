@@ -15,20 +15,30 @@ internal sealed partial class Engine
         var gone = items.FindAll(item => item is { Base: not null, Local: null, Remote: not null });
         var found = items.FindAll(item => item is { Base: null, Local: not null, Remote: null }).Except(pass.Strays).ToList();
         foreach (var (old, now) in Matches(gone, found, item => item.Hash)) await There(old, now);
-        if (batch is not null) await FollowStrays(gone.FindAll(item => !pass.Renamed.Contains(item.Path)), found, pass, (old, now) => There(old, now));
+        await FollowStrays(gone.FindAll(item => !pass.Renamed.Contains(item.Path)), found, pass, (old, now) => There(old, now), async (old, now) =>
+        {
+            var isDone = false;
+            await There(old, now, how: async () => isDone = await Carry(old, now, pass, cancel));
+            return isDone;
+        });
         foreach (var (old, now) in Twins(gone, found, pass)) await There(old, now, isSame: false);
+        await MoveLaters(items, pass, report, again, cancel);
         if (pass.Basket.Count > 0) report.DidWork = true;
-        var lost = items.FindAll(item => item is { Base: not null, Local: not null, Remote: null });
-        var fresh = items.FindAll(item => item is { Base: null, Local: null, Remote: not null });
-        var hashes = await Recognize(lost, fresh, cancel);
+        // 只发的时候，对面改了名也不跟。
+        var lost = IsTaking ? items.FindAll(item => item is { Base: not null, Local: not null, Remote: null }) : [];
+        var fresh = lost.Count == 0 ? [] : items.FindAll(item => item is { Base: null, Local: null, Remote: not null });
+        // 搬到不归这里管的地方去的，也算候选。
+        if (lost.Count > 0 && pass.Beyond.Count > 0) fresh.AddRange(pass.Beyond);
+        var hashes = await Recognize(lost, fresh, settled, cancel);
         foreach (var (old, now) in Matches(lost, fresh.FindAll(item => hashes.ContainsKey(item.Path)), item => hashes[item.Path])) Here(old, now, isSame: true);
-        foreach (var (old, now) in Twins(lost, fresh, pass)) Here(old, now, isSame: false);
+        foreach (var (old, now) in Twins(lost, fresh.FindAll(item => !item.IsOutside), pass)) Here(old, now, isSame: false);
         items.RemoveAll(item => again.Contains(item.Path) || settled.Contains(item.Path));
         return again;
 
-        async Task<bool> There(Item old, Item now, bool isSame = true)
+        async Task<bool> There(Item old, Item now, bool isSame = true, Func<Task<bool>>? how = null)
         {
             pass.Renamed.Add(old.Path);
+            pass.Shifts.Add((old.Path, now.Path));
             if (!IsWriting) return false;
             if (pass.IsHolding || IsFresh(now, pass))
             {
@@ -39,9 +49,15 @@ internal sealed partial class Engine
             var staged = pass.Basket.Count;
             try
             {
-                if (!await RenameThere(old, now, isSame, pass, cancel)) return false;
+                if (!await (how?.Invoke() ?? RenameThere(old, now, isSame, pass, cancel))) return false;
             }
-            catch (Exception error) when (error is Refused || error is Trouble trouble && trouble.Code != TroubleCode.BadCredentials)
+            catch (Postponed)
+            {
+                // 对面又换了一版大的，这会儿不取：等取了再说，两边先都不动。
+                settled.UnionWith([old.Path, now.Path]);
+                return true;
+            }
+            catch (Exception error) when (error is Refused || error is Trouble { Code: not (TroubleCode.BadCredentials or TroubleCode.Untrusted) })
             {
                 // 对面不分大小写，只改大小写的没改成：不能照一删一增做，删了旧的、新的又没传上去，对面就一份都没有了。
                 settled.UnionWith([old.Path, now.Path]);
@@ -56,13 +72,16 @@ internal sealed partial class Engine
 
         void Here(Item old, Item now, bool isSame)
         {
+            // 改过的、还没核实的，不跟到管不着的地方去：原来那里再传一份，字才到得了对面。
+            if (now.IsOutside && (old.Hash != old.Base!.Hash || pass.SentTo(old.Path).Count > 0)) return;
             pass.Renamed.Add(old.Path);
             if (RenameHere(old, now, isSame, pass)) again.UnionWith([old.Path, now.Path]);
         }
     }
 
     /// <summary>对面新冒出来的 <paramref name="fresh"/> 里，和 <paramref name="lost"/> 一样大的都是什么内容。能不取就不取。</summary>
-    private async Task<Dictionary<string, string>> Recognize(List<Item> lost, List<Item> fresh, CancellationToken cancel)
+    /// <param name="settled">要取大文件才认得出、这会儿又不取的，这一趟都不动。</param>
+    private async Task<Dictionary<string, string>> Recognize(List<Item> lost, List<Item> fresh, HashSet<string> settled, CancellationToken cancel)
     {
         var hashes = Paths.Table<string>();
         if (lost.Count == 0 || fresh.Count == 0) return hashes;
@@ -82,6 +101,13 @@ internal sealed partial class Engine
             {
                 // 对面说了散列的，拿手上的来算。
                 if (sizes[size].FirstOrDefault(old => HashOf(old) == wanted) is { } same) hashes[item.Path] = same.Base!.Hash;
+                continue;
+            }
+            // 管不着的地方有什么不去翻，名字也一样的才看一眼。
+            if (item.IsOutside && !sizes[size].Any(old => Paths.Same(Paths.Name(old.Path), Paths.Name(item.Path)))) continue;
+            if (!MayFetch(file.Path, size))
+            {
+                settled.UnionWith(sizes[size].Select(old => old.Path).Append(item.Path));
                 continue;
             }
             try
@@ -130,9 +156,12 @@ internal sealed partial class Engine
         {
             if (isSame && (!agreed.Version.IsSame(file.Version) || !agreed.Version.IsSettled))
             {
+                // 只发的时候，对面改过的不拿：新名字当成新的一篇传，那边原来的留着。
+                if (!IsTaking && agreed.Version.IsSettled && file.Version.IsSettled && pass.SentTo(old.Path).Count == 0) return false;
                 // 对面又改过：先把新内容放进改了名的这一篇，下一趟名字就对得上了。
                 var (theirs, version) = await Fetch(old, file, pass, cancel);
                 var hash = Digest.Version(theirs);
+                if (!IsTaking && hash != agreed.Hash) return false;
                 // 原来那一篇上次已经删掉了，这是后来的人在同一个名字上新写的。
                 if (hash != agreed.Hash && pass.Leaving.Contains(old.Path)) return false;
                 if (hash == agreed.Hash || pass.SentTo(old.Path).Count > 0)
@@ -157,6 +186,7 @@ internal sealed partial class Engine
                 {
                     ledger.Agree(new Ledger.Base(now.Path, there, agreed.Hash, file.Version), null);
                     ledger.Forget(old.Path);
+                    Journal?.Add(StepKind.Moved, old.Path, now.Path);
                 }, Withdrawing(mine, pass)));
                 return true;
             }
@@ -170,6 +200,7 @@ internal sealed partial class Engine
                 ledger.Agree(next, null, isSame ? isSure ? [] : [sent] : pass.SentTo(old.Path).Select(one => one with { Path = now.Path }));
                 ledger.Forget(old.Path);
             });
+            Journal?.Add(StepKind.Moved, old.Path, now.Path);
             return true;
 
             // 先记下新名字上会是哪一份：对面改成了、这边没等到回音就断了，以后又接着写的，才知道从哪里合起。
@@ -212,7 +243,7 @@ internal sealed partial class Engine
         if (old is not { Base: { } agreed, Local: { } local } || now.Remote is not { } file) return false;
         try
         {
-            folder.Move(local, file.Path);
+            folder.Move(local, file.Path, isForced: true);
             folder.Tidy(Paths.Folder(local));
         }
         catch (Exception error) when (error is Trouble or Folder.Changed)
@@ -223,10 +254,16 @@ internal sealed partial class Engine
         // 本地改过的不等：断在这里，说好的还在旧名字下面，新名字上的就没有原来的可比了。
         if (old.Hash != agreed.Hash) ledger.Together(Record);
         else Note(pass, Record);
+        Journal?.Add(StepKind.Moved, old.Path, now.Path);
         return true;
 
         void Record()
         {
+            if (now.IsOutside)
+            {
+                ledger.Forget(old.Path);
+                return;
+            }
             ledger.Agree(new Ledger.Base(now.Path, file.Path, agreed.Hash, version), null, isSame ? [] : pass.SentTo(old.Path).Select(one => one with { Path = now.Path }));
             ledger.Forget(old.Path);
         }

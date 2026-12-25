@@ -151,6 +151,23 @@ internal sealed partial class Shelf
         }
     }
 
+    /// <summary>本地没有文件的那几个（附件还没取），只在树上挪。</summary>
+    public void Shift(string old, string now, bool isFolder, PlaceId place)
+    {
+        lock (gate)
+        {
+            var all = isFolder ? FilesOf(place).All(old) : FilesOf(place).Node(old) is { } own ? [own] : [];
+            if (isFolder) PutFolder(now, place);
+            foreach (var node in all) Put(node with { Path = Text.Links.Moved(node.Path, old, now) }, place);
+            foreach (var paper in papers.Values.Where(paper => paper.Place == place).ToList())
+            {
+                if (Text.Links.Moved(paper.Path, old, now) is var goal && goal != paper.Path) Keep(paper with { Path = goal });
+            }
+            Drop(old, place);
+            At(place).Links = null;
+        }
+    }
+
     /// <summary>整个文件夹挪过去了。<paramref name="there"/> 是挪完以后里面有什么。</summary>
     public void RenameFolder(string old, string now, Folder.Listing there, PlaceId place)
     {

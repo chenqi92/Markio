@@ -17,6 +17,9 @@ public sealed record FileNode(string Path, FileKind Kind)
     /// <summary>云盘里的，还没下载到这台电脑上。</summary>
     public bool IsAway { get; init; }
 
+    /// <summary>同步的来源里有、还没取到这台设备上的附件，用 <see cref="ILibrary.Fetch(string, PlaceId, IProgress{Fetched}?, CancellationToken)"/> 取。大小说不上来的是负的。</summary>
+    public bool IsLater { get; init; }
+
     /// <summary>代码工程里的依赖和产物：在树里，不进书架和搜索。</summary>
     internal bool IsAside { get; init; }
 
@@ -27,7 +30,7 @@ public sealed record FileNode(string Path, FileKind Kind)
 
     public string File => Paths.Name(Path);
 
-    internal static FileNode Of(Folder.Item item) => new(item.Path, KindOf(item.Path)) { Size = item.Size, Modified = item.Modified, IsAway = item.IsAway };
+    internal static FileNode Of(Folder.Item item) => new(item.Path, KindOf(item.Path)) { Size = item.Size, Modified = item.Modified, IsAway = item.IsAway, IsLater = item.IsLater };
 
     internal static string ShownName(string path) => Paths.IsDoc(path) && Paths.Extension(path).Length == 2 ? Paths.Stem(path) : Paths.Name(path);
 

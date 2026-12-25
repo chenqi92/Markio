@@ -3,11 +3,12 @@ using System.Text;
 namespace Markio;
 
 /// <summary>S3 和照着它做的那些：MinIO、R2、阿里云、腾讯云。</summary>
-internal sealed class S3 : IRemote
+internal sealed class S3 : IRemote, IBrowsing
 {
     private readonly S3Signer signer;
     private readonly string bucket, prefix;
     private readonly ITransport transport;
+    private readonly Origin.S3 origin;
 
     /// <summary>桶名放在主机名里，还是放在路径里。有的只认前一种。</summary>
     private volatile bool isHostStyle;
@@ -23,6 +24,7 @@ internal sealed class S3 : IRemote
         var folder = string.Join('/', prefix.Split('/', StringSplitOptions.RemoveEmptyEntries));
         (this.bucket, this.prefix, this.transport) = (bucket, folder.Length == 0 ? "" : folder + "/", transport);
         isHostStyle = signer.IsHosted;
+        origin = new Origin.S3(endpoint.OriginalString, region, bucket, folder, keyId);
         Identity = $"s3|{endpoint.GetLeftPart(UriPartial.Authority)}|{bucket}|{this.prefix}|{keyId}";
     }
 
@@ -170,6 +172,37 @@ internal sealed class S3 : IRemote
     public Task<RemoteVersion> Move(string from, string to, RemoteVersion version, RemoteTraits traits, CancellationToken cancel) =>
         throw Refused.No(TroubleCode.Other, "S3 不能直接换名字");
 
+    // 连上之前挑文件夹
+
+    public async Task<IReadOnlyList<CloudFolder>> Folders(CancellationToken cancel) => await Styled(async () =>
+    {
+        var (all, seen, token) = (new List<string>(), new HashSet<string>(), (string?)null);
+        do
+        {
+            var query = HttpAsk.Table(("list-type", "2"), ("encoding-type", "url"), ("max-keys", "1000"), ("prefix", prefix), ("delimiter", "/"));
+            if (token is not null) query["continuation-token"] = token;
+            var reply = await Send("GET", "", query, HttpAsk.Table(), null, cancel);
+            if (reply.Status != 200) throw Trouble.Of(Refusal(reply, "看有哪些文件夹"), "这个桶");
+            if (S3Page.Read(reply.Body) is not { } page || !page.IsWhole(bucket, prefix)) throw new Trouble(TroubleCode.BadServer, "服务器给的文件列表不完整");
+            all.AddRange(page.Folders.Where(one => one.StartsWith(prefix, StringComparison.Ordinal)).Select(one => one[prefix.Length..].Trim('/')));
+            token = page.Next;
+            if (token is not null && !seen.Add(token)) throw new Trouble(TroubleCode.BadServer, "服务器给的文件列表翻不完");
+        }
+        while (token is not null);
+        return (IReadOnlyList<CloudFolder>)[.. all.Where(name => name.Length > 0 && !Skipped.Hides(name)).Distinct().Order(Paths.Sorting).Select(name => new CloudFolder(name, Inside(name)))];
+    });
+
+    /// <summary>桶里没有真的文件夹，照各家网页上的做法放一个斜杠结尾的空东西，别的软件也看得见。</summary>
+    public async Task<CloudFolder> MakeFolder(string name, CancellationToken cancel)
+    {
+        if (name.Contains('/') || !Paths.IsSound(name)) throw new Trouble(TroubleCode.InvalidName, name.Length == 0 ? "要有个名字" : $"“{name}”不能当文件夹的名字");
+        if ((await Folders(cancel)).Any(one => Paths.Same(one.Name, name))) throw new Trouble(TroubleCode.Exists, $"已经有“{name}”了");
+        var reply = await Send("PUT", $"{prefix}{name}/", HttpAsk.Table(), HttpAsk.Table(), [], cancel);
+        return reply.IsDone ? new CloudFolder(name, Inside(name)) : throw Refusal(reply, $"新建文件夹“{name}”");
+    }
+
+    private Origin Inside(string name) => origin with { Prefix = Paths.Join(origin.Prefix, name) };
+
     // 试
 
     public void Recall(RemoteTraits traits)
@@ -179,24 +212,7 @@ internal sealed class S3 : IRemote
 
     public async Task<RemoteTraits> Probe(bool isWriting, CancellationToken cancel)
     {
-        try
-        {
-            await List(cancel);
-        }
-        catch (Trouble first) when (!isHostStyle && !first.IsAway && first.Code != TroubleCode.BadCredentials)
-        {
-            // 不认路径写法的，说法五花八门，干脆换另一种写法再试一次。
-            isHostStyle = true;
-            try
-            {
-                await List(cancel);
-            }
-            catch (Trouble)
-            {
-                isHostStyle = false;
-                throw first;
-            }
-        }
+        await Styled(() => List(cancel));
         if (!isWriting) return new RemoteTraits { IsHostStyle = isHostStyle };
         return await Answers.Agreed(traits => traits is { GuardsWrites: true, GuardsRemoval: true, TellsTag: true }, async () =>
         {
@@ -214,6 +230,28 @@ internal sealed class S3 : IRemote
                 await Drop(key, cancel);
             }
         });
+    }
+
+    /// <summary>不认路径写法的，说法五花八门，干脆换另一种写法再试一次。</summary>
+    private async Task<T> Styled<T>(Func<Task<T>> work)
+    {
+        try
+        {
+            return await work();
+        }
+        catch (Trouble first) when (!isHostStyle && !first.IsAway && first.Code is not (TroubleCode.BadCredentials or TroubleCode.Untrusted))
+        {
+            isHostStyle = true;
+            try
+            {
+                return await work();
+            }
+            catch (Trouble)
+            {
+                isHostStyle = false;
+                throw first;
+            }
+        }
     }
 
     private async Task Drop(string key, CancellationToken cancel)

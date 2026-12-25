@@ -4,13 +4,14 @@ namespace Markio;
 
 /// <summary>WebDAV：NAS、Nextcloud、坚果云，和各种把网盘转成 WebDAV 的工具。</summary>
 /// <remarks>这类服务器说的和做的常常不一样，所以只信实测（见 <see cref="Probe"/>）和写完以后的核对。</remarks>
-internal sealed partial class WebDav : IRemote
+internal sealed partial class WebDav : IRemote, IBrowsing
 {
     public const string Draft = ".markio-tmp-";
 
     private readonly string home;
     private readonly Server server;
     private readonly Login login;
+    private readonly string user;
 
     /// <summary>确定有的文件夹，写新文件时不用再建。</summary>
     private readonly ConcurrentDictionary<string, bool> folders = new(Paths.It);
@@ -22,12 +23,13 @@ internal sealed partial class WebDav : IRemote
 
     public WebDav(Uri address, string user, string password, ITransport transport, int width = 4)
     {
-        this.width = width;
+        (this.width, this.user) = (width, user);
         home = address.GetComponents(UriComponents.SchemeAndServer | UriComponents.Path, UriFormat.UriEscaped);
         if (!home.EndsWith('/')) home += "/";
         Identity = $"webdav|{home}|{user}";
         login = new Login(user, password, address.Scheme == "https");
         server = new Server(new Uri(home), transport, login.Sign);
+        post = PostOf(home);
     }
 
     // 请求
@@ -37,7 +39,7 @@ internal sealed partial class WebDav : IRemote
 
     private async Task<HttpReply> Send(string method, Uri url, IReadOnlyDictionary<string, string> headers, byte[]? body, CancellationToken cancel)
     {
-        var ask = new HttpAsk(method, url, headers, body);
+        var ask = new HttpAsk(method, url, IsDeaf ? headers : Named(headers), body);
         var reply = await server.Send(ask, cancel);
         return login.Learn(reply) ? await server.Send(ask, cancel) : reply;
     }
@@ -79,6 +81,20 @@ internal sealed partial class WebDav : IRemote
     /// <summary>读出来的内容和版本一定是同一份：标记对不上时前后各看一眼，中间没变才算。</summary>
     public async Task<(byte[] Data, RemoteVersion Version)> Read(string path, RemoteVersion? listed, CancellationToken cancel)
     {
+        try
+        {
+            return await Get(path, listed, cancel);
+        }
+        catch (Refused)
+        {
+            // 手上的样子旧了：那一夹下一趟要重新看。
+            Stir(path);
+            throw;
+        }
+    }
+
+    private async Task<(byte[] Data, RemoteVersion Version)> Get(string path, RemoteVersion? listed, CancellationToken cancel)
+    {
         var doing = $"取“{path}”";
         var reply = await Send("GET", Url(path), HttpAsk.Table(), null, cancel);
         if (reply.Status is not (200 or 204)) throw reply.IsDone ? new Trouble(TroubleCode.BadServer, $"{doing}：服务器给的不是整个文件") : reply.Refusal(doing);
@@ -101,12 +117,12 @@ internal sealed partial class WebDav : IRemote
 
     // 写
 
-    public async Task<RemoteVersion> Write(byte[] data, string path, RemoteVersion? old, RemoteTraits traits, CancellationToken cancel)
+    public Task<RemoteVersion> Write(byte[] data, string path, RemoteVersion? old, RemoteTraits traits, CancellationToken cancel) => Stirring(path, async () =>
     {
         var doing = $"存“{path}”";
         var canSwap = traits.CanSwap(old);
         var isGuarded = canSwap || traits.Guards(old);
-        await MakeFolder(Paths.Folder(path), cancel);
+        await MakeRoom(Paths.Folder(path), cancel);
         // 紧挨着写才看，中间隔得越久越可能有人插进来。
         if (!isGuarded) await Check(path, old, cancel);
         if (!canSwap && (isGuarded || !traits.CanMove))
@@ -135,7 +151,7 @@ internal sealed partial class WebDav : IRemote
             throw;
         }
         return await Confirm(path, data, cancel);
-    }
+    });
 
     /// <summary>自己放的草稿，删不掉也不要紧。</summary>
     private async Task Drop(string draft, CancellationToken cancel)
@@ -174,37 +190,38 @@ internal sealed partial class WebDav : IRemote
         return data.AsSpan().StartsWith(now) ? throw new Trouble(TroubleCode.BadServer, $"“{path}”没有写全，下次再传") : RemoteVersion.Unknown;
     }
 
-    private async Task MakeFolder(string path, CancellationToken cancel)
+    /// <summary>上面几层没有的一起建。</summary>
+    private async Task MakeRoom(string path, CancellationToken cancel)
     {
         if (path.Length == 0 || folders.ContainsKey(path)) return;
-        await MakeFolder(Paths.Folder(path), cancel);
+        await MakeRoom(Paths.Folder(path), cancel);
         var reply = await Send("MKCOL", Url(path, isFolder: true), HttpAsk.Table(), null, cancel);
         // 405 是已经有了。有的服务器对已经有的文件夹也说别的，问一眼才知道。
         if (!reply.IsDone && reply.Status != 405 && (await Ask(Url(path, isFolder: true), 0, cancel)).Status != 207) throw reply.Refusal($"新建文件夹“{path}”");
         folders[path] = true;
     }
 
-    public async Task Remove(string path, RemoteVersion version, RemoteTraits traits, CancellationToken cancel)
+    public Task Remove(string path, RemoteVersion version, RemoteTraits traits, CancellationToken cancel) => Stirring(path, async () =>
     {
         var tag = traits.GuardsRemoval ? version.Condition : null;
         if (tag is null)
         {
-            if (await Look(path, cancel) is not { } now) return;
+            if (await Look(path, cancel) is not { } now) return 0;
             if (!version.IsSame(now)) throw Refused.Changed();
         }
         var reply = await Send("DELETE", Url(path), tag is null ? HttpAsk.Table() : HttpAsk.Table(("If-Match", tag)), null, cancel);
-        if (reply.Status is 404 or 410) return;
-        if (!reply.IsDone || reply.Status == 207) throw reply.Refusal($"删“{path}”");
-    }
+        if (reply.Status is 404 or 410) return 0;
+        return !reply.IsDone || reply.Status == 207 ? throw reply.Refusal($"删“{path}”") : 0;
+    });
 
-    public async Task<RemoteVersion> Move(string from, string to, RemoteVersion version, RemoteTraits traits, CancellationToken cancel)
+    public Task<RemoteVersion> Move(string from, string to, RemoteVersion version, RemoteTraits traits, CancellationToken cancel) => Stirring(from, () => Stirring(to, async () =>
     {
-        await MakeFolder(Paths.Folder(to), cancel);
+        await MakeRoom(Paths.Folder(to), cancel);
         await Check(from, version, cancel);
         if (!traits.GuardsNewMove) await Check(to, null, cancel);
         var reply = await Send("MOVE", Url(from), HttpAsk.Table(("Destination", Url(to).AbsoluteUri), ("Overwrite", "F")), null, cancel);
         if (!reply.IsDone || reply.Status == 207) throw reply.Refusal($"给“{from}”换名字");
         // 换名字以后的版本不好问准，下一趟读出来比过再记。
         return RemoteVersion.Unknown;
-    }
+    }));
 }

@@ -28,9 +28,10 @@ internal sealed partial class Engine
     /// 取来的攒够一批再记：真的磁盘上落一次盘要好几毫秒，几千篇不能一篇一次。断在中间，没再改过的下次一比内容就认得；
     /// 改过的认不得，所以攒到这么久也记一次，去取大文件、往对面写以前也先记好。
     /// </summary>
-    private void Note(Pass pass, Action record)
+    /// <param name="isLoose">断在中间没记上也不要紧的，都可以攒。</param>
+    private void Note(Pass pass, Action record, bool isLoose = false)
     {
-        if (!remote.IsExact)
+        if (!remote.IsExact && !isLoose)
         {
             record();
             return;
@@ -109,6 +110,7 @@ internal sealed partial class Engine
         {
             return (same, file.Version with { Size = same.Length });
         }
+        if (!MayFetch(file.Path, file.Version.Size)) throw new Postponed();
         return await remote.Read(file.Path, file.Version, cancel);
     }
 
@@ -141,7 +143,8 @@ internal sealed partial class Engine
     /// <summary>接下来要从对面取的，照要取的先后。</summary>
     private IEnumerable<RemoteFile> Wanted(IEnumerable<Item> items, Pass pass) =>
         from item in items
-        where item.Remote is not null && item.Base?.IsAt(item.Remote) != true && !pass.Held.Contains(item.Path)
+        where IsTaking && item.Remote is not null && item.Base?.IsAt(item.Remote) != true && !pass.Held.Contains(item.Path)
+        where !IsLater(item, pass) && MayFetch(item.Remote!.Path, item.Remote.Version.Size)
         where (item.Local is not null || HasRoom(item.Remote!.Path)) && !pass.Twins.ContainsKey(item.Remote!.Version.Hash ?? "") && Ready(item, item.Remote!, pass) is null
         select item.Remote;
 

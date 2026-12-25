@@ -25,6 +25,9 @@ internal sealed partial class Folder(string root, bool? hasWindowsRules = null)
     /// <summary>怎么认出还没下载的，只有测试才换：别的系统上造不出这种文件。</summary>
     public Func<FileSystemInfo, bool> Away { get; init; } = Disk.IsAway;
 
+    /// <summary>磁盘上没有、名字却占着的：附件还没取下来。新放进来的不能叫这个名字。</summary>
+    public Func<string, bool> Reserved { get; set; } = _ => false;
+
     /// <summary>按名字找磁盘上的那一个。也只有测试才换，好在别的系统上装成不分大小写的磁盘。</summary>
     public Func<string, string> Locate { get; init; } = file => file;
 
@@ -33,7 +36,8 @@ internal sealed partial class Folder(string root, bool? hasWindowsRules = null)
 
     /// <param name="Stamp">大小和时间拼在一起，没变就不用重读。</param>
     /// <param name="IsAway">云盘里的，还没下载到这台电脑上。只列出来，不主动去读。</param>
-    public sealed record Item(string Path, long Size, string Stamp, DateTimeOffset Modified, bool IsAway = false);
+    /// <param name="IsLater">对面有、说好了先不取的附件。磁盘上没有它，读不到。</param>
+    public sealed record Item(string Path, long Size, string Stamp, DateTimeOffset Modified, bool IsAway = false, bool IsLater = false);
 
     public sealed class Listing
     {

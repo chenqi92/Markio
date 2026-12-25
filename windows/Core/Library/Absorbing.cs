@@ -16,7 +16,7 @@ internal sealed partial class Engine
     {
         var (sent, hash) = (pass.SentTo(item.Path), item.Hash);
         var agreed = new Ledger.Base(item.Path, there, Digest.Version(theirs), version);
-        var isMine = agreed.Hash == hash || agreed.Hash == item.Base?.Hash || sent.Exists(one => one.Mine == agreed.Hash || IsHalf(one, theirs));
+        var isMine = agreed.Hash == hash || agreed.Hash == item.Base?.Hash || sent.Exists(one => one.Mine == agreed.Hash && !IsBack(one) || IsHalf(one, theirs, pass));
         if (!isMine)
         {
             // 没有说好的那一版可比，就拿本地的比。
@@ -29,12 +29,17 @@ internal sealed partial class Engine
         // 本地没有换过内容的，可以攒一会儿再记。
         if (isMine) Note(pass, () => ledger.Agree(agreed, TextOf(theirs, item.Path), remaining));
         else ledger.Agree(agreed, TextOf(theirs, item.Path), remaining);
+        if (outcome.Pulled is not null) Journal?.Add(StepKind.Taken, item.Path);
+        if (outcome.Clash is { } clash) Journal?.Add(StepKind.Split, clash);
         return (agreed, hash);
+
+        // 我写好以后又收过别处的，现在对面正好和我那一次写的一字不差：是别处把后来添的删掉了，不是还停在我那一次。对面挡得住同时写的才敢这么说。
+        bool IsBack(Ledger.Sent one) => one.IsHeard && pass.Traits.Protects(version) && item.Base is { } old && !sent.Exists(other => other.Mine == old.Hash);
     }
 
-    /// <summary>断在半路的那一次，对面留下了前半截。有的来源不会有一半：短了就是真的有人删了。</summary>
-    private bool IsHalf(Ledger.Sent sent, byte[] theirs) =>
-        !remote.IsExact && !sent.IsHeard && ledger.Text(sent.Mine) is { } mine && mine.Length > theirs.Length && mine.AsSpan().StartsWith(theirs);
+    /// <summary>断在半路的那一次，对面留下了前半截。整个写好才换上去的不会有一半：短了就是真的有人删了结尾。</summary>
+    private bool IsHalf(Ledger.Sent sent, byte[] theirs, Pass pass) =>
+        !remote.IsExact && pass.Traits.MayTear && !sent.IsHeard && ledger.Text(sent.Mine) is { } mine && mine.Length > theirs.Length && mine.AsSpan().StartsWith(theirs);
 
     /// <summary>挡不住同时写的服务器上，还得继续盯着的那几次。</summary>
     private List<Ledger.Sent> Remaining(List<Ledger.Sent> sent, RemoteVersion version, Pass pass)
@@ -51,13 +56,13 @@ internal sealed partial class Engine
     private Traces.Start StartOf(Item item, byte[] theirs, List<Ledger.Sent> sent, Pass pass)
     {
         var now = Words(theirs);
-        var heard = sent.FindAll(one => one.IsHeard);
-        foreach (var (at, one) in heard.Index())
+        foreach (var (at, one) in sent.Index())
         {
+            if (!one.IsHeard) continue;
             // 看不懂的没法逐字比，宁可多留一份。
             if (Old(one.Before) is not { } before || Old(one.Mine) is not { } mine || now is null) return new Traces.Start.Overrun(one.Before);
-            // 后来我自己又写过去、已经没有那一行了的，是我换掉的，不是被盖掉的：当成盖掉，换掉的又会回来。
-            if (Traces.Missing(before, mine, now).Keys.Any(line => heard[(at + 1)..].TrueForAll(later => Old(later.Mine) is not { } next || Traces.Holds(next, line)))) return new Traces.Start.Overrun(one.Before);
+            // 后来我自己又写过去、已经没有那一行了的，是我换掉的，不是被盖掉的：当成盖掉，换掉的又会回来。那一次有没有回音都一样，本来就是不要它了。
+            if (Traces.Missing(before, mine, now).Keys.Any(line => sent[(at + 1)..].TrueForAll(later => Old(later.Mine) is not { } next || Traces.Holds(next, line)))) return new Traces.Start.Overrun(one.Before);
         }
         var unheard = sent.FindAll(one => !one.IsHeard);
         foreach (var one in unheard.AsEnumerable().Reverse())

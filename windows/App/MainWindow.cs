@@ -44,7 +44,7 @@ internal sealed partial class MainWindow : Window
     private MainWindow(Wardrobe wardrobe, IMemory memory, MainWindow? first)
     {
         (this.wardrobe, this.memory, this.first) = (wardrobe, memory, first);
-        library = first?.library ?? new(Platform.Home, Platform.Files, Environment.MachineName, Platform.Secrets);
+        library = first?.library ?? new(Platform.Home, Platform.Files, Environment.MachineName, Platform.Secrets, Platform.Network);
         model = first?.model.Branch() ?? new AppModel(library, memory) { IsDesk = true, Diagrams = new Markio.Writing.Diagrams(Platform.Artist), Assistant = new Assistant(Platform.Home, Platform.Secrets, memory) };
         adder = new AddPlace(this, model);
         // 头一次往一个地方发，先说清楚发去哪里。
@@ -92,6 +92,12 @@ internal sealed partial class MainWindow : Window
         };
         if (first is not null) return;
         NetworkChange.NetworkAddressChanged += Connected;
+        // 睡着以后挂着的早就断了，先放下；醒来重新挂上，再看一遍。
+        Platform.Dozing(isAsleep => DispatcherQueue.TryEnqueue(() =>
+        {
+            library.Front(!isAsleep && (isSeen || others.Exists(it => it.isSeen)));
+            if (!isAsleep) library.Wake();
+        }));
         _ = model.Attempt(Begin);
     }
 

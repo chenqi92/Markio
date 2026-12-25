@@ -18,20 +18,25 @@ internal sealed partial class Engine
     /// </summary>
     /// <param name="found">别的新冒出来的。</param>
     /// <param name="follow">对面跟着改名，返回改成了没有。</param>
-    private async Task FollowStrays(List<Item> gone, List<Item> found, Pass pass, Func<Item, Item, Task<bool>> follow)
+    /// <param name="carry">对面不会改名、挪的时候又改过的：新的写过去，旧的删掉。</param>
+    private async Task FollowStrays(List<Item> gone, List<Item> found, Pass pass, Func<Item, Item, Task<bool>> follow, Func<Item, Item, Task<bool>> carry)
     {
-        var (known, moves) = (ledger.Strays(), ledger.Moves());
-        var waiting = pass.Strays.ToDictionary(item => item.Path, Paths.It);
+        var known = ledger.Strays();
+        if (pass.Strays.Count + known.Count == 0) return;
+        var (moves, waiting) = (ledger.Moves(), pass.Strays.ToDictionary(item => item.Path, Paths.It));
         // 原来就有的那个位置换了内容，也可能是挪过去盖掉的：和谁一模一样才算，只是像的不算，多半是草稿自己改了几句。
-        var fresh = pass.Strays.FindAll(item => known.GetValueOrDefault(item.Path) != item.Hash);
+        var fresh = pass.Strays.FindAll(item => known.GetValueOrDefault(item.Path) != item.Print && !IsOld(item));
         if (IsWriting && gone.Count > 0 && waiting.Count > 0)
         {
+            // 不归这里管的平常不读，真有东西少了，才看看是不是它。
+            foreach (var item in fresh) if (item is { IsOutside: true, IsAway: false } && gone.Exists(old => MayBe(old, item))) item.Hash = Quietly(item.Local!) is { } data ? Digest.Version(data) : null;
+            fresh.RemoveAll(item => item.Hash is null);
             var left = new List<Item>();
             // 应用里挪的说得准，不用猜。
             foreach (var old in gone)
             {
-                if (!moves.TryGetValue(old.Path, out var there) || !waiting.TryGetValue(there, out var now) || !CanHold(now) && now.Hash != old.Base!.Hash) left.Add(old);
-                else if (now.Hash == old.Base!.Hash && !now.IsUnclear) await Take(old, now);
+                if (!moves.TryGetValue(old.Path, out var there) || !waiting.TryGetValue(there, out var now) || now.Hash is null || !CanHold(now) && now.Hash != old.Base!.Hash) left.Add(old);
+                else if (now.Hash == old.Base!.Hash && !now.IsUnclear || now.IsOutside) await Take(old, now);
                 else if (now.IsUnclear) left.Add(old);
                 else
                 {
@@ -54,14 +59,21 @@ internal sealed partial class Engine
             }
         }
         // 认出来是挪过去的先不记，没推成的下一趟还要认得。
-        ledger.SetStrays(known, waiting.ToDictionary(one => one.Key, one => one.Value.Hash!, Paths.It));
+        ledger.SetStrays(known, waiting.ToDictionary(one => one.Key, one => one.Value.Print, Paths.It));
 
-        bool CanHold(Item item) => batch!.Objection(Paths.Composed(item.Local!), item.Size) is null;
+        bool CanHold(Item item) => remote.Objection(Paths.Composed(item.Local!), item.Size) is null;
+
+        // 上一趟还归这里管、或者那时候就在的，不是刚挪过去的。
+        bool IsOld(Item item) => item.IsOutside && (pass.Released.Contains(item.Path) || pass.Before.GetValueOrDefault(item.Path)?.Stamp == item.Stamp);
+
+        bool MayBe(Item old, Item item) => old.Base!.Version.Size is var size && (size < 0 || size == item.Size) || Paths.Same(Paths.Name(old.Path), Paths.Name(item.Path))
+            || moves.GetValueOrDefault(old.Path) is { } there && Paths.Same(there, item.Path);
 
         async Task Take(Item old, Item now)
         {
             waiting.Remove(now.Path);
-            if (!await follow(old, now)) Leave(old, now);
+            if (now.Hash == old.Base!.Hash && await follow(old, now)) return;
+            if (!now.IsOutside || !await carry(old, now)) Leave(old, now);
         }
 
         void Leave(Item old, Item now)
@@ -70,6 +82,40 @@ internal sealed partial class Engine
             pass.Kept[old.Path] = now.Path;
             pass.Renamed.Add(old.Path);
         }
+    }
+
+    /// <summary>挪到了不归这台设备管的地方：新的那份写到对面同一个位置，旧的才删。以后就不管它了。</summary>
+    private async Task<bool> Carry(Item old, Item now, Pass pass, CancellationToken cancel)
+    {
+        if (old is not { Base: { } agreed, Remote: { } file } || now.Local is not { } local) return false;
+        var there = Paths.Composed(local);
+        // 对面又改过的先不动，两份都在。
+        if (!agreed.IsAt(file) || remote.Objection(there, now.Size) is not null) return false;
+        var data = folder.Read(local);
+        if (batch is not null)
+        {
+            await remote.Write(data, there, null, pass.Traits, cancel);
+            await remote.Remove(file.Path, file.Version, pass.Traits, cancel);
+            pass.Basket.Add(new Staged(old.Path, () => { }, () =>
+            {
+                ledger.Forget(old.Path);
+                Journal?.Add(StepKind.Moved, old.Path, now.Path);
+            }, () => { }) { There = there, Hash = now.Hash! });
+            return true;
+        }
+        try
+        {
+            await remote.Write(data, there, null, pass.Traits, cancel);
+        }
+        catch (Refused refused) when (refused.IsChanged && MayFetch(there, now.Size))
+        {
+            // 上次写到一半断了的，那里也许已经是这一份。
+            if (Digest.Version((await remote.Read(there, null, cancel)).Data) != now.Hash) return false;
+        }
+        await remote.Remove(file.Path, file.Version, pass.Traits, cancel);
+        ledger.Forget(old.Path);
+        Journal?.Add(StepKind.Moved, old.Path, now.Path);
+        return true;
     }
 
     /// <summary>内容一样的配成对。几个都一样的，挑位置最像的：一整夹挪过去，后半截的路是一样的。</summary>

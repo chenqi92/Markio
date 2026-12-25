@@ -30,6 +30,9 @@ internal sealed class RemoteListing
     /// <summary>没列成的文件夹、说不清的文件，和原因。那里面的不能当成没有了。</summary>
     public Dictionary<string, string> Unseen { get; } = Paths.Table<string>();
 
+    /// <summary>这次没打开的文件夹。里面有什么说不上来。</summary>
+    public HashSet<string> Closed { get; } = Paths.Set();
+
     /// <summary>该看的都看到了，<see cref="Unseen"/> 里只有说好不碰的：链接、快捷方式、名字放不下的。</summary>
     public bool IsWhole { get; init; }
 
@@ -207,4 +210,5 @@ internal static class Remotes
 [JsonSerializable(typeof(List<Star>))]
 [JsonSerializable(typeof(List<Marks.Visited>))]
 [JsonSerializable(typeof(Session))]
+[JsonSerializable(typeof(Dictionary<string, Vouched.Voucher>))]
 internal sealed partial class Shapes : JsonSerializerContext;

@@ -97,6 +97,7 @@ internal sealed partial class Folder
         var source = Trashed(found.Date.UtcDateTime, found.Path);
         foreach (var name in Paths.Numbered(path))
         {
+            if (Reserved(name)) continue;
             var isBack = Change(name, file =>
             {
                 if (Disk.Look(file) is not null) return false;

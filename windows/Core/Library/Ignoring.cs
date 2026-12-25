@@ -136,16 +136,31 @@ internal sealed class Ignoring
 
     public bool IsEmpty => rules.Count == 0;
 
+    /// <summary>只指这一个文件夹的一行。名字里有特别意思的字前面加反斜杠。</summary>
+    public static string Only(string folder) => $"/{string.Concat(folder.Select(unit => unit is '*' or '?' or '[' or ']' or '\\' ? $"\\{unit}" : $"{unit}"))}/";
+
     public static byte[][] Levels(string path) => [.. path.Split('/').Select(part => Encoding.UTF8.GetBytes(part))];
 
     /// <summary>这个文件是不是不要的。后写的说了算；上面的文件夹不要了，里面的挑不回来。</summary>
-    public bool Holds(string path)
+    public bool Holds(string path) => Holds(path, isItFolder: false);
+
+    /// <summary>这个文件夹是不是整个都不要。</summary>
+    public bool HoldsFolder(string path) => Holds(path, isItFolder: true);
+
+    /// <summary>只看最后这一级是不是写明不要的，上面几层的另外问。</summary>
+    public bool Hits(string path, bool isFolder)
+    {
+        var levels = Levels(path);
+        return rules.FindLast(rule => (isFolder || !rule.IsOnly) && rule.Holds(levels)) is { IsBack: false };
+    }
+
+    private bool Holds(string path, bool isItFolder)
     {
         if (IsEmpty) return false;
         var levels = Levels(path);
         for (var depth = 1; depth <= levels.Length; depth++)
         {
-            var isFolder = depth < levels.Length;
+            var isFolder = isItFolder || depth < levels.Length;
             if (rules.FindLast(rule => (isFolder || !rule.IsOnly) && rule.Holds(levels.AsSpan(0, depth))) is { IsBack: false }) return true;
         }
         return false;

@@ -27,6 +27,9 @@ internal sealed record Pace
     /// <summary>挂着等的，挂了这么久才说变了，是真的有人在改。</summary>
     public TimeSpan Steady { get; init; } = TimeSpan.FromSeconds(10);
 
+    /// <summary>对面会说哪里变了的，隔这么久还是要全看一遍。</summary>
+    public TimeSpan Whole { get; init; } = TimeSpan.FromMinutes(5);
+
     /// <summary>刚叫醒过，这么久之内不再从头来。</summary>
     public TimeSpan Doze { get; init; } = TimeSpan.FromSeconds(10);
 }
@@ -56,11 +59,27 @@ internal sealed class Site
     /// <summary>递给对面的凭据。令牌会换，全应用只能有这一个在换。</summary>
     public Key? Key { get; set; }
 
+    private Task changing = Task.CompletedTask;
+
+    /// <summary>接连改设置的排着队来。用完放手，下一个才轮得到。</summary>
+    public async Task<IDisposable> Queue()
+    {
+        var (before, mine) = (changing, new TaskCompletionSource());
+        changing = mine.Task;
+        await before;
+        return new Turn(mine);
+    }
+
+    private sealed class Turn(TaskCompletionSource mine) : IDisposable
+    {
+        public void Dispose() => mine.TrySetResult();
+    }
+
     /// <summary>正换到别的地方去，这会儿不看也不同步。</summary>
     public bool IsSwapping { get; set; }
 
-    /// <summary>密码不对，在等人来填。</summary>
-    public bool IsLockedOut => Status.Kind == TroubleCode.BadCredentials;
+    /// <summary>密码不对、证书不认，在等人来。</summary>
+    public bool IsLockedOut => Status.Kind is TroubleCode.BadCredentials or TroubleCode.Untrusted;
 
     /// <summary>仓库大得这台电脑放不下。再试也一样，还每次都要拉几百 MB，等人来点。</summary>
     public bool IsOverfull { get; set; }
@@ -79,6 +98,17 @@ internal sealed class Site
     /// <summary>挂着等对面说变了的那一条。</summary>
     public Chore? Listening { get; set; }
 
+    /// <summary>挂得好好的，对面一变就会说，不用隔一会儿就自己去看。</summary>
+    public bool IsHearing { get; set; }
+
+    /// <summary>一秒一秒地数还要歇多久的。</summary>
+    public Chore? Ticking { get; set; }
+
+    public Journal? Journal { get; set; }
+
+    /// <summary>正单独取着的附件，几个地方一起要的是同一次。</summary>
+    public Dictionary<string, Bringing> Bringing { get; } = Paths.Table<Bringing>();
+
     /// <summary>它自己说过歇一会儿再挂的，到什么时候。</summary>
     public long ListenAgain { get; set; }
     public FolderWatch? Watch { get; set; }
@@ -93,11 +123,12 @@ internal sealed class Site
     /// <summary>全停下来，等手上的收好尾。</summary>
     public async Task Rest()
     {
-        List<Chore> all = [.. Minding, .. new[] { Waiting, Recheck, Resume, Listening }.OfType<Chore>()];
+        List<Chore> all = [.. Minding, .. new[] { Waiting, Recheck, Resume, Listening, Ticking }.OfType<Chore>()];
+        List<Task> brought = [.. Bringing.Values.Select(one => one.Stopped())];
         Doze();
-        (Waiting, Recheck, Resume, Listening) = (null, null, null, null);
+        (Waiting, Recheck, Resume, Listening, Ticking, IsHearing) = (null, null, null, null, null, false);
         foreach (var chore in all) chore.Cancel();
-        await Task.WhenAll(Syncs.Stop(), Surveys.Stop());
+        await Task.WhenAll([Syncs.Stop(), Surveys.Stop(), .. brought]);
         foreach (var chore in all) await chore.Ended();
         // 正换着令牌的，等新的存好：旧的已经作废，丢了就要重新登录。没有回音的不一直等。
         if (Key is { } key) await Task.WhenAny(key.Settled(), Task.Delay(TimeSpan.FromSeconds(5)));
@@ -110,7 +141,8 @@ internal sealed class Site
 /// 全部来源的家底。原件永远是文件夹里的 Markdown，这里的目录和索引都能从文件重新算出来。
 /// </summary>
 /// <remarks>除了 <see cref="Records"/> 和 <see cref="Hub"/>，别的只在 <see cref="Lane"/> 上动。</remarks>
-internal sealed class Sites(string home, string files, string device, ISecretStore secrets, ITransport transport, Pace pace)
+/// <param name="transport">给了就都走它，不然每处来源各走各的。</param>
+internal sealed class Sites(string home, string files, string device, ISecretStore secrets, ITransport? transport, Pace pace, INetwork network)
 {
     private const string Synced = "synced";
 
@@ -126,7 +158,16 @@ internal sealed class Sites(string home, string files, string device, ISecretSto
     /// <summary>登录换来的，照拿来时的样子找正用着的那一个。</summary>
     private readonly Dictionary<string, Key> grants = [];
 
-    public SignIn SignIn { get; } = new(transport);
+    public Vouched Vouched => vouched ??= new Vouched(home);
+    private Vouched? vouched;
+
+    public Wires Wires => wires ??= new Wires(transport, Vouched);
+    private Wires? wires;
+
+    public INetwork Network => network;
+
+    public SignIn SignIn => signIn ??= new SignIn(Wires.Plain);
+    private SignIn? signIn;
 
     public Lane Lane { get; } = new();
     public Hub Hub { get; } = new();
@@ -188,6 +229,7 @@ internal sealed class Sites(string home, string files, string device, ISecretSto
     {
         foreach (var site in all?.Values.AsEnumerable() ?? []) site.Ledger?.Dispose();
         records?.Dispose();
+        wires?.Dispose();
         (transport as IDisposable)?.Dispose();
     }
 
@@ -235,7 +277,18 @@ internal sealed class Sites(string home, string files, string device, ISecretSto
         await Task.WhenAll(All.Values.ToList().Select(site => site.Rest()));
     }
 
-    public Folder FolderOf(PlaceId place) => Site(place).Folder ??= Roster.FolderOf(Entry(place));
+    public Folder FolderOf(PlaceId place)
+    {
+        var site = Site(place);
+        if (site.Folder is { } ready) return ready;
+        site.Folder = Roster.FolderOf(Entry(place));
+        // 没取的附件磁盘上看不见，名字却是占着的：新放进来的不能叫一样的名字。
+        Passing.Try(() =>
+        {
+            if (LedgerOf(place) is { } ledger) site.Folder.Reserved = path => ledger.LaterAt(path) is not null;
+        });
+        return site.Folder;
+    }
 
     /// <summary>要往里写的时候用。</summary>
     public Folder Writable(PlaceId place)
@@ -267,7 +320,8 @@ internal sealed class Sites(string home, string files, string device, ISecretSto
         if (!IsRemote(place)) return null;
         if (site.Ledger is { } ready) return ready;
         var ledger = site.Ledger = OpenLedger(place);
-        if (LastSynced(ledger) is { } last) Update(place, status => status with { LastSynced = last });
+        var later = ledger.Laters().Count;
+        Update(place, status => status with { LastSynced = LastSynced(ledger) ?? status.LastSynced, Later = later });
         return ledger;
     }
 
@@ -290,12 +344,30 @@ internal sealed class Sites(string home, string files, string device, ISecretSto
         LedgerOf(place)?.Move(all);
     }
 
-    public IRemote? Remote(Origin origin, string secret) => origin.Remote(secret, transport);
+    /// <summary>只认是哪一处，不连。</summary>
+    public string? IdentityOf(Origin origin) => origin.Remote("", Wires.Plain)?.Identity;
 
-    public IRemote? Remote(Origin origin, Key key) => origin.Remote(key.Secret, transport, key);
+    /// <summary>还没定下来的，另拉一根线去问一句，问完就断。</summary>
+    public async Task<T> Briefly<T>(Origin origin, Key key, Func<IRemote, Task<T>> work)
+    {
+        var wire = Wires.Make(origin);
+        try
+        {
+            return await work(origin.Remote(key.Secret, wire, key) ?? throw new Trouble(TroubleCode.BadServer, "没有填服务器地址"));
+        }
+        catch (Refused refused)
+        {
+            throw refused.Trouble;
+        }
+        finally
+        {
+            Wires.Close(wire);
+        }
+    }
 
     /// <summary>一层一层点着挑文件夹用的。</summary>
-    public IBrowsing Browse(Origin origin, Key key) => Remote(origin, key) as IBrowsing ?? throw new Trouble(TroubleCode.Other, "这种来源不能点着挑文件夹");
+    public Task<T> Browse<T>(Origin origin, Key key, Func<IBrowsing, Task<T>> work) =>
+        Briefly(origin, key, remote => work(remote as IBrowsing ?? throw new Trouble(TroubleCode.Other, "这种来源不能点着挑文件夹")));
 
     /// <summary>这一处正用着的凭据，没有就说清楚。</summary>
     public Key KeyFor(PlaceId place) => KeyOf(place) ?? throw new Trouble(TroubleCode.BadCredentials, $"这台电脑上没有“{Place(place).Name}”的密码，重新填一次就好");
@@ -306,15 +378,57 @@ internal sealed class Sites(string home, string files, string device, ISecretSto
         if (site.Engine is { } ready) return ready;
         var about = Place(place);
         var ledger = LedgerOf(place) ?? throw Unknown();
-        var remote = Remote(about.Origin, KeyFor(place)) ?? throw Unknown();
+        var key = KeyFor(place);
+        var remote = about.Origin.Remote(key.Secret, Wires.For(place, about.Origin), key) ?? throw Unknown();
         var records = Records;
         return site.Engine = new Engine(FolderOf(place), remote, ledger, device)
         {
             IsWriting = !about.IsReadOnly,
+            Habits = about.Habits,
+            IsMetered = () => network.IsMetered,
+            Journal = JournalOf(place),
+            // 勾过的文件夹在别处改了名，设置跟着改。引擎在后台，名单只在这条道上动。
+            Rechoose = habits => Lane.Run(() =>
+            {
+                if (Find(place) == site) Change(Place(place) with { Habits = habits });
+                return Task.CompletedTask;
+            }),
             Gap = pace.Gap,
             Keep = (path, old) => records.Keep(old, path, place),
             Progress = (done, all) => Tell(place, done, all),
         };
+    }
+
+    /// <summary>同步记录。账号、令牌不许写进去。</summary>
+    public Journal JournalOf(PlaceId place)
+    {
+        var site = Site(place);
+        return site.Journal ??= new Journal(LedgerOf(place) ?? throw Unknown(), () => DateTimeOffset.UtcNow, () => Hidden(site, Place(place).Origin));
+    }
+
+    private static IEnumerable<string> Hidden(Site site, Origin origin)
+    {
+        if (site.Key is { } key)
+        {
+            if (Grant.Of(key.Secret) is not { Inside: var inside }) yield return key.Secret;
+            else foreach (var word in (string?[])[inside.Access, inside.Refresh, inside.Account]) if (word is not null) yield return word;
+        }
+        if (origin switch { Origin.WebDav dav => dav.User, Origin.S3 s3 => s3.KeyId, Origin.Git git => git.User, Origin.Dropbox box => box.Account, _ => "" } is { Length: > 0 } user) yield return user;
+    }
+
+    /// <summary>名字不分大小写的：这台设备的磁盘，或者对面。</summary>
+    public bool IsCaseBlind(PlaceId place) => FolderOf(place).IsCaseBlind || Place(place).Origin is Origin.OneDrive or Origin.Dropbox;
+
+    /// <summary>应用里给一整夹改了名：勾过、去掉过的还是它，里面没取的附件也跟着走。</summary>
+    public void MoveFolder(string old, string now, PlaceId place)
+    {
+        if (LedgerOf(place) is not { } ledger) return;
+        ledger.MoveLaters(ledger.LatersIn(old).Select(one => (one.Path, now + Paths.Composed(one.Path)[Paths.Composed(old).Length..])));
+        var about = Place(place);
+        if (Engine.Renamed(about.Habits, old, now, IsCaseBlind(place)) is not { } next) return;
+        Change(about with { Habits = next });
+        ledger.SetLines(Ledger.FollowedFact, ledger.Lines(Ledger.FollowedFact).Append(old));
+        Site(place).Engine?.Adopt(next);
     }
 
     /// <summary>做到第几件了。几件的不说；几千件的时候，一件说一次也太吵。</summary>
@@ -369,4 +483,46 @@ internal sealed class Sites(string home, string files, string device, ISecretSto
     }
 
     private static string SecretName(PlaceId place) => $"place-{place}";
+}
+
+/// <summary>单独取着的一个附件。要的人都不要了才停。</summary>
+internal sealed class Bringing(Func<CancellationToken, Action<long, long?>, Task> work)
+{
+    private readonly CancellationTokenSource stop = new();
+    private readonly List<Action<long, long?>> ears = [];
+    private Task? task;
+    private int count;
+
+    /// <summary>取完了，或者停了。</summary>
+    public bool IsOver => task is null or { IsCompleted: true } || stop.IsCancellationRequested;
+
+    /// <summary>只在 <see cref="Lane"/> 上叫。</summary>
+    public async Task Join(Action<long, long?>? hear, CancellationToken cancel)
+    {
+        count++;
+        if (hear is not null) lock (ears) ears.Add(hear);
+        task ??= work(stop.Token, Tell);
+        try
+        {
+            await task.WaitAsync(cancel);
+        }
+        finally
+        {
+            if (hear is not null) lock (ears) ears.Remove(hear);
+            if (--count == 0) stop.Cancel();
+        }
+    }
+
+    private void Tell(long done, long? all)
+    {
+        Action<long, long?>[] now;
+        lock (ears) now = [.. ears];
+        foreach (var hear in now) hear(done, all);
+    }
+
+    public Task Stopped()
+    {
+        stop.Cancel();
+        return task is null ? Task.CompletedTask : Crowd.Ended(task);
+    }
 }

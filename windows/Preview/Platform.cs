@@ -77,6 +77,12 @@ internal static class Platform
 
     public static Fonts Fonts { get; } = new(InstalledFonts(), kind => kind switch { "serif" => "Noto Serif CJK SC", "monospace" => "DejaVu Sans Mono", _ => "Noto Sans CJK SC" });
     public static ISecretStore Secrets { get; } = new Pocket();
+    public static INetwork Network { get; } = new PlainNetwork();
+
+    public static void Dozing(Action<bool> hear)
+    {
+    }
+
     public static Writing.IDiagramArtist Artist { get; } = new Drawer();
     public static string Home { get; } = Path.Combine(root, "home");
     public static string Files { get; } = Path.Combine(root, "files");

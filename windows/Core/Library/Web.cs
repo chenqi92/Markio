@@ -5,47 +5,100 @@ using System.Text;
 
 namespace Markio;
 
-/// <summary>真的走网络。</summary>
+/// <summary>真的走网络。每处来源一个，认过的证书不串到别处去。</summary>
 internal sealed class Web : ITransport, IStreams, IDisposable
 {
-    private readonly HttpClient client;
+    /// <summary>连到一台主机一个端口的，和最近一次不放行的证书。</summary>
+    private sealed class Line : IDisposable
+    {
+        public required HttpClient Client { get; init; }
+        public CertificateQuestion? Doubt { get; set; }
+
+        public void Dispose() => Client.Dispose();
+    }
+
+    private readonly Lock gate = new();
+    private readonly Dictionary<string, Line> lines = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Vouched? vouched;
 
     /// <summary>这么久没有动静就算断了。整个要多久不限，大文件慢慢来。</summary>
     private readonly TimeSpan patience;
 
     /// <summary>再大的不收，免得把内存撑满。</summary>
     private readonly long most;
+    private bool isShut;
 
-    public Web(TimeSpan? patience = null, long most = 512 << 20)
+    /// <param name="vouched">系统不信的证书可以问人的，问过记在这里。不给就是一概不认。</param>
+    public Web(TimeSpan? patience = null, long most = 512 << 20, Vouched? vouched = null)
     {
         this.most = most;
         this.patience = patience ?? TimeSpan.FromSeconds(30);
-        client = new HttpClient(new SocketsHttpHandler
-        {
-            AllowAutoRedirect = false,
-            UseCookies = false,
-            AutomaticDecompression = DecompressionMethods.None,
-            // 比等回应的短一点，好分清是敲不开门，还是进了门等不到回应。
-            ConnectTimeout = this.patience * 2 / 3,
-            // 换了网络、换了地址，老连接别一直用下去。
-            PooledConnectionLifetime = TimeSpan.FromMinutes(5),
-            // 摘要认证要把账号和对面报的名字原样写在头里，不说清楚的话中文发不出去、读进来是乱码。
-            RequestHeaderEncodingSelector = (_, _) => Encoding.UTF8,
-            ResponseHeaderEncodingSelector = (_, _) => Encoding.UTF8,
-        }) { Timeout = Timeout.InfiniteTimeSpan };
+        this.vouched = vouched;
     }
 
-    public void Dispose() => client.Dispose();
+    /// <summary>系统信哪些根证书。只有测试才换。</summary>
+    public System.Security.Cryptography.X509Certificates.X509ChainPolicy? Chain { get; init; }
+
+    /// <summary>
+    /// 核对证书的那一步只知道主机名，不知道端口，所以要问人的一个端口一条线。别的共用一条。
+    /// </summary>
+    private Line LineTo(Uri url)
+    {
+        var at = vouched is not null && url.Scheme == "https" ? url.Authority : "";
+        lock (gate)
+        {
+            ObjectDisposedException.ThrowIf(isShut, this);
+            if (lines.TryGetValue(at, out var ready)) return ready;
+            var handler = new SocketsHttpHandler
+            {
+                AllowAutoRedirect = false,
+                UseCookies = false,
+                AutomaticDecompression = DecompressionMethods.None,
+                // 比等回应的短一点，好分清是敲不开门，还是进了门等不到回应。
+                ConnectTimeout = patience * 2 / 3,
+                // 换了网络、换了地址，老连接别一直用下去。
+                PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+                // 摘要认证要把账号和对面报的名字原样写在头里，不说清楚的话中文发不出去、读进来是乱码。
+                RequestHeaderEncodingSelector = (_, _) => Encoding.UTF8,
+                ResponseHeaderEncodingSelector = (_, _) => Encoding.UTF8,
+            };
+            if (Chain is not null) handler.SslOptions.CertificateChainPolicy = Chain;
+            var line = new Line { Client = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan } };
+            if (at.Length > 0)
+            {
+                handler.SslOptions.RemoteCertificateValidationCallback = (_, certificate, chain, errors) =>
+                {
+                    if (certificate is null) return false;
+                    using var copy = new System.Security.Cryptography.X509Certificates.X509Certificate2(certificate);
+                    // 握手就停在这里，请求一个字节都还没发。
+                    line.Doubt = vouched!.Judge(url.IdnHost, url.Port, copy, errors, chain);
+                    return line.Doubt is null;
+                };
+            }
+            return lines[at] = line;
+        }
+    }
+
+    public void Dispose()
+    {
+        lock (gate)
+        {
+            isShut = true;
+            foreach (var line in lines.Values) line.Dispose();
+            lines.Clear();
+        }
+    }
 
     public async Task<HttpReply> Send(HttpAsk ask, CancellationToken cancel)
     {
         var patience = ask.Patience ?? this.patience;
         using var idle = CancellationTokenSource.CreateLinkedTokenSource(cancel);
         idle.CancelAfter(patience);
+        var line = LineTo(ask.Url);
         try
         {
             using var request = Request(ask, () => idle.CancelAfter(patience));
-            using var reply = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, idle.Token);
+            using var reply = await line.Client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, idle.Token);
             var body = await Body(reply, () => idle.CancelAfter(patience), idle.Token);
             var headers = HttpAsk.Table();
             foreach (var (name, values) in reply.Headers.NonValidated) headers[name] = values.ToString();
@@ -62,9 +115,10 @@ internal sealed class Web : ITransport, IStreams, IDisposable
         }
         catch (HttpRequestException error)
         {
-            throw Explain(error);
+            throw Explain(error, line.Doubt);
         }
-        catch (IOException error)
+        // 刚接通对面就挂断的，系统有时不包一层，直接扔出来。
+        catch (Exception error) when (error is IOException or SocketException)
         {
             throw new Trouble(TroubleCode.Offline, "网络断了", error);
         }
@@ -72,6 +126,7 @@ internal sealed class Web : ITransport, IStreams, IDisposable
 
     public async Task<HttpFlow> Open(HttpAsk ask, TimeSpan patience, CancellationToken cancel)
     {
+        var client = LineTo(ask.Url).Client;
         var idle = new CancellationTokenSource();
         HttpResponseMessage? reply = null;
         try
@@ -119,7 +174,8 @@ internal sealed class Web : ITransport, IStreams, IDisposable
         {
             throw Explain(error);
         }
-        catch (IOException error)
+        // 刚接通对面就挂断的，系统有时不包一层，直接扔出来。
+        catch (Exception error) when (error is IOException or SocketException)
         {
             throw new Trouble(TroubleCode.Offline, "网络断了", error);
         }
@@ -153,6 +209,7 @@ internal sealed class Web : ITransport, IStreams, IDisposable
         {
             tick();
             body.Write(chunk, 0, size);
+            Arriving.Tell(body.Length, reply.Content.Headers.ContentLength);
             if (body.Length > most) throw TooLarge();
         }
         return body.ToArray();
@@ -160,8 +217,13 @@ internal sealed class Web : ITransport, IStreams, IDisposable
 
     private static Trouble TooLarge() => new(TroubleCode.TooLarge, "对面的文件太大，这台电脑放不下");
 
-    private static Trouble Explain(HttpRequestException error)
+    /// <param name="doubt">系统不信、正等着人认的那一张。</param>
+    private static Trouble Explain(HttpRequestException error, CertificateQuestion? doubt = null)
     {
+        if (error.HttpRequestError == HttpRequestError.SecureConnectionError && doubt is not null)
+        {
+            return new Trouble(TroubleCode.Untrusted, doubt.IsChanged ? $"{doubt.Address} 换了证书，先停下来了" : $"系统不信 {doubt.Address} 的证书", error) { Certificate = doubt };
+        }
         var socket = (error.InnerException as SocketException)?.SocketErrorCode;
         var (code, why) = error.HttpRequestError switch
         {
@@ -195,5 +257,20 @@ internal sealed class Web : ITransport, IStreams, IDisposable
             length = data.Length;
             return true;
         }
+    }
+}
+
+/// <summary>单独取一个大文件时，来了多少说一声。跟着这一次取的走，中间隔着几层都听得见。</summary>
+internal static class Arriving
+{
+    private static readonly AsyncLocal<Action<long, long?>?> ear = new();
+
+    public static void Tell(long done, long? all) => ear.Value?.Invoke(done, all);
+
+    /// <summary>做 <paramref name="work"/> 的时候，来了多少都告诉 <paramref name="hear"/>。</summary>
+    public static async Task Heard(Action<long, long?> hear, Func<Task> work)
+    {
+        ear.Value = hear;
+        await work();
     }
 }

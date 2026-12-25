@@ -156,6 +156,9 @@ public sealed partial class AppModel
             case LibraryEvent.Incoming incoming:
                 Tell(incoming.Doc);
                 break;
+            case LibraryEvent.Arrived arrived:
+                foreach (var editor in Editors.ToList()) if (editor.Card.Place == arrived.Place) editor.Pictures.Came(arrived.Path);
+                break;
             case LibraryEvent.Status status when Places.Any(it => it.Id == status.Place):
                 await Attempt(async () =>
                 {

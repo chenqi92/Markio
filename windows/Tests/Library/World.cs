@@ -11,6 +11,9 @@ internal sealed partial class World : IDisposable
 {
     public static readonly string[] Names = ["茶.md", "读书/水经注.md", "网络/旁路由.md", "日记/12-22.md", "图/草图.bin", "清单.md", "读书/a & b # 100% c.md", "Cafe\u0301.md"];
 
+    /// <summary>附件多几个，<see cref="isRuled"/> 时才用：没取的多半是它们。</summary>
+    private static readonly string[] Loaded = [.. Names, "图/照片.bin", "图/深/细节.bin", "归档/旧图.bin", "网络/拓扑.bin", "照片.bin"];
+
     /// <summary>只差大小写的几个，<see cref="isMixed"/> 时才用。</summary>
     private static readonly string[] Twins = ["Tea.md", "tea.md", "Notes/Wine.md", "notes/wine.md", "notes/Milk.md", "Notes/Milk.md", "清单.md", "图/A.bin"];
 
@@ -19,6 +22,10 @@ internal sealed partial class World : IDisposable
         public Scratch Disk { get; } = new();
         public Scratch Books { get; } = new();
         public Folder Folder => IsBlind ? Blind.Over(Disk.Root) : new(Disk.Root);
+
+        /// <summary>这台怎么同步，<see cref="isRuled"/> 时一直在换。</summary>
+        public Habits Habits { get; set; } = new();
+        public bool IsMetered { get; set; }
 
         /// <summary>在这台设备上算不算同一个名字。</summary>
         public bool IsSame(string one, string other) => Paths.Same(one, other) || IsBlind && Blind.IsSame(one, other);
@@ -62,9 +69,16 @@ internal sealed partial class World : IDisposable
     /// </summary>
     private readonly bool isPlain;
 
-    public World(ulong seed, Func<Func<DateTimeOffset>, IFakeServer> server, bool losesBooks = false, bool isMixed = false, bool isPlain = false)
+    /// <summary>每台的设置一直在换：方向、勾哪些文件夹、不要哪些、附件什么时候取。最后都换回平常的，两边还得一样，一个字不少。</summary>
+    private readonly bool isRuled;
+
+    /// <summary>换过几次设置，点开取过几个附件。</summary>
+    public int Changes { get; private set; }
+    public int Brought { get; private set; }
+
+    public World(ulong seed, Func<Func<DateTimeOffset>, IFakeServer> server, bool losesBooks = false, bool isMixed = false, bool isPlain = false, bool isRuled = false)
     {
-        (dice, this.server, this.losesBooks, this.isMixed, this.isPlain) = (new Dice(seed), server(clock.Now), losesBooks, isMixed, isPlain);
+        (dice, this.server, this.losesBooks, this.isMixed, this.isPlain, this.isRuled) = (new Dice(seed), server(clock.Now), losesBooks, isMixed, isPlain, isRuled);
         IsBatched = this.server is FakeGit;
         devices = [new("手机", isMixed && this.server is FakeCloud), new("电脑", isMixed), new("平板", isMixed)];
     }
@@ -151,7 +165,7 @@ internal sealed partial class World : IDisposable
     {
         clock.Pass(dice.Roll(1, 4_999) / 1_000.0);
         var device = devices[who];
-        var (names, files) = (isMixed ? Twins : Names, device.Disk.All());
+        var (names, files) = (isMixed ? Twins : isRuled ? Loaded : Names, device.Disk.All());
         var (wanted, roll) = (names[dice.Roll(0, names.Length - 1)], dice.Roll(0, 99));
         if (isPlain)
         {
@@ -252,7 +266,62 @@ internal sealed partial class World : IDisposable
     private (Engine, Ledger) Open(int who, ITransport transport)
     {
         var ledger = new Ledger(devices[who].Books.File("同步.sqlite"));
-        return (new Engine(devices[who].Folder, server.Over(transport), ledger, devices[who].Name) { Width = 1, Now = clock.Now, Rest = (_, _) => Task.CompletedTask }, ledger);
+        var device = devices[who];
+        return (new Engine(device.Folder, server.Over(transport), ledger, device.Name)
+        {
+            Width = 1, Now = clock.Now, Rest = (_, _) => Task.CompletedTask, Habits = device.Habits, IsMetered = () => device.IsMetered, Journal = new Journal(ledger, clock.Now, () => []), Rechoose = habits =>
+            {
+                Log.Add($"{device.Name}：跟着改名，勾 {habits.Folders.ToString().Replace('\n', ' ')} 不要 {habits.Ignored.Replace('\n', ' ')}");
+                device.Habits = habits;
+                return Task.CompletedTask;
+            },
+        }, ledger);
+    }
+
+    private string[] Shelves => isMixed ? ["Notes", "notes", "图", ""] : ["读书", "网络", "日记", "图", "归档", ""];
+
+    /// <summary>换一台的设置。</summary>
+    private void Rule()
+    {
+        var device = devices[dice.Roll(0, devices.Count - 1)];
+        var folders = FolderTicks.All;
+        for (var times = dice.Roll(0, 3); times > 0; times--) folders = folders.With(Shelves[dice.Roll(0, Shelves.Length - 1)], Percent(40));
+        device.Habits = new Habits
+        {
+            Direction = (Direction)new[] { 0, 0, 0, 1, 2 }[dice.Roll(0, 4)], Folders = folders, Ignored = new[] { "", "", "*.bin\n", "日记/\n", isMixed ? "Notes/\n" : "读书/水*\n", "清单.md\n" }[dice.Roll(0, 5)],
+            Attachments = (Attaching)new[] { 0, 1, 2, 2, 2 }[dice.Roll(0, 4)],
+        };
+        device.IsMetered = Percent(40);
+        Changes++;
+        Log.Add($"{device.Name}：设置换成 {device.Habits.Direction} 勾 {folders.ToString().Replace('\n', ' ')} 不要 {device.Habits.Ignored.Trim()} 附件 {device.Habits.Attachments} {(device.IsMetered ? "算流量" : "")}");
+    }
+
+    /// <summary>点开一个没取的附件，或者给它挪个地方。</summary>
+    private async Task Touch()
+    {
+        var who = dice.Roll(0, devices.Count - 1);
+        var (engine, ledger) = Open(who, server);
+        using var _ = ledger;
+        if (ledger.Laters() is not { Count: > 0 } laters) return;
+        var one = laters[dice.Roll(0, laters.Count - 1)];
+        if (Percent(40))
+        {
+            var goal = $"{Shelves[dice.Roll(0, Shelves.Length - 1)]}/挪过 {dice.Roll(0, 9)}.bin".TrimStart('/');
+            if (ledger.LaterAt(goal) is not null || devices[who].Disk.Text(goal) is not null) return;
+            Log.Add($"{devices[who].Name}：没取的 {one.Path} → {goal}");
+            ledger.MoveLaters([(one.Path, goal)]);
+            return;
+        }
+        Log.Add($"{devices[who].Name}：点开 {one.Path}");
+        try
+        {
+            await engine.Bring(one.Path, default);
+            Brought++;
+        }
+        catch (Exception error) when (error is Trouble or Refused)
+        {
+            Log.Add($"    没取成：{error.Message}");
+        }
     }
 
     private void BreakNetwork(int odds)
@@ -358,6 +427,7 @@ internal sealed partial class World : IDisposable
     /// <summary>网络好了，也没人再改，轮流同步到没事可做。</summary>
     private async Task Calm()
     {
+        foreach (var device in devices) device.IsMetered = false;
         server.Plan = null;
         Log.Add("—— 网络好了 ——");
         for (var round = 0; round < 40; round++)
@@ -378,12 +448,15 @@ internal sealed partial class World : IDisposable
                     Log.Add($"{devices[who].Name}：取回 {string.Join('、', report.Pulled.Order())} 副本 {string.Join('、', report.Clashes)} 等确认 {string.Join('、', report.Held)}");
                 }
                 if (report.Stopped is { } stopped) throw new InvalidOperationException($"网络正常时停了：{stopped.Message}");
-                // 对面有两个只差大小写的，不分大小写的那台放不下，说出来就好。
-                foreach (var path in devices[who].IsBlind ? report.Troubles.Keys.Where(path => HasTwin(path) && report.Troubles[path].Contains("只差大小写")).ToList() : [])
+                // 对面有两个只差大小写的，不分大小写的那台放不下，说出来就好。只收的、有一夹不管的，本地那一个传不上去，也会这样挡着；设置换回来就好了。
+                var isPartial = isRuled && devices[who].Habits != new Habits { Attachments = Attaching.All };
+                foreach (var path in devices[who].IsBlind ? report.Troubles.Keys.Where(path => (HasTwin(path) || isPartial) && report.Troubles[path].Contains("只差大小写")).ToList() : [])
                 {
                     Log.Add($"{devices[who].Name}：{path} {report.Troubles[path]}");
                     report.Troubles.Remove(path);
                 }
+                // 挪到不同步的地方又改过的，对面那份一直留着，一直说，不算没完没了。
+                if (isRuled) foreach (var path in report.Troubles.Where(one => one.Value.Contains("还留着") || one.Value.Contains("没有挪过去")).Select(one => one.Key).ToList()) report.Troubles.Remove(path);
                 if (round > 25 && report.Troubles.Count > 0) throw new InvalidOperationException($"有文件一直同步不了：{string.Join('、', report.Troubles)}");
                 if (report.DidWork || report.Held.Count > 0 || report.Troubles.Count > 0) isQuiet = false;
             }
@@ -393,6 +466,24 @@ internal sealed partial class World : IDisposable
     }
 
     private bool HasTwin(string path) => server.All.Keys.Any(other => !Paths.Same(other, path) && Blind.IsSame(other, path));
+
+    /// <summary>设置还没换回来的时候：都同步的那几台，归它管的和对面一样；写过的字，对面没有的，总在哪一台上。</summary>
+    private void CheckRuled()
+    {
+        var there = server.All;
+        foreach (var (who, device) in devices.Index())
+        {
+            if (device.Habits.Direction != Direction.Both) continue;
+            using var ledger = new Ledger(device.Books.File("同步.sqlite"));
+            var (here, laters) = (device.Disk.All(), Paths.Set(ledger.Laters().Select(one => one.There)));
+            // 挪到了不管的地方、原来那份还留着的，本地没有。
+            var odd = here.Keys.Union(there.Keys, Paths.It).Where(path => device.Habits.Holds(path) && !laters.Contains(path) && here.GetValueOrDefault(path) != there.GetValueOrDefault(path))
+                .Where(path => here.ContainsKey(path) || !ledger.Bases().ContainsKey(path)).ToList();
+            if (odd.Count > 0) throw new InvalidOperationException($"设置还在时，{device.Name}（{who}）管着的和对面不一样：{string.Join('、', odd)}");
+        }
+        var lost = alive.Except(there.Values.Concat(devices.SelectMany(device => device.Disk.All().Values)).SelectMany(Tokens)).Order().ToList();
+        if (lost.Count > 0) throw new InvalidOperationException($"设置还在时就丢了 {string.Join('、', lost)}");
+    }
 
     private void Check()
     {
@@ -417,8 +508,7 @@ internal sealed partial class World : IDisposable
             // 合不上、留了两份的，删掉的那一行在另一份里，不算。
             IsClean = there.Count == 3;
             var back = dead.Intersect(there.Values.SelectMany(Tokens)).Order().ToList();
-            // WebDAV 写完没核实成的那半分钟里，少了的一律当成被盖掉、宁可多留（Engine.Crossing），一百个种子里有四五个会这样；字没丢，也没有写两遍。
-            if (IsClean && server is not FakeDav && back.Count > 0) throw new InvalidOperationException($"删掉的又回来了 {string.Join('、', back)}");
+            if (IsClean && back.Count > 0) throw new InvalidOperationException($"删掉的又回来了 {string.Join('、', back)}");
         }
         if (server is FakeCloud { Wrong: { IsEmpty: false } wrong }) throw new InvalidOperationException(string.Join('\n', wrong));
     }
@@ -430,12 +520,22 @@ internal sealed partial class World : IDisposable
         {
             for (var times = dice.Roll(0, 3); times > 0; times--) Edit(dice.Roll(0, devices.Count - 1));
             Shuffle();
+            if (isRuled && Percent(35)) Rule();
+            if (isRuled && Percent(50)) await Touch();
             Watch("人改的");
             if (Percent(50)) BreakNetwork(20);
             else server.Plan = null;
             await SyncSome();
         }
         await Calm();
+        if (isRuled)
+        {
+            // 只差大小写的混着用时，哪一个算哪一个要看各自的磁盘，这里不细分，换回来以后再查。
+            if (!isMixed) CheckRuled();
+            Log.Add("—— 设置都换回平常的 ——");
+            foreach (var device in devices) device.Habits = new Habits { Attachments = Attaching.All };
+            await Calm();
+        }
         Check();
     }
 }

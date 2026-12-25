@@ -12,6 +12,8 @@ internal sealed partial class Docs
     public async Task Trash(string path, PlaceId place)
     {
         var (records, files, id) = (Records, sites.Writable(place), Records.Shelf.IdAt(Paths.Check(path), place));
+        // 没取下来的先取：回收站里要真的有它，才找得回来。取不来的就不删。
+        await keeper.Fetch([path], place, null, CancellationToken.None);
         sites.Allow([path], place);
         if (id is { } known) binned.Add(known);
         try
@@ -36,6 +38,7 @@ internal sealed partial class Docs
     {
         var (records, files) = (Records, sites.Writable(place));
         Paths.Check(path);
+        if (sites.LedgerOf(place)?.LatersIn(path) is { Count: > 0 } laters) await keeper.Fetch([.. laters.Select(one => one.Path)], place, null, CancellationToken.None);
         await keeper.Surveyed(place);
         var inside = records.Shelf.FilesUnder(path, place);
         var known = inside.Select(one => records.Shelf.IdAt(one, place)).OfType<DocId>().ToList();
@@ -198,6 +201,7 @@ internal sealed partial class Docs
     {
         var records = Records;
         Paths.Check(path);
+        CheckHere(path, place);
         var isNew = await sites.Writable(place).Run(folder =>
         {
             var old = folder.Overwrite(data, path);
@@ -214,6 +218,7 @@ internal sealed partial class Docs
     {
         Paths.Check(path);
         if (sites.LooseOf(place) is { } file) return Task.Run(() => Disk.Read(file.Near(path), $"“{Paths.Name(path)}”"));
+        CheckHere(path, place);
         return sites.FolderOf(place).Run(folder => folder.Read(path));
     }
 }

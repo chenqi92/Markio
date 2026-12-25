@@ -62,7 +62,9 @@ public sealed record Cell(Span Range, CellAlign Align, string Words, Values<Dres
 }
 
 /// <summary>整段的一张图。高是 0 的取不到，不占地方。</summary>
-public sealed record Picture(string Target, string Label = "", double Width = 0, double Height = 0, bool IsInk = false);
+/// <param name="IsLater">附件还没取到这台设备上：不是没有了，点一下就取。</param>
+/// <param name="Percent">正取着的，取到了百分之几。没在取是空的。</param>
+public sealed record Picture(string Target, string Label = "", double Width = 0, double Height = 0, bool IsInk = false, bool IsLater = false, int? Percent = null);
 
 /// <summary>一行怎么画。生成以后不再变，两份一样的才真的相等。</summary>
 public sealed record LineLook

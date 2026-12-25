@@ -184,22 +184,34 @@ internal sealed partial class FakeS3(FakeS3.Manner? given = null, string prefix 
     {
         var asked = ask.Url.Query.TrimStart('?').Split('&').Select(one => one.Split('=', 2)).ToDictionary(one => Percent.Decode(one[0])!, one => Percent.Decode(one[1])!);
         var keys = stored.Keys.Where(key => key.StartsWith(asked["prefix"], StringComparison.Ordinal)).ToList();
+        if (asked.ContainsKey("delimiter")) return Shelf(keys, asked["prefix"]);
         var from = asked.TryGetValue("continuation-token", out var token) ? int.Parse(token[3..], CultureInfo.InvariantCulture) : 0;
         var some = keys.Skip(from).Take(Mood.Page).ToList();
-        return Page(some, from + some.Count < keys.Count ? $"页/={from + some.Count}" : null);
+        return Page(some, from + some.Count < keys.Count ? $"页/={from + some.Count}" : null, asked["prefix"]);
+    }
+
+    /// <summary>只看一层：直接在里面的，和里面有哪些文件夹。</summary>
+    private HttpReply Shelf(List<string> keys, string start)
+    {
+        var folders = keys.Select(key => key[start.Length..]).Where(rest => rest.Contains('/')).Select(rest => start + rest[..(rest.IndexOf('/') + 1)]).Distinct().ToList();
+        var own = keys.Where(key => !key[start.Length..].Contains('/')).ToList();
+        var xml = $"<?xml version=\"1.0\"?>\n<ListBucketResult><Name>{Bucket}</Name><Prefix>{Plain(start)}</Prefix><KeyCount>{own.Count + folders.Count}</KeyCount><EncodingType>url</EncodingType><IsTruncated>false</IsTruncated>"
+            + string.Concat(own.Select(key => $"<Contents><Key>{Plain(key)}</Key><LastModified>{stored[key].Modified.UtcDateTime:yyyy-MM-ddTHH:mm:ss.fffZ}</LastModified><ETag>{stored[key].Tag.Replace("\"", "&quot;")}</ETag><Size>{stored[key].Data.Length}</Size></Contents>"))
+            + string.Concat(folders.Select(folder => $"<CommonPrefixes><Prefix>{Plain(folder)}</Prefix></CommonPrefixes>")) + "</ListBucketResult>";
+        return Reply(200, xml.Bytes(), ("content-type", "application/xml"));
     }
 
     /// <summary>名字照要求编过码，空格写成加号。</summary>
-    private HttpReply Page(List<string> keys, string? token)
+    private HttpReply Page(List<string> keys, string? token, string? start = null)
     {
         var items = keys.Select(key => (Key: key, File: stored[key])).Select(one =>
             $"<Contents><Key>{Plain(one.Key)}</Key><LastModified>{one.File.Modified.UtcDateTime:yyyy-MM-ddTHH:mm:ss.fffZ}</LastModified>"
             + $"<ETag>{one.File.Tag.Replace("\"", "&quot;")}</ETag><Size>{one.File.Data.Length}</Size></Contents>");
         var more = token is null ? "" : $"<NextContinuationToken>{token}</NextContinuationToken>";
-        var xml = $"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<ListBucketResult xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><Name>{Bucket}</Name><Prefix>{Plain(prefix + "/")}</Prefix>"
+        var xml = $"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<ListBucketResult xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><Name>{Bucket}</Name><Prefix>{Plain(start ?? prefix + "/")}</Prefix>"
             + $"<KeyCount>{keys.Count}</KeyCount><EncodingType>url</EncodingType><IsTruncated>{(token is null ? "false" : "true")}</IsTruncated>{more}{string.Concat(items)}</ListBucketResult>";
         return Reply(200, xml.Bytes(), ("content-type", "application/xml"));
-
-        static string Plain(string text) => Percent.Encode(text).Replace("%20", "+");
     }
+
+    private static string Plain(string text) => Percent.Encode(text).Replace("%20", "+");
 }

@@ -13,28 +13,47 @@ internal sealed partial class WebDav
         public Dictionary<string, string> Unclear { get; } = [];
     }
 
-    /// <summary>哪一个文件夹没问清楚就记下哪一个，其余照常。</summary>
-    public async Task<RemoteListing> List(CancellationToken cancel)
+    /// <summary>
+    /// 从 <paramref name="start"/> 这几夹往里看，哪一个没问清楚就记下哪一个，其余照常。<paramref name="known"/> 是手上还作数的，看到的也放进去；全在里面的才是整个的样子。
+    /// </summary>
+    private async Task<RemoteListing> Crawl(IEnumerable<string> start, Dictionary<string, Level> known, CancellationToken cancel)
     {
-        var (listing, waiting, known) = (new RemoteListing(), new Stack<string>([""]), 0);
+        var (listing, waiting, count) = (new RemoteListing(), new Stack<string>(start), 0);
         await Crowd.Run<(Level, string?)>(width, () =>
         {
             while (waiting.TryPop(out var folder))
             {
                 // 链接绕了圈的，文件夹会没完没了。
-                if (++known <= 20_000 && folder.Count(unit => unit == '/') < 64) return token => Open(folder, token);
+                if (++count <= 20_000 && folder.Count(unit => unit == '/') < 64) return token => Open(folder, token);
                 listing.Unseen[folder] = "文件夹套得太深";
+                listing.Closed.Add(folder);
             }
             return null;
         }, one =>
         {
             var (level, why) = one;
-            listing.Files.AddRange(level.Files);
-            foreach (var folder in level.Folders) waiting.Push(folder);
-            foreach (var (path, reason) in level.Unclear) listing.Unseen[path] = reason;
-            if (why is not null) listing.Unseen[level.Folder] = why;
+            var folders = Paths.Set(level.Folders);
+            // 以前在、现在不在了的那几夹，里面的也都不在了。
+            if (known.Remove(level.Folder, out var old)) foreach (var gone in old.Folders.Where(folder => !folders.Contains(folder))) Lose(gone);
+            if (why is null) known[level.Folder] = level;
+            else
+            {
+                listing.Unseen[level.Folder] = why;
+                listing.Closed.Add(level.Folder);
+            }
+            foreach (var folder in level.Folders) if (!known.ContainsKey(folder)) waiting.Push(folder);
         }, cancel);
+        foreach (var level in known.Values)
+        {
+            listing.Files.AddRange(level.Files);
+            foreach (var (path, reason) in level.Unclear) listing.Unseen[path] = reason;
+        }
         return listing;
+
+        void Lose(string folder)
+        {
+            if (known.Remove(folder, out var level)) foreach (var inside in level.Folders) Lose(inside);
+        }
     }
 
     private async Task<(Level, string?)> Open(string folder, CancellationToken cancel)
@@ -47,7 +66,7 @@ internal sealed partial class WebDav
         {
             // 最外面都列不出来，或者账号不对、网断了，别的也不用问了。
             var trouble = Trouble.Of(error, "文件夹");
-            if (trouble.IsAway || trouble.Code == TroubleCode.BadCredentials) throw trouble;
+            if (trouble.IsAway || trouble.Code is TroubleCode.BadCredentials or TroubleCode.Untrusted) throw trouble;
             return (new Level(folder), trouble.Message);
         }
     }

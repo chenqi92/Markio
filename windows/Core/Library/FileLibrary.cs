@@ -19,14 +19,21 @@ public sealed class FileLibrary : ILibrary
     private readonly Retitle retitle;
     private readonly HandOff handOff;
 
-    public FileLibrary(string home, string files, string device, ISecretStore secrets) : this(home, files, device, secrets, new Web(), new Pace())
+    /// <param name="network">这台设备现在用的网。不给就都当成不按流量算钱的。</param>
+    public FileLibrary(string home, string files, string device, ISecretStore secrets, INetwork? network = null) : this(home, files, device, secrets, null, new Pace(), network)
     {
     }
 
-    internal FileLibrary(string home, string files, string device, ISecretStore secrets, ITransport transport, Pace pace)
+    /// <param name="transport">给了就都走它，不然每处来源各走各的。</param>
+    internal FileLibrary(string home, string files, string device, ISecretStore secrets, ITransport? transport, Pace pace, INetwork? network = null)
     {
-        sites = new Sites(Path.GetFullPath(home), Path.GetFullPath(files), device, secrets, transport, pace);
+        network ??= new PlainNetwork();
+        sites = new Sites(Path.GetFullPath(home), Path.GetFullPath(files), device, secrets, transport, pace, network);
         keeper = new Keeper(sites);
+        network.Changed += () =>
+        {
+            if (!network.IsMetered) Quietly(keeper.Freed);
+        };
         joining = new Joining(sites, keeper);
         docs = new Docs(sites, keeper);
         lookup = new Lookup(sites, keeper);
@@ -89,24 +96,25 @@ public sealed class FileLibrary : ILibrary
 
     public Task<Grant> SignIn(DeviceCode code, CancellationToken cancel = default) => sites.SignIn.Wait(code, cancel);
 
-    public Task<GitRepo> Survey(Origin.Git origin, string secret, CancellationToken cancel = default) => Do(() =>
-    {
-        var remote = (GitRemote)sites.Remote(origin, sites.KeyFor(secret))!;
-        // 大仓库光是把目录读一遍也要一会儿，别的不能跟着等。
-        return Task.Run(() => remote.Survey(cancel), cancel);
-    });
+    // 大仓库光是把目录读一遍也要一会儿，别的不能跟着等。
+    public Task<GitRepo> Survey(Origin.Git origin, string secret, CancellationToken cancel = default) =>
+        Do(() => sites.Briefly(origin, sites.KeyFor(secret), remote => Task.Run(() => ((GitRemote)remote).Survey(cancel), cancel)));
 
-    public Task<IReadOnlyList<CloudFolder>> Folders(Origin at, string secret, CancellationToken cancel = default) => Do(() => sites.Browse(at, sites.KeyFor(secret)).Folders(cancel));
+    public Task<IReadOnlyList<CloudFolder>> Folders(Origin at, string secret, CancellationToken cancel = default) => Do(() => sites.Browse(at, sites.KeyFor(secret), remote => remote.Folders(cancel)));
 
-    public Task<CloudFolder> MakeFolder(string name, Origin at, string secret, CancellationToken cancel = default) => Do(() => sites.Browse(at, sites.KeyFor(secret)).MakeFolder(name.Trim(), cancel));
+    public Task<CloudFolder> MakeFolder(string name, Origin at, string secret, CancellationToken cancel = default) => Do(() => sites.Browse(at, sites.KeyFor(secret), remote => remote.MakeFolder(name.Trim(), cancel)));
 
-    public Task<IReadOnlyList<CloudFolder>> Folders(Origin at, PlaceId place, CancellationToken cancel = default) => Do(() => sites.Browse(at, sites.KeyFor(place)).Folders(cancel));
+    public Task<IReadOnlyList<CloudFolder>> Folders(Origin at, PlaceId place, CancellationToken cancel = default) => Do(() => sites.Browse(at, sites.KeyFor(place), remote => remote.Folders(cancel)));
 
-    public Task<CloudFolder> MakeFolder(string name, Origin at, PlaceId place, CancellationToken cancel = default) => Do(() => sites.Browse(at, sites.KeyFor(place)).MakeFolder(name.Trim(), cancel));
+    public Task<CloudFolder> MakeFolder(string name, Origin at, PlaceId place, CancellationToken cancel = default) => Do(() => sites.Browse(at, sites.KeyFor(place), remote => remote.MakeFolder(name.Trim(), cancel)));
 
     public Task Retry(PlaceId place) => Do(() => joining.Retry(place));
 
-    public Task<Place> AddRemote(string name, Origin origin, string secret) => Do(() => joining.Remote(name, origin, secret));
+    public Task<Place> AddRemote(string name, Origin origin, string secret, Habits? habits = null) => Do(() => joining.Remote(name, origin, secret, habits));
+
+    public Task Trust(CertificateQuestion question, PlaceId? place = null) => Do(() => joining.Trust(question, place));
+
+    public Task<Likeness> Compare(PlaceId place, Origin origin, string? secret) => Do(() => joining.Compare(place, origin, secret));
 
     public Task Reconnect(PlaceId place, Origin origin, string? secret) => Do(() => joining.Reconnect(place, origin, secret));
 
@@ -117,6 +125,29 @@ public sealed class FileLibrary : ILibrary
     public Task Rename(PlaceId place, string name) => Do(() => joining.Rename(place, name));
 
     public Task SetReadOnly(PlaceId place, bool isReadOnly) => Do(() => joining.SetReadOnly(place, isReadOnly));
+
+    public Task SetHabits(PlaceId place, Habits habits) => Do(() => joining.SetHabits(place, habits));
+
+    public Task<FolderChoices> FolderChoices(PlaceId place) => Do(async () =>
+    {
+        await keeper.Surveyed(place);
+        var (habits, there, shelf) = (sites.Place(place).Habits, sites.LedgerOf(place)?.Folders(), sites.Records.Shelf);
+        return await Task.Run(() => Markio.FolderChoices.Of(habits.Folders, shelf.Tree(place), there));
+    });
+
+    public Task Fetch(string path, PlaceId place, IProgress<Fetched>? progress = null, CancellationToken cancel = default) => Fetch([path], place, progress, cancel);
+
+    public Task Fetch(IReadOnlyList<string> paths, PlaceId place, IProgress<Fetched>? progress = null, CancellationToken cancel = default) => Do(() => keeper.Fetch(paths, place, progress, cancel));
+
+    public Task<IReadOnlyList<SyncPass>> SyncLog(PlaceId place, int most = 100, long? before = null) => Do(IReadOnlyList<SyncPass> () => sites.LedgerOf(place)?.Passes(most, before) ?? []);
+
+    public Task<IReadOnlyList<SyncStep>> SyncLog(PlaceId place, SyncPass pass) => Do(IReadOnlyList<SyncStep> () => sites.LedgerOf(place)?.Steps(pass.Id) ?? []);
+
+    public Task<string> SyncLogText(PlaceId place) => Do(() =>
+    {
+        var (name, ledger) = (sites.Place(place).Name, sites.LedgerOf(place));
+        return Task.Run(() => ledger is null ? "" : SyncText.Of(name, ledger));
+    });
 
     public Task Remove(PlaceId place) => Do(() => joining.Remove(place));
 

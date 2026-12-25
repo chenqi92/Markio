@@ -21,6 +21,9 @@ extension Library {
     public func id(of path: String, in place: Place.ID) async throws -> DocID {
         let path = try Paths.check(path)
         if let known = records.catalog.id(at: path, in: place) { return known }
+        if file(place) == nil, ((try? ledger(place)?.later(at: path)) ?? nil) != nil {
+            return records.catalog.paper(at: path, in: place).id
+        }
         return try await folder(place).run { [records] folder in
             guard let item = folder.item(path) else { throw Trouble(.notFound, "“\(Paths.name(path))”不在了") }
             // 刚冒出来、还没读到的文档。代码工程里的依赖不进书架，当文字文件看。

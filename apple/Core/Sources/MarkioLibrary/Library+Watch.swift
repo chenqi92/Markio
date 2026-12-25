@@ -41,6 +41,35 @@ extension Library {
         try await refresh(place)
     }
 
+    private func isAsked(_ place: Place.ID) -> Bool {
+        places.first { $0.id == place }?.habits.rhythm == .asked
+    }
+
+    /// 刚换到不按流量算钱的网：等着取的附件可以取了。
+    func freed() {
+        guard isStarted, !network.isMetered else { return }
+        for place in places where place.habits.attachments == .thrifty && (sites[place.id]?.status.later ?? 0) > 0 {
+            again(place.id)
+        }
+    }
+
+    /// 人刚认了证书、网刚换过：不等下一次，现在就来一趟。
+    func again(_ place: Place.ID) {
+        guard isStarted, sites[place] != nil, !isAsked(place) else { return }
+        sites[place]?.waiting?.cancel()
+        sites[place]?.waiting = Task { [weak self] in
+            guard !Task.isCancelled, let self else { return }
+            await self.runAgain(place)
+        }
+    }
+
+    private func runAgain(_ place: Place.ID) async {
+        sites[place]?.waiting = nil
+        try? forgetOverfull(place)
+        hurry(place)
+        try? await sync(place)
+    }
+
     /// 离开了这一篇，存好以后叫。写过就传的早就在传了，攒着的这时候推。不在这里等它推完。
     public func depart(_ doc: DocID) { records.catalog.known(doc).map { sendNow($0.place) } }
 
@@ -48,7 +77,7 @@ extension Library {
     public func stepBack() { places.forEach { sendNow($0.id) } }
 
     private func sendNow(_ place: Place.ID) {
-        guard isStarted, isBatched(place), let site = sites[place], site.isDirty, !site.isStuck else { return }
+        guard isStarted, isBatched(place), !isAsked(place), let site = sites[place], site.isDirty, !site.isStuck else { return }
         hurry(place)
         sites[place]?.waiting = Task { [weak self] in
             if !Task.isCancelled { try? await self?.sync(place) }
@@ -71,11 +100,84 @@ extension Library {
         let held = sites[place]?.status.held ?? []
         if held.isEmpty { return }
         let engine = try engine(place)
-        try reallyGone ? engine.approve(held) : engine.putBack(held)
+        if reallyGone {
+            try engine.approve(held)
+        } else {
+            try engine.putBack(held)
+            if places.first(where: { $0.id == place })?.habits.direction == .send {
+                try await engine.reclaim(held)
+            }
+        }
         update(place) { $0.held = [] }
         try forgetOverfull(place)
         hurry(place)
         try await sync(place)
+    }
+
+    // MARK: 点开了才取
+
+    /// 把没取的附件取下来，不管是不是按流量算钱。取好了会说一声 `.arrived`。
+    public func fetch(_ path: String, in place: Place.ID, progress: (@Sendable (Fetched) -> Void)? = nil) async throws {
+        try await fetch([path], in: place, progress: progress)
+    }
+
+    /// 几个一起取，进度是合在一起的。
+    public func fetch(_ paths: [String], in place: Place.ID, progress: (@Sendable (Fetched) -> Void)? = nil) async throws {
+        guard sites[place] != nil, let about = places.first(where: { $0.id == place }) else { throw Self.unknown }
+        if moving.contains(place) { throw Trouble(.other, "“\(about.name)”正在换，稍等一下") }
+        let ledger = try ledger(place)
+        let wanted: [Ledger.Later] = try paths.compactMap { try ledger?.later(at: $0) }
+        if wanted.isEmpty { return }
+        let allBytes: Int? = wanted.contains { $0.version.size < 0 } ? nil : wanted.reduce(0) { $0 + $1.version.size }
+        var doneBytes = 0
+        for one in wanted {
+            try Task.checkCancellation()
+            let bringing: Bringing
+            if let existing = sites[place]?.bringing[one.path] {
+                bringing = existing
+            } else {
+                let engine = try engine(place)
+                let targetPath = one.path
+                let fresh = Bringing { tell in
+                    try await Arriving.$listener.withValue(tell) {
+                        try await engine.bring(targetPath)
+                    }
+                }
+                sites[place]?.bringing[one.path] = fresh
+                bringing = fresh
+            }
+            let before = doneBytes
+            let count = wanted.count
+            do {
+                let listener: (@Sendable (Int, Int?) -> Void)? = if let report = progress {
+                    { size, whole in
+                        report(Fetched(done: before + size, all: allBytes ?? (count == 1 ? whole : nil)))
+                    }
+                } else {
+                    nil
+                }
+                _ = try await bringing.join(listener)
+                doneBytes = before + max(0, one.version.size)
+            } catch let refused as Refused {
+                if await bringing.isOver, sites[place]?.bringing[one.path] === bringing {
+                    sites[place]?.bringing.removeValue(forKey: one.path)
+                }
+                throw refused.trouble
+            } catch {
+                if await bringing.isOver, sites[place]?.bringing[one.path] === bringing {
+                    sites[place]?.bringing.removeValue(forKey: one.path)
+                }
+                throw error
+            }
+            if await bringing.isOver, sites[place]?.bringing[one.path] === bringing {
+                sites[place]?.bringing.removeValue(forKey: one.path)
+            }
+            hub.tell(.arrived(place: place, path: one.path))
+        }
+        if let progress, let whole = allBytes { progress(Fetched(done: whole, all: whole)) }
+        let remaining = (try? ledger?.laters().count) ?? 0
+        update(place) { $0.later = remaining }
+        try await survey(place)
     }
 
     func isRemote(_ place: Place.ID) -> Bool { places.contains { $0.id == place && $0.origin != .folder } }
@@ -121,7 +223,10 @@ extension Library {
     }
 
     private func walk(_ place: Place.ID) async throws -> [DocID] {
-        try await Survey(place: place, folder: folder(place), catalog: records.catalog, index: records.index) { [hub] in hub.docsChanged(place) }.run()
+        try await Survey(
+            place: place, folder: folder(place), catalog: records.catalog,
+            index: records.index, ledger: try? ledger(place)
+        ) { [hub] in hub.docsChanged(place) }.run()
     }
 
     /// 轮到它说的时候可能已经看完了，那就别说了。
@@ -166,6 +271,7 @@ extension Library {
             let unsent = report.refused == nil && owes(place) ? max(left, 1) : left
             update(place) { status in
                 (status.held, status.refused, status.untouched, status.trouble) = (report.held, report.refused, report.untouched, report.stopped ?? Self.trouble(report))
+                (status.certificate, status.unfollowed, status.later) = (report.stopped?.certificate, report.left, report.later)
                 if report.stopped == nil {
                     (status.lastSynced, status.unsent, status.until, status.left) = (.now, unsent, nil, nil)
                 }
@@ -185,7 +291,7 @@ extension Library {
             }
             let unsent = await unsent(place)
             update(place) {
-                ($0.trouble, $0.unsent, $0.until) = (trouble, unsent, until)
+                ($0.trouble, $0.unsent, $0.until, $0.certificate) = (trouble, unsent, until, trouble.certificate)
                 if until == nil { $0.left = nil }
             }
             if let wait = trouble.wait {
@@ -213,8 +319,12 @@ extension Library {
 
     /// 这台设备上写过、还没传出去的有几个。
     public func unsent(_ place: Place.ID) async -> Int {
-        guard places.contains(where: { $0.id == place && !$0.isReadOnly }), let ledger = try? ledger(place), let folder = try? folder(place) else { return 0 }
-        return (try? await folder.run { try Engine.unsent($0, ledger) }) ?? 0
+        guard let about = places.first(where: { $0.id == place && !$0.isReadOnly }),
+              about.habits.direction != .receive,
+              let ledger = try? ledger(place), let folder = try? folder(place)
+        else { return 0 }
+        let habits = about.habits
+        return (try? await folder.run { try Engine.unsent($0, ledger, habits: habits) }) ?? 0
     }
 
     private func show(_ done: Int, _ total: Int, _ place: Place.ID) {
@@ -230,13 +340,43 @@ extension Library {
         return ledger
     }
 
+    private func journal(of place: Place.ID, _ about: Place, _ ledger: Ledger, _ key: Key) -> Journal {
+        if let ready = sites[place]?.journal { return ready }
+        let origin = about.origin
+        let created = Journal(ledger, hidden: {
+            var secrets = [String]()
+            switch origin {
+            case let .webdav(_, user) where !user.isEmpty: secrets.append(user)
+            case let .s3(_, _, _, _, keyID) where !keyID.isEmpty: secrets.append(keyID)
+            case let .git(git) where !git.user.isEmpty: secrets.append(git.user)
+            default: break
+            }
+            let raw = key.secret
+            if !raw.isEmpty { secrets.append(raw) }
+            if let grant = Grant(secret: raw) {
+                secrets.append(grant.inside.access)
+                if let r = grant.inside.refresh { secrets.append(r) }
+                if let s = grant.inside.site?.access { secrets.append(s) }
+            }
+            return secrets
+        })
+        sites[place]?.journal = created
+        return created
+    }
+
     private func engine(_ place: Place.ID) throws -> Engine {
         if let ready = sites[place]?.engine { return ready }
         guard let about = places.first(where: { $0.id == place }), let ledger = try ledger(place) else { throw Self.unknown }
         guard let key = try key(of: place) else { throw Trouble(.badCredentials, "这台设备上没有“\(about.name)”的密码") }
-        guard let remote = try about.origin.remote(secret: key.secret, transport: transport, key: key) else { throw Self.unknown }
+        let wire = wires.wire(for: place, origin: about.origin)
+        guard let remote = try about.origin.remote(secret: key.secret, transport: wire, key: key) else { throw Self.unknown }
+        let journal = journal(of: place, about, ledger, key)
         let engine = Engine(
             folder: try folder(place), remote: remote, ledger: ledger, device: device, writes: !about.isReadOnly, gap: pace.gap.seconds,
+            habits: about.habits,
+            rechoose: { [weak self] next in await self?.rechoose(next, for: place) },
+            isMetered: { [network] in network.isMetered },
+            journal: journal,
             keep: { [records] path, old in records.keep(old, at: path, in: place) },
             progress: { [weak self] done, total in
                 // 几千件的时候，一件说一次也太吵。
@@ -256,15 +396,16 @@ extension Library {
             while !Task.isCancelled, await self?.isDone({ try await $0.survey(place) }) != nil { try? await Task.sleep(for: pace.look) }
         }
         sites[place]?.minding.append(look)
-        if isRemote(place) {
+        if isRemote(place), !isAsked(place) {
             _ = try? ledger(place)
             hark(place)
             let sync = Task { [weak self, pace] in
                 var pause = pace.sync
-                while !Task.isCancelled, let isDone = await self?.isDone({ try await $0.sync(place) }) {
-                    // 连不上就越等越久，别一直敲门。对面让歇一会儿的不算连不上，到点了自有人去试。
+                while !Task.isCancelled, await self?.isAsked(place) == false, let isDone = await self?.isDone({ try await $0.sync(place) }) {
                     let isBusy = await self?.isBusy(place) == true
-                    pause = isDone || isBusy ? pace.sync : min(pause * 2, pace.sync * 15)
+                    let isLocked = await self?.isLocked(place) == true
+                    let longest = pace.sync * 15
+                    pause = isDone || isBusy ? pace.sync : (isLocked ? longest : min(pause * 2, longest))
                     try? await Task.sleep(for: pause)
                     let since = ContinuousClock.now
                     while !Task.isCancelled, await self?.isHearing(place) == true, ContinuousClock.now - since + pause < pace.whole {
@@ -306,6 +447,7 @@ extension Library {
     }
 
     private func isBusy(_ place: Place.ID) -> Bool { sites[place]?.status.trouble?.code == .busy }
+    private func isLocked(_ place: Place.ID) -> Bool { sites[place]?.isLockedOut == true }
     private func isHearing(_ place: Place.ID) -> Bool { sites[place]?.isHearing == true }
 
     /// 还要歇几秒，一秒说一次，看得见的窗口才数。
@@ -349,11 +491,16 @@ extension Library {
 
     /// 挂着等对面说变了，一变就同步，不用等到下一次去看。只有会这样说的来源才有。
     func hark(_ place: Place.ID) {
-        guard isStarted, isFront, !isAway, sites[place]?.listening == nil,
+        guard isStarted, isFront, !isAway, !isAsked(place), sites[place]?.listening == nil,
               let origin = places.first(where: { $0.id == place })?.origin
         else { return }
-        guard case .dropbox = origin else { return }
-        let longest = pace.sync * 5
+        let isDropbox: Bool
+        switch origin {
+        case .dropbox: isDropbox = true
+        case let .webdav(address, _) where WebDAV.mayListen(address): isDropbox = false
+        default: return
+        }
+        let longest = isDropbox ? pace.sync * 5 : pace.sync
         let shortest = Duration.milliseconds(500)
         sites[place]?.listening = Task { [weak self, pace] in
             var pause = Duration.zero
@@ -364,13 +511,16 @@ extension Library {
             while !Task.isCancelled, let self {
                 let began = ContinuousClock.now
                 do {
+                    if await self.isDeafEar(of: place) { return }
                     guard let ear = await self.readyEar(of: place) else {
                         pause = max(pace.settle, shortest)
                         try? await Task.sleep(for: pause)
                         continue
                     }
                     let (hasChanged, rest) = try await ear.listen()
-                    await self.heard(place, rest: rest, isOn: true)
+                    let active = !isDropbox ? !(await self.isDeafEar(of: place)) : true
+                    await self.heard(place, rest: rest, isOn: active)
+                    if !isDropbox, !active { return }
                     let isSteady = ContinuousClock.now - began > pace.steady
                     let isDone = if hasChanged { await self.isDone { try await $0.sync(place) } } else { true }
                     pause = isDone && (!hasChanged || isSteady) ? .zero : max(pause * 2, shortest)
@@ -387,6 +537,10 @@ extension Library {
                 try? await Task.sleep(for: pause)
             }
         }
+    }
+
+    private func isDeafEar(of place: Place.ID) -> Bool {
+        (sites[place]?.engine?.ear as? WebDAV)?.isDeaf == true
     }
 
     private func listenAgain(of place: Place.ID) -> ContinuousClock.Instant? { sites[place]?.listenAgain }
@@ -409,7 +563,7 @@ extension Library {
         let isBatched = isBatched(place)
         // 要等停笔才推，这会儿就不能再说已经同步了。
         if isBatched { update(place) { $0.unsent = max($0.unsent, 1) } }
-        guard isStarted, !(isBatched && sites[place]?.isStuck == true) else { return }
+        guard isStarted, !isAsked(place), !(isBatched && sites[place]?.isStuck == true) else { return }
         sites[place]?.waiting?.cancel()
         sites[place]?.waiting = Task { [weak self, pace] in
             try? await Task.sleep(for: isBatched ? pace.pause : pace.settle)

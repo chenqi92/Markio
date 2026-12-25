@@ -351,6 +351,7 @@ final class PageView: NSTextView, EditorSurface {
         // 点链接是把光标放进去改它，按着 ⌘ 才是打开。
         case let .link(goal) where event.modifierFlags.contains(.command): editor.follow(goal)
         case let .ink(target): editor.write(target)
+        case let .later(target): editor.fetchPicture(target)
         default: super.mouseDown(with: event)
         }
     }

@@ -40,6 +40,8 @@ extension Library {
     /// 再来一份，放在旁边，名字往后编号。返回放在了哪里。
     public func duplicate(path: String, in place: Place.ID) async throws -> String {
         let path = try Paths.check(path)
+        _ = try writable(place)
+        try await fetch([path], in: place)
         let copy = try await writable(place).run { [records] folder in
             let data = try folder.read(path), copy = try folder.add(data, at: path)
             try records.note(copy, data, in: place, id: nil, folder)
@@ -51,10 +53,47 @@ extension Library {
 
     // MARK: 里面
 
+    private func moveFolderMarks(_ old: String, to now: String, in place: Place.ID) throws {
+        guard let about = places.first(where: { $0.id == place }), isRemote(place) else { return }
+        if let next = Engine.renamed(about.habits, from: old, to: now, isBlind: isCaseBlind(place)) {
+            rechoose(next, for: place)
+        }
+        if let ledger = try ledger(place) {
+            let laters = try ledger.laters(in: old)
+            if !laters.isEmpty {
+                try ledger.moveLaters(laters.map { ($0.path, Links.moved($0.path, moving: old, to: now)) })
+            }
+        }
+    }
+
+    private static func takenError(_ now: String, isFolder: Bool) -> Trouble {
+        Trouble(.exists, "已经有一\(!isFolder && Paths.isDoc(now) ? "篇" : "个")叫“\(!isFolder && Paths.isDoc(now) ? Paths.stem(now) : Paths.name(now))”的了")
+    }
+
     private func shift(_ old: String, to new: String, isFolder: Bool, in place: Place.ID) async throws -> Int {
         let folder = try writable(place)
         if new.utf8.elementsEqual(old.utf8) { return 0 }
         try await surveyed(place)
+        let ledger = try ledger(place)
+        if try ledger?.later(at: new) != nil || (isFolder && !(try ledger?.laters(in: new) ?? []).isEmpty && !Paths.isInside(new, old)) {
+            throw Self.takenError(new, isFolder: isFolder)
+        }
+        let laters: [Ledger.Later] = if let ledger {
+            isFolder ? try ledger.laters(in: old) : (try ledger.later(at: old).map { [$0] } ?? [])
+        } else {
+            []
+        }
+        let isVirtual: Bool = if laters.isEmpty {
+            false
+        } else {
+            try await folder.run { isFolder ? !$0.isFolder(old) : $0.item(old) == nil }
+        }
+        if isVirtual {
+            let clash = try await folder.run {
+                $0.item(new) != nil || (!isFolder && $0.isFolder(new)) || (isFolder && $0.isFolder(new) && !$0.names(in: new).isEmpty)
+            }
+            if clash { throw Self.takenError(new, isFolder: isFolder) }
+        }
         let catalog = records.catalog, names = catalog.links(in: place)
         let files = isFolder ? catalog.files(under: old, in: place) : [old], known = files.compactMap { catalog.id(at: $0, in: place) }
         let moved = catalog.rows(in: place).values.filter { Links.moved($0.path, moving: old, to: new) != $0.path }
@@ -62,19 +101,36 @@ extension Library {
         let tails = Set((files + [new] + moved.flatMap(\.aliases)).map(Index.tail))
         let mentions = Set(try await ask(waiting: true) { try $0.mentions(of: tails, in: place) }.map(\.doc))
         // 应用里改的名，旧名字不见了不用再问。
-        let ledger = try ledger(place), goals = files.map { Links.moved($0, moving: old, to: new) }
+        let goals = files.map { Links.moved($0, moving: old, to: new) }
         try ledger?.allow(files)
-        try await folder.run { [records] folder in
-            do { try isFolder ? folder.moveFolder(old, to: new) : folder.move(old, to: new) } catch {
-                // 没挪成，就当什么都没说过。
-                try? ledger?.disallow(files)
-                guard error is Folder.Changed else { throw error }
-                throw Trouble(.exists, "已经有一\(!isFolder && Paths.isDoc(new) ? "篇" : "个")叫“\(Paths.isDoc(new) ? Paths.stem(new) : Paths.name(new))”的了")
+        if isFolder {
+            try moveFolderMarks(old, to: new, in: place)
+        } else if !laters.isEmpty {
+            try ledger?.moveLaters([(old, new)])
+        }
+        do {
+            try await folder.run { [records] folder in
+                if isVirtual {
+                    records.catalog.shift(old, to: new, isFolder: isFolder, in: place)
+                    return
+                }
+                do { try isFolder ? folder.moveFolder(old, to: new) : folder.move(old, to: new) } catch {
+                    guard error is Folder.Changed else { throw error }
+                    throw Self.takenError(new, isFolder: isFolder)
+                }
+                try? ledger?.disallow(goals)
+                // 记下挪到了哪里：挪的时候改过链接，也认得出是同一篇。
+                try? ledger?.move(Array(zip(files, goals)))
+                try records.moved(old, to: new, isFolder: isFolder, in: place, folder)
             }
-            try? ledger?.disallow(goals)
-            // 记下挪到了哪里：挪的时候改过链接，也认得出是同一篇。
-            try? ledger?.move(Array(zip(files, goals)))
-            try records.moved(old, to: new, isFolder: isFolder, in: place, folder)
+        } catch {
+            try? ledger?.disallow(files)
+            if isFolder {
+                try? moveFolderMarks(new, to: old, in: place)
+            } else if !laters.isEmpty {
+                try? ledger?.moveLaters([(new, old)])
+            }
+            throw error
         }
         follow(old, to: new, in: place)
 

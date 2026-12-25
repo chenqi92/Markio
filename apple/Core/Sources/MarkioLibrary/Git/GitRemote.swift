@@ -4,7 +4,7 @@ import Foundation
 ///
 /// 文件的版本就是它的编号，编号又是内容的散列：内容一样不用取就知道，改过没有也不用猜。写、删、改名先放进篮子，
 /// 一趟做完再合成一个提交推过去（`submit`）。
-final class GitRemote: Batching, @unchecked Sendable {
+final class GitRemote: Batching, Browsing, @unchecked Sendable {
     /// 打过招呼以后知道的：真正用的地址，和对面会什么。
     struct Home: Codable, Equatable, Sendable {
         var address: String
@@ -281,6 +281,51 @@ final class GitRemote: Batching, @unchecked Sendable {
         if origin.branch.isEmpty, !refs.has(refs.usual), let first = refs.names.first { origin.branch = first }
         try settle(refs)
         return GitRepo(origin: whole, branches: refs.names, folders: try await folders(try refs.tip(origin.branch)))
+    }
+
+    // MARK: 一层一层点着挑
+
+    func folders() async throws -> [CloudFolder] {
+        home = nil
+        let refs = try await refs(nil)
+        try settle(refs)
+        guard let tip = try refs.tip(origin.branch) else { return [] }
+        guard home?.canFilter == true else {
+            throw Trouble(.other, "这台服务器不会只给目录，仓库里的文件夹要自己写")
+        }
+        sight = try await see(tip)
+        let start: String? = if origin.folder.isEmpty {
+            sight.root
+        } else if let found = sight.find(origin.folder), found.isFolder {
+            found.id
+        } else {
+            throw Trouble(.notFound, "仓库里没有“\(origin.folder)”这个文件夹")
+        }
+        guard let start, let entries = try sight.entries(start) else { return [] }
+        return entries
+            .compactMap { entry -> String? in
+                guard entry.isFolder, entry.odd == nil, (try? Paths.check(entry.name)) != nil else { return nil }
+                return entry.name
+            }
+            .sorted(by: Paths.precedes)
+            .map(cloudFolder)
+    }
+
+    /// 仓库里没有空文件夹，推上第一个文件时才真的有。
+    func makeFolder(_ name: String) async throws -> CloudFolder {
+        if name.isEmpty || name.contains("/") || (try? Paths.check(name)) == nil {
+            throw Trouble(.invalidName, name.isEmpty ? "要有个名字" : "“\(name)”不能当文件夹的名字")
+        }
+        if (try await folders()).contains(where: { Paths.same($0.name, name) }) {
+            throw Trouble(.exists, "已经有“\(name)”了")
+        }
+        return cloudFolder(name)
+    }
+
+    private func cloudFolder(_ name: String) -> CloudFolder {
+        var next = whole
+        next.folder = Paths.join(origin.folder, name)
+        return CloudFolder(name: name, origin: .git(next))
     }
 
     /// 有哪些文件夹。说不上来的是空值：不会只给目录的，看一眼就要把整个仓库取下来；太大的列不完。都不耽误连上。

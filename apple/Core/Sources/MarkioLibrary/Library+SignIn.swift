@@ -2,7 +2,7 @@ import Foundation
 
 /// 登录，和看一眼仓库。连接页上要做的都在这里，换来的 `Grant.secret` 当密码交给 `survey`、`addRemote`、`reconnect`。
 extension Library {
-    private nonisolated var office: SignIn { SignIn(transport: transport) }
+    private nonisolated var office: SignIn { SignIn(transport: wires.plain) }
 
     /// 在网页上登录。`app` 是人自己登记的应用编号，名单里有的不用填。
     public nonisolated func signIn(_ service: Service, app: String? = nil, door: any WebDoor) async throws -> Grant { try await office.browser(service, app, door) }
@@ -15,7 +15,10 @@ extension Library {
 
     /// 连接之前看一眼：有哪些分支、哪些文件夹。补全了的地址在 `origin` 里，接着拿它去连。
     public func survey(_ repo: Place.Git, secret: String) async throws -> GitRepo {
-        do { return try await GitRemote(repo, key(for: secret), transport).survey() } catch let refused as Refused { throw refused.trouble }
+        try await briefly(.git(repo), key(for: secret)) { remote in
+            guard let git = remote as? GitRemote else { throw Trouble(.badServer, "不是 Git 仓库") }
+            return try await git.survey()
+        }
     }
 
     /// 连上之前一层一层点着挑文件夹。挑进下一层时把那一层的 `CloudFolder.origin` 再给过来；挑好了拿它去 `addRemote`。
@@ -44,14 +47,22 @@ extension Library {
         return ready
     }
 
-    private func browse<T: Sendable>(_ origin: Place.Origin, _ key: Key, _ work: (any Browsing) async throws -> T) async throws -> T {
+    func briefly<T: Sendable>(_ origin: Place.Origin, _ key: Key, _ work: (any Remote) async throws -> T) async throws -> T {
+        let wire = wires.make(origin)
+        defer { wires.close(wire) }
         do {
-            guard let browser = try remote(origin, key) as? any Browsing else {
+            return try await work(try remote(origin, key, over: wire))
+        } catch let refused as Refused {
+            throw refused.trouble
+        }
+    }
+
+    private func browse<T: Sendable>(_ origin: Place.Origin, _ key: Key, _ work: (any Browsing) async throws -> T) async throws -> T {
+        try await briefly(origin, key) { remote in
+            guard let browser = remote as? any Browsing else {
                 throw Trouble(.other, "这种来源不能点着挑文件夹")
             }
             return try await work(browser)
-        } catch let refused as Refused {
-            throw refused.trouble
         }
     }
 

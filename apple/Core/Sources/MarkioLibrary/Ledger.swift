@@ -50,7 +50,7 @@ final class Ledger: Sendable {
     /// 再大的不留原文，合不了就两份都留。
     static let mostText = 4 << 20
 
-    private let db: Database
+    let db: Database
 
     init(_ url: URL) throws {
         db = try .precious(url, layout: 1, schema: """
@@ -65,11 +65,17 @@ final class Ledger: Sendable {
         // 后来才有的。不改结构的版本号：旧版本的应用照样打得开。
         for table in ["leaving (path TEXT PRIMARY KEY)", "trees (id TEXT PRIMARY KEY, data BLOB)", "strays (path TEXT PRIMARY KEY, hash TEXT)", "moves (path TEXT PRIMARY KEY, now TEXT)", "heavy (path TEXT PRIMARY KEY, hash TEXT)",
                       "pushes (id TEXT, since TEXT, at REAL, path TEXT, there TEXT, hash TEXT, tag TEXT, size INTEGER, old TEXT)",
-                      "things (id TEXT PRIMARY KEY, up TEXT, name TEXT, kind INTEGER, etag TEXT, ctag TEXT, hash TEXT, size INTEGER, modified REAL, why TEXT)"] {
+                      "things (id TEXT PRIMARY KEY, up TEXT, name TEXT, kind INTEGER, etag TEXT, ctag TEXT, hash TEXT, size INTEGER, modified REAL, why TEXT)",
+                      "laters (path TEXT PRIMARY KEY, there TEXT NOT NULL, tag TEXT, weak INTEGER, size INTEGER, modified REAL, settled INTEGER)",
+                      "shadows (path TEXT PRIMARY KEY, tag TEXT, size INTEGER)",
+                      "passed (path TEXT PRIMARY KEY, print TEXT)",
+                      "passes (id INTEGER PRIMARY KEY, at REAL NOT NULL, until REAL, taken INTEGER, sent INTEGER, removed INTEGER, moved INTEGER, failed INTEGER, why TEXT)",
+                      "steps (pass INTEGER NOT NULL, kind INTEGER NOT NULL, path TEXT NOT NULL, why TEXT)"] {
             try db.run("CREATE TABLE IF NOT EXISTS \(table)")
         }
         // 挪一夹几千篇，每一篇都要问一句它是从哪里挪来的。
         try db.run("CREATE INDEX IF NOT EXISTS moves_now ON moves (now)")
+        try db.run("CREATE INDEX IF NOT EXISTS steps_pass ON steps (pass)")
     }
 
     func close() { db.close() }
@@ -88,11 +94,13 @@ final class Ledger: Sendable {
 
     // MARK: 说好的
 
+    func identity() throws -> String? { try fact("identity") }
+
     /// 换了服务器、桶或账号，以前的记录一条都不能用：拿它去对，会以为文件全被删了。
     func belong(to identity: String) throws {
         if try fact("identity") == identity { return }
         try db.transaction {
-            for table in ["bases", "sent", "texts", "allowed", "leaving", "facts", "trees", "strays", "moves", "heavy", "pushes", "things"] { try db.run("DELETE FROM \(table)") }
+            for table in ["bases", "sent", "texts", "allowed", "leaving", "facts", "trees", "strays", "moves", "heavy", "pushes", "things", "laters", "shadows", "passed"] { try db.run("DELETE FROM \(table)") }
             try setFact("identity", identity)
         }
     }
@@ -122,7 +130,7 @@ final class Ledger: Sendable {
             try db.run("INSERT OR REPLACE INTO bases VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                        path, base.there, base.hash, v.tag, v.isWeak, v.size, v.modified, v.isSettled)
             try keep(text, base.hash)
-            for table in ["allowed", "leaving", "sent"] { try db.run("DELETE FROM \(table) WHERE path = ?", path) }
+            for table in ["allowed", "leaving", "sent", "laters"] { try db.run("DELETE FROM \(table) WHERE path = ?", path) }
             for one in sent { try insert(one) }
         }
     }

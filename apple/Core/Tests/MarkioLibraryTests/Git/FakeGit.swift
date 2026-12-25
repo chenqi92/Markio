@@ -93,7 +93,7 @@ struct BothFormats: TestTrait, SuiteTrait, TestScoping {
 
 extension Trait where Self == BothFormats { static var bothFormats: Self { Self() } }
 
-#if os(Linux)
+#if os(macOS) || os(Linux)
 /// 一个新的仓库，对面是真的 git。里面有什么，直接去它的文件夹里用 git 看。
 final class FakeGit: FakeServer, @unchecked Sendable {
     static let token = "T1"

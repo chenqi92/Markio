@@ -78,9 +78,24 @@ public struct Place: Identifiable, Hashable, Codable, Sendable {
     public var origin: Origin
     /// 只看，不往原件写。
     public var isReadOnly: Bool
+    /// 在这台设备上怎么同步。本机的文件夹用不上。
+    public var habits: Habits
 
-    public init(id: UUID = UUID(), name: String, origin: Origin, isReadOnly: Bool = false) {
-        (self.id, self.name, self.origin, self.isReadOnly) = (id, name, origin, isReadOnly)
+    public init(id: UUID = UUID(), name: String, origin: Origin, isReadOnly: Bool = false, habits: Habits = Habits()) {
+        (self.id, self.name, self.origin, self.isReadOnly, self.habits) = (id, name, origin, isReadOnly, habits)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, origin, isReadOnly, habits
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        id = try box.decode(UUID.self, forKey: .id)
+        name = try box.decode(String.self, forKey: .name)
+        origin = try box.decode(Origin.self, forKey: .origin)
+        isReadOnly = try box.decodeIfPresent(Bool.self, forKey: .isReadOnly) ?? false
+        habits = try box.decodeIfPresent(Habits.self, forKey: .habits) ?? Habits()
     }
 }
 
@@ -103,6 +118,12 @@ public struct PlaceStatus: Hashable, Sendable {
     public var until: Date?
     /// 还要歇几秒，一秒跳一次。不在歇着的是空的。
     public var left: Int?
+    /// 系统不信对面的证书，等人看一眼。认了用 `Library.trust`。
+    public var certificate: CertificateQuestion?
+    /// 说好了只发的时候，对面多出来、改过、删掉的，都没有跟，和各自的原因。
+    public var unfollowed: [Untouched] = []
+    /// 还有几个附件没取到这台设备上。
+    public var later = 0
     /// 对面有、这里不碰的，不算没同步成。
     public var untouched: [Untouched] = []
 
@@ -110,6 +131,10 @@ public struct PlaceStatus: Hashable, Sendable {
     public struct Untouched: Hashable, Sendable {
         public var path: String
         public var why: String
+
+        public init(path: String, why: String) {
+            (self.path, self.why) = (path, why)
+        }
     }
 
     public struct Work: Hashable, Sendable {
@@ -140,12 +165,39 @@ public struct PlaceStatus: Hashable, Sendable {
     /// 要不要人来管。密码不对、文件夹没了，等多久都好不了；连不上的多半过一会儿自己就好，一整天都没好才说。
     public func needsYou(_ now: Date = .now) -> Bool {
         switch trouble?.code {
-        case .badCredentials, .notFound, .noPermission: true
+        case .badCredentials, .notFound, .noPermission, .untrusted: true
         case .offline, .slow, .badServer: lastSynced.map { now.timeIntervalSince($0) > 86_400 } ?? true
         case .busy: lastSynced.map { now.timeIntervalSince($0) > 86_400 } ?? false
         default: false
         }
     }
+}
+
+/// 取附件取到了多少字节。`all` 是一共多少，对面没说的是空的。
+public struct Fetched: Hashable, Sendable {
+    public var done: Int
+    public var all: Int?
+
+    public init(done: Int, all: Int?) {
+        (self.done, self.all) = (done, all)
+    }
+}
+
+/// 换了地址以后，那里是不是还是原来那一处。
+public struct Likeness: Hashable, Sendable {
+    /// 就是它：以前说好的都还算。
+    public var isSame: Bool
+    /// 原来的 `known` 个文件里，那里找得到几个，`equal` 是连版本都一样的。
+    public var found: Int
+    public var known: Int
+    public var equal: Int
+
+    public init(isSame: Bool, found: Int, known: Int, equal: Int) {
+        (self.isSame, self.found, self.known, self.equal) = (isSame, found, known, equal)
+    }
+
+    /// 多半指错了地方，先问一句。真换过去，两边会合到一起，谁也不删。
+    public var isDoubtful: Bool { !isSame && found * 2 < known }
 }
 
 /// 列表和书架上的一篇。
@@ -282,6 +334,8 @@ public enum LibraryEvent: Sendable, Equatable {
     /// 列表变了。
     case docs(place: Place.ID)
     case status(place: Place.ID)
+    /// 没取的附件取来了，用到它的地方可以重新画。
+    case arrived(place: Place.ID, path: String)
     /// 这一篇在别处被改过，正开着的要并进来。
     case incoming(doc: DocID)
 }
@@ -313,6 +367,10 @@ public struct Trouble: LocalizedError, Hashable, Sendable {
         case busy
         /// 对面没有空间了。
         case full
+        /// 系统不信对面的证书。
+        case untrusted
+        /// 附件还没取到这台设备上。
+        case away
         /// 有字存不进这种编码。
         case unencodable
         /// 人自己不要了。
@@ -325,10 +383,12 @@ public struct Trouble: LocalizedError, Hashable, Sendable {
     public var message: String
     /// 对面说还要歇多久。
     public var wait: TimeInterval?
+    /// 要人看一眼的证书，`.untrusted` 才有。
+    public var certificate: CertificateQuestion?
     public var errorDescription: String? { message }
 
-    public init(_ code: Code, _ message: String, wait: TimeInterval? = nil) {
-        (self.code, self.message, self.wait) = (code, message, wait)
+    public init(_ code: Code, _ message: String, wait: TimeInterval? = nil, certificate: CertificateQuestion? = nil) {
+        (self.code, self.message, self.wait, self.certificate) = (code, message, wait, certificate)
     }
 
     /// 对面够不着，不是哪个文件的事。

@@ -1,23 +1,56 @@
 import Foundation
 
+extension Engine.LockedMap where Value: Equatable {
+    func put(_ value: Value, for key: Key) -> (unchanged: Bool, isNew: Bool) {
+        if let existing = get(key) {
+            if existing == value { return (true, false) }
+            set(value, for: key)
+            return (false, false)
+        }
+        set(value, for: key)
+        return (false, true)
+    }
+}
+
 /// 把同一篇在各处的样子放到一起。
 extension Engine {
     /// 把说好的、本地、对面三份名单里同一篇放到一起。有一边没看清楚的不管。
     func pair(
-        _ bases: [String: Ledger.Base], _ local: Folder.Listing, _ there: RemoteListing, _ pass: inout Pass, _ report: inout Report
-    ) -> [Item] {
+        _ rawBases: [String: Ledger.Base], _ local: Folder.Listing, _ there: RemoteListing,
+        aliases: [String: String], _ pass: inout Pass, _ report: inout Report
+    ) throws -> [Item] {
+        var bases = rawBases
+        // 从前的版本把 NAS 的回收站这些也同步过，现在两边都不列了；不归这台设备管了的也一样。只把说好的忘掉，文件不动。
+        let released = Set((Array(bases.keys) + Array(pass.sent.keys)).filter { Skipped.hides(path: $0) || !pass.holds($0) })
+        if !released.isEmpty {
+            try ledger.together {
+                for path in released { try ledger.forget(path) }
+            }
+            for path in released {
+                bases.removeValue(forKey: path)
+                pass.sent.removeValue(forKey: path)
+                pass.released.insert(path)
+            }
+        }
         var items = [String: Item]()
         pass.bases = bases
         for (path, base) in bases { items[path] = Item(path: path, base: base) }
-        let aliases = aliases(local, bases, there)
         for item in local.items.sorted(by: { $0.path.utf8.lexicographicallyPrecedes($1.path.utf8) }) {
             let path = aliases[item.path] ?? item.path
+            if !pass.holds(path) {
+                pass.outside.append(Item(
+                    path: path, local: item.path, isAway: item.isAway, isOutside: true,
+                    stamp: item.stamp, size: item.size, written: item.modified
+                ))
+                continue
+            }
             if items[path]?.local != nil {
                 report.troubles[path] = "这台设备上有两个名字看起来一样的文件，只同步了一个"
                 continue
             }
             var own = items[path] ?? Item(path: path)
-            (own.local, own.hash, own.size, own.written) = (item.path, pass.hashes[item.path], item.size, item.modified)
+            (own.local, own.hash, own.size, own.written, own.isAway, own.stamp) =
+                (item.path, pass.hashes[item.path], item.size, item.modified, item.isAway, item.stamp)
             items[path] = own
             // 没下载的、读不出来的，内容不知道，先不动它。
             if pass.hashes[item.path] == nil { items[path]?.isUnclear = true }
@@ -25,6 +58,10 @@ extension Engine {
         let known = Set(bases.values.map { Array($0.there.utf8) })
         // 两个名字只差拼法时，以前同步过的那个优先。
         for file in there.files.sorted(by: { known.contains(Array($0.path.utf8)) && !known.contains(Array($1.path.utf8)) }) {
+            if !pass.holds(file.path) {
+                pass.beyond.append(Item(path: file.path, remote: file, isOutside: true))
+                continue
+            }
             if items[file.path]?.remote != nil {
                 report.troubles[file.path] = "对面有两个名字看起来一样的文件，只同步了一个"
                 continue
@@ -54,12 +91,12 @@ extension Engine {
             // 两边都没有，也没说好过：那一次没写成，或者写完又删了。
             if there.why(path) == nil, !local.hides(path) { try? ledger.forget(path) }
         }
+        try settleLaters(items, there, &pass, &report)
         pass.unsure = Set(items.values.filter { $0.base != nil && $0.isUnclear }.map(\.path))
         pass.unseen = local.unseen
         pass.unread = items.values.filter { $0.base == nil && $0.remote == nil && $0.local != nil && ($0.hash == nil || batch == nil && $0.isUnclear) }.sorted { $0.path < $1.path }
-        if batch != nil {
-            pass.strays = items.values.filter(isStray).sorted { $0.path < $1.path }
-        }
+        let ownStrays = batch != nil ? items.values.filter(isStray) : []
+        pass.strays = (ownStrays + pass.outside).sorted { $0.path < $1.path }
         return items.values.filter { !$0.isUnclear }.sorted { $0.path < $1.path }
     }
 
@@ -67,9 +104,7 @@ extension Engine {
     static func blind(_ path: String) -> String { path.precomposedStringWithCanonicalMapping.uppercased() }
 
     /// 磁盘不分大小写时，对面的 `笔记/Tea/a.md` 和 `笔记/tea/b.md` 会落进同一个文件夹，列出来的和对面写的就差着大小写。
-    /// 按对面的认，不然两台电脑会轮流把对方的文件夹改名，没完没了。文件自己的名字改了大小写，还算改名。
-    /// 对面也不分大小写的，这边的名字全照它的写：`Notes/新.md` 传上去会落进它的 `notes` 里；各写了一篇只差大小写的，就是同一篇。
-    private func aliases(_ local: Folder.Listing, _ bases: [String: Ledger.Base], _ there: RemoteListing) -> [String: String] {
+    func aliases(_ local: Folder.Listing, _ bases: [String: Ledger.Base], _ there: RemoteListing) -> [String: String] {
         guard folder.isCaseBlind || remote.isCaseBlind else { return [:] }
         let key = { (path: String) in Paths.join(Paths.folder(path).uppercased(), Paths.name(path)).precomposedStringWithCanonicalMapping }
         let here = Set(local.items.map(\.path))
@@ -124,7 +159,7 @@ extension Engine {
         let open = Set(asked?.split(separator: "\n").map { mark(String($0)) } ?? [])
         let known = items.filter { $0.base != nil && ($0.local != nil || $0.remote != nil) }
         var out = [String]()
-        for missing in [known.filter { $0.local != nil && $0.remote == nil }, writes ? known.filter { $0.local == nil && $0.remote != nil } : []] {
+        for missing in [isTaking ? known.filter { $0.local != nil && $0.remote == nil } : [], writes ? known.filter { $0.local == nil && $0.remote != nil } : []] {
             let paths = missing.map(\.path).filter { !allowed.contains($0) && !pass.renamed.contains($0) }
             let isMany = !paths.isEmpty && (paths.count == known.count && pass.renamed.isEmpty || paths.count >= 5 && paths.count * 10 > known.count)
             out += isMany ? paths : paths.filter { open.contains(mark($0)) }

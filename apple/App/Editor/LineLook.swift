@@ -58,6 +58,9 @@ final class LineLook: NSObject, @unchecked Sendable {
         var label: String
         var size: CGSize = .zero
         var isInk = false
+        var isLater = false
+        var laterName = ""
+        var percent: Int?
     }
 
     /// 画出来的公式、图表。

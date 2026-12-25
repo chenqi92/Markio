@@ -189,8 +189,8 @@ extension Engine {
 
     /// 记一笔。攒着推的不用一篇等一次落盘：每一份内容都有编号，断电少了几笔也只是重看一遍。应用被杀掉的一笔都不少，
     /// 所以要取来一篇就记一篇，不能攒在手上：记晚了，人接着改过的就没有原来的可比，一句会写成两句。
-    func mark(_ work: () throws -> Void) throws {
-        if batch == nil { try work() } else { try ledger.lightly(work) }
+    func mark(isLoose: Bool = false, _ work: () throws -> Void) throws {
+        if batch == nil, !isLoose, !remote.isExact { try work() } else { try ledger.lightly(work) }
     }
 
     // MARK: 取
@@ -209,6 +209,7 @@ extension Engine {
                 return (same, version)
             }
         }
+        if !mayFetch(file.path, size: file.version.size) { throw Postponed() }
         guard batch != nil, !Paths.isDoc(file.path) else { return try await remote.read(file.path, listed: file.version) }
         if let why = later.why(file, now()) { throw why }
         do { return try await remote.read(file.path, listed: file.version) } catch let trouble as Trouble {
@@ -218,7 +219,7 @@ extension Engine {
         }
     }
 
-    private func ready(_ item: Item, _ file: RemoteFile, _ pass: Pass) async -> Data? {
+    func ready(_ item: Item, _ file: RemoteFile, _ pass: Pass) async -> Data? {
         if let batch, let tag = file.version.tag {
             // 本地没动过的就是说好的那一版，对面既然不是它，不用再算。
             var places = [String]()
@@ -247,9 +248,13 @@ extension Engine {
 
     /// 接下来要从对面取的，照要取的先后。
     func wanted(_ items: [Item], _ pass: Pass) async -> [RemoteFile] {
+        guard isTaking else { return [] }
         var out = [RemoteFile]()
         for item in items {
-            guard let file = item.remote, item.base?.isAt(file) != true, !pass.held.contains(item.path), later.why(file, now()) == nil, file.version.tag.map({ pass.twins[$0] == nil }) ?? true else { continue }
+            guard let file = item.remote, item.base?.isAt(file) != true, !pass.held.contains(item.path),
+                  !isLater(item, pass), mayFetch(file.path, size: file.version.size),
+                  later.why(file, now()) == nil, file.version.tag.map({ pass.twins[$0] == nil }) ?? true
+            else { continue }
             if item.local == nil, (try? await checkRoom(file.path)) == nil { continue }
             if await ready(item, file, pass) == nil { out.append(file) }
         }

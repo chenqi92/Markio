@@ -25,6 +25,10 @@ final class Engine: Sendable {
         var isOnlyOut = false
         /// 这一趟动过东西。
         var didWork = false
+        /// 只发的时候，对面多出来、改过、删掉的，没有跟，和原因。
+        var left: [PlaceStatus.Untouched] = []
+        /// 先没取的附件有几个。
+        var later = 0
     }
 
     /// 做到第几件，一共几件。
@@ -40,11 +44,17 @@ final class Engine: Sendable {
     let ledger: Ledger
     let device: String
     /// 只读的来源只取不传。
-    let writes: Bool
+    private let rawWrites: Bool
+    var isWriting: Bool { rawWrites && state.withLock { habits.direction != .receive } }
+    var writes: Bool { isWriting }
+    var isTaking: Bool { state.withLock { habits.direction != .send } }
     let now: @Sendable () -> Date
     /// 覆盖、删除之前留一份底。
     let keep: @Sendable (_ path: String, _ old: Data) -> Void
     let progress: Progress
+    let rechoose: @Sendable (Habits) async throws -> Void
+    let isMetered: @Sendable () -> Bool
+    let journal: Journal?
     let suspects = Suspects()
     let later = Later()
     /// 同时处理几篇。
@@ -60,25 +70,71 @@ final class Engine: Sendable {
     nonisolated(unsafe) private var looked: RemoteTraits?
     nonisolated(unsafe) var turn = 0
     nonisolated(unsafe) var full: Fullness?
+    nonisolated(unsafe) var habits: Habits
+    nonisolated(unsafe) var isBusy = false
+    nonisolated(unsafe) var seenSendOnly: [String: (tag: String?, hash: String?)] = [:]
 
     var ear: (any Listening)? { remote as? any Listening }
 
     init(
         folder: Folder, remote: any Remote, ledger: Ledger, device: String, writes: Bool = true, width: Int = 4, gap: TimeInterval = 0, most: Int = 32 << 20,
+        habits: Habits = Habits(),
+        rechoose: @escaping @Sendable (Habits) async throws -> Void = { _ in },
+        isMetered: @escaping @Sendable () -> Bool = { false },
+        journal: Journal? = nil,
         now: @escaping @Sendable () -> Date = { .now }, rest: @escaping @Sendable (TimeInterval) async throws -> Void = { try await Task.sleep(for: .seconds($0)) },
         keep: @escaping @Sendable (String, Data) -> Void = { _, _ in }, progress: @escaping Progress = { _, _ in }
     ) {
         (self.folder, self.remote, self.ledger, self.device, batch, pushing) = (folder, remote, ledger, device, remote as? any Batching, Pushing(most))
-        (self.writes, self.width, self.gap, self.now, self.rest, self.keep, self.progress) = (writes, width, gap, now, rest, keep, progress)
+        (self.rawWrites, self.width, self.gap, self.now, self.rest, self.keep, self.progress) = (writes, width, gap, now, rest, keep, progress)
+        (self.habits, self.rechoose, self.isMetered, self.journal) = (habits, rechoose, isMetered, journal)
+    }
+
+    func adopt(_ now: Habits) {
+        state.withLock { habits = now }
+    }
+
+    func meet() throws {
+        try state.withLock {
+            try ledger.belong(to: remote.identity)
+            try remote.use(ledger, isWriting: rawWrites && habits.direction != .receive)
+        }
+    }
+
+    private static func plainly(_ trouble: Trouble) -> String {
+        if trouble.code == .busy, let comma = trouble.message.firstIndex(of: "，") {
+            return String(trouble.message[..<comma])
+        }
+        return trouble.message
     }
 
     /// 同步到没有事可做。连目录都列不出来才报错，单个文件的失败记在结果里。
     ///
     /// `isHolding` 是这一趟只把对面的取进来，本地的先不动对面；`pause` 是这么多秒之内刚写过的先不传，多半是别的程序正写着。攒着推的才用得上。
     func run(isHolding: Bool = false, pause: TimeInterval = 0) async throws -> Report {
-        try ledger.belong(to: remote.identity)
-        try remote.use(ledger, isWriting: writes)
-        state.withLock { turn += 1 }
+        defer { state.withLock { isBusy = false } }
+        do {
+            let report = try await goRun(isHolding: isHolding, pause: pause)
+            state.withLock { isBusy = false }
+            journal?.end(why: report.stopped.map(Self.plainly), troubles: report.troubles)
+            return report
+        } catch is CancellationError {
+            state.withLock { isBusy = false }
+            journal?.close()
+            throw CancellationError()
+        } catch {
+            state.withLock { isBusy = false }
+            journal?.end(why: Self.plainly(Trouble.of(error, "同步")))
+            throw error
+        }
+    }
+
+    private func goRun(isHolding: Bool, pause: TimeInterval) async throws -> Report {
+        try meet()
+        state.withLock {
+            isBusy = true
+            turn += 1
+        }
         pushing.begin()
         defer { pushing.begin() }
         if batch != nil { try pushing.recall(ledger) }
@@ -117,6 +173,7 @@ final class Engine: Sendable {
         try ledger.lighten()
         pushing.rested()
         later.clear()
+        (remote as? WebDAV)?.lookWhole()
     }
 
     private func connect() async throws -> RemoteTraits {
@@ -141,14 +198,34 @@ final class Engine: Sendable {
         let local = try await folder.run { try $0.list() }
         let there = try await remote.list(), pending = try await recount()
         let bases = try respelled(ledger.bases(), local, there)
-        let hashes = try await hash(local)
+        let known = try ledger.hashes()
+        let aliases = aliases(local, bases, there)
+        let followed = try await followFolders(bases, known, local, there)
+        let currentHabits = state.withLock { habits }
+        let reach = Realm(currentHabits, isBlind: remote.isCaseBlind || folder.isCaseBlind)
+        let holds: @Sendable (String) -> Bool = { path in
+            reach.holds(path) || (!followed.isEmpty && bases[path] != nil && followed.contains { Paths.isInside(path, $0) })
+        }
+        let managedItems = reach.isWhole ? local.items : local.items.filter { holds(aliases[$0.path] ?? $0.path) }
+        let hashes = try await hash(managedItems, known: known, isPeek: !reach.isWhole)
         var pass = Pass(traits: traits, sent: try ledger.sent(), leaving: try ledger.leaving(), heavy: try ledger.heavy(), hashes: hashes)
+        pass.before = known
+        pass.holds = holds
+        let localFolders = Set(local.folders.map { $0.precomposedStringWithCanonicalMapping })
+        pass.isHere = { localFolders.contains($0.precomposedStringWithCanonicalMapping) }
         (pass.isHolding, pass.pause, pass.allowed, pass.pending) = (isHolding || report.refused != nil, pause, try ledger.allowed(), pending)
         report.isWaiting = false
-        report.untouched = (batch != nil || there.isWhole) ? there.unseen.map { .init(path: $0.key, why: $0.value) }.sorted { $0.path < $1.path } : []
-        let items = pair(bases, local, there, &pass, &report)
+        report.untouched = (batch != nil || there.isWhole)
+            ? there.unseen.filter { reach.holds($0.key) }.map { .init(path: $0.key, why: $0.value) }.sorted { $0.path < $1.path }
+            : []
+        let items = try pair(bases, local, there, aliases: aliases, &pass, &report)
+        try remember(there, reach)
+        defer {
+            try? ledger.settle()
+            journal?.flush()
+        }
         let again = try await go(items, &pass, isLast, &report)
-        try ledger.settle()
+        try tell(pass, &report)
         return again
     }
 
@@ -176,6 +253,8 @@ final class Engine: Sendable {
     private func go(_ all: [Item], _ pass: inout Pass, _ isLast: Bool, _ report: inout Report) async throws -> Set<String> {
         var items = all
         var again = try await followRenames(&items, &pass, &report)
+        try turn(&items, &pass)
+        try ledger.settle()
         // 仓库里写明了不要的，新的不传。早就在里面的、从里面挪过去的照常。
         if batch != nil { items.removeAll { [pass] in $0.base == nil && $0.remote == nil && isIgnored($0, pass) } }
         await findTwins(items, &pass)
@@ -222,6 +301,8 @@ final class Engine: Sendable {
                 pass.isPausing = pass.pause > 0 && report.isWaiting
             }
             // 推不上去的，剩下的重看一趟再说。
+            try ledger.settle()
+            journal?.flush()
             if try await !work(own, stage, pass, &count, &report, &again), !goesOn() { return again }
             // 有刚写的等着推，剩下的下一趟接着取。
             if pushing.isAsked { break }
@@ -261,8 +342,10 @@ final class Engine: Sendable {
 
     /// 两边都还是说好的样子，什么都不用做。
     private func isSettled(_ item: Item, _ pass: Pass) -> Bool {
+        if item.base == nil, item.local == nil { return !isTaking || isLater(item, pass) }
+        if !isTaking, item.remote == nil { return item.base != nil && item.hash == item.base?.hash }
         guard let base = item.base, item.local != nil, let remote = item.remote else { return false }
-        return item.hash == base.hash && base.isAt(remote) && pass.sent[item.path] == nil
+        return (!isTaking || (base.isAt(remote) && pass.sent[item.path] == nil)) && (!isWriting || item.hash == base.hash)
     }
 
     private struct Count { var done = 0, total: Int }
@@ -311,6 +394,7 @@ final class Engine: Sendable {
                     if done.didWork { report.didWork = true }
                     if done.isWaiting { report.isWaiting = true }
                 case let error? where error is CancellationError: throw error
+                case is Postponed: break
                 case let error as Blocked:
                     report.troubles[done.failed] = error.why.message
                     blocked += 1
@@ -327,7 +411,7 @@ final class Engine: Sendable {
                     // 一个大文件取太久，不等于网断了。
                     offline += trouble.code == .offline || trouble.code == .slow && stage != .taking ? 1 : 0
                     // 连着几次连不上，继续下去只会更糟。
-                    if trouble.code == .badCredentials || offline >= 3 { report.stopped = report.stopped ?? trouble }
+                    if trouble.code == .badCredentials || trouble.code == .untrusted || offline >= 3 { report.stopped = report.stopped ?? trouble }
                 }
             }
         }
@@ -336,19 +420,20 @@ final class Engine: Sendable {
 
     private typealias Hashed = (path: String, stamp: String, hash: String)
 
-    private func hash(_ local: Folder.Listing) async throws -> [String: String] {
-        let known = try ledger.hashes()
-        let (old, new) = try await folder.run { [now] in Self.hash(local, known, $0, now()) }
-        try ledger.setHashes(new, gone: known.keys.filter { old[$0] == nil })
+    private func hash(
+        _ items: [Folder.Item], known: [String: (stamp: String, hash: String)], isPeek: Bool = false
+    ) async throws -> [String: String] {
+        let (old, new) = try await folder.run { [now] in Self.hash(items, known, $0, now()) }
+        try ledger.setHashes(new, gone: isPeek ? [] : known.keys.filter { old[$0] == nil })
         return old
     }
 
     /// 本地每个文件的内容。大小、时间和编号都没变的用上次算好的，新算的另外给出来。
     private static func hash(
-        _ local: Folder.Listing, _ known: [String: (stamp: String, hash: String)], _ folder: Folder, _ now: Date
+        _ items: [Folder.Item], _ known: [String: (stamp: String, hash: String)], _ folder: Folder, _ now: Date
     ) -> ([String: String], [Hashed]) {
         var (out, new) = ([String: String](), [Hashed]())
-        for item in local.items where !item.isAway {
+        for item in items where !item.isAway {
             if let ready = known[item.path], ready.stamp == item.stamp {
                 out[item.path] = ready.hash
                 continue
@@ -364,8 +449,12 @@ final class Engine: Sendable {
     }
 
     /// 和说好的不一样的有几个，不用问对面。
-    static func unsent(_ folder: Folder, _ ledger: Ledger) throws -> Int {
-        let bases = try ledger.bases(), here = try hash(folder.list(), ledger.hashes(), folder, .now).0, isIgnored = try GitRemote.ignoring(ledger)
+    static func unsent(_ folder: Folder, _ ledger: Ledger, habits: Habits = Habits()) throws -> Int {
+        let reach = Realm(habits, isBlind: folder.isCaseBlind)
+        let bases = try ledger.bases()
+        let items = try folder.list().items.filter { reach.holds($0.path) }
+        let here = Self.hash(items, try ledger.hashes(), folder, .now).0
+        let isIgnored = try GitRemote.ignoring(ledger)
         return here.count { path, hash in bases[path].map { $0.hash != hash } ?? !isIgnored(path) }
     }
 }
@@ -380,11 +469,28 @@ extension Engine {
         var hash: String?
         var remote: RemoteFile?
         var isUnclear = false
+        var isAway = false
+        /// 不归这台设备管的，只拿来认挪没挪过去。
+        var isOutside = false
+        var stamp = ""
         /// 本地有多少字节，什么时候写的。
         var size = 0
         var written: Date?
 
+        var print: String { isOutside ? "=\(stamp)" : (hash ?? "") }
         var isRemoval: Bool { base != nil && (local == nil || remote == nil) }
+    }
+
+    final class LockedMap<Key: Hashable & Sendable, Value: Sendable>: @unchecked Sendable {
+        private let lock = NSLock()
+        private var map: [Key: Value] = [:]
+
+        var isEmpty: Bool { lock.withLock { map.isEmpty } }
+        var values: [Value] { lock.withLock { Array(map.values) } }
+        var all: [Key: Value] { lock.withLock { map } }
+
+        func get(_ key: Key) -> Value? { lock.withLock { map[key] } }
+        func set(_ value: Value, for key: Key) { lock.withLock { map[key] = value } }
     }
 
     /// 一趟里大家共用的。
@@ -397,6 +503,25 @@ extension Engine {
         var heavy: [String: String]
         /// 本地每个文件的内容。
         var hashes: [String: String]
+        /// 上一趟本地有哪些。
+        var before: [String: (stamp: String, hash: String)] = [:]
+        /// 归不归这台设备管。跟着改名的，原来那里的还算。
+        var holds: @Sendable (String) -> Bool = { _ in true }
+        /// 这一夹本地还在。
+        var isHere: @Sendable (String) -> Bool = { _ in true }
+        /// 不归这里管的，本地的、对面的。只拿来认挪没挪过去。
+        var outside: [Item] = []
+        var beyond: [Item] = []
+        /// 这一趟刚不归这里管的。
+        var released: Set<String> = []
+        /// 本地改过名的：原来在哪里，现在在哪里。
+        var shifts: [(old: String, now: String)] = []
+        /// 对面有、说好了先不取的，照对面的位置放。
+        let laters = LockedMap<String, Ledger.Later>()
+        /// 它们这会儿在对面是哪一版。
+        var laterVersions: [String: RemoteVersion] = [:]
+        /// 只发的时候没有跟的。
+        let left = LockedMap<String, (why: String, print: String)>()
         var held: Set<String> = []
         /// 说好的那些，这一趟怎么看都不改。
         var bases: [String: Ledger.Base] = [:]

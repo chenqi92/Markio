@@ -17,18 +17,20 @@ public struct FileNode: Identifiable, Hashable, Sendable {
     public var doc: DocID?
     /// 云盘里的，还没下载到这台设备上。
     public var isAway: Bool
+    /// 同步的来源里有、还没取到这台设备上的附件，用 `Library.fetch` 取。大小说不上来的是负的。
+    public var isLater: Bool
     /// 代码工程里的依赖和产物：在树里，不进书架和搜索。
     public internal(set) var isAside = false
 
     public var id: String { path }
 
-    init(_ path: String, _ kind: Kind? = nil, size: Int = 0, modified: Date = .distantPast, doc: DocID? = nil, isAway: Bool = false) {
+    init(_ path: String, _ kind: Kind? = nil, size: Int = 0, modified: Date = .distantPast, doc: DocID? = nil, isAway: Bool = false, isLater: Bool = false) {
         let file = Paths.name(path)
-        (self.path, self.kind, self.size, self.modified, self.doc, self.isAway) = (path, kind ?? Kind(file: file), size, modified, doc, isAway)
+        (self.path, self.kind, self.size, self.modified, self.doc, self.isAway, self.isLater) = (path, kind ?? Kind(file: file), size, modified, doc, isAway, isLater)
         name = self.kind == .doc && Paths.ext(file).utf8.count == 2 ? Paths.stem(file) : file
     }
 
-    init(_ item: Folder.Item) { self.init(item.path, size: item.size, modified: item.modified, isAway: item.isAway) }
+    init(_ item: Folder.Item) { self.init(item.path, size: item.size, modified: item.modified, isAway: item.isAway, isLater: item.isLater) }
 }
 
 extension FileNode.Kind {

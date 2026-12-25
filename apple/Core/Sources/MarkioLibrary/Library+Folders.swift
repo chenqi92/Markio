@@ -42,6 +42,9 @@ extension Library {
     public func trashFolder(_ path: String, in place: Place.ID) async throws {
         _ = try writable(place)
         let path = try Paths.check(path)
+        if let laters = try ledger(place)?.laters(in: path), !laters.isEmpty {
+            try await fetch(laters.map(\.path), in: place)
+        }
         try await surveyed(place)
         let inside = records.catalog.files(under: path, in: place), known = inside.compactMap { records.catalog.id(at: $0, in: place) }
         binned.formUnion(known)

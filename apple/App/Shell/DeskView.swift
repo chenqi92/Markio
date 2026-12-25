@@ -175,7 +175,10 @@ private struct PictureView: View {
         }
         .task(id: own) {
             image = nil
-            let data = await model.attempt { try await model.library.read(own.path, in: own.place) }
+            let data = await model.attempt {
+                try await model.library.fetch(own.path, in: own.place)
+                return try await model.library.read(own.path, in: own.place)
+            }
             image = data.flatMap(PlatformImage.init(data:))
             isMissing = image == nil
         }

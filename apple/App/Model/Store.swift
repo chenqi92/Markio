@@ -1,3 +1,6 @@
+#if os(macOS)
+import AppKit
+#endif
 import Foundation
 import MarkioLibrary
 import Network
@@ -96,13 +99,29 @@ final class Store {
     /// 正开着的编辑器各自关心自己那一篇。
     @ObservationIgnored private var listeners: [DocID: [UUID: () -> Void]] = [:]
     @ObservationIgnored private var hearing: Task<Void, Never>?
+    #if os(macOS)
+    @ObservationIgnored private var sleeping: [any NSObjectProtocol] = []
+    #endif
 
     init(home: URL, files: URL, device: String, secrets: any SecretStore = Keychain()) throws {
-        library = try Library(home: home, files: files, device: device, secrets: secrets)
+        library = try Library(home: home, files: files, device: device, secrets: secrets, network: SystemNetwork())
         mind = Mind(home: home, secrets: secrets)
         near = Near(home: home, library, mind)
         #if os(macOS)
         hall = Hall(library, mind)
+        let center = NSWorkspace.shared.notificationCenter
+        sleeping = [
+            center.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [library] _ in
+                Task { await library.front(false) }
+            },
+            center.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [library, near] _ in
+                Task {
+                    await library.front(true)
+                    await library.wake()
+                }
+                MainActor.assumeIsolated { near.wake() }
+            },
+        ]
         #endif
         let events = library.events()
         hearing = Task { [weak self] in
@@ -200,6 +219,11 @@ final class Store {
         switch event {
         case let .status(place): status[place] = await library.status(of: place)
         case let .incoming(doc): listeners[doc]?.values.forEach { $0() }
+        case let .arrived(place, path):
+            for case let editor as Editor in unfinished.allObjects where editor.card.place == place {
+                editor.pictures.came(path)
+            }
+            if showsTrees { await loadTrees() }
         case .docs:
             near.follow()
             do { try await refresh() } catch is CancellationError {} catch { trouble = error.localizedDescription }

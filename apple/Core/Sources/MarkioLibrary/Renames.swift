@@ -8,8 +8,12 @@ extension Engine {
     func followRenames(_ items: inout [Item], _ pass: inout Pass, _ report: inout Report) async throws -> Set<String> {
         // 放进篮子的、先放着的，这一趟也不再处理，但是不用为它们再来一趟。
         var again = Set<String>(), settled = Set<String>(), isWaiting = false
-        func follow(_ old: Item, _ new: Item, _ pass: inout Pass, isSame: Bool = true) async throws -> Bool {
+        func follow(
+            _ old: Item, _ new: Item, _ pass: inout Pass, isSame: Bool = true,
+            how: ((inout Pass) async throws -> Bool)? = nil
+        ) async throws -> Bool {
             pass.renamed.insert(old.path)
+            pass.shifts.append((old.path, new.path))
             guard writes else { return false }
             if pass.isHolding || isFresh(new, pass) {
                 isWaiting = true
@@ -18,8 +22,12 @@ extension Engine {
             }
             let staged = pass.tray.count
             do {
-                guard try await renameThere(old, new, isSame: isSame, &pass) else { return false }
-            } catch let error where error is Refused || (error as? Trouble).map({ $0.code != .badCredentials }) == true {
+                let done = if let how { try await how(&pass) } else { try await renameThere(old, new, isSame: isSame, &pass) }
+                guard done else { return false }
+            } catch is Postponed {
+                settled.formUnion([old.path, new.path])
+                return true
+            } catch let error where error is Refused || (error as? Trouble).map({ $0.code != .badCredentials && $0.code != .untrusted }) == true {
                 // 对面不分大小写，只改大小写的没改成：不能照一删一增做，删了旧的、新的又没传上去，对面就一份都没有了。
                 settled.formUnion([old.path, new.path])
                 if case .changed? = error as? Refused {
@@ -36,24 +44,52 @@ extension Engine {
         let strays = Set(pass.strays.map(\.path))
         let gone = items.filter { $0.base != nil && $0.local == nil && $0.remote != nil }
         let found = items.filter { $0.base == nil && $0.local != nil && $0.remote == nil && !strays.contains($0.path) }
-        for (old, new) in matches(gone, found, { $0.hash }) { _ = try await follow(old, new, &pass) }
-        if batch != nil {
-            try await followStrays(gone.filter { !pass.renamed.contains($0.path) }, items, found, &pass) { try await follow($0, $1, &$2) }
-            settled.formUnion(try await makeRoom(gone.filter { !settled.contains($0.path) && !again.contains($0.path) }, found, pass))
+        for (old, new) in matches(gone, found, { $0.hash }) {
+            if report.stopped != nil { break }
+            _ = try await follow(old, new, &pass)
         }
-        for (old, new) in twins(gone, found, pass) { _ = try await follow(old, new, &pass, isSame: false) }
+        if report.stopped == nil {
+            try await followStrays(
+                gone.filter { !pass.renamed.contains($0.path) }, items, found, &pass,
+                follow: { try await follow($0, $1, &$2) },
+                carry: { old, now, passRef in
+                    var carried = false
+                    _ = try await follow(old, now, &passRef) { innerPass in
+                        carried = try await self.carry(old, now, innerPass)
+                        return carried
+                    }
+                    return carried
+                }
+            )
+            if batch != nil {
+                settled.formUnion(try await makeRoom(gone.filter { !settled.contains($0.path) && !again.contains($0.path) }, found, pass))
+            }
+        }
+        for (old, new) in twins(gone, found, pass) {
+            if report.stopped != nil { break }
+            _ = try await follow(old, new, &pass, isSame: false)
+        }
+        if report.stopped == nil {
+            try await moveLaters(&items, &pass, &report, &again)
+        }
         if isWaiting { report.isWaiting = true }
         if pass.tray.count > 0 { report.didWork = true }
+        if report.stopped != nil {
+            items.removeAll { again.contains($0.path) || settled.contains($0.path) }
+            return again
+        }
 
-        let lost = items.filter { $0.base != nil && $0.local != nil && $0.remote == nil }
-        let fresh = lost.isEmpty ? [] : items.filter { $0.base == nil && $0.local == nil && $0.remote != nil }
-        let hashes = try await recognize(lost, fresh)
+        let lost = isTaking ? items.filter { $0.base != nil && $0.local != nil && $0.remote == nil } : []
+        var fresh = lost.isEmpty ? [] : items.filter { $0.base == nil && $0.local == nil && $0.remote != nil }
+        if !lost.isEmpty, !pass.beyond.isEmpty { fresh.append(contentsOf: pass.beyond) }
+        let hashes = try await recognize(lost, fresh, &settled)
         try Task.checkCancellation()
         for (old, new) in matches(lost, fresh.filter { hashes[$0.path] != nil }, { hashes[$0.path] }) {
+            if new.isOutside, (old.hash != old.base?.hash || !(pass.sent[old.path] ?? []).isEmpty) { continue }
             pass.renamed.insert(old.path)
             if try await renameHere(old, new, isSame: true, pass) { again.formUnion([old.path, new.path]) }
         }
-        for (old, new) in twins(lost, fresh, pass) {
+        for (old, new) in twins(lost, fresh.filter { !$0.isOutside }, pass) {
             pass.renamed.insert(old.path)
             if try await renameHere(old, new, isSame: false, pass) { again.formUnion([old.path, new.path]) }
         }
@@ -62,7 +98,7 @@ extension Engine {
     }
 
     /// 对面新冒出来的 `fresh` 里，和 `lost` 一样大的都是什么内容。能不取就不取。
-    private func recognize(_ lost: [Item], _ fresh: [Item]) async throws -> [String: String] {
+    private func recognize(_ lost: [Item], _ fresh: [Item], _ settled: inout Set<String>) async throws -> [String: String] {
         var hashes = [String: String]()
         if lost.isEmpty || fresh.isEmpty { return hashes }
         // 标记一样内容就一样，不用读。
@@ -97,6 +133,11 @@ extension Engine {
                         break
                     }
                 }
+                continue
+            }
+            if item.isOutside, !sameSize.contains(where: { Paths.same(Paths.name($0.path), Paths.name(item.path)) }) { continue }
+            if !mayFetch(file.path, size: file.version.size) {
+                settled.formUnion(sameSize.map(\.path) + [item.path])
                 continue
             }
             // 反正是新文件，迟早要读。读不出来的留给后面去报。
@@ -154,9 +195,11 @@ extension Engine {
         let twin = isTwin(old, new)
         do {
             if isSame, (!base.version.same(as: file.version) || !base.version.isSettled) {
+                if !isTaking, base.version.isSettled, file.version.isSettled, (pass.sent[old.path] ?? []).isEmpty { return false }
                 // 对面又改过：先把新内容放进改了名的这一篇，下一趟名字就对得上了。
                 let (theirs, version) = try await fetch(old, file, pass)
                 let hash = Folder.version(theirs)
+                if !isTaking, hash != base.hash { return false }
                 // 原来那一篇上次已经删掉了，这是后来的人在同一个名字上新写的。
                 if hash != base.hash, pass.leaving.contains(old.path) { return false }
                 guard hash != base.hash, pass.sent[old.path] == nil else {
@@ -174,9 +217,11 @@ extension Engine {
             if batch != nil {
                 _ = try await remote.move(file.path, to: there, file.version, pass.traits)
                 let mine = Ledger.Sent(path: new.path, before: nil, mine: base.hash, at: now()), next = Ledger.Base(path: new.path, there: there, hash: base.hash, version: file.version), gone = old.path
-                pass.tray.add(Staged(what: .init(path: new.path, there: there, hash: base.hash, version: file.version, old: gone), intend: { [ledger] in try ledger.intend(mine, text: nil) }, agree: { [ledger] in
+                let newPath = new.path
+                pass.tray.add(Staged(what: .init(path: new.path, there: there, hash: base.hash, version: file.version, old: gone), intend: { [ledger] in try ledger.intend(mine, text: nil) }, agree: { [ledger, journal] in
                     try ledger.agree(next, text: nil)
                     try ledger.forget(gone)
+                    journal?.add(.moved, gone, newPath)
                 }, undo: withdrawing(mine, pass)))
                 return true
             }
@@ -210,10 +255,11 @@ extension Engine {
                 try ledger.agree(next, text: nil, sent: keptSent)
                 try ledger.forget(old.path)
             }
+            journal?.add(.moved, old.path, new.path)
             return true
-        } catch let error as Trouble where !twin && error.code != .badCredentials && error.code != .busy {
+        } catch let error as Trouble where !twin && error.code != .badCredentials && error.code != .untrusted && error.code != .busy {
             return false
-        } catch is Refused where !twin { return false } catch is Folder.Changed { return true }
+        } catch is Postponed { throw Postponed() } catch is Refused where !twin { return false } catch is Folder.Changed { return true }
     }
 
     /// 对面改了名，本地跟着改。本地没存上去的改动跟着一起走。
@@ -221,7 +267,7 @@ extension Engine {
         guard let base = old.base, let local = old.local, let file = new.remote else { return false }
         do {
             try await folder.run { folder in
-                try folder.move(local, to: file.path)
+                try folder.move(local, to: file.path, isForced: true)
                 folder.tidy(Paths.folder(local))
             }
         } catch is Folder.Changed { return false } catch is Trouble { return false }
@@ -232,18 +278,22 @@ extension Engine {
             copy.path = new.path
             return copy
         }
-        // 本地改过的不等：断在这里，说好的还在旧名字下面，新名字上的就没有原来的可比了。
-        if old.hash != base.hash {
-            try ledger.together {
-                try ledger.agree(next, text: nil, sent: keptSent)
+        let isOutside = new.isOutside
+        let record = { [ledger] in
+            if isOutside {
                 try ledger.forget(gone)
-            }
-        } else {
-            try mark { [ledger] in
+            } else {
                 try ledger.agree(next, text: nil, sent: keptSent)
                 try ledger.forget(gone)
             }
         }
+        // 本地改过的不等：断在这里，说好的还在旧名字下面，新名字上的就没有原来的可比了。
+        if old.hash != base.hash {
+            try ledger.together(record)
+        } else {
+            try mark(record)
+        }
+        journal?.add(.moved, old.path, new.path)
         return true
     }
 }

@@ -3,13 +3,27 @@ import Foundation
 /// WebDAV：NAS、Nextcloud、坚果云，和各种把网盘转成 WebDAV 的工具。
 ///
 /// 这类服务器说的和做的常常不一样，所以只信实测（见 `probe`）和写完以后的核对。
-final class WebDAV: Remote {
+final class WebDAV: Remote, @unchecked Sendable {
     static let draftPrefix = ".markio-tmp-"
 
     let identity: String
-    private let home: URL
-    private let server: Server
-    private let login: Login
+    let home: URL
+    let user: String
+    let server: Server
+    let login: Login
+    /// 给自己起的名字，随机的：自己做的，它就不会再告诉自己。
+    let me: String = (0..<12).map { _ in String(format: "%02x", UInt8.random(in: 0...255)) }.joined()
+    let post: (site: String, below: String)?
+    let news = NSLock()
+    var mark = ""
+    var deaf = false
+    var hearing = false
+    var levels: [String: Level]?
+    var seenAt: ContinuousClock.Instant = .now
+    var epoch = 0
+    var stale: [String: Int] = [:]
+    var told = 0
+
     /// 确定有的文件夹，写新文件时不用再建。
     private let folders = Known()
     /// 列目录时同时问几个文件夹。
@@ -17,12 +31,14 @@ final class WebDAV: Remote {
 
     init(address: URL, user: String, password: String, transport: any Transport, width: Int = 4) {
         self.width = width
+        self.user = user
         let text = address.absoluteString
         home = text.hasSuffix("/") ? address : URL(string: text + "/") ?? address
         identity = "webdav|\(home.absoluteString)|\(user)"
         let login = Login(user: user, password: password, isEncrypted: address.scheme == "https")
         self.login = login
         server = Server(home: home, transport: transport) { login.sign(&$0) }
+        post = Self.postOf(home)
     }
 
     // MARK: 请求
@@ -32,7 +48,7 @@ final class WebDAV: Remote {
     }
 
     func send(_ method: String, _ url: URL, _ headers: [String: String] = [:], body: Data? = nil) async throws -> HTTPReply {
-        let request = HTTPRequest(method: method, url: url, headers: headers, body: body)
+        let request = HTTPRequest(method: method, url: url, headers: isDeaf ? headers : named(headers), body: body)
         let reply = try await server.send(request)
         return login.learn(reply) ? try await server.send(request) : reply
     }
@@ -54,24 +70,66 @@ final class WebDAV: Remote {
 
     // MARK: 看
 
+    /// 挂得好好的，就只看说变了的那几夹；不然从头看。
     func list() async throws -> RemoteListing {
-        var out = RemoteListing()
-        try await open("", &out)
-        return out
+        let (asked, turn, start, initialKnown, isKept) = news.withLock { () -> ([(String, Int)], Int, Set<String>, [String: Level], Bool) in
+            let asked = Array(stale)
+            let turn = epoch
+            let isWhole = !hearing || levels == nil || ContinuousClock.now - seenAt > Self.wholeInterval
+            var known = isWhole ? [:] : (levels ?? [:])
+            var start: Set<String> = [""]
+            if !isWhole {
+                start.removeAll()
+                for (path, _) in asked {
+                    for inside in Array(known.keys) where Paths.isInside(inside, path) {
+                        known.removeValue(forKey: inside)
+                    }
+                    var above = Paths.folder(path)
+                    while !above.isEmpty, known[above] == nil {
+                        above = Paths.folder(above)
+                    }
+                    start.insert(above)
+                }
+            }
+            return (asked, turn, start, known, !known.isEmpty)
+        }
+        let began = ContinuousClock.now
+        var known = initialKnown
+        let listing = try await crawl(start: Array(start), known: &known)
+        news.withLock {
+            for (path, count) in asked where stale[path] == count {
+                stale.removeValue(forKey: path)
+            }
+            for folder in listing.closed {
+                told += 1
+                stale[folder] = told
+            }
+            levels = (hearing && turn == epoch) ? known : nil
+            if !isKept { seenAt = began }
+        }
+        return listing
     }
 
-    /// 一层一层地问，几个文件夹同时问。哪一个没问清楚就记下哪一个，其余照常。
-    private func open(_ root: String, _ out: inout RemoteListing) async throws {
-        var folders = [root], known = 0
+    /// 从 `start` 这几夹往里看，哪一个没问清楚就记下哪一个，其余照常。
+    private func crawl(start: [String], known: inout [String: Level]) async throws -> RemoteListing {
+        var out = RemoteListing()
+        var waiting = start
+        var count = 0
+        func lose(_ folder: String, in map: inout [String: Level]) {
+            if let old = map.removeValue(forKey: folder) {
+                for inside in old.folders { lose(inside, in: &map) }
+            }
+        }
+        let startRoots = Set(start)
         try await withThrowingTaskGroup(of: Level.self) { group in
             var running = 0
-            while running > 0 || !folders.isEmpty {
-                while running < width, !folders.isEmpty {
-                    let folder = folders.removeLast()
-                    known += 1
-                    // 链接绕了圈的，文件夹会没完没了。
-                    if known > 20_000 || folder.split(separator: "/").count > 64 {
+            while running > 0 || !waiting.isEmpty {
+                while running < width, !waiting.isEmpty {
+                    let folder = waiting.removeLast()
+                    count += 1
+                    if count > 20_000 || folder.split(separator: "/").count > 64 {
                         out.unseen[folder] = "文件夹套得太深"
+                        out.closed.insert(folder)
                         continue
                     }
                     running += 1
@@ -79,21 +137,33 @@ final class WebDAV: Remote {
                         do { return try await level(folder) } catch { return Level(folder: folder, failure: error) }
                     }
                 }
-                guard let level = try await group.next() else { break }
+                guard let lv = try await group.next() else { break }
                 running -= 1
-                guard let error = level.failure else {
-                    out.files += level.files
-                    folders += level.folders
-                    out.unseen.merge(level.unclear) { $1 }
+                let subSet = Set(lv.folders)
+                if let old = known.removeValue(forKey: lv.folder) {
+                    for gone in old.folders where !subSet.contains(gone) {
+                        lose(gone, in: &known)
+                    }
+                }
+                if let error = lv.failure {
+                    if lv.folder.isEmpty || (startRoots.contains(lv.folder) && lv.folder.isEmpty) || error is CancellationError { throw error }
+                    let trouble = (error as? Refused)?.trouble ?? error as? Trouble ?? Trouble.of(error, "文件夹")
+                    if trouble.isAway || trouble.code == .badCredentials || trouble.code == .untrusted { throw trouble }
+                    out.unseen[lv.folder] = trouble.message
+                    out.closed.insert(lv.folder)
                     continue
                 }
-                // 最外面都列不出来，或者账号不对、网断了，别的也不用问了。
-                if level.folder == root || error is CancellationError { throw error }
-                let trouble = (error as? Refused)?.trouble ?? error as? Trouble ?? Trouble.of(error, "文件夹")
-                if trouble.isAway || trouble.code == .badCredentials { throw trouble }
-                out.unseen[level.folder] = trouble.message
+                known[lv.folder] = lv
+                for sub in lv.folders where known[sub] == nil {
+                    waiting.append(sub)
+                }
             }
         }
+        for lv in known.values {
+            out.files += lv.files
+            out.unseen.merge(lv.unclear) { $1 }
+        }
+        return out
     }
 
     /// 一个文件夹里看到的。
@@ -162,6 +232,15 @@ final class WebDAV: Remote {
 
     /// 读出来的内容和版本一定是同一份：标记对不上时前后各看一眼，中间没变才算。
     func read(_ path: String, listed: RemoteVersion?) async throws -> (Data, RemoteVersion) {
+        do {
+            return try await get(path, listed: listed)
+        } catch let refused as Refused {
+            stir(path)
+            throw refused
+        }
+    }
+
+    private func get(_ path: String, listed: RemoteVersion?) async throws -> (Data, RemoteVersion) {
         let doing = "取“\(path)”"
         let reply = try await send("GET", url(path))
         guard reply.status == 200 || reply.status == 204 else {
@@ -190,36 +269,38 @@ final class WebDAV: Remote {
     // MARK: 写
 
     func write(_ data: Data, to path: String, over old: RemoteVersion?, _ traits: RemoteTraits) async throws -> RemoteVersion {
-        let doing = "存“\(path)”", tag = old?.condition
-        let canSwap = traits.canSwap(old), isGuarded = canSwap || traits.guards(old)
-        try await makeFolder(Paths.folder(path))
-        // 紧挨着写才看，中间隔得越久越可能有人插进来。
-        if !isGuarded { try await check(path, is: old) }
-        guard canSwap || !isGuarded && traits.canMove else {
-            let condition = !isGuarded ? [:] : old == nil ? ["If-None-Match": "*"] : ["If-Match": tag ?? ""]
-            let reply = try await put(data, url(path), condition)
-            guard reply.isDone else { throw reply.refusal(doing) }
-            if isGuarded, traits.tellsTag, let told = reply.headers["etag"] {
-                let version = Self.version(tag: told, size: data.count, modified: nil, seen: reply.date)
-                if version.isSettled { return version }
+        try await stirring(path) {
+            let doing = "存“\(path)”", tag = old?.condition
+            let canSwap = traits.canSwap(old), isGuarded = canSwap || traits.guards(old)
+            try await makeRoom(Paths.folder(path))
+            // 紧挨着写才看，中间隔得越久越可能有人插进来。
+            if !isGuarded { try await check(path, is: old) }
+            guard canSwap || !isGuarded && traits.canMove else {
+                let condition = !isGuarded ? [:] : old == nil ? ["If-None-Match": "*"] : ["If-Match": tag ?? ""]
+                let reply = try await put(data, url(path), condition)
+                guard reply.isDone else { throw reply.refusal(doing) }
+                if isGuarded, traits.tellsTag, let told = reply.headers["etag"] {
+                    let version = Self.version(tag: told, size: data.count, modified: nil, seen: reply.date)
+                    if version.isSettled { return version }
+                }
+                return try await confirm(path, data)
+            }
+            // 先写到旁边，再换上去：断在半路也不会留下半截。
+            let draft = Paths.join(Paths.folder(path), Self.draftPrefix + UUID().uuidString)
+            let sent = try await put(data, url(draft))
+            guard sent.isDone else { throw sent.refusal(doing) }
+            do {
+                if !isGuarded { try await check(path, is: old) }
+                var headers = ["Destination": url(path).absoluteString, "Overwrite": old == nil ? "F" : "T"]
+                if canSwap, let tag { headers["If"] = "<\(url(path).absoluteString)> ([\(tag)])" }
+                let reply = try await send("MOVE", url(draft), headers)
+                guard reply.isDone, reply.status != 207 else { throw reply.refusal(doing) }
+            } catch let refused as Refused {
+                _ = try? await send("DELETE", url(draft))
+                throw refused
             }
             return try await confirm(path, data)
         }
-        // 先写到旁边，再换上去：断在半路也不会留下半截。
-        let draft = Paths.join(Paths.folder(path), Self.draftPrefix + UUID().uuidString)
-        let sent = try await put(data, url(draft))
-        guard sent.isDone else { throw sent.refusal(doing) }
-        do {
-            if !isGuarded { try await check(path, is: old) }
-            var headers = ["Destination": url(path).absoluteString, "Overwrite": old == nil ? "F" : "T"]
-            if canSwap, let tag { headers["If"] = "<\(url(path).absoluteString)> ([\(tag)])" }
-            let reply = try await send("MOVE", url(draft), headers)
-            guard reply.isDone, reply.status != 207 else { throw reply.refusal(doing) }
-        } catch let refused as Refused {
-            _ = try? await send("DELETE", url(draft))
-            throw refused
-        }
-        return try await confirm(path, data)
     }
 
     func put(_ data: Data, _ url: URL, _ headers: [String: String] = [:]) async throws -> HTTPReply {
@@ -241,9 +322,9 @@ final class WebDAV: Remote {
         return .unknown
     }
 
-    private func makeFolder(_ path: String) async throws {
+    private func makeRoom(_ path: String) async throws {
         guard !path.isEmpty, !folders.contains(path) else { return }
-        try await makeFolder(Paths.folder(path))
+        try await makeRoom(Paths.folder(path))
         let reply = try await send("MKCOL", url(path, isFolder: true))
         // 405 是已经有了。
         guard reply.isDone || reply.status == 405 else {
@@ -255,24 +336,30 @@ final class WebDAV: Remote {
     }
 
     func remove(_ path: String, _ version: RemoteVersion, _ traits: RemoteTraits) async throws {
-        let tag = traits.guardsRemoval ? version.condition : nil
-        if tag == nil {
-            guard let now = try await look(path) else { return }
-            guard version.same(as: now) else { throw Refused.changed }
+        try await stirring(path) {
+            let tag = traits.guardsRemoval ? version.condition : nil
+            if tag == nil {
+                guard let now = try await look(path) else { return }
+                guard version.same(as: now) else { throw Refused.changed }
+            }
+            let reply = try await send("DELETE", url(path), tag.map { ["If-Match": $0] } ?? [:])
+            if reply.status == 404 || reply.status == 410 { return }
+            guard reply.isDone, reply.status != 207 else { throw reply.refusal("删“\(path)”") }
         }
-        let reply = try await send("DELETE", url(path), tag.map { ["If-Match": $0] } ?? [:])
-        if reply.status == 404 || reply.status == 410 { return }
-        guard reply.isDone, reply.status != 207 else { throw reply.refusal("删“\(path)”") }
     }
 
     @discardableResult
     func move(_ from: String, to: String, _ version: RemoteVersion, _ traits: RemoteTraits) async throws -> RemoteVersion {
-        try await makeFolder(Paths.folder(to))
-        try await check(from, is: version)
-        if !traits.guardsNewMove { try await check(to, is: nil) }
-        let reply = try await send("MOVE", url(from), ["Destination": url(to).absoluteString, "Overwrite": "F"])
-        guard reply.isDone, reply.status != 207 else { throw reply.refusal("给“\(from)”换名字") }
-        return .unknown
+        try await stirring(from) {
+            try await stirring(to) {
+                try await makeRoom(Paths.folder(to))
+                try await check(from, is: version)
+                if !traits.guardsNewMove { try await check(to, is: nil) }
+                let reply = try await send("MOVE", url(from), ["Destination": url(to).absoluteString, "Overwrite": "F"])
+                guard reply.isDone, reply.status != 207 else { throw reply.refusal("给“\(from)”换名字") }
+                return .unknown
+            }
+        }
     }
 }
 

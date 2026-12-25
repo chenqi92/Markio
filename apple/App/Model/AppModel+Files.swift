@@ -10,8 +10,12 @@ extension AppModel {
 
     /// 打开一个。文档、文字文件、图片在标签里看，别的交给系统。
     func open(_ own: Where, at spot: Spot? = nil, isPassing: Bool = false) async {
-        switch node(own)?.kind ?? .of(own.name) {
-        case .folder: return side.tree.toggle(own)
+        let kind = node(own)?.kind ?? .of(own.name)
+        if kind == .folder { return side.tree.toggle(own) }
+        // 附件还没取到这台设备上的，点开就是要取。
+        if await attempt({ try await library.fetch(own.path, in: own.place) }) == nil { return }
+        switch kind {
+        case .folder: return
         // 不认识的扩展名，里面是字的也照样能看能写。
         case .other: if await !isWords(own) { return hand(own) }
         case .doc, .text, .picture: break

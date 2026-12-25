@@ -2,6 +2,9 @@ import Foundation
 #if canImport(FoundationNetworking)
 import FoundationNetworking
 #endif
+#if canImport(Security)
+import Security
+#endif
 
 package struct HTTPRequest: Sendable {
     package var method: String
@@ -10,6 +13,8 @@ package struct HTTPRequest: Sendable {
     package var body: Data?
     /// 攒在内存里的回应最多这么大，不写就照网络那一层自己的。
     package var most: Int?
+    /// 这一趟最多等多久没有动静。挂着等通知的比平常久。
+    package var patience: TimeInterval?
 
     package init(method: String, url: URL, headers: [String: String] = [:], body: Data? = nil) { (self.method, self.url, self.headers, self.body) = (method, url, headers, body) }
 }
@@ -178,6 +183,8 @@ package final class Web: NSObject, Transport, StreamTransport, URLSessionDataDel
         var isPouring = false
         /// 攒着的最多这么大。
         var most: Int
+        /// 对面说一共多少字节。
+        var expectedLength: Int?
     }
 
     /// 边来边给的。头还没到的时候 `begun` 在等。
@@ -190,15 +197,22 @@ package final class Web: NSObject, Transport, StreamTransport, URLSessionDataDel
     private let lock = NSLock()
     private var waiting: [Int: Waiting] = [:]
     private var flowing: [Int: Flowing] = [:]
+    private var doubts: [Int: CertificateQuestion] = [:]
     /// 还没登记上就已经取消了的。
     private var dropped: Set<Int> = []
     private var session: URLSession!
     private var isClosed = false
     /// 再大的不收，免得把内存撑满。
     private let most: Int
+    private let vouched: Vouched?
+    #if canImport(Security)
+    /// 系统信哪些根证书。只有测试才换。
+    package var anchors: [SecCertificate]?
+    #endif
 
-    package init(timeout: TimeInterval = 30, most: Int = 512 << 20) {
+    package init(timeout: TimeInterval = 30, most: Int = 512 << 20, vouched: Vouched? = nil) {
         self.most = most
+        self.vouched = vouched
         super.init()
         let settings = URLSessionConfiguration.ephemeral
         settings.timeoutIntervalForRequest = timeout
@@ -220,6 +234,7 @@ package final class Web: NSObject, Transport, StreamTransport, URLSessionDataDel
         var out = URLRequest(url: request.url)
         out.httpMethod = request.method
         out.httpBody = request.body
+        if let patience = request.patience { out.timeoutInterval = patience }
         request.headers.forEach { out.setValue($1, forHTTPHeaderField: $0) }
         // 会话关了以后再要，系统会直接让应用崩掉。
         return try lock.withLock {
@@ -314,6 +329,8 @@ package final class Web: NSObject, Transport, StreamTransport, URLSessionDataDel
             refuse(dataTask)
             return completionHandler(.cancel)
         }
+        let expected = response.expectedContentLength >= 0 ? Int(response.expectedContentLength) : nil
+        lock.withLock { waiting[dataTask.taskIdentifier]?.expectedLength = expected }
         completionHandler(.allow)
     }
 
@@ -324,12 +341,36 @@ package final class Web: NSObject, Transport, StreamTransport, URLSessionDataDel
             do { try take(data) } catch { refuse(dataTask, error) }
             return
         }
-        let isOver = lock.withLock {
+        let (isOver, count, expected) = lock.withLock { () -> (Bool, Int, Int?) in
             waiting[dataTask.taskIdentifier]?.body.append(data)
-            return waiting[dataTask.taskIdentifier].map { $0.body.count > $0.most } ?? false
+            let w = waiting[dataTask.taskIdentifier]
+            return (w.map { $0.body.count > $0.most } ?? false, w?.body.count ?? 0, w?.expectedLength)
         }
+        Arriving.tell(count, expected)
         if isOver { refuse(dataTask) }
     }
+
+    #if canImport(Security)
+    package func urlSession(
+        _: URLSession, task: URLSessionTask, didReceive challenge: URLAuthenticationChallenge,
+        completionHandler: @escaping @Sendable (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
+    ) {
+        guard challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
+              let trust = challenge.protectionSpace.serverTrust,
+              let vouched
+        else {
+            return completionHandler(.performDefaultHandling, nil)
+        }
+        let host = challenge.protectionSpace.host
+        let port = challenge.protectionSpace.port
+        if let question = vouched.judge(host: host, port: port, trust: trust, anchors: anchors) {
+            // 握手就停在这里，账号密码一个字节都还没发出去。
+            lock.withLock { doubts[task.taskIdentifier] = question }
+            return completionHandler(.cancelAuthenticationChallenge, nil)
+        }
+        completionHandler(.useCredential, URLCredential(trust: trust))
+    }
+    #endif
 
     /// 只放弃这一个。不能让人当成是整趟同步被取消了。
     private func refuse(_ task: URLSessionTask, _ why: any Error = Trouble(.tooLarge, "对面的文件太大，这台设备放不下")) {
@@ -339,13 +380,14 @@ package final class Web: NSObject, Transport, StreamTransport, URLSessionDataDel
     }
 
     package func urlSession(_: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
+        let doubt = lock.withLock { doubts.removeValue(forKey: task.taskIdentifier) }
         if let ended = lock.withLock({ flowing.removeValue(forKey: task.taskIdentifier) }) {
-            let why = error.map(Self.explain)
+            let why = error.map { Self.explain($0, doubt: doubt) }
             ended.begun?.resume(throwing: why ?? Trouble(.badServer, "对面回的不是网页协议"))
             return ended.tell.finish(throwing: why)
         }
         guard let ended = lock.withLock({ waiting.removeValue(forKey: task.taskIdentifier) }) else { return }
-        if let error { return ended.done.resume(throwing: Self.explain(error)) }
+        if let error { return ended.done.resume(throwing: Self.explain(error, doubt: doubt)) }
         guard let answer = task.response as? HTTPURLResponse else {
             return ended.done.resume(throwing: Trouble(.badServer, "对面回的不是网页协议"))
         }
@@ -358,7 +400,11 @@ package final class Web: NSObject, Transport, StreamTransport, URLSessionDataDel
         return headers
     }
 
-    private static func explain(_ error: any Error) -> any Error {
+    private static func explain(_ error: any Error, doubt: CertificateQuestion? = nil) -> any Error {
+        if let doubt {
+            let msg = doubt.isChanged ? "\(doubt.address) 换了证书，先停下来了" : "系统不信 \(doubt.address) 的证书"
+            return Trouble(.untrusted, msg, certificate: doubt)
+        }
         switch (error as? URLError)?.code {
         case .cancelled: return CancellationError()
         case .timedOut: return Trouble(.slow, "等了很久，服务器没有回应")

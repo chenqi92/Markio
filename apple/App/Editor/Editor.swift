@@ -1027,6 +1027,10 @@ final class Editor: NSObject, Unfinished {
 
     // MARK: 图和手写
 
+    func fetchPicture(_ target: String) {
+        pictures.toggleFetch(target, in: model)
+    }
+
     /// 图改过了，重新取一遍。
     func refreshPictures() {
         pictures.forget()

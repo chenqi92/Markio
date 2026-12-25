@@ -14,6 +14,8 @@ enum PageTarget {
     case link(Goal)
     /// 一张手写，在第几个字。
     case ink(String)
+    /// 还没取到这台设备上的图。
+    case later(String)
 }
 
 extension NSTextLayoutManager {
@@ -44,8 +46,9 @@ extension Editor {
             let box = LineFragment.box(look, page: page, left: 0, baseline: baseline)
             if box.insetBy(dx: -10, dy: -(44 - box.height) / 2).contains(point) { return .box(start) }
         }
-        if let picture = look.picture, picture.isInk, point.y < frame.minY + picture.size.height, point.x < look.indent + picture.size.width {
-            return .ink(picture.target)
+        if let picture = look.picture, point.y < frame.minY + picture.size.height, point.x < look.indent + picture.size.width {
+            if picture.isLater { return .later(picture.target) }
+            if picture.isInk { return .ink(picture.target) }
         }
         return look.isFolded ? nil : manager.goal(at: point).map(PageTarget.link)
     }

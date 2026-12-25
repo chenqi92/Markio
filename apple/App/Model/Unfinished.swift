@@ -97,7 +97,11 @@ extension Store {
                     async let sent: Void = library.flush(within: .seconds(25))
                     await hearOut()
                     await sent
-                } else { await library.wake() }
+                    if isAway { await library.front(false) } else { await library.front(true); await library.wake() }
+                } else {
+                    await library.front(true)
+                    await library.wake()
+                }
             }
             ticket.end()
         }
@@ -111,7 +115,10 @@ extension Store {
 
     func comeBack() {
         isAway = false
-        Task { await library.wake() }
+        Task {
+            await library.front(true)
+            await library.wake()
+        }
         near.wake()
     }
 }

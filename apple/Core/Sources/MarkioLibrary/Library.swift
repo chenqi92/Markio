@@ -53,6 +53,9 @@ public actor Library {
         var ticking: Task<Void, Never>?
         /// 它自己说过歇一会儿再挂的，到什么时候。
         var listenAgain: ContinuousClock.Instant?
+        var journal: Journal?
+        /// 正单独取着的附件，几个地方一起要的是同一次。
+        var bringing: [String: Bringing] = [:]
         /// 应用里写过、还没传出去。
         var isDirty = false
         /// 写过的正在传。传完之前也不能当成没事了。
@@ -65,8 +68,10 @@ public actor Library {
         var isUrgent = false
         /// 仓库大得这台设备放不下。再试也一样，还每次都要拉几百 MB，等人来点。
         var isOverfull = false
+        /// 密码不对、证书不认，在等人来。
+        var isLockedOut: Bool { status.trouble?.code == .badCredentials || status.trouble?.code == .untrusted }
         /// 攒着推的，自己不用再试了，等人来。
-        var isStuck: Bool { isOverfull || status.trouble?.code == .badCredentials }
+        var isStuck: Bool { isOverfull || isLockedOut }
         /// 有写过的还没传出去。正传着的也算，自己的都推过了、手上只剩对面的不算。
         var owes: Bool { isDirty || isSending && engine?.pushing.isClear != true }
         #if canImport(Darwin)
@@ -78,7 +83,9 @@ public actor Library {
     let files: URL
     let device: String
     let secrets: any SecretStore
-    let transport: any Transport
+    let vouched: Vouched
+    let wires: Wires
+    let network: any NetworkMeter
     let records: Records
     let pace: Pace
     nonisolated let hub = Hub()
@@ -113,12 +120,18 @@ public actor Library {
     /// `files` 是用户看得见的地方，应用自己建的来源各占一个文件夹；不给就放在 `home` 里。
     ///
     /// 两处都可以整个挪走再打开：里面只记相对的位置。
-    public init(home: URL, files: URL? = nil, device: String, secrets: any SecretStore) throws {
-        try self.init(home: home, files: files, device: device, secrets: secrets, transport: Web())
+    public init(home: URL, files: URL? = nil, device: String, secrets: any SecretStore, network: (any NetworkMeter)? = nil) throws {
+        try self.init(home: home, files: files, device: device, secrets: secrets, transport: nil, pace: Pace(), network: network)
     }
 
-    init(home: URL, files: URL? = nil, device: String, secrets: any SecretStore, transport: any Transport, pace: Pace = Pace()) throws {
-        (self.home, self.device, self.secrets, self.transport, self.pace) = (home, device, secrets, transport, pace)
+    init(
+        home: URL, files: URL? = nil, device: String, secrets: any SecretStore,
+        transport: (any Transport)? = nil, pace: Pace = Pace(), network: (any NetworkMeter)? = nil
+    ) throws {
+        let vouched = Vouched(home)
+        let net = network ?? PlainNetwork()
+        (self.home, self.device, self.secrets, self.vouched, self.wires, self.network, self.pace) =
+            (home, device, secrets, vouched, Wires(only: transport, vouched: vouched), net, pace)
         self.files = files ?? Roster.copies(home)
         roster = try Roster.load(home, self.files)
         records = Records(
@@ -127,9 +140,12 @@ public actor Library {
         rescued = Rescue.load(home)
         marks = Marks.load(home)
         for entry in roster.entries { sites[entry.place.id] = Site() }
+        net.observe { [weak self] in
+            Task { await self?.freed() }
+        }
     }
 
-    deinit { (transport as? Web)?.close() }
+    deinit { wires.closeAll() }
 
     /// 发生了什么，界面据此重新取。可以有好几个人听。
     public nonisolated func events() -> AsyncStream<LibraryEvent> { hub.listen() }
@@ -205,70 +221,130 @@ public actor Library {
     }
 
     /// 先连上试一遍（能列、能写、认得版本），不行就说清楚哪里不行。`secret` 是人填的密码、令牌，或者登录换来的 `Grant.secret`。
-    public func addRemote(name: String, origin: Place.Origin, secret: String) async throws -> Place {
-        let key = key(for: secret), remote = try self.remote(origin, key), name = try label(name)
+    public func addRemote(name: String, origin: Place.Origin, secret: String, habits: Habits? = nil) async throws -> Place {
+        let name = try label(name)
+        let key = key(for: secret)
+        let wire = wires.make(origin)
+        defer { if !wires.holds(wire) { wires.close(wire) } }
+        let remote = try self.remote(origin, key, over: wire)
         share(key, secret)
         let traits: RemoteTraits
-        do { traits = try await remote.probe(writing: true) } catch let refused as Refused { throw refused.trouble }
+        do { traits = try await remote.probe(writing: habits?.direction != .receive) } catch let refused as Refused { throw refused.trouble }
         // 试的这会儿也可能又点了一次。
         try checkFree(remote)
         let old = roster.left.first { identity($0.place.origin) == remote.identity }
-        let place = Place(id: old?.place.id ?? UUID(), name: name, origin: remote.settled ?? origin)
+        // 以前说过不同步的，断开再连上也不能一下子都传出去。
+        let kept = habits ?? old?.place.habits ?? Habits()
+        let place = Place(id: old?.place.id ?? UUID(), name: name, origin: remote.settled ?? origin, habits: kept)
         // 看的时候也许换过令牌了，存的是现在这一份。
         try key.keep(in: secrets, Self.secretName(place.id))
         let ledger = try Ledger(ledgerURL(place.id))
         try ledger.belong(to: remote.identity)
-        try ledger.setTraits(traits)
+        let savedTraits: RemoteTraits? = (kept.direction == .receive && !origin.isBatched) ? nil : traits
+        try ledger.setTraits(savedTraits)
         try Engine.forgive(ledger)
         ledger.close()
+        wires.adopt(wire, for: place.id)
         let made = try join(Roster.Entry(place: place))
         sites[made.id]?.key = key
         return made
     }
 
-    private func identity(_ origin: Place.Origin) -> String? { (try? origin.remote(secret: "", transport: transport))?.identity }
+    private func identity(_ origin: Place.Origin) -> String? { (try? origin.remote(secret: "", transport: wires.plain))?.identity }
 
     private func checkFree(_ remote: any Remote, but own: Place.ID? = nil) throws {
         if let there = places.first(where: { $0.id != own && identity($0.origin) == remote.identity }) { throw Trouble(.exists, "已经连着了，就是“\(there.name)”") }
     }
 
-    func remote(_ origin: Place.Origin, _ key: Key) throws -> any Remote {
+    func remote(_ origin: Place.Origin, _ key: Key, over wire: any Transport) throws -> any Remote {
         // 登录换来的只给发它的那一家，不能当成 WebDAV、S3 的密码送出去。
         if key.isGrant, !origin.takesGrant { throw Tokens.elsewhere }
-        guard let remote = try origin.remote(secret: key.secret, transport: transport, key: key) else { throw Trouble(.badServer, "没有填服务器地址") }
+        guard let remote = try origin.remote(secret: key.secret, transport: wire, key: key) else { throw Trouble(.badServer, "没有填服务器地址") }
         // 名单是明文存的，密码只能进钥匙串。仓库的地址里写着的，自己会拿掉。
         if !origin.takesGrant, let address = origin.server, address.user() != nil || address.password() != nil { throw Trouble(.badServer, "账号和密码不要写在地址里，请单独填") }
         return remote
     }
 
+    /// 换到这个地址的话，是不是还是原来那一处。只是看看，什么都不动。
+    public func compare(_ place: Place.ID, with origin: Place.Origin, secret: String?) async throws -> Likeness {
+        guard let about = places.first(where: { $0.id == place }), about.origin != .folder else { throw Self.unknown }
+        if (secret ?? "").isEmpty, !origin.isLike(about.origin) { throw Tokens.elsewhere }
+        let trimmedSecret = (secret ?? "").isEmpty ? nil : secret
+        guard let key = try trimmedSecret.map(key) ?? key(of: place) else { throw Trouble(.badCredentials, "要填密码") }
+        guard let ledger = try ledger(place) else { throw Self.unknown }
+        return try await briefly(origin, key) { remote in
+            do { _ = try await remote.probe(writing: false) } catch let refused as Refused { throw refused.trouble }
+            if try remote.identity == ledger.identity() {
+                return Likeness(isSame: true, found: 0, known: 0, equal: 0)
+            }
+            let there = try await remote.list()
+            var files = [String: RemoteFile]()
+            for file in there.files where files[file.path.precomposedStringWithCanonicalMapping] == nil {
+                files[file.path.precomposedStringWithCanonicalMapping] = file
+            }
+            let bases = try ledger.bases()
+            let found = bases.values.count { files[$0.path.precomposedStringWithCanonicalMapping] != nil }
+            let equal = bases.values.count { old in
+                files[old.path.precomposedStringWithCanonicalMapping].map { old.isAt($0) } == true
+            }
+            return Likeness(isSame: !bases.isEmpty && equal * 10 >= bases.count * 9, found: found, known: bases.count, equal: equal)
+        }
+    }
+
     /// 改地址、换密码。`secret` 空着就用原来的。先连上试一遍，不行就还是老样子。
     public func reconnect(_ place: Place.ID, origin: Place.Origin, secret: String?) async throws {
         guard let about = places.first(where: { $0.id == place }), about.origin != .folder else { throw Self.unknown }
+        let trimmedSecret = (secret ?? "").isEmpty ? nil : secret
+        if trimmedSecret == nil, !origin.isLike(about.origin) { throw Tokens.elsewhere }
         // 没换密码的接着用正用着的那一个：令牌同时只能有一个人在换。换成另一种来源的，原来的密码不跟过去。
-        guard let key = try secret.map(key) ?? (origin.isLike(about.origin) ? key(of: place) : nil) else { throw Trouble(.badCredentials, "要填密码") }
-        let remote = try remote(origin, key)
+        guard let key = try trimmedSecret.map(key) ?? key(of: place) else { throw Trouble(.badCredentials, "要填密码") }
+        let wire = wires.make(origin)
+        defer { if !wires.holds(wire) { wires.close(wire) } }
+        let remote = try self.remote(origin, key, over: wire)
         try checkFree(remote, but: place)
+        let isWriting = !about.isReadOnly && about.habits.direction != .receive
         let traits: RemoteTraits
-        do { traits = try await remote.probe(writing: !about.isReadOnly) } catch let refused as Refused { throw refused.trouble }
+        do { traits = try await remote.probe(writing: isWriting) } catch let refused as Refused { throw refused.trouble }
         // 连上了才知道是哪条分支，试的这会儿也可能又点了一次。
         try checkFree(remote, but: place)
+        let oldIdentity = try ledger(place)?.identity()
+        let there: RemoteListing? = if remote.identity == oldIdentity {
+            nil
+        } else {
+            switch origin {
+            case .onedrive, .dropbox: RemoteListing()
+            default: try await remote.list()
+            }
+        }
+        let herePaths: Set<String> = if there != nil {
+            Set(try await folder(place).run { try $0.list().items.map(\.path) })
+        } else {
+            []
+        }
+        let oldDoor = Vouched.door(of: about.origin)
         try await rearrange(place) { site in
             if site.key !== key { site.key?.leave(Self.secretName(place)) }
             try key.keep(in: secrets, Self.secretName(place))
             site.key = key
             try change(place) { $0.origin = remote.settled ?? origin }
-            // 换到了别处，以前说好的就都不算数，两边重新对一遍。
             let ledger = try ledger(place)
-            try ledger?.belong(to: remote.identity)
-            if !about.isReadOnly { try ledger?.setTraits(traits) }
+            if let there {
+                try ledger?.rebase(to: remote.identity, there: there, here: herePaths)
+            }
+            if isWriting { try ledger?.setTraits(traits) }
             try ledger.map(Engine.forgive)
             site.ledger = ledger
-            if origin.isBatched { (site.isDirty, site.isUrgent) = (true, true) }
+            wires.adopt(wire, for: place)
+            unvouch(oldDoor)
+            if origin.isBatched { (site.isDirty, site.isUrgent) = (true, true) } else { site.isDirty = true }
         }
     }
 
     /// 手上的停稳了再换，换的时候不许别人开始，不然新旧两边会同时动同一批文件。换好了接着看、接着同步，不在这里等它做完。
-    private func rearrange(_ place: Place.ID, _ work: (inout Site) throws -> Void) async throws {
+    private func rearrange(_ place: Place.ID, keeps: Bool = false, _ work: (inout Site) throws -> Void) async throws {
+        while keeps, moving.contains(place) {
+            try await Task.sleep(for: .milliseconds(10))
+        }
         guard let site = sites[place], moving.insert(place).inserted else { throw Self.unknown }
         release(place)
         defer {
@@ -277,10 +353,15 @@ public actor Library {
         }
         await site.syncs.stop()
         await site.surveys.stop()
+        for bringing in site.bringing.values { await bringing.stop() }
         guard var now = sites[place] else { throw Self.unknown }
         try work(&now)
-        (now.folder, now.engine, now.isSurveyed, now.isOverfull) = (nil, nil, false, false)
-        (now.status.trouble, now.status.refused, now.status.until, now.status.left) = (nil, nil, nil, nil)
+        now.engine = nil
+        now.bringing = [:]
+        if !keeps {
+            (now.folder, now.isSurveyed, now.isOverfull, now.journal) = (nil, false, false, nil)
+            (now.status.trouble, now.status.refused, now.status.until, now.status.left, now.status.certificate) = (nil, nil, nil, nil, nil)
+        }
         sites[place] = now
         hub.docsChanged(place)
     }
@@ -292,24 +373,133 @@ public actor Library {
     }
 
     public func setReadOnly(_ readOnly: Bool, place: Place.ID) async throws {
-        try change(place) { $0.isReadOnly = readOnly }
-        // 能不能写是连接时定下的，换了要重新连。
-        sites[place]?.engine = nil
+        guard let about = places.first(where: { $0.id == place }) else { throw Self.unknown }
+        if about.isReadOnly == readOnly { return }
+        if isRemote(place) {
+            try await rearrange(place, keeps: true) { _ in
+                try change(place) { $0.isReadOnly = readOnly }
+            }
+        } else {
+            try change(place) { $0.isReadOnly = readOnly }
+            sites[place]?.engine = nil
+        }
         hub.docsChanged(place)
         if !readOnly { syncSoon(place) }
+    }
+
+    // MARK: 每处来源自己的设置、证书与同步记录
+
+    /// 改这台设备上怎么同步。正传着的先停稳再换，两边的文件都不动。
+    public func setHabits(_ habits: Habits, for place: Place.ID) async throws {
+        guard let about = places.first(where: { $0.id == place }) else { throw Self.unknown }
+        guard isRemote(place) else { throw Trouble(.other, "“\(about.name)”不是连着服务器的") }
+        if habits == about.habits, !moving.contains(place) { return }
+        let isBlind = isCaseBlind(place)
+        try await rearrange(place, keeps: true) { site in
+            try change(place) { $0.habits = habits }
+            try ledger(place)?.setLines(Ledger.followedFact, [])
+            let reach = Realm(habits, isBlind: isBlind)
+            site.status.held = site.status.held.filter { reach.holds($0) }
+            site.status.isSyncing = false
+            site.status.work = nil
+            site.isDirty = true
+        }
+        hub.tell(.status(place: place))
+        hub.docsChanged(place)
+    }
+
+    func rechoose(_ next: Habits, for place: Place.ID) {
+        try? change(place) { $0.habits = next }
+        sites[place]?.engine?.adopt(next)
+    }
+
+    func isCaseBlind(_ place: Place.ID) -> Bool {
+        let folderBlind = (try? folder(place).isCaseBlind) ?? false
+        if folderBlind { return true }
+        guard let origin = places.first(where: { $0.id == place })?.origin else { return false }
+        return switch origin {
+        case .onedrive, .dropbox: true
+        default: false
+        }
+    }
+
+    /// 勾文件夹的那一页：两边一共有哪些文件夹，各自勾没勾、在不在。
+    public func folderChoices(for place: Place.ID) async throws -> FolderChoices {
+        guard let about = places.first(where: { $0.id == place }) else { throw Self.unknown }
+        try await surveyed(place)
+        let there = try ledger(place)?.folders()
+        let tree = try await self.tree(of: place)
+        return FolderChoices.of(about.habits.folders, tree, there)
+    }
+
+    /// 就认这一张证书。换过的要在那一处来源里认，不能在连别处的时候顺手点过去。
+    public func trust(_ question: CertificateQuestion, for place: Place.ID? = nil) async throws {
+        if let id = place {
+            guard sites[id] != nil else { throw Self.unknown }
+            guard let asked = sites[id]?.status.certificate, asked == question else {
+                throw Trouble(.other, "服务器的证书又变了，再看一眼")
+            }
+            vouched.accept(question)
+            update(id) {
+                $0.certificate = nil
+                $0.trouble = nil
+            }
+            again(id)
+            return
+        }
+        if question.isChanged, places.contains(where: { Self.isBehind($0.origin, door: (question.host, question.port)) }) {
+            throw Trouble(.other, "\(question.address) 换了证书，要到连着它的那一处来源里认")
+        }
+        vouched.accept(question)
+    }
+
+    private static func isBehind(_ origin: Place.Origin, door: (host: String, port: Int)) -> Bool {
+        guard let own = Vouched.door(of: origin), own.port == door.port else { return false }
+        if own.host.caseInsensitiveCompare(door.host) == .orderedSame { return true }
+        if case .s3 = origin, door.host.lowercased().hasSuffix(".\(own.host.lowercased())") { return true }
+        return false
+    }
+
+    private func unvouch(_ door: (host: String, port: Int)?) {
+        guard let gone = door else { return }
+        if !places.contains(where: { Self.isBehind($0.origin, door: gone) }) {
+            vouched.forget(host: gone.host, port: gone.port)
+        }
+    }
+
+    /// 同步记录，新的在前。什么都没做的不在里面，留三十天、最多两千趟。
+    public func syncLog(for place: Place.ID, most: Int = 100, before: Int? = nil) throws -> [SyncPass] {
+        guard sites[place] != nil else { throw Self.unknown }
+        return try ledger(place)?.passes(most: most, before: before) ?? []
+    }
+
+    /// 那一趟里的一个个文件。
+    public func syncLog(for place: Place.ID, in pass: SyncPass) throws -> [SyncStep] {
+        guard sites[place] != nil else { throw Self.unknown }
+        return try ledger(place)?.steps(in: pass.id) ?? []
+    }
+
+    /// 整份记录写成文字，给人存成文件。没有正文、账号和令牌。
+    public func syncLogText(for place: Place.ID) async throws -> String {
+        guard let about = places.first(where: { $0.id == place }) else { throw Self.unknown }
+        guard let ledger = try ledger(place) else { return "" }
+        return try SyncText.of(name: about.name, ledger: ledger)
     }
 
     /// 只断开，原件和本地文件都不删。
     public func remove(place: Place.ID) async throws {
         guard let at = roster.entries.firstIndex(where: { $0.place.id == place }) else { return }
+        let oldDoor = Vouched.door(of: roster.entries[at].place.origin)
         var next = roster
         next.left.append(next.entries.remove(at: at))
         try next.save(home)
         roster = next
         let site = sites.removeValue(forKey: place)
         if let site { await rest(site) }
+        unvouch(oldDoor)
         // 停的这会儿又连回来了，就别把它的东西清掉。
         guard sites[place] == nil else { return }
+        wires.drop(place)
         site?.key?.leave(Self.secretName(place))
         try? secrets.set(nil, for: Self.secretName(place))
         site?.ledger?.close()
@@ -376,7 +566,9 @@ public actor Library {
 
     /// 写过还没传的，现在就传；正换着令牌的，等新的存好。最多等 `limit` 这么久，没传完的下次接着来。
     public func flush(within limit: Duration) async {
-        let dirty = places.filter { place in sites[place.id].map { $0.owes && !(place.origin.isBatched && $0.isStuck) } == true }.map(\.id)
+        let dirty = places.filter { place in
+            place.habits.rhythm != .asked && sites[place.id].map { $0.owes && !(place.origin.isBatched && $0.isStuck) } == true
+        }.map(\.id)
         // 旧的令牌已经作废，新的没存好就走了，下次就要重新登录。
         let keys = sites.values.compactMap(\.key)
         if dirty.isEmpty, keys.isEmpty { return }
@@ -485,6 +677,11 @@ public actor Library {
         var isStale = false
         let folder = try roster.entries[at].folder(home, files, isStale: &isStale)
         if isStale { try? roster.save(home) }
+        if let ledger = try? ledger(place) {
+            folder.reserved = { [weak ledger] path in
+                ((try? ledger?.later(at: path)) ?? nil) != nil
+            }
+        }
         sites[place]?.folder = folder
         return folder
     }
@@ -510,6 +707,7 @@ public actor Library {
         #if canImport(Darwin)
         site.watch?.stop()
         #endif
+        for bringing in site.bringing.values { await bringing.stop() }
         await site.syncs.stop()
         await site.surveys.stop()
         for task in tasks { await task.value }

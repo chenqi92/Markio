@@ -9,6 +9,8 @@ struct Rig {
     let kept = Box<[String]>([])
     /// 歇过几次、各歇多久，不真的等。
     let rests = Box<[TimeInterval]>([])
+    let habits = Box(Habits())
+    let isMetered = Box(false)
     let name: String, gap: TimeInterval, isBlind: Bool, width: Int, most: Int
 
     init(_ server: any FakeServer, name: String = "书房", gap: TimeInterval = 0, isBlind: Bool = false, width: Int = 1, most: Int = 32 << 20) {
@@ -30,9 +32,28 @@ struct Rig {
         return report
     }
 
+    func laters() throws -> [String] {
+        let l = try ledger()
+        defer { l.close() }
+        return try l.laters().map(\.path)
+    }
+
+    func bring(_ path: String, over transport: (any Transport)? = nil) async throws {
+        let engine = try engine(nil, over: transport)
+        defer { engine.ledger.close() }
+        _ = try await engine.bring(path)
+    }
+
     func engine(_ remote: (any Remote)? = nil, over transport: (any Transport)? = nil, width: Int? = nil) throws -> Engine {
-        Engine(
-            folder: folder, remote: remote ?? server.remote(over: transport ?? server), ledger: try Ledger(books.file("同步.sqlite")), device: name, width: width ?? self.width, gap: gap, most: most,
+        let l = try ledger()
+        let journal = Journal(l, now: { [clock] in clock.value })
+        return Engine(
+            folder: folder, remote: remote ?? server.remote(over: transport ?? server), ledger: l, device: name,
+            width: width ?? self.width, gap: gap, most: most,
+            habits: habits.value,
+            rechoose: { [habits] next in habits.change { $0 = next } },
+            isMetered: { [isMetered] in isMetered.value },
+            journal: journal,
             now: { [clock] in clock.value }, rest: { [clock, rests] time in
                 rests.change { $0.append(time) }
                 clock.change { $0 += time }

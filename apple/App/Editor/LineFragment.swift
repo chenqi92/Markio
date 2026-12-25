@@ -375,6 +375,17 @@ private struct Art {
             context.translateBy(x: rect.minX, y: rect.minY)
             context.scaleBy(x: rect.width / max(1, ink.size.width), y: rect.height / max(1, ink.size.height))
             ink.draw(in: context, skin: skin)
+        case nil where picture.isLater:
+            context.setFillColor(ink(.sunk))
+            context.fillPath()
+            context.restoreGState()
+            let icon = picture.percent == nil ? "arrow.down.circle" : "xmark"
+            symbol(icon, center: CGPoint(x: rect.minX + 25, y: rect.midY), side: 18, ink: .ink2)
+            let labelText = picture.percent.map { "\($0)%" } ?? picture.laterName
+            let font = page.ui((size * 0.86).rounded())
+            let words = NSAttributedString(string: labelText, attributes: [.font: font, .foregroundColor: skin.platformColor(.ink2)])
+            put(words, at: CGPoint(x: rect.minX + 44, y: (rect.midY - words.size().height / 2).rounded()))
+            return
         case nil:
             context.setFillColor(ink(.sunk))
             context.fillPath()

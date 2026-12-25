@@ -7,6 +7,7 @@ struct Survey: Sendable {
     let folder: Folder
     let catalog: Catalog
     let index: Index
+    var ledger: Ledger? = nil
     /// 有新的可以看了。第一次文件很多时，边看边出来。
     let changed: @Sendable () -> Void
 
@@ -18,7 +19,10 @@ struct Survey: Sendable {
         // 先记下目录的样子再去看磁盘。这中间应用自己写过的会和它对不上，就不拿看到的去盖。
         let known = catalog.rows(in: place)
         catalog.look(at: place)
-        let listing = try await folder.run { try $0.list() }
+        var listing = try await folder.run { try $0.list() }
+        if let laters = try? ledger?.laters(), !laters.isEmpty {
+            Self.addLaters(laters, to: &listing)
+        }
         // 索引开不了的时候只管目录，不能每一遍都把全部文件重读一次。
         let states = try? index.states(in: place)
 
@@ -65,6 +69,25 @@ struct Survey: Sendable {
         try? index.remove(stale)
         if !gone.isEmpty || !stale.isEmpty { changed() }
         return try await incoming + papers(listing)
+    }
+
+    /// 没取的附件也摆进名单：树上看得见，正文里的链接也认得出指的是它。
+    private static func addLaters(_ laters: [Ledger.Later], to listing: inout Folder.Listing) {
+        var here = Set(listing.items.map { $0.path.precomposedStringWithCanonicalMapping })
+        var folders = Set(listing.folders.map { $0.precomposedStringWithCanonicalMapping })
+        for one in laters {
+            let norm = one.path.precomposedStringWithCanonicalMapping
+            guard here.insert(norm).inserted else { continue }
+            listing.items.append(Folder.Item(
+                path: one.path, size: one.version.size, stamp: "",
+                modified: one.version.modified ?? .distantPast, isAway: true, isLater: true
+            ))
+            var above = Paths.folder(norm)
+            while !above.isEmpty, folders.insert(above).inserted {
+                listing.folders.append(above)
+                above = Paths.folder(above)
+            }
+        }
     }
 
     /// 打开过的文字文件里，内容在别处变过的。

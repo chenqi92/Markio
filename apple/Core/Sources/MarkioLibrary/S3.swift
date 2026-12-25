@@ -4,9 +4,9 @@ import FoundationXML
 #endif
 
 /// S3 和照着它做的那些：MinIO、R2、阿里云、腾讯云。
-final class S3: Remote {
+final class S3: Remote, Browsing {
     let identity: String
-    private let endpoint: URL, region: String, bucket: String, prefix: String, keyID: String, secret: String
+    private let endpoint: URL, region: String, bucket: String, prefix: String, folderPrefix: String, keyID: String, secret: String
     private let transport: any Transport
     private let state = NSLock()
     /// 桶名放在主机名里，还是放在路径里。有的只认前一种。
@@ -16,6 +16,7 @@ final class S3: Remote {
 
     init(endpoint: URL, region: String, bucket: String, prefix: String, keyID: String, secret: String, transport: any Transport) {
         let folder = prefix.split(separator: "/").joined(separator: "/")
+        self.folderPrefix = folder
         (self.endpoint, self.region, self.bucket, self.keyID, self.secret) = (endpoint, region.isEmpty ? "us-east-1" : region, bucket, keyID, secret)
         (self.prefix, self.transport) = (folder.isEmpty ? "" : folder + "/", transport)
         isHostStyle = endpoint.host()?.hasPrefix(bucket + ".") == true
@@ -198,20 +199,56 @@ final class S3: Remote {
         throw Refused.no(Trouble(.other, "S3 不能直接换名字"))
     }
 
+    // MARK: 连上之前挑文件夹
+
+    func folders() async throws -> [CloudFolder] {
+        try await styled {
+            var (all, seen, token) = ([String](), Set<String>(), String?.none)
+            repeat {
+                var query = [("list-type", "2"), ("encoding-type", "url"), ("max-keys", "1000"), ("prefix", prefix), ("delimiter", "/")]
+                if let token { query.append(("continuation-token", token)) }
+                let reply = try await send("GET", "", query: query)
+                guard reply.status == 200 else {
+                    let err = refusal(reply, "看有哪些文件夹")
+                    throw (err as? Refused)?.trouble ?? err
+                }
+                guard let page = Page.read(reply.body), page.isWhole(bucket: bucket, prefix: prefix) else {
+                    throw Trouble(.badServer, "服务器给的文件列表不完整")
+                }
+                for one in page.prefixes where one.hasPrefix(prefix) {
+                    let tail = String(one.dropFirst(prefix.count)).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+                    if !tail.isEmpty, !Skipped.hides(tail) { all.append(tail) }
+                }
+                token = page.next
+                if let token, !seen.insert(token).inserted { throw Trouble(.badServer, "服务器给的文件列表翻不完") }
+            } while token != nil
+            return Array(Set(all)).sorted(by: Paths.precedes).map { CloudFolder(name: $0, origin: inside($0)) }
+        }
+    }
+
+    func makeFolder(_ name: String) async throws -> CloudFolder {
+        if name.isEmpty || name.contains("/") || (try? Paths.check(name)) == nil {
+            throw Trouble(.invalidName, name.isEmpty ? "要有个名字" : "“\(name)”不能当文件夹的名字")
+        }
+        if (try await folders()).contains(where: { Paths.same($0.name, name) }) {
+            throw Trouble(.exists, "已经有“\(name)”了")
+        }
+        let reply = try await send("PUT", "\(prefix)\(name)/", body: Data())
+        guard reply.isDone else {
+            let err = refusal(reply, "新建文件夹“\(name)”")
+            throw (err as? Refused)?.trouble ?? err
+        }
+        return CloudFolder(name: name, origin: inside(name))
+    }
+
+    private func inside(_ name: String) -> Place.Origin {
+        .s3(endpoint: endpoint, region: region, bucket: bucket, prefix: Paths.join(folderPrefix, name), keyID: keyID)
+    }
+
     // MARK: 试
 
     func probe(writing: Bool) async throws -> RemoteTraits {
-        do {
-            _ = try await list()
-        } catch let first as Trouble where !first.isAway && first.code != .badCredentials {
-            // 不认路径写法的，说法五花八门，干脆换另一种写法再试一次。
-            guard !state.withLock({ isHostStyle }) else { throw first }
-            state.withLock { isHostStyle = true }
-            do { _ = try await list() } catch {
-                state.withLock { isHostStyle = false }
-                throw first
-            }
-        }
+        _ = try await styled { try await list() }
         guard writing else { return RemoteTraits(isHostStyle: state.withLock { isHostStyle }) }
         return try await Answer.agreed(where: { $0.guardsWrites && $0.guardsRemoval && $0.tellsTag }) {
             let key = prefix + ".markio-tmp-" + UUID().uuidString
@@ -223,6 +260,19 @@ final class S3: Remote {
             } catch {
                 _ = try? await send("DELETE", key)
                 throw (error as? Refused)?.trouble ?? error
+            }
+        }
+    }
+
+    private func styled<T>(_ work: () async throws -> T) async throws -> T {
+        do {
+            return try await work()
+        } catch let first as Trouble where !first.isAway && first.code != .badCredentials && first.code != .untrusted {
+            guard !state.withLock({ isHostStyle }) else { throw first }
+            state.withLock { isHostStyle = true }
+            do { return try await work() } catch {
+                state.withLock { isHostStyle = false }
+                throw first
             }
         }
     }
@@ -261,7 +311,8 @@ private struct Page {
 
     var items: [Item] = []
     var fields: [String: String] = [:]
-    var folders = 0
+    var prefixes: [String] = []
+    var folders: Int { prefixes.count }
 
     var next: String? { fields["IsTruncated"] == "true" ? fields["NextContinuationToken"] : nil }
 
@@ -283,6 +334,7 @@ private struct Page {
         guard XMLReading.run(body, reader), reader.isAnswer, reader.isWhole else { return nil }
         if reader.page.fields["EncodingType"] == "url" {
             for at in reader.page.items.indices { reader.page.items[at].key = plain(reader.page.items[at].key) }
+            for at in reader.page.prefixes.indices { reader.page.prefixes[at] = plain(reader.page.prefixes[at]) }
         }
         return reader.page
     }
@@ -317,7 +369,7 @@ private struct Page {
             case ("Size", "Contents"): item.size = Int(text) ?? -1
             case ("LastModified", "Contents"): item.modified = (try? Self.dates.parse(text)) ?? (try? Date.ISO8601FormatStyle().parse(text))
             case ("Contents", _): page.items.append(item)
-            case ("CommonPrefixes", _): page.folders += 1
+            case ("Prefix", "CommonPrefixes"): page.prefixes.append(text)
             case (_, "ListBucketResult"): page.fields[name] = text
             default: break
             }

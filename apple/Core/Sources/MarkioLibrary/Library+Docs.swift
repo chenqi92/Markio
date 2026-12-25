@@ -70,7 +70,15 @@ extension Library {
         }
     }
 
+    /// 附件还没取下来的，说清楚：不是没了，点一下就能取。
+    func checkHere(_ path: String, in place: Place.ID) throws {
+        if try ledger(place)?.later(at: path) != nil {
+            throw Trouble(.away, "“\(Paths.name(path))”还没取到这台设备上")
+        }
+    }
+
     private func open(_ known: Catalog.Known, _ decode: @escaping Decoder) async throws -> OpenedDoc {
+        try checkHere(known.path, in: known.place)
         let (text, coding, version) = try await folder(known.place).run { [records, hub] folder in
             try Self.checkSize(folder.item(known.path)?.size ?? 0)
             let data = try folder.read(known.path), version = Folder.version(data)
@@ -230,6 +238,8 @@ extension Library {
 
     private func trash(_ path: String, _ id: DocID?, in place: Place.ID) async throws {
         _ = try writable(place)
+        // 没取下来的先取：回收站里要真的有它，才找得回来。取不来的就不删。
+        try await fetch([path], in: place)
         if let id { binned.insert(id) }
         do {
             try await discard([path], in: place) { [records] folder in
@@ -326,6 +336,7 @@ extension Library {
 
     public func write(_ data: Data, to path: String, in place: Place.ID) async throws {
         let path = try Paths.check(path)
+        try checkHere(path, in: place)
         let isNew = try await writable(place).run { [records] files in
             let old = try files.overwrite(data, at: path)
             if let old { records.keep(old, at: path, in: place) }
@@ -339,6 +350,7 @@ extension Library {
     public func read(_ path: String, in place: Place.ID) async throws -> Data {
         let path = try Paths.check(path)
         if let file = file(place) { return try Data(contentsOf: file.beside(path)) }
+        try checkHere(path, in: place)
         return try await folder(place).run { try $0.read(path) }
     }
 

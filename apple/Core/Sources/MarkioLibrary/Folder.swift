@@ -17,6 +17,8 @@ final class Folder: Sendable {
         var modified: Date
         /// 云盘里的，还没下载到这台设备上。
         var isAway = false
+        /// 对面有、说好了先不取的附件。磁盘上没有它，读不到。
+        var isLater = false
     }
 
     struct Listing: Equatable, Sendable {
@@ -51,6 +53,18 @@ final class Folder: Sendable {
     let isScoped: Bool
     private let writing = NSRecursiveLock()
     private let queue = DispatchQueue(label: "folder", attributes: .concurrent)
+    private let reservedLock = NSLock()
+    nonisolated(unsafe) private var reservedCheck: (@Sendable (String) -> Bool)?
+
+    /// 磁盘上没有、名字却占着的：附件还没取下来。新放进来的不能叫这个名字。
+    var reserved: (@Sendable (String) -> Bool)? {
+        get { reservedLock.withLock { reservedCheck } }
+        set { reservedLock.withLock { reservedCheck = newValue } }
+    }
+
+    private func isReserved(_ path: String) -> Bool {
+        reserved?(path) == true
+    }
 
     /// 测试时在 Linux 上装成 Mac 的磁盘。
     private let actsBlind: Bool
@@ -228,9 +242,10 @@ final class Folder: Sendable {
 
     /// 先写到旁边再换上去。返回换下来的那一份。
     @discardableResult
-    func write(_ data: Data, to path: String, expect: Expect) throws -> Data? {
+    func write(_ data: Data, to path: String, expect: Expect, allowReserved: Bool = false) throws -> Data? {
         try change(path) { url in
             let now = try contents(url, path)
+            if expect == .absent, !allowReserved, isReserved(path) { throw Changed(now: nil) }
             if expect == .absent, let twin = twin(path) { throw Changed(now: try? read(twin)) }
             switch (expect, now) {
             case (.absent, nil): break
@@ -277,6 +292,7 @@ final class Folder: Sendable {
     /// 名字撞了就往后编号，返回最后用的那个。
     func add(_ data: Data, at path: String) throws -> String {
         for name in Paths.numbered(path) {
+            if isReserved(name) { continue }
             do {
                 try write(data, to: name, expect: .absent)
                 return name
@@ -286,9 +302,10 @@ final class Folder: Sendable {
     }
 
     /// `to` 已经有东西就不动。只改大小写的不算撞名。
-    func move(_ from: String, to: String) throws {
+    func move(_ from: String, to: String, isForced: Bool = false) throws {
         try guardLinks(from)
         try change(to, from: from) { url in
+            if !isForced, isReserved(to) { throw Changed(now: nil) }
             let (old, new) = (Self.look(file(from)), Self.look(file(to)))
             guard let old else { throw Trouble(.notFound, "“\(Paths.name(from))”不在了") }
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -305,7 +322,7 @@ final class Folder: Sendable {
     /// 建一个文件夹，上面几层没有的一起建。那里已经有东西就不动。
     func makeFolder(_ path: String) throws {
         try change(path) { url in
-            if isTaken(path) { throw Changed(now: nil) }
+            if isTaken(path) || isReserved(path) { throw Changed(now: nil) }
             try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         }
     }

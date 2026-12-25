@@ -84,7 +84,7 @@ final class FakeS3: Transport, @unchecked Sendable {
             case .halfList where Self.isList(request):
                 let whole = answer(request)
                 return HTTPReply(status: whole.status, headers: whole.headers, body: whole.body.prefix(whole.body.count * 2 / 3))
-            case .emptyList where Self.isList(request): return page([], nil, 0)
+            case .emptyList where Self.isList(request): return page([], [], prefix + "/", nil, 0)
             case .replyLost:
                 _ = answer(request)
                 throw Trouble(.offline, "断了")
@@ -154,24 +154,50 @@ final class FakeS3: Transport, @unchecked Sendable {
 
     private func list(_ parts: URLComponents) -> HTTPReply {
         let asked = Dictionary((parts.queryItems ?? []).map { ($0.name, $0.value ?? "") }) { $1 }
-        let keys = stored.keys.filter { $0.hasPrefix(asked["prefix"] ?? "") }.sorted { $0.utf8.lexicographicallyPrecedes($1.utf8) }
+        let askedPrefix = asked["prefix"] ?? ""
+        let delimiter = asked["delimiter"] ?? ""
+        var fileKeys = [String]()
+        var folderSet = Set<String>()
+        for key in stored.keys where key.hasPrefix(askedPrefix) {
+            let tail = key.dropFirst(askedPrefix.count)
+            if delimiter == "/", let slash = tail.firstIndex(of: "/") {
+                let sub = askedPrefix + String(tail[...slash])
+                folderSet.insert(sub)
+            } else {
+                fileKeys.append(key)
+            }
+        }
+        let sortedFiles = fileKeys.sorted { $0.utf8.lexicographicallyPrecedes($1.utf8) }
+        let sortedFolders = folderSet.sorted { $0.utf8.lexicographicallyPrecedes($1.utf8) }
+        let total = sortedFiles.count + sortedFolders.count
         let from = asked["continuation-token"].flatMap { Int($0.dropFirst(3)) } ?? 0
-        let some = keys.dropFirst(from).prefix(manner.page)
-        return page(Array(some), from + some.count < keys.count ? "页/=\(from + some.count)" : nil, some.count)
+        let fileSlice: [String]
+        let folderSlice: [String]
+        if from < sortedFiles.count {
+            fileSlice = Array(sortedFiles.dropFirst(from).prefix(manner.page))
+            let rem = manner.page - fileSlice.count
+            folderSlice = rem > 0 ? Array(sortedFolders.prefix(rem)) : []
+        } else {
+            fileSlice = []
+            folderSlice = Array(sortedFolders.dropFirst(from - sortedFiles.count).prefix(manner.page))
+        }
+        let count = fileSlice.count + folderSlice.count
+        return page(fileSlice, folderSlice, askedPrefix, from + count < total ? "页/=\(from + count)" : nil, count)
     }
 
     /// 名字照要求编过码，空格写成加号。
-    private func page(_ keys: [String], _ token: String?, _ count: Int) -> HTTPReply {
+    private func page(_ keys: [String], _ folders: [String], _ askedPrefix: String, _ token: String?, _ count: Int) -> HTTPReply {
         let plain = { (text: String) in encoded(text).replacingOccurrences(of: "%20", with: "+") }
         let items = keys.map { key in
             let file = stored[key]!, time = file.modified.formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
             return "<Contents><Key>\(plain(key))</Key><LastModified>\(time)</LastModified><ETag>&quot;\(file.version)-\(file.data.count)&quot;</ETag><Size>\(file.data.count)</Size></Contents>"
         }
+        let common = folders.map { "<CommonPrefixes><Prefix>\(plain($0))</Prefix></CommonPrefixes>" }
         let more = token.map { "<NextContinuationToken>\($0)</NextContinuationToken>" } ?? ""
         let xml = """
         <?xml version="1.0" encoding="UTF-8"?>
-        <ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><Name>\(Self.bucket)</Name><Prefix>\(plain(prefix + "/"))</Prefix>\
-        <KeyCount>\(count)</KeyCount><EncodingType>url</EncodingType><IsTruncated>\(token != nil)</IsTruncated>\(more)\(items.joined())</ListBucketResult>
+        <ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><Name>\(Self.bucket)</Name><Prefix>\(plain(askedPrefix))</Prefix>\
+        <KeyCount>\(count)</KeyCount><EncodingType>url</EncodingType><IsTruncated>\(token != nil)</IsTruncated>\(more)\(items.joined())\(common.joined())</ListBucketResult>
         """
         return reply(200, ["content-type": "application/xml"], Data(xml.utf8))
     }

@@ -245,6 +245,27 @@ final class Catalog: @unchecked Sendable {
         }
     }
 
+    /// 本地没有文件的那几个（附件还没取），只在树上挪。
+    func shift(_ old: String, to now: String, isFolder: Bool, in place: Place.ID) {
+        use {
+            let all = isFolder ? shelf(place).all(under: old) : (shelf(place).node(at: old).map { [$0] } ?? [])
+            if isFolder { put(FileNode(now, .folder), in: place) }
+            for var node in all {
+                node.path = Links.moved(node.path, moving: old, to: now)
+                put(node, in: place)
+            }
+            for var paper in Array(papers.values) where paper.place == place {
+                let goal = Links.moved(paper.path, moving: old, to: now)
+                if goal != paper.path {
+                    paper.path = goal
+                    keep(paper)
+                }
+            }
+            drop(old, in: place)
+            names[place] = nil
+        }
+    }
+
     /// 整个文件夹挪过去了。`there` 是挪完以后里面有什么。
     func rename(folder old: String, to new: String, _ there: Folder.Listing, in place: Place.ID) {
         use {

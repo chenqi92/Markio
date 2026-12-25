@@ -33,6 +33,8 @@ struct RemoteListing: Sendable {
     var files: [RemoteFile] = []
     /// 没列成的文件夹、说不清的文件。那里面的不能当成没有了。
     var unseen: [String: String] = [:]
+    /// 没列成的文件夹。
+    var closed: Set<String> = []
     /// 该看的都看到了，`unseen` 里只有说好不碰的：链接、快捷方式、名字放不下的。
     var isWhole = false
     /// 名字只差大小写的是同一个。

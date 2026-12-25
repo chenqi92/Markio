@@ -40,70 +40,148 @@ extension Engine {
     /// 本地少了的 `gone` 里，哪些是挪到不推的地方去了。`found` 是别的新冒出来的，`follow` 是对面跟着改名，返回改成了没有。
     ///
     /// 这一趟新冒出来的才算：早就在那里的一份一样的，不能因此推上去。
-    func followStrays(_ gone: [Item], _ items: [Item], _ found: [Item], _ pass: inout Pass, _ follow: (Item, Item, inout Pass) async throws -> Bool) async throws {
-        let known = try ledger.strays(), moves = try await moves(&pass)
+    func followStrays(
+        _ gone: [Item], _ items: [Item], _ found: [Item], _ pass: inout Pass,
+        follow: (Item, Item, inout Pass) async throws -> Bool,
+        carry: (Item, Item, inout Pass) async throws -> Bool
+    ) async throws {
+        let known = try ledger.strays()
+        if pass.strays.isEmpty, pass.unread.isEmpty, known.isEmpty { return }
+        let moves = try await self.moves(&pass)
         var waiting = Dictionary(pass.strays.map { ($0.path, $0) }) { first, _ in first }
         var unread = Dictionary(pass.unread.map { ($0.path, $0) }) { first, _ in first }
-        // 原来就有的那个位置换了内容，也可能是挪过去盖掉的：和谁一模一样才算，只是像的不算，多半是草稿自己改了几句。
-        let fresh = pass.strays.filter { known[$0.path] != $0.hash }
+
+        func isOld(_ item: Item) -> Bool {
+            item.isOutside && (pass.released.contains(item.path) || pass.before[item.path]?.stamp == item.stamp)
+        }
+
+        func mayBe(_ old: Item, _ item: Item) -> Bool {
+            let size = old.base?.version.size ?? -1
+            if size < 0 || size == item.size { return true }
+            if Paths.same(Paths.name(old.path), Paths.name(item.path)) { return true }
+            if let there = moves[old.path], Paths.same(there, item.path) { return true }
+            return false
+        }
+
+        func canHold(_ item: Item) -> Bool {
+            guard let local = item.local else { return false }
+            let there = local.precomposedStringWithCanonicalMapping
+            return remote.objection(there, item.size) == nil
+        }
+
+        var fresh = pass.strays.filter { known[$0.path] != $0.print && !isOld($0) }
         func leave(_ old: Item, _ there: String, _ why: String = "推不上去") {
             (waiting[there], unread[there]) = (nil, nil)
             pass.kept[old.path] = (there, why)
             pass.renamed.insert(old.path)
         }
         if writes, !gone.isEmpty, !(waiting.isEmpty && unread.isEmpty && moves.isEmpty) {
+            for idx in fresh.indices {
+                let item = fresh[idx]
+                if item.isOutside, !item.isAway, let local = item.local, gone.contains(where: { mayBe($0, item) }) {
+                    if let data = try? await folder.run({ try $0.read(local) }) {
+                        let computed = Folder.version(data)
+                        fresh[idx].hash = computed
+                        waiting[item.path]?.hash = computed
+                    }
+                }
+            }
+            fresh.removeAll { $0.hash == nil }
+
             func take(_ old: Item, _ now: Item) async throws {
                 waiting[now.path] = nil
-                if try await !follow(old, now, &pass) { leave(old, now.path) }
+                if now.hash == old.base?.hash, try await follow(old, now, &pass) { return }
+                let carried = now.isOutside ? try await carry(old, now, &pass) : false
+                if !carried {
+                    leave(old, now.path, batch == nil ? "没传上去" : "推不上去")
+                }
             }
             var left = [Item]()
             // 应用里挪的说得准，不用猜。
             for old in gone {
                 guard let there = moves[old.path] else { left.append(old); continue }
-                // 那一篇、那一夹这会儿读不出来：新的那份在不在、推没推都不知道。
                 if unread[there] != nil || pass.hides(there) { leave(old, there, Self.blind); continue }
-                guard let now = waiting[there], !now.isUnclear, let local = now.local else { left.append(old); continue }
-                if now.hash == old.base?.hash { try await take(old, now) } else if batch?.objection(local.precomposedStringWithCanonicalMapping, now.size) == nil {
+                guard let now = waiting[there], now.hash != nil else { left.append(old); continue }
+                if !canHold(now), now.hash != old.base?.hash { left.append(old); continue }
+                if (now.hash == old.base?.hash && !now.isUnclear) || now.isOutside {
+                    try await take(old, now)
+                } else if now.isUnclear {
+                    left.append(old)
+                } else {
                     // 挪的时候里面的链接改过了：新的照推，旧的照删，一起过去。
                     waiting[now.path] = nil
                     pass.moved.insert(now.path)
                     pass.renamed.insert(old.path)
-                } else { left.append(old) }
+                }
             }
             for (old, now) in Self.alike(left, fresh.filter { !$0.isUnclear && waiting[$0.path] != nil }) { try await take(old, now) }
             let new = fresh.filter { known[$0.path] == nil }
             let hashes = Dictionary(grouping: fresh) { $0.hash ?? "" }, others = Dictionary(grouping: found) { Paths.name($0.path) }, names = Dictionary(grouping: new) { Paths.name($0.path) }
             for old in left where !pass.renamed.contains(old.path) {
-                // 在应用里删的，说好了是真的不要了，后面几样就不用猜。
                 let isSure = pass.allowed.contains(old.path), name = Paths.name(old.path)
                 var now = moves[old.path].flatMap { waiting[$0] }
                 if now == nil, let hash = old.base?.hash, hash != Self.empty { now = hashes[hash]?.first { waiting[$0.path] != nil } }
                 if now == nil, try await firstLike(old, others[name] ?? [], pass) == nil {
-                    // 推得上去的地方有一篇更像是它的，就是挪到那里去了。光名字一样的不算。
                     now = try await firstLike(old, (names[name] ?? []).filter { waiting[$0.path] != nil }, pass)
-                    // 连名字也换了的，看得到两边的字才比。
                     if now == nil, !isSure, Paths.isDoc(old.path) { now = try await firstLike(old, new.filter { waiting[$0.path] != nil && Paths.isDoc($0.path) }, pass, isStrict: true) }
                 }
-                if let now { leave(old, now.path); continue }
+                if let now { leave(old, now.path, batch == nil ? "没传上去" : "推不上去"); continue }
                 if isSure { continue }
-                // 新冒出来的这会儿读不出来：名字一样的、一样大的就当成是。一直在那里的不算。
                 let odd = unread.values.filter { known[$0.path] == nil }.sorted { $0.path < $1.path }
                 if let now = odd.first(where: { Paths.name($0.path) == name }) ?? odd.first(where: { $0.size > 0 && $0.size == old.base?.version.size }) { leave(old, now.path, Self.blind) }
             }
         }
-        // 应用里挪走以后老地方又写了一篇：原来那一篇照样过去，不能悄悄被新的盖掉。人说过要放回去的也照推。
         if writes, !moves.isEmpty {
             let stays = Set(items.filter { $0.base != nil && $0.local != nil && $0.remote != nil }.map(\.path))
             for (old, there) in moves where stays.contains(old) || pass.bases[old] == nil {
-                guard let now = waiting[there], !now.isUnclear else { continue }
+                guard let now = waiting[there], !now.isUnclear, !now.isOutside else { continue }
                 waiting[there] = nil
                 pass.moved.insert(there)
             }
         }
-        // 认出来是挪过去的先不记，没推成的下一趟还要认得。读不出来的记个名字，以前读到过的还照以前的。
-        let seen = waiting.compactMapValues(\.hash).merging(unread.map { ($0.key, known[$0.key] ?? "") }) { first, _ in first }
-        // 推过、还说不准的那几篇也许正在路上：这会儿新冒出来的先不记，等有了结果还要认得是不是从那里挪来的。
+        let seen = waiting.reduce(into: [String: String]()) { out, pair in
+            let p = pair.value.print
+            if !p.isEmpty { out[pair.key] = p }
+        }.merging(unread.map { ($0.key, known[$0.key] ?? "") }) { first, _ in first }
         try ledger.setStrays(pass.pending.isEmpty ? seen : seen.filter { known[$0.key] != nil }, known: known)
+    }
+
+    /// 挪到了不归这台设备管的地方：新的那份写到对面同一个位置，旧的才删。以后就不管它了。
+    func carry(_ old: Item, _ now: Item, _ pass: Pass) async throws -> Bool {
+        guard let agreed = old.base, let file = old.remote, let local = now.local else { return false }
+        let there = place(of: now, local)
+        guard agreed.isAt(file), remote.objection(there, now.size) == nil else { return false }
+        let data = try await folder.run { try $0.read(local) }
+        let hash = now.hash ?? Folder.version(data)
+        if batch != nil {
+            let writtenVersion = try await remote.write(data, to: there, over: nil, pass.traits)
+            try await remote.remove(file.path, file.version, pass.traits)
+            let oldPath = old.path, nowPath = now.path
+            pass.tray.add(Staged(
+                what: .init(path: oldPath, there: there, hash: hash, version: writtenVersion),
+                intend: {},
+                agree: { [ledger, journal] in
+                    try ledger.forget(oldPath)
+                    journal?.add(.moved, oldPath, nowPath)
+                },
+                undo: {}
+            ))
+            return true
+        }
+        do {
+            _ = try await remote.write(data, to: there, over: nil, pass.traits)
+        } catch let refused as Refused {
+            if case .changed = refused, mayFetch(there, size: now.size) {
+                let (existing, _) = try await remote.read(there, listed: nil)
+                if Folder.version(existing) != hash { return false }
+            } else {
+                throw refused
+            }
+        }
+        try await remote.remove(file.path, file.version, pass.traits)
+        try ledger.forget(old.path)
+        journal?.add(.moved, old.path, now.path)
+        return true
     }
 
     /// 为什么没跟过去。

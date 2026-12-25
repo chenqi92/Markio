@@ -34,7 +34,8 @@ extension Engine {
     }
 
     func settle(_ item: Item, _ pass: Pass) async throws -> Outcome {
-        switch (item.base, item.local, item.remote) {
+        if !isTaking { return try await hand(item, pass) }
+        return switch (item.base, item.local, item.remote) {
         case let (base?, local?, remote?): try await follow(item, base, local, remote, pass)
         case let (nil, local?, remote?): try await meet(item, local, remote, pass)
         case let (nil, local?, nil): try await offer(item, local, pass)
@@ -52,9 +53,9 @@ extension Engine {
     }
 
     /// 两边都在：先并入对面的，再写回去。
-    private func follow(_ item: Item, _ old: Ledger.Base, _ local: String, _ remote: RemoteFile, _ pass: Pass) async throws -> Outcome {
+    func follow(_ item: Item, _ old: Ledger.Base, _ local: String, _ remote: RemoteFile, _ pass: Pass) async throws -> Outcome {
         var (out, base, hash) = (Outcome(), old, item.hash)
-        if !old.isAt(remote) {
+        if isTaking, !old.isAt(remote) {
             let (theirs, version) = try await fetch(item, remote, pass)
             (base, hash) = try await absorb(item, local, remote.path, theirs, version, pass, &out)
         } else if let sent = pass.sent[item.path], sent.contains(where: isOver) {
@@ -96,10 +97,11 @@ extension Engine {
             let next = Ledger.Base(path: path, there: there, hash: hash, version: try await remote.write(mine, to: there, over: base?.version, pass.traits))
             // 原文先记进账本，不跟着篮子一起留在内存里。没推成的，这一趟完了会清掉。
             if let words = text(mine, of: path) { try mark { [ledger] in try ledger.hold(words, hash) } }
-            pass.tray.add(Staged(what: .init(path: path, there: there, hash: hash, version: next.version), intend: { [ledger, sent] in try ledger.intend(sent, text: nil) }, agree: { [ledger] in
+            pass.tray.add(Staged(what: .init(path: path, there: there, hash: hash, version: next.version), intend: { [ledger, sent] in try ledger.intend(sent, text: nil) }, agree: { [ledger, journal] in
                 try ledger.agree(next, text: nil)
                 // 到了对面，从哪里挪来的就不用再记。
                 try ledger.unmove([path])
+                journal?.add(.sent, path)
             }, undo: undo))
             return
         }
@@ -130,10 +132,11 @@ extension Engine {
         try ledger.agree(
             .init(path: path, there: there, hash: hash, version: version), text: text(mine, of: path),
             sent: isSure ? [] : before.filter(\.isHeard) + [sent])
+        journal?.add(.sent, path)
     }
 
     /// 本地的新文件。
-    private func offer(_ item: Item, _ local: String, _ pass: Pass) async throws -> Outcome {
+    func offer(_ item: Item, _ local: String, _ pass: Pass) async throws -> Outcome {
         guard writes, !isIgnored(item, pass) else { return Outcome() }
         if pass.isHolding || isFresh(item, pass) { return Outcome(isWaiting: true) }
         try await push(item, local, to: place(of: item, local), over: nil, pass)
@@ -142,6 +145,7 @@ extension Engine {
 
     /// 对面的新文件。
     private func take(_ item: Item, _ file: RemoteFile, _ pass: Pass) async throws -> Outcome {
+        if isLater(item, pass) { return try putOff(file, pass) }
         try await checkRoom(file.path)
         let (theirs, version) = try await fetch(item, file, pass)
         let hash = Folder.version(theirs)
@@ -155,6 +159,7 @@ extension Engine {
         try await land(theirs, file)
         let words = text(theirs, of: file.path)
         try mark { [ledger] in try ledger.agree(base, text: words) }
+        journal?.add(.taken, file.path)
         return Outcome(pulled: [file.path], didWork: true)
     }
 
@@ -190,7 +195,7 @@ extension Engine {
     }
 
     /// 对面删了。本地没动过就跟着删，动过的重新传上去。
-    private func goneThere(_ item: Item, _ base: Ledger.Base, _ local: String, _ pass: Pass) async throws -> Outcome {
+    func goneThere(_ item: Item, _ base: Ledger.Base, _ local: String, _ pass: Pass) async throws -> Outcome {
         // 刚写过去就不见了，多半是删的人没看见我写的。人看过、说了是真的删了的，就是删了。
         let isUntouched = item.hash == base.hash && (pass.sent[item.path] == nil || pass.allowed.contains(item.path))
         if !isUntouched {
@@ -211,11 +216,12 @@ extension Engine {
             try folder.trash(local, version: base.hash)
             folder.tidy(Paths.folder(local))
         }
+        journal?.add(.trashed, item.path)
         return Outcome(pulled: [item.path], didWork: true)
     }
 
     /// 本地删了。对面没动过就跟着删，动过的拿回来。
-    private func goneHere(_ item: Item, _ base: Ledger.Base, _ file: RemoteFile, _ pass: Pass) async throws -> Outcome {
+    func goneHere(_ item: Item, _ base: Ledger.Base, _ file: RemoteFile, _ pass: Pass) async throws -> Outcome {
         if pass.held.contains(item.path) { return Outcome() }
         guard writes else {
             // 只读的来源是对面的样子，少了就补回来。
@@ -224,7 +230,7 @@ extension Engine {
         }
         if pass.isHolding || pass.isPausing { return Outcome(isWaiting: true) }
         var version = file.version
-        if !base.version.same(as: version) || !base.version.isSettled {
+        if isTaking, (!base.version.same(as: version) || !base.version.isSettled) {
             if remote.isExact { try await checkRoom(file.path) }
             let theirs: Data
             (theirs, version) = try await fetch(item, file, pass)
@@ -233,6 +239,7 @@ extension Engine {
                 try waitForRest(file.path, try ledger.text(base.hash), theirs, version, pass)
                 try await land(theirs, file)
                 try ledger.agree(.init(path: item.path, there: file.path, hash: hash, version: version), text: text(theirs, of: file.path))
+                journal?.add(.taken, item.path)
                 return Outcome(pulled: [item.path], didWork: true)
             }
         }
@@ -241,6 +248,9 @@ extension Engine {
         if let (now, why) = pass.kept[item.path] {
             // 新的那份还没轮到，等它推了再删。
             if why.isEmpty { return Outcome(isWaiting: true) }
+            if !pass.holds(now) {
+                throw Trouble(.other, "挪到了“\(now)”，那里不同步，对面原来那份还留着")
+            }
             let whereKept = batch == nil ? "对面" : "仓库里"
             throw Trouble(.other, "挪到了“\(now)”，那里\(why)，\(whereKept)原来那份还留着")
         }
@@ -252,7 +262,10 @@ extension Engine {
             pass.tray.add(Staged(what: .init(path: path, there: file.path), intend: { [ledger, keep] in
                 if let old { keep(path, old) }
                 try ledger.leave(path)
-            }, agree: { [ledger] in try ledger.forget(path) }, undo: { [ledger] in if !isOld { try ledger.stay(path) } }))
+            }, agree: { [ledger, journal] in
+                try ledger.forget(path)
+                journal?.add(.removed, path)
+            }, undo: { [ledger] in if !isOld { try ledger.stay(path) } }))
             return Outcome(didWork: true)
         }
         if let old { keep(path, old) }
@@ -262,6 +275,7 @@ extension Engine {
             throw refused
         }
         try ledger.forget(item.path)
+        journal?.add(.removed, item.path)
         return Outcome(didWork: true)
     }
 
@@ -274,7 +288,10 @@ extension Engine {
         let hash = Folder.version(theirs), sent = pass.sent[item.path] ?? []
         let base = Ledger.Base(path: item.path, there: there, hash: hash, version: version)
         var local = (name: local, hash: item.hash)
-        let isMine = hash == local.hash || hash == item.base?.hash || sent.contains { $0.mine == hash || isHalf($0, theirs) }
+        func isBack(_ one: Ledger.Sent) -> Bool {
+            one.isHeard && pass.traits.protects(version) && item.base != nil && !sent.contains { $0.mine == item.base?.hash }
+        }
+        let isMine = hash == local.hash || hash == item.base?.hash || sent.contains { ($0.mine == hash && !isBack($0)) || isHalf($0, theirs, pass) }
         if !isMine {
             // 没有说好的那一版可比，就拿本地的比。
             let before = try item.base.flatMap { try ledger.text($0.hash) }
@@ -284,17 +301,19 @@ extension Engine {
         }
         let words = text(theirs, of: item.path), left = remaining(sent, version, pass)
         try mark { [ledger] in try ledger.agree(base, text: words, sent: left) }
+        if !out.pulled.isEmpty { journal?.add(.taken, item.path) }
+        for clash in out.clashes { journal?.add(.split, clash) }
         return (base, local.hash)
     }
 
     /// 断在半路的那一次，对面留下了前半截。原子替换的不会有一半：短了就是真的有人删了。
-    private func isHalf(_ sent: Ledger.Sent, _ theirs: Data) -> Bool {
-        guard !remote.isExact, !sent.isHeard, let mine = try? ledger.text(sent.mine) else { return false }
+    func isHalf(_ sent: Ledger.Sent, _ theirs: Data, _ pass: Pass) -> Bool {
+        guard !remote.isExact, pass.traits.mayTear, !sent.isHeard, let mine = try? ledger.text(sent.mine) else { return false }
         return mine.count > theirs.count && mine.starts(with: theirs)
     }
 
     /// 挡不住同时写的服务器上，还得继续盯着的那几次。
-    private func remaining(_ sent: [Ledger.Sent], _ version: RemoteVersion, _ pass: Pass) -> [Ledger.Sent] {
+    func remaining(_ sent: [Ledger.Sent], _ version: RemoteVersion, _ pass: Pass) -> [Ledger.Sent] {
         let isGuarded = pass.traits.protects(version)
         return sent.compactMap { one in
             var one = one
@@ -313,10 +332,17 @@ extension Engine {
     private func start(_ item: Item, _ theirs: Data, _ sent: [Ledger.Sent], _ pass: Pass) throws -> Traces.Start {
         let new = words(theirs)
         func old(_ hash: String?) throws -> String? { try hash.map { try ledger.text($0).flatMap(words) } ?? "" }
-        for one in sent where one.isHeard {
+        for (at, one) in sent.enumerated() where one.isHeard {
             // 看不懂的没法逐字比，宁可多留一份。
             guard let before = try old(one.before), let mine = try old(one.mine), let new else { return .overrun(one.before) }
-            if !Traces.missing(before: before, mine: mine, theirs: new).isEmpty { return .overrun(one.before) }
+            let missing = Traces.missing(before: before, mine: mine, theirs: new)
+            let isStillWanted = try missing.keys.contains { line in
+                try sent[(at + 1)...].allSatisfy { later in
+                    guard let next = try old(later.mine) else { return true }
+                    return next.contains(line)
+                }
+            }
+            if isStillWanted { return .overrun(one.before) }
         }
         let unheard = sent.filter { !$0.isHeard }
         for one in unheard.reversed() {
@@ -393,7 +419,7 @@ extension Engine {
     // MARK: 文字
 
     /// 要留原文的才给。别的合不了，留着没用。
-    private func text(_ data: Data, of path: String) -> Data? { Paths.isDoc(path) && data.count <= Ledger.mostText ? data : nil }
+    func text(_ data: Data, of path: String) -> Data? { Paths.isDoc(path) && data.count <= Ledger.mostText ? data : nil }
 
     func words(_ data: Data) -> String? { try? TextCodec.decode(data).text }
 }

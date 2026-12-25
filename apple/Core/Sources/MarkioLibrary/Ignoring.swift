@@ -141,14 +141,37 @@ struct Ignoring: Sendable {
 
     var isEmpty: Bool { rules.isEmpty }
 
+    /// 只指这一个文件夹的一行。名字里有特别意思的字前面加反斜杠。
+    static func only(_ folder: String) -> String {
+        let escaped = folder.map { ch -> String in
+            switch ch {
+            case "*", "?", "[", "]", "\\": "\\\(ch)"
+            default: String(ch)
+            }
+        }.joined()
+        return "/\(escaped)/"
+    }
+
     static func levels(_ path: String) -> [[UInt8]] { path.utf8.split(separator: 47).map(Array.init) }
 
     /// 这个文件是不是不要的。后写的说了算；上面的文件夹不要了，里面的挑不回来。
-    func holds(_ path: String) -> Bool {
+    func holds(_ path: String) -> Bool { holds(path, isItFolder: false) }
+
+    /// 这个文件夹是不是整个都不要。
+    func holdsFolder(_ path: String) -> Bool { holds(path, isItFolder: true) }
+
+    /// 只看最后这一级是不是写明不要的，上面几层的另外问。
+    func hits(_ path: String, isFolder: Bool) -> Bool {
+        if isEmpty { return false }
+        let lv = Self.levels(path)
+        return rules.last { (isFolder || !$0.isOnly) && $0.holds(lv[...]) }.map { !$0.isBack } ?? false
+    }
+
+    private func holds(_ path: String, isItFolder: Bool) -> Bool {
         if isEmpty { return false }
         let levels = Self.levels(path)
         return (1...max(1, levels.count)).contains { depth in
-            let isFolder = depth < levels.count
+            let isFolder = isItFolder || depth < levels.count
             return rules.last { (isFolder || !$0.isOnly) && $0.holds(levels.prefix(depth)) }.map { !$0.isBack } ?? false
         }
     }

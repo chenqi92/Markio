@@ -17,6 +17,19 @@ data class Place(val id: PlaceID, val name: String, val origin: Origin, /** 只�
         data class Folder(val tree: String) : Origin
         data class WebDAV(val address: String, val user: String) : Origin
         data class S3(val endpoint: String, val region: String, val bucket: String, val prefix: String, val keyID: String) : Origin
+
+        /** Git 仓库里的一条分支。只有地址是一定要的，别的连上时会补全。 */
+        data class Git(
+            val address: String, val branch: String = "",
+            /** 只同步仓库里的这个文件夹，空的是整个。 */
+            val path: String = "",
+            val user: String = "",
+            /** 提交时写的名字和邮箱。 */
+            val author: String = "", val mail: String = "",
+        ) : Origin
+
+        /** 另一头在服务器上，要同步。 */
+        val isRemote: Boolean get() = this !is Own && this !is Folder
     }
 }
 
@@ -33,6 +46,10 @@ data class PlaceStatus(
     val kind: Trouble.Code? = null,
     /** 这一趟要做的不少，做到第几件了。几件小事一眨眼就完，不说。 */
     val progress: Progress? = null,
+    /** 对面不让写，改成只收了，这是它的原话。别处写的照样收，本地写的都留着，点了再试一次才接着传。 */
+    val refused: String? = null,
+    /** 对面有、这里不碰的，不算没同步成。 */
+    val untouched: List<Untouched> = emptyList(),
 ) {
     /** 要不要人来管。密码不对、文件夹没了，等多久都好不了；连不上的多半过一会儿自己就好，一整天都没好才说。 */
     fun needsYou(now: Instant = Instant.now()): Boolean = when (kind) {
@@ -41,6 +58,9 @@ data class PlaceStatus(
         else -> false
     }
 }
+
+/** 对面有、这里没有动的一个，和原因：链接、别的仓库、放不下的名字。 */
+data class Untouched(val path: String, val why: String)
 
 /** 换到另一个文件夹的话，原来的 [known] 篇里有 [found] 篇在那里找得到。 */
 data class Overlap(val found: Int, val known: Int) {
@@ -145,6 +165,9 @@ class Trouble(val code: Code, override val message: String, cause: Throwable? = 
 
         /** 有字存不进这种编码。 */
         Unencodable,
+
+        /** 人自己不要的，比如在网页上点了不同意。 */
+        Cancelled,
     }
 
     /** 对面够不着，不是哪个文件的事。 */

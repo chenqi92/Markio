@@ -3,24 +3,32 @@ package com.welape.markio.library
 import kotlin.test.Test
 import kotlin.test.fail
 import kotlinx.coroutines.runBlocking
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
 
 /** 跑更多种子：`MARKIO_SEEDS=500 MARKIO_FROM=100 gradle :core:test --tests '*SimulationTest'`，重放一个再加 `MARKIO_LOG=1`。 */
 class SimulationTest {
-    private fun play(losesBooks: Boolean = false, server: (Clock) -> FakeServer) {
+    private fun play(losesBooks: Boolean = false, days: Int = 30, server: (Clock) -> FakeServer) {
+        var holds = 0
+        var cuts = 0
+        var isBatched = false
         val failures = seeds.mapNotNull { seed ->
             val bench = object : Bench() {}
             val world = World(bench, seed, losesBooks, server)
             try {
-                runBlocking { world.play() }
+                runBlocking { world.play(days) }
                 null
             } catch (error: Exception) {
                 if (System.getenv("MARKIO_LOG") != null) println(world.log.joinToString("\n"))
                 "种子 $seed：${error.message ?: error}"
             } finally {
+                holds += world.holds
+                cuts += world.cuts
+                isBatched = world.isBatched
                 bench.tidy()
             }
         }
         if (failures.isNotEmpty()) fail("${failures.size} 个没过\n" + failures.joinToString("\n"))
+        if (isBatched && (holds == 0 || cuts == 0)) fail("只收不推 $holds 趟，半路关掉 $cuts 次：没测到")
     }
 
     private fun dav(manner: FakeDAV.Manner, losesBooks: Boolean = false) = play(losesBooks) { clock -> FakeDAV(manner) { clock.now } }
@@ -45,6 +53,15 @@ class SimulationTest {
 
     @Test
     fun 连标记都不给的服务器() = dav(FakeDAV.careless.copy(tag = null, tears = true, tellsTag = false))
+
+    /** 三台设备，四十轮，对面是真的 git。 */
+    @Test
+    @EnabledIfEnvironmentVariable(named = FAKE, matches = ".+")
+    fun Git仓库() = play(losesBooks = true, days = 40) { FakeGit() }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = FAKE, matches = ".+")
+    fun Git仓库用SHA256() = play(losesBooks = true, days = 40) { FakeGit("sha256") }
 
     internal companion object {
         val from = System.getenv("MARKIO_FROM")?.toInt() ?: 0

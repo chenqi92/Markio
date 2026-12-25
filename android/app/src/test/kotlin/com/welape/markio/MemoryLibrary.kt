@@ -1,6 +1,10 @@
 package com.welape.markio
 
 import com.welape.markio.library.*
+import com.welape.markio.library.git.GitRepo
+import com.welape.markio.library.signin.DeviceCode
+import com.welape.markio.library.signin.Grant
+import com.welape.markio.library.signin.Service
 import com.welape.markio.model.Memory
 import com.welape.markio.model.Shade
 import com.welape.markio.text.Glob
@@ -74,6 +78,15 @@ open class MemoryLibrary : Library {
     override suspend fun refresh(place: PlaceID) { calls += "同步" }
     override suspend fun unsent(place: PlaceID) = unsent
     override suspend fun answerHeld(place: PlaceID, isGone: Boolean) = Unit
+    override suspend fun retry(place: PlaceID) { calls += "再试" }
+    override suspend fun signIn(service: Service, app: String, redirect: String?) = "${service.authorize}?redirect_uri=$redirect".also { calls += "登录 ${service.id}" }
+    override suspend fun signedIn(address: String): Grant? { calls += "回来 $address"; return null }
+    override suspend fun askCode(service: Service, app: String): DeviceCode = throw Trouble(Trouble.Code.Other, "没有做")
+    override suspend fun signIn(code: DeviceCode): Grant = throw Trouble(Trouble.Code.Other, "没有做")
+    override suspend fun waitingCode(): DeviceCode? = null
+    override suspend fun freshGrant(): Grant? = null
+    override suspend fun forgetSignIn() { calls += "不登了" }
+    override suspend fun survey(origin: Place.Origin.Git, secret: String) = GitRepo(origin, listOf("main"), emptyList())
     override suspend fun docs() = files.values.map { it.card }
     override suspend fun create(place: PlaceID, folder: String, name: String, text: String) = put(if (folder.isEmpty()) "$name.md" else "$folder/$name.md", text, place).card
     override suspend fun open(id: DocID, isQuiet: Boolean) = files.getValue(id).let { OpenedDoc(it.card, it.text, "${it.version}", asides[id], Coding(newline = if ("\r\n" in it.text) TextCodec.Newline.CRLF else TextCodec.Newline.LF)) }
@@ -125,6 +138,7 @@ open class MemoryLibrary : Library {
     override fun start() = Unit
     override fun pause() { calls += "停" }
     override fun wake() { calls += "醒" }
+    override suspend fun depart(id: DocID) { calls += "离开 ${files[id]?.card?.path}" }
     override suspend fun flush() { calls += "传" }
     override suspend fun stop() = Unit
     override suspend fun lookAgain() { calls += "看" }

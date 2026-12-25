@@ -1,10 +1,12 @@
 package com.welape.markio.library
 
+import com.welape.markio.library.git.GitRemote
 import com.welape.markio.text.byCode
 import com.welape.markio.text.canon
 import java.time.Duration
 import java.time.Instant
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
@@ -24,7 +26,17 @@ internal class Engine(
     val keep: (path: String, old: ByteArray) -> Unit = { _, _ -> },
     /** 这一趟要动手的有多少件，做完了多少件。 */
     private val progress: (done: Int, all: Int) -> Unit = { _, _ -> },
+    /** 两次推送至少隔这么久，毫秒。 */
+    val gap: Long = 0,
+    /** 歇多少毫秒。测试里不真的等。 */
+    val rest: suspend (Long) -> Unit = { delay(it) },
+    /** 大的没传成，歇这么多毫秒再传，再没成就加倍。零是不歇。 */
+    val patience: Long = 0,
 ) {
+    /** 攒着写的那一种，别的是空的。 */
+    val batch = remote as? Batching
+    private val pushing = batch?.let { Pushing(this, it) }
+
     class Report {
         /** 本地内容被换过的。 */
         val pulled = HashSet<String>()
@@ -32,6 +44,9 @@ internal class Engine(
 
         /** 没同步成的，和原因。 */
         val troubles = HashMap<String, String>()
+
+        /** 其中再来几趟也一样的：文件变了、人来管了才有用。攒着的来源才分。 */
+        val final = HashSet<String>()
 
         /** 少了一大批，等人确认的。 */
         var held: List<String> = emptyList()
@@ -41,6 +56,15 @@ internal class Engine(
 
         /** 这一趟动过东西。 */
         var didWork = false
+
+        /** 对面有、这里不碰的，和原因。不算没同步成。 */
+        var untouched: List<Untouched> = emptyList()
+
+        /** 对面不让写了，它的原话。 */
+        var refused: String? = null
+
+        /** 本地有要传的，这一趟说好了先不传。 */
+        var isWaiting = false
     }
 
     /** 两边都说得清的一篇。`path` 过了 `canon()`，`local` 和 `remote` 里是各自原来的写法。 */
@@ -49,6 +73,9 @@ internal class Engine(
         var hash: String? = null
         var remote: RemoteFile? = null
         var isUnclear = false
+
+        /** 本地有多少字节。 */
+        var size = 0L
 
         /** 本地什么时候写的。 */
         var written: Instant? = null
@@ -74,11 +101,66 @@ internal class Engine(
         val leaving: Set<String>,
         /** 本地每个文件的内容。 */
         val hashes: Map<String, String>,
+        /** 人说了要放回去的，照规矩不推也推。应用里从仓库里挪过去的，一会儿也放在这里。 */
+        val moved: HashSet<String> = HashSet(),
+        /** 只取不传：还没到推的时候，或者对面不让写了。本地删的、改名的也都先放着。 */
+        val isHolding: Boolean = false,
+        /** 这么多毫秒之内刚写过的先放着，多半是别的程序正写着。 */
+        val pause: Long = 0,
     ) {
         var held: Set<String> = emptySet()
 
         /** 换了名字的，旧名字不算丢了。 */
         val renamed = HashSet<String>()
+
+        // 下面这些攒着的来源才用得上。
+
+        /** 取来的写不进这台设备：满了、没有权限。这一趟不再取了，取来也是白取。 */
+        @Volatile var blocked: Trouble? = null
+
+        /** 有刚写过的在等，删的也跟着等：可能是同一篇挪了地方，不能旧的先没了，新的还没到。 */
+        var isPausing = false
+
+        /** 攒着还没推的。 */
+        val basket = ArrayList<Staged>()
+
+        /** 取来的只轻轻记了一笔，还没落到磁盘上。 */
+        @Volatile var isLight = false
+
+        /** 本地新冒出来、照规矩不推的。 */
+        val strays = ArrayList<Item>()
+
+        /** 本地新冒出来、这会儿读不出来的，也就还没传。 */
+        val unread = ArrayList<Item>()
+
+        /** 其中一个字没改过的，就是仓库里原来那一份，放到哪里都行。 */
+        val carried = HashSet<String>()
+
+        /** 挪到了推不上去的地方，对面原来那份先不删：原来在哪里，现在在哪里。 */
+        val kept = HashMap<String, String>()
+
+        /** 本地哪一个文件正好是对面的这一份内容。 */
+        val twins = HashMap<String, String>()
+
+        /** 单独推也太大的，和当时的内容。 */
+        var heavy: Map<String, String> = emptyMap()
+
+        /** 这一份以前打算写过，还没有回音。 */
+        fun isOld(plan: Ledger.Sent): Boolean = sent[plan.path].orEmpty().any { !it.isHeard && it.mine == plan.mine && it.before == plan.before }
+    }
+
+    /** 篮子里一样东西在账本上要做的。 */
+    class Staged(
+        /** 做的是什么。 */
+        val what: Ledger.Pushed,
+        /** 推之前记下打算写什么。 */
+        val intend: () -> Unit,
+        /** 收了，说好的换成这一版。 */
+        val agree: () -> Unit,
+        /** 没收，打算写的撤回。 */
+        val undo: () -> Unit,
+    ) {
+        val path: String get() = what.path
     }
 
     class Outcome {
@@ -88,6 +170,15 @@ internal class Engine(
         /** 还要再来一趟的。 */
         val again = ArrayList<String>()
         var didWork = false
+
+        /** 有要传的，先放着。 */
+        var isWaiting = false
+
+        /** 没成，再来几趟也一样。 */
+        var isFinal = false
+
+        /** 没成，是这台设备上写不进去。 */
+        var isBlocked = false
     }
 
     /** 像是只传了一半的，第一次看见是什么时候。 */
@@ -95,33 +186,76 @@ internal class Engine(
 
     fun suspected(name: String): Instant = synchronized(suspects) { suspects.getOrPut(name, now) }
 
+    /** 刚写过，多半还没写完。时间写在以后的说不准，不等它。 */
+    fun isFresh(item: Item, pass: Pass): Boolean = pass.pause > 0 && item.written?.let { Duration.between(it, now()).toMillis() in 0 until pass.pause } == true
+
+    /** 撤回这一次打算写的。上一次没有回音的也写过这一份，就留着：这一次没收，不等于那一次没写成。 */
+    fun withdrawing(plan: Ledger.Sent, pass: Pass): () -> Unit {
+        val isOld = pass.isOld(plan)
+        return { if (!isOld) ledger.withdraw(plan) }
+    }
+
+    /** 大的刚没传成过，附件先歇一会儿，字照传。 */
+    val isResting: Boolean get() = pushing?.isResting == true
+
     /** 从那时到现在过了多少秒。 */
     fun since(date: Instant): Double = Duration.between(date, now()).toMillis() / 1000.0
 
-    /** 同步到没有事可做。连目录都列不出来才报错，单个文件的失败记在结果里。 */
-    suspend fun run(): Report {
+    /**
+     * 同步到没有事可做。连目录都列不出来才报错，单个文件的失败记在结果里。
+     *
+     * `isHolding` 是这一趟只把对面的取进来，本地的先不动对面；`pause` 是这么多毫秒之内刚写过的先不传。攒着的来源才用得上。
+     */
+    suspend fun run(isHolding: Boolean = false, pause: Long = 0): Report {
         ledger.belong(remote.identity)
+        remote.use(ledger)
+        pushing?.recall()
         val traits = connect()
         val report = Report()
-        for (round in 1..ROUNDS) {
-            report.troubles.clear()
-            val again = pass(traits, report)
-            if (again.isEmpty() || report.stopped != null) break
-            if (round == ROUNDS) {
-                for (path in again) report.troubles[path] = "一直有人在改，先放一放"
-                // 也可能是服务器换了脾气，下次重新试一遍它会什么。
-                ledger.setTraits(null)
+        report.refused = if (batch == null) null else ledger.fact(REFUSED)
+        try {
+            for (round in 1..ROUNDS) {
+                report.troubles.clear()
+                report.final.clear()
+                val again = pass(traits, report, isHolding && batch != null, if (batch == null) 0 else pause, isLast = round == ROUNDS)
+                if (again.isEmpty() || report.stopped != null) break
+                // 正好在最后一趟知道对面不让写的，不用再等谁。
+                if (round == ROUNDS && report.refused == null) {
+                    for (path in again) report.troubles[path] = "一直有人在改，先放一放"
+                    // 也可能是服务器换了脾气，下次重新试一遍它会什么。
+                    ledger.setTraits(null)
+                }
             }
+        } finally {
+            batch?.tidy()
         }
         ledger.sweep()
         return report
     }
 
-    /** 那一批确实不要了，下一趟照删。 */
-    fun approve(paths: List<String>) = ledger.allow(paths)
+    /** 人点了再试一次：太大没收的，也许服务器肯收了；放不下的，再取一遍看看。 */
+    fun retry() {
+        ledger.belong(remote.identity)
+        remote.use(ledger)
+        ledger.lighten()
+        batch?.lighten()
+        pushing?.relax()
+        synchronized(clogs) { clogs.clear() }
+    }
 
-    /** 不是真删的：忘掉以前说好的，下一趟从还有的那一边补齐。 */
-    fun putBack(paths: List<String>) = paths.forEach(ledger::forget)
+    /** 那一批确实不要了，下一趟照删。刚写过去、还没核实的也算：人看过才答的。 */
+    fun approve(paths: List<String>) = ledger.together {
+        ledger.allow(paths)
+        paths.forEach(ledger::unsend)
+    }
+
+    /** 不是真删的：忘掉以前说好的，下一趟从还有的那一边补齐。仓库里后来写明了不要的，人说了要，也放回去。 */
+    fun putBack(paths: List<String>) = ledger.together {
+        for (path in paths) {
+            ledger.forget(path)
+            if (batch != null) ledger.want(path)
+        }
+    }
 
     private suspend fun connect(): RemoteTraits {
         ledger.traits()?.let {
@@ -129,30 +263,175 @@ internal class Engine(
             return it
         }
         val traits = remote.probe(writes)
-        // 只读时没试过写，以后能写了要重新试。
-        if (writes) ledger.setTraits(traits)
+        // 只读时没试过写，以后能写了要重新试。Git 会什么是定好的，不用。
+        if (writes || batch != null) ledger.setTraits(traits)
         return traits
     }
 
     // 一趟
 
-    private suspend fun pass(traits: RemoteTraits, report: Report): Set<String> {
+    private suspend fun pass(traits: RemoteTraits, report: Report, isHolding: Boolean, pause: Long, isLast: Boolean): Set<String> {
+        // 先看记着的，再看磁盘：正好这时候挪的，不会被当成又不在了。
+        val moves = if (batch == null) emptyMap() else ledger.moves()
+        val wanted = if (batch == null) HashSet() else ledger.wanted().toHashSet()
         val local = folder.run { it.list() }
         val there = remote.list()
+        val pending = batch?.let { recount(it) }.orEmpty()
         val hashes = hash(local, report)
-        val pass = Pass(traits, ledger.sent(), ledger.leaving(), hashes)
-        val items = pair(ledger.bases(), local, there, pass, report)
-        val again = Renames(this, pass).follow(items).toMutableSet()
+        val pass = Pass(traits, ledger.sent(), ledger.leaving(), hashes, wanted, isHolding || report.refused != null, pause)
+        if (batch != null) pass.heavy = ledger.heavy()
+        report.untouched = if (there.isWhole) there.unseen.map { Untouched(it.key, it.value) }.sortedWith(compareBy(byCode) { it.path }) else emptyList()
+        val items = pair(ledger.bases(), local, there, pass, report, pending)
+        if (moves.isNotEmpty()) {
+            // 挪过去的那一个又不在了（在别的软件里删的、又挪走的）：以后那个名字上的是另一篇。
+            val here = local.items.mapTo(HashSet()) { it.path.canon() }
+            for ((from, now) in moves) if (now !in here && !local.hides(now)) ledger.unmove(from, now)
+        }
+        return try {
+            settle(items, pass, report, isLast)
+        } finally {
+            record(pass)
+        }
+    }
+
+    /**
+     * 推过、没听到回音的那几次，到底推成了没有。对面的历史说得准，照着字去猜说不准：别处接着同一句写过的，会写成两句。
+     *
+     * 推成了的，从那一版接着算。返回还说不准的那几次里有哪几篇：也许还在路上，别急着忘掉。
+     */
+    private suspend fun recount(batch: Batching): Set<String> {
+        val pushes = ledger.pushes()
+        val since = pushes.firstOrNull()?.since
+        if (pushes.isEmpty()) return emptySet()
+        if (batch.head == since) {
+            // 对面还是老样子。过了这么久的，不会再来了。
+            val fresh = pushes.filter { since(it.at) <= HALF_SENT }
+            if (fresh.isEmpty()) ledger.unpush()
+            return fresh.flatMapTo(HashSet()) { push -> push.files.map { it.path } }
+        }
+        val there = batch.landed(pushes.mapTo(HashSet()) { it.id }, since)
+        ledger.together {
+            val allowed = ledger.allowed()
+            for (push in pushes) if (push.id in there) for (one in push.files) landed(one, one.path in allowed)
+            ledger.unpush()
+        }
+        return emptySet()
+    }
+
+    /** 那一次其实推成了，照推成了记。以后本地又改过、又放回来的，都是在这一版上做的。 */
+    private fun landed(one: Ledger.Pushed, isAllowed: Boolean) {
+        one.old?.let(ledger::forget)
+        if (one.version == null) return ledger.forget(one.path)
+        ledger.agree(Ledger.Base(one.path, one.there, one.hash, one.version), null)
+        // 后来在应用里删的，不用再问。
+        if (isAllowed) ledger.allow(listOf(one.path))
+    }
+
+    private suspend fun settle(items: MutableList<Item>, pass: Pass, report: Report, isLast: Boolean): Set<String> {
+        val straying = batch?.let { Straying(this, it, pass) }
+        val again = Renames(this, pass, straying, report).follow(items).toMutableSet()
+        if (straying != null) {
+            // 仓库里写明了不要的，新的不传。早就在里面的、从里面挪过去的照常。
+            items.removeAll { it.base == null && it.remote == null && straying.isIgnored(it) }
+            straying.findTwins(items)
+        }
         if (again.isNotEmpty()) report.didWork = true
-        items.removeAll { it.path in again }
         report.held = holdBack(items, pass)
         pass.held = report.held.toSet()
 
         val busy = items.filterTo(HashSet()) { isBusy(it, pass) }
-        val stages = items.sortedByDescending { it.touched }.groupBy { it.stage }
+        val stages = items.sortedByDescending { it.touched }.groupBy { it.stage }.toMutableMap()
+        // 上行老是断的：字先走，附件从小的开始，一个传不完的不能挡着别的。
+        val isShaky = pushing?.isShaky == true
+        if (isShaky) stages[Stage.Sending]?.let { stages[Stage.Sending] = it.sortedBy { item -> pushing!!.isLarge(item.size) } }
+        val order = if (isShaky) listOf(Stage.Docs, Stage.Sending, Stage.Taking, Stage.Removing) else Stage.entries
+        batch?.expect(wanted(order.flatMap { stages[it].orEmpty() }, pass))
         var done = 0
-        for (stage in Stage.entries) work(stages[stage].orEmpty(), pass, report, again) { if (it in busy) progress(++done, busy.size) }
+        val tell = { item: Item -> if (item in busy) progress(++done, busy.size) }
+        for (stage in order) {
+            val some = stages[stage].orEmpty()
+            if (straying != null && stage == Stage.Removing) {
+                straying.keepUnsent(some, items, report, again)
+                pass.isPausing = (pass.pause > 0 || isResting) && report.isWaiting
+            }
+            // 推不上去的，剩下的重看一趟再说。
+            if (!work(some, pass, report, again, tell)) return again
+            if (isShaky && stage == Stage.Docs && report.stopped == null && !pushing!!.submit(pass, report, again)) return again
+        }
+        // 反正还要再来一趟的，到时候一起推，少一个提交。
+        if (report.stopped != null || again.isNotEmpty() && !isLast || pushing?.submit(pass, report, again) == false) return again
+        // 对面的写不进来，不耽误这边的推过去。推完了才说。
+        report.stopped = report.stopped ?: pass.blocked
         return again
+    }
+
+    /** 接下来要从对面取的，照要取的先后。 */
+    private suspend fun wanted(items: List<Item>, pass: Pass): List<RemoteFile> = folder.run {
+        items.mapNotNull { item ->
+            val file = item.remote
+            if (file == null || item.base?.isAt(file) == true || item.path in pass.held || clogged(item, file) != null || item.local == null && !hasRoom(file.path)) return@mapNotNull null
+            file.takeIf { pass.twins[file.version.hash.orEmpty()] == null && ready(item, file, pass) == null }
+        }
+    }
+
+    /** 对面那一版的内容。本地、账本里正好有一样的，就不用去取。 */
+    suspend fun fetch(item: Item, file: RemoteFile, pass: Pass): Remote.Read {
+        val same = if (file.version.hash == null) null else folder.run { ready(item, file, pass) }
+        if (same != null) return Remote.Read(same, file.version.copy(size = same.size.toLong(), hash = null))
+        pass.blocked?.let { throw it }
+        clogged(item, file)?.let { throw it }
+        return remote.read(file.path, file.version)
+    }
+
+    /** 取来了写不进这台设备的一份：是哪一版、为什么、连着几次、什么时候再试。 */
+    private class Clog(val tag: String?, val why: Trouble, val times: Int, val until: Instant)
+
+    private val clogs = HashMap<String, Clog>()
+
+    private fun clogged(item: Item, file: RemoteFile): Trouble? = synchronized(clogs) { clogs[item.path] }?.takeIf { it.tag == file.version.tag && Duration.between(now(), it.until).toMillis() in 1..patience * 64 }?.why
+
+    /** 这一份写不进来：隔久一点再取，一次比一次久。盘满着的时候，不能一分钟把同样的几十兆取一遍。 */
+    fun clog(item: Item, why: Trouble) = synchronized(clogs) {
+        val tag = item.remote?.version?.tag
+        val times = clogs[item.path]?.takeIf { it.tag == tag }?.times ?: 0
+        clogs[item.path] = Clog(tag, why, times + 1, now().plusMillis(patience * (1L shl minOf(times, 6))))
+    }
+
+    private fun ready(item: Item, file: RemoteFile, pass: Pass): ByteArray? {
+        val wanted = file.version.hash ?: return null
+        return sequence {
+            // 本地没动过的就是说好的那一版，对面既然不是它，不用再算。
+            if (item.local != null && item.hash != null && item.hash != item.base?.hash) yield(quietly(item.local!!))
+            for (one in pass.sent[item.path].orEmpty()) yield(ledger.text(one.mine))
+            pass.twins[wanted]?.let { yield(quietly(it)) }
+        }.firstOrNull { it != null && (file.version.size < 0 || it.size.toLong() == file.version.size) && remote.hashOf(it) == wanted }
+    }
+
+    private fun quietly(local: String): ByteArray? = try {
+        folder.read(local)
+    } catch (_: Trouble) {
+        null
+    }
+
+    /** 这台设备上放不放得下这个名字。放不下的别每一趟都白取一遍。 */
+    fun hasRoom(path: String): Boolean = folder.item(path) == null || folder.has(path)
+
+    /**
+     * 取来一篇记一篇，只是不等磁盘：真的磁盘上落一次盘要好几毫秒，几千篇不能一篇一次。
+     *
+     * 不能攒着以后再记：手机上应用随时会被收走，文件已经换了、账本还不知道，接着改过的一句就会写成两句。
+     */
+    fun note(pass: Pass, record: () -> Unit) {
+        if (!remote.isExact) return record()
+        ledger.lightly(record)
+        pass.isLight = true
+    }
+
+    /** 前面记的都落到磁盘上。 */
+    fun record(pass: Pass) {
+        if (!pass.isLight) return
+        pass.isLight = false
+        ledger.settle()
     }
 
     /** 真要取、要写、要删的，不是看一眼就过去的。 */
@@ -163,31 +442,64 @@ internal class Engine(
         return !base.isAt(file) || writes && item.hash != base.hash
     }
 
-    private suspend fun work(items: List<Item>, pass: Pass, report: Report, again: MutableSet<String>, tell: (Item) -> Unit) = coroutineScope {
-        val rest = items.iterator()
+    /** 返回要不要接着做后面的。攒满了，手上的都收好尾才停下来，先推一次。 */
+    private suspend fun work(items: List<Item>, pass: Pass, report: Report, again: MutableSet<String>, tell: (Item) -> Unit): Boolean {
+        val rest = ArrayDeque(items)
+        while (true) {
+            some(rest, pass, report, again, tell)
+            if (report.stopped != null || pushing == null || rest.isEmpty() && !pushing.isFull(0)) return true
+            if (!pushing.submit(pass, report, again)) return false
+        }
+    }
+
+    /** 本地要传的有多大。只取不传的是零。 */
+    private fun weight(item: Item): Long = if (item.local == null || item.hash == item.base?.hash) 0 else item.size
+
+    private suspend fun some(rest: ArrayDeque<Item>, pass: Pass, report: Report, again: MutableSet<String>, tell: (Item) -> Unit) = coroutineScope {
         var offline = 0
-        repeat(minOf(width, items.size)) {
+        var blocked = 0
+        // 附件一个一个地拿：几个几十兆的一起解开放在手上，手机的内存就满了。取是合在一起取的，不会慢多少。
+        val width = if (batch != null && rest.firstOrNull()?.stage == Stage.Taking) 1 else width
+        // 正在往篮子里放的有多大。
+        var going = 0L
+        fun next(): Item? = synchronized(report) {
+            val item = rest.firstOrNull()?.takeIf { report.stopped == null && pushing?.isFull(weight(it), going) != true }
+            item?.also {
+                rest.removeFirst()
+                going += weight(it)
+            }
+        }
+        repeat(minOf(width, rest.size)) {
             launch {
                 while (true) {
-                    val item = synchronized(report) { if (report.stopped == null && rest.hasNext()) rest.next() else null } ?: break
+                    val item = next() ?: break
                     val done = Outcome()
                     val failure = attempt { Settling(this@Engine, pass, item, done).run() }
                     synchronized(report) {
+                        going -= weight(item)
                         when (failure) {
                             null -> {
                                 offline = 0
+                                blocked = 0
                                 report.pulled += done.pulled
                                 report.clashes += done.clashes
                                 again += done.again
                                 if (done.didWork) report.didWork = true
+                                if (done.isWaiting) report.isWaiting = true
                             }
                             // 列完目录以后又有人动过，再看一趟就好。
                             is Folder.Changed, is Refused.Changed -> again += item.path
                             else -> {
                                 val trouble = trouble(failure)
                                 report.troubles[item.path] = trouble.message
+                                // 这台设备放不下的名字、对面已经给了别的东西的名字，也要人来管。
+                                val isName = trouble.code == Trouble.Code.InvalidName || failure is Refused.No && trouble.code == Trouble.Code.Exists
+                                if (batch != null && (done.isFinal || isName)) report.final += item.path
+                                if (batch != null && done.isBlocked) blocked += 1
+                                if (done.isWaiting) report.isWaiting = true
                                 // 一个大文件取太久，不等于网断了。
                                 if (trouble.isAway && (trouble.code == Trouble.Code.Offline || item.stage != Stage.Taking)) offline += 1
+                                if (blocked == 3) pass.blocked = trouble
                                 // 连着几次连不上，继续下去只会更糟。
                                 if (trouble.code == Trouble.Code.BadCredentials || offline >= 3) report.stopped = trouble
                             }
@@ -215,13 +527,23 @@ internal class Engine(
 
     /** 列完以后又没了的、读不出来的，这一趟先不管。 */
     private suspend fun hash(local: Folder.Listing, report: Report): Map<String, String> = folder.run { folder ->
-        hashes(folder, ledger, local.items, now()) { path, trouble -> if (trouble.code == Trouble.Code.TooLarge) report.troubles[path] = trouble.message }
+        hashes(folder, ledger, local.items, now()) { path, trouble ->
+            if (trouble.code == Trouble.Code.TooLarge) {
+                report.troubles[path] = trouble.message
+                if (batch != null) report.final += path
+            }
+        }
     }
 
     /** 把说好的、本地、对面三份名单里同一篇放到一起。有一边没看清楚的不管。 */
-    private fun pair(bases: Map<String, Ledger.Base>, local: Folder.Listing, there: RemoteListing, pass: Pass, report: Report): MutableList<Item> {
+    private fun pair(bases: Map<String, Ledger.Base>, local: Folder.Listing, there: RemoteListing, pass: Pass, report: Report, pending: Set<String>): MutableList<Item> {
         val items = HashMap<String, Item>()
         fun item(path: String) = path.canon().let { key -> items.getOrPut(key) { Item(key) } }
+        fun tell(path: String, why: String) {
+            report.troubles[path] = why
+            // 攒着的来源目录总是列全的，这几样都要人来管。
+            if (batch != null) report.final += path
+        }
         for ((path, base) in bases) {
             // 从前同步过、现在不管了的：两边都看不见，不等于两边都删了。
             if (Skipped.hidesPath(path)) ledger.forget(path) else item(path).base = base
@@ -229,11 +551,12 @@ internal class Engine(
         for (one in local.items.sortedWith(compareBy(byCode.thenBy { it }) { it.path })) {
             val item = item(one.path)
             if (item.local != null) {
-                report.troubles[item.path] = "这台设备上有两个名字看起来一样的文件，只同步了一个"
+                tell(item.path, "这台设备上有两个名字看起来一样的文件，只同步了一个")
                 continue
             }
             item.local = one.path
             item.written = one.modified
+            item.size = one.size
             item.hash = pass.hashes[item.path]
             // 没下载的、读不出来的，内容不知道，先不动它。
             if (item.hash == null) item.isUnclear = true
@@ -242,39 +565,70 @@ internal class Engine(
         // 两个名字只差拼法时，以前同步过的那个优先。
         for (file in there.files.sortedByDescending { it.path in known }) {
             val item = item(file.path)
-            if (item.remote != null) report.troubles[item.path] = "对面有两个名字看起来一样的文件，只同步了一个" else item.remote = file
+            if (item.remote != null) tell(item.path, "对面有两个名字看起来一样的文件，只同步了一个") else item.remote = file
         }
         for (item in items.values) {
             if (item.local == null && local.hides(item.path)) item.isUnclear = true
             val why = if (item.remote == null) there.why(item.path) else null
             if (why != null) {
                 item.isUnclear = true
-                if (item.local != null && item.hash != item.base?.hash) report.troubles[item.path] = why
+                if (item.local != null && item.hash != item.base?.hash) tell(item.path, why)
             }
             // 是我删掉的，不是别人：本地又有了就是新的，不能跟着再删一遍、改一遍。
-            if (item.path in pass.leaving && (item.local != null || item.remote == null)) item.base = null
+            if (item.path in pass.leaving && (item.local != null || item.remote == null)) {
+                val file = item.remote
+                // 对面还是删之前的那一版，那一次就没有删成：说好的照样算数，接着改过的才有原来的可比。
+                if (remote.isExact && file != null && item.base?.isAt(file) == true) ledger.stay(item.path) else item.base = null
+            }
         }
-        for (path in pass.sent.keys) {
+        for (path in pass.sent.keys + pass.moved) {
             // 两边都没有，也没说好过：那一次没写成，或者写完又删了。
-            if (path !in items && there.why(path) == null && !local.hides(path)) ledger.forget(path)
+            if (path !in items && path !in pending && there.why(path) == null && !local.hides(path)) ledger.forget(path)
+        }
+        if (batch != null) {
+            pass.unread += items.values.filter { it.base == null && it.remote == null && it.local != null && it.hash == null }
+            // 仓库里写明了不要的，太大、读不出来都和它没有关系。
+            for (item in pass.unread) if (batch.ignores(item.local!!.canon()) && item.path !in pass.moved) report.troubles -= item.path
+            pass.strays += items.values.filter { Straying.isStray(it, batch) }.sortedWith(compareBy(byCode) { it.path })
         }
         return items.values.filter { !it.isUnclear }.sortedWith(compareBy(byCode) { it.path }).toMutableList()
     }
 
-    /** 一下子少了一大批，或者全没了：先不删，等人确认。 */
+    /**
+     * 一下子少了一大批，或者全没了：先不删，等人确认。
+     *
+     * 一直问到人答了为止：全没了以后，中间改过一篇、别人补回来一篇，少的看着不多了，也不算答过。
+     */
     private fun holdBack(items: List<Item>, pass: Pass): List<String> {
         val allowed = ledger.allowed()
+        val asked = ledger.fact(HELD)
+        val open = asked?.split('\n')?.toSet().orEmpty()
         val known = items.filter { it.base != null && (it.local != null || it.remote != null) }
         val goneThere = known.filter { it.remote == null }
         val goneHere = if (writes) known.filter { it.local == null } else emptyList()
-        return listOf(goneThere, goneHere).flatMap { missing ->
+        val held = listOf(goneThere, goneHere).flatMap { missing ->
             val paths = missing.map { it.path }.filter { it !in allowed && it !in pass.renamed }
-            if (paths.isNotEmpty() && (paths.size == known.size || paths.size >= 5 && paths.size * 10 > known.size)) paths else emptyList()
+            if (paths.isNotEmpty() && (paths.size == known.size || paths.size >= 5 && paths.size * 10 > known.size)) paths else paths.filter { it in open }
         }.sortedWith(byCode)
+        val asking = held.joinToString("\n").ifEmpty { null }
+        if (asking != asked) ledger.setFact(HELD, asking)
+        return held
     }
 
     companion object {
         private const val ROUNDS = 6
+
+        /** 对面不让写的那句话记在账本里，重新连上、人点了再试才去掉。 */
+        const val REFUSED = "refused"
+
+        /** 问了还没答的，一行一个。 */
+        private const val HELD = "held"
+
+        /** 再试一次能不能写。 */
+        fun forgive(ledger: Ledger) {
+            for (fact in listOf(REFUSED, GitRemote.OVERFULL, Pushing.ROOM)) ledger.setFact(fact, null)
+            ledger.lighten()
+        }
 
         /** 写完隔这么久（秒）再看还在，才算没被同时写的人盖掉。看过之前少了的都补回去，不去猜是谁删的。 */
         const val CROSSING = 30L
@@ -313,7 +667,10 @@ internal class Engine(
         /** 和说好的不一样的有几个。只看这台设备上的，不用问对面。 */
         fun unsent(folder: Folder, ledger: Ledger): Int {
             val bases = ledger.bases()
-            return hashes(folder, ledger, folder.list().items, Instant.now()) { _, _ -> }.count { (path, hash) -> bases[path]?.hash != hash }
+            val isIgnored = GitRemote.ignoring(ledger)
+            // 从仓库里挪过去的、说了要放回去的，照规矩不推也要推。
+            val going = ledger.wanted() + ledger.moves().values
+            return hashes(folder, ledger, folder.list().items, Instant.now()) { _, _ -> }.count { (path, hash) -> bases[path]?.let { it.hash != hash } ?: (path in going || !isIgnored(path)) }
         }
 
         fun trouble(error: Exception): Trouble = when (error) {

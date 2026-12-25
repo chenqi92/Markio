@@ -1,25 +1,33 @@
 package com.welape.markio.library
 
+import com.welape.markio.library.signin.Key
+import com.welape.markio.library.signin.SignIn
 import java.io.File
 import java.nio.file.Files
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.test.AfterTest
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.fail
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 
+/** 测试的东西放在哪里。平常放在内存盘上，量真磁盘的时间就给 `MARKIO_SCRATCH`。 */
+val scratches: File = System.getenv("MARKIO_SCRATCH")?.let(::File) ?: File("/dev/shm").takeIf { it.canWrite() } ?: File(System.getProperty("java.io.tmpdir"))
+
 /** 用完就删的文件夹。 */
 class Scratch : AutoCloseable {
-    val root: File = Files.createTempDirectory(File("/dev/shm").takeIf { it.canWrite() }?.toPath() ?: File(System.getProperty("java.io.tmpdir")).toPath(), "markio-").toFile()
+    val root: File = Files.createTempDirectory(scratches.toPath(), "markio-").toFile()
 
     fun file(path: String) = File(root, path)
     fun put(text: String, path: String) = put(text.toByteArray(), path)
@@ -84,7 +92,8 @@ abstract class Bench {
         closing.add(work)
     }
 
-    fun test(work: suspend CoroutineScope.() -> Unit) = runBlocking { withTimeout(2.minutes) { work() } }
+    /** `most` 是最多等多久，只有量大东西的才要更久。 */
+    fun test(most: Duration = 2.minutes, work: suspend CoroutineScope.() -> Unit) = runBlocking { withTimeout(most) { work() } }
 
     internal fun library(
         home: File, files: File? = null, secrets: SecretStore = Secrets(), trees: Trees = disks, transport: Transport = nowhere, pace: Pace = Pace(),
@@ -138,6 +147,20 @@ internal suspend fun reason(work: suspend () -> Unit): Trouble = try {
 /** 等到成了为止。 */
 internal suspend fun until(isDone: suspend () -> Boolean) {
     while (!isDone()) delay(10)
+}
+
+/** 人自己填的密码。 */
+internal fun typed(secret: String, over: Transport = nowhere) = Key(secret, SignIn(over), CoroutineScope(Dispatchers.Default))
+
+/** 只在头一回做，之后都不做。 */
+internal fun once(): () -> Boolean = AtomicBoolean().let { isDone -> { !isDone.getAndSet(true) } }
+
+/** 中间插一手的那根线。 */
+internal class Meddler(private val server: Transport, private val before: suspend (HttpRequest) -> Unit = {}, private val change: (HttpRequest, HttpReply) -> HttpReply = { _, reply -> reply }) : Transport {
+    override suspend fun send(request: HttpRequest): HttpReply {
+        before(request)
+        return change(request, server.send(request))
+    }
 }
 
 internal fun version(text: String) = Digest.version(text.toByteArray())

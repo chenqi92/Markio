@@ -23,6 +23,18 @@ class KeepingTest : OnScreen() {
         assertEquals(listOf("醒", "看"), stage.library.calls)
     }
 
+    /** 退出这一篇就算离开：先存好最后几个字，再说一声，攒着推的来源这时候去推。 */
+    @Test fun leavingANoteSavesThenSaysSo() {
+        val stage = Stagehand()
+        val card = stage.put("茶.md", "茶")
+        stage.model.show(card.id); stage.pass(600)
+        val page = stage.page
+        page.requestFocus(); page.editableText.append("水")
+        stage.library.calls.clear()
+        stage.back(); stage.pass(600)
+        assertEquals(listOf("存 茶水", "离开 茶.md"), stage.library.calls)
+    }
+
     @Test fun networkComingBackWaitsForTheLibrary() {
         val stage = Stagehand()
         stage.leave(); stage.comeBack()

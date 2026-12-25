@@ -310,6 +310,7 @@ internal class Docs(private val sites: Sites) {
                 } catch (_: Folder.Changed) {
                 }
             }
+            sites.dropped(listOf(row.path), row.place)
             return wrote(row.place)
         }
         val name = Paths.clean(Reading.opener(text) ?: return).ifEmpty { return }
@@ -349,6 +350,7 @@ internal class Docs(private val sites: Sites) {
             id?.let(sites.binned::remove)
             throw error
         }
+        sites.dropped(listOf(path), place)
         wrote(place)
     }
 
@@ -411,6 +413,7 @@ internal class Docs(private val sites: Sites) {
             records.forget(row.path, row.place)
             records.note(original.path, new, row.place, original.id, folder)
         }
+        sites.dropped(listOf(row.path), row.place)
         sites.hub.tell(LibraryEvent.Incoming(original.id))
         wrote(row.place)
     }

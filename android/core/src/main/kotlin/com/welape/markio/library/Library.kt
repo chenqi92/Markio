@@ -1,5 +1,9 @@
 package com.welape.markio.library
 
+import com.welape.markio.library.git.GitRepo
+import com.welape.markio.library.signin.DeviceCode
+import com.welape.markio.library.signin.Grant
+import com.welape.markio.library.signin.Service
 import com.welape.markio.text.Glob
 import com.welape.markio.text.Heading
 import com.welape.markio.text.Query
@@ -46,6 +50,35 @@ interface Library {
 
     /** 写过、还没传出去的有几个，断开之前问一声。不同步的来源是零。 */
     suspend fun unsent(place: PlaceID): Int
+
+    /** 对面不让写、改成只收了的来源，再试一次能不能写。 */
+    suspend fun retry(place: PlaceID)
+
+    // 登录。换来的 [Grant.secret] 当密码交给 addRemote、reconnect，看仓库、连上用同一份就行，中间换过令牌也认得
+
+    /** 去网页上登录，返回要用系统浏览器打开的地址。名单里没有编号的，`app` 是人填自己登记的。`redirect` 是回来的地址，名单里写得全的不用给。 */
+    suspend fun signIn(service: Service, app: String = "", redirect: String? = null): String
+
+    /** 从网页上回来了，带着这个地址。应用被系统收走过也接得上。不是这一次发起的、早就用过的是空的，不用管；点了不同意的抛 [Trouble]。 */
+    suspend fun signedIn(address: String): Grant?
+
+    /** 到网页上去填几位字的那种登录，先要这几位。 */
+    suspend fun askCode(service: Service, app: String = ""): DeviceCode
+
+    /** 等人在网页上填好那几位。不想等了取消就行，几位字还能接着用 [waitingCode] 找回来。 */
+    suspend fun signIn(code: DeviceCode): Grant
+
+    /** 显示过、还没填好也没过期的那几位字。应用被系统收走以后回来，接着等它。 */
+    suspend fun waitingCode(): DeviceCode?
+
+    /** 登录好了、还没用来连上的那一份。应用被系统收走以后回来，页面从这里接着。 */
+    suspend fun freshGrant(): Grant?
+
+    /** 不登了，登好了的也不要了。 */
+    suspend fun forgetSignIn()
+
+    /** 连接之前看看这个仓库：有哪些分支，这条分支上有哪些文件夹。地址先用 [com.welape.markio.library.git.GitAddress.read] 认一遍。 */
+    suspend fun survey(origin: Place.Origin.Git, secret: String): GitRepo
 
     /** 对面少了一大批，是不是真删了由人来答。 */
     suspend fun answerHeld(place: PlaceID, isGone: Boolean)
@@ -239,6 +272,9 @@ interface Library {
 
     /** 回到前台、网络恢复时叫：马上看一遍文件夹，同步一趟。十秒内叫几次只算一次。 */
     fun wake()
+
+    /** 离开了这一篇，字都存好了。攒着推的来源（Git）不再等停笔，有要传的马上去传，不等它传完。 */
+    suspend fun depart(id: DocID)
 
     /** 切走、退出之前叫：写过还没传的马上传一趟，传完才返回。没传成不抛，原因在状态里。等不及可以取消，不会丢。 */
     suspend fun flush()

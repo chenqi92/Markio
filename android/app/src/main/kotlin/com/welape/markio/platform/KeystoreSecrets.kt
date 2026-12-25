@@ -1,10 +1,10 @@
 package com.welape.markio.platform
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
-import androidx.core.content.edit
 import com.welape.markio.library.SecretStore
 import com.welape.markio.library.Trouble
 import java.security.GeneralSecurityException
@@ -32,12 +32,21 @@ class KeystoreSecrets(context: Context) : SecretStore {
     }
 
     override fun set(secret: String?, name: String) {
-        if (secret == null) return box.edit(commit = true) { remove(name) }
-        val cipher = Cipher.getInstance(WAY)
-        cipher.init(Cipher.ENCRYPT_MODE, key())
-        cipher.updateAAD(name.toByteArray())
-        val sealed = cipher.iv + cipher.doFinal(secret.toByteArray())
-        box.edit(commit = true) { putString(name, Base64.encodeToString(sealed, Base64.NO_WRAP)) }
+        if (secret == null) return write { it.remove(name) }
+        val sealed = try {
+            val cipher = Cipher.getInstance(WAY)
+            cipher.init(Cipher.ENCRYPT_MODE, key())
+            cipher.updateAAD(name.toByteArray())
+            cipher.iv + cipher.doFinal(secret.toByteArray())
+        } catch (lost: GeneralSecurityException) {
+            throw Trouble(Trouble.Code.Other, "系统的密钥库这会儿用不了", lost)
+        }
+        write { it.putString(name, Base64.encodeToString(sealed, Base64.NO_WRAP)) }
+    }
+
+    /** 没写进磁盘的要说出来：换来的新令牌以为存好了，旧的又作废了，就再也登不上。 */
+    private fun write(change: (SharedPreferences.Editor) -> Unit) {
+        if (!box.edit().also(change).commit()) throw Trouble(Trouble.Code.Other, "密码没存下来，看看这台设备还有没有空间")
     }
 
     private fun key(): SecretKey {

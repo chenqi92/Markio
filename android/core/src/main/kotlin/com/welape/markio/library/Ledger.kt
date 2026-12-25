@@ -30,11 +30,32 @@ internal class Ledger(file: File) : AutoCloseable {
         val isHeard: Boolean = false,
     )
 
+    /** 一次推过去的里面的一样。`version` 空的是删掉；`old` 不空的是从那里改名来的。 */
+    class Pushed(val path: String, val there: String, val hash: String, val version: RemoteVersion?, val old: String? = null)
+
+    /** 推过、没听到回音的一次：做成了哪个提交、接着哪一个、里面都有什么。 */
+    class Push(val id: String, val since: String?, val at: Instant, val files: List<Pushed>)
+
     class Hash(val stamp: String, val hash: String)
 
-    private val db = Database.precious(file, layout = 1, schema = SCHEMA)
+    private val db = Database.precious(file, layout = 1, schema = SCHEMA).also { db ->
+        // 后来才有的。不改结构的版本号：旧版本的应用照样打得开。
+        for (one in LATER) db.run(one)
+    }
+
+    /** 落过几次盘。 */
+    val commits: Int get() = db.commits
 
     override fun close() = db.close()
+
+    /** 几样一起记，要么都记下，要么都没记。 */
+    fun together(work: () -> Unit) = db.transaction(work)
+
+    /** 也是一起记，只是不等磁盘。应用被收走了也还在，[settle] 以后才不怕断电。 */
+    fun lightly(work: () -> Unit) = db.lightly(work)
+
+    /** 前面轻轻记下的，都落到磁盘上。 */
+    fun settle() = setFact("settled", null)
 
     // 说好的
 
@@ -42,7 +63,7 @@ internal class Ledger(file: File) : AutoCloseable {
     fun belong(identity: String) {
         if (fact("identity") == identity) return
         db.transaction {
-            for (table in listOf("bases", "sent", "texts", "allowed", "leaving", "facts")) db.run("DELETE FROM $table")
+            for (table in listOf("bases", "sent", "texts", "allowed", "leaving", "facts", "trees", "strays", "moves", "heavy", "wanted", "pushes")) db.run("DELETE FROM $table")
             setFact("identity", identity)
         }
     }
@@ -68,12 +89,14 @@ internal class Ledger(file: File) : AutoCloseable {
             version.modified, version.isSettled,
         )
         keep(text, base.hash)
-        for (table in listOf("allowed", "leaving", "sent")) db.run("DELETE FROM $table WHERE path = ?", path)
+        for (table in listOf("allowed", "leaving", "sent", "wanted")) db.run("DELETE FROM $table WHERE path = ?", path)
+        // 挪过来的到了对面，这一次就算完了。留着的话，以后同一个名字上的另一篇会被当成它。
+        db.run("DELETE FROM moves WHERE now = ?", path)
         sent.forEach(::insert)
     }
 
     fun forget(path: String) = db.transaction {
-        for (table in listOf("bases", "sent", "allowed", "leaving")) db.run("DELETE FROM $table WHERE path = ?", path.canon())
+        for (table in listOf("bases", "sent", "allowed", "leaving", "moves", "wanted")) db.run("DELETE FROM $table WHERE path = ?", path.canon())
     }
 
     // 写过去的
@@ -84,8 +107,9 @@ internal class Ledger(file: File) : AutoCloseable {
 
     private fun sent(row: Database.Row) = Sent(row.text(0), row.maybe(1), row.text(2), row.date(3) ?: Instant.EPOCH, row.int(4) != 0)
 
-    /** 还有没核实过的，过一会儿要再看一眼。 */
-    fun isWaiting(): Boolean = db.rows("SELECT id FROM sent LIMIT 1") { it.long(0) }.isNotEmpty()
+    /** 哪几篇还没核实过，过一会儿要再看一眼。 */
+    fun waiting(): Set<String> = db.rows("SELECT DISTINCT path FROM sent") { it.text(0) }.toSet()
+    fun isWaiting(): Boolean = waiting().isNotEmpty()
 
     /** 写之前先记下打算写什么。 */
     fun intend(sent: Sent, text: ByteArray?) = db.transaction {
@@ -96,6 +120,9 @@ internal class Ledger(file: File) : AutoCloseable {
 
     /** 对面明说没收。 */
     fun withdraw(sent: Sent) = db.run("DELETE FROM sent WHERE path = ? AND mine = ? AND before IS ? AND heard = 0", sent.path.canon(), sent.mine, sent.before)
+
+    /** 人说了是真删的，写过去的那几次不用再盯着。 */
+    fun unsend(path: String) = db.run("DELETE FROM sent WHERE path = ?", path.canon())
 
     private fun insert(sent: Sent) =
         db.run("INSERT INTO sent (path, before, mine, at, heard) VALUES (?, ?, ?, ?, ?)", sent.path.canon(), sent.before, sent.mine, sent.at, sent.isHeard)
@@ -111,8 +138,29 @@ internal class Ledger(file: File) : AutoCloseable {
     /** 没人再用的原文清掉。 */
     fun sweep() = db.run(
         "DELETE FROM texts WHERE hash NOT IN (SELECT hash FROM bases) AND hash NOT IN (SELECT mine FROM sent) " +
-            "AND hash NOT IN (SELECT before FROM sent WHERE before IS NOT NULL)",
+            "AND hash NOT IN (SELECT before FROM sent WHERE before IS NOT NULL) AND hash NOT IN (SELECT hash FROM pushes)",
     )
+
+    // 推过、没听到回音的
+
+    /** 送出去之前记下。同一个提交又送一次的，还算原来那一次；返回是不是头一次。 */
+    fun push(push: Push): Boolean {
+        if (db.rows("SELECT id FROM pushes WHERE id = ? LIMIT 1", push.id) { it.text(0) }.isNotEmpty()) return false
+        for (one in push.files) {
+            db.run(
+                "INSERT INTO pushes VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", push.id, push.since, push.at, one.path, one.there, one.hash, one.version?.tag, one.version?.size, one.old,
+            )
+        }
+        return true
+    }
+
+    fun pushes(): List<Push> = db.rows("SELECT id, since, at, path, there, hash, tag, size, old FROM pushes") { row ->
+        val version = row.maybe(6)?.let { RemoteVersion(it, size = row.long(7), isSettled = true) }
+        Push(row.text(0), row.maybe(1), row.date(2) ?: Instant.EPOCH, listOf(Pushed(row.text(3), row.text(4), row.text(5), version, row.maybe(8))))
+    }.groupBy { it.id }.values.map { all -> all.first().let { Push(it.id, it.since, it.at, all.flatMap { one -> one.files }) } }
+
+    /** 有结果了。不说是哪一个就是全部。 */
+    fun unpush(id: String? = null) = if (id == null) db.run("DELETE FROM pushes") else db.run("DELETE FROM pushes WHERE id = ?", id)
 
     // 准许删的
 
@@ -133,6 +181,73 @@ internal class Ledger(file: File) : AutoCloseable {
     /** 对面明说没删。 */
     fun stay(path: String) = db.run("DELETE FROM leaving WHERE path = ?", path.canon())
 
+    // 挪了地方、推不上去的
+
+    /** 早就看见过、照规矩不推的那些，和当时的内容。以后新冒出来的、换了内容的，才可能是刚挪过去的。 */
+    fun strays(): Map<String, String> = pairs("SELECT path, hash FROM strays")
+
+    /** `known` 是原来记着的，只动变了的。 */
+    fun setStrays(known: Map<String, String>, now: Map<String, String>) {
+        val gone = known.keys - now.keys
+        val changed = now.filter { (path, hash) -> known[path] != hash }
+        if (gone.isEmpty() && changed.isEmpty()) return
+        db.transaction {
+            for (path in gone) db.run("DELETE FROM strays WHERE path = ?", path)
+            for ((path, hash) in changed) db.run("INSERT OR REPLACE INTO strays VALUES (?, ?)", path, hash)
+        }
+    }
+
+    /** 应用里挪过、还没告诉对面的：原来在哪里，现在在哪里。 */
+    fun moves(): Map<String, String> = pairs("SELECT path, now FROM moves")
+
+    /** 接着挪的，还从最早的那里算起；挪回来的就不算挪过。对面从来没有的不用记。 */
+    fun move(all: List<Pair<String, String>>) = db.transaction {
+        for ((from, to) in all) {
+            val (old, now) = from.canon() to to.canon()
+            val isKnown = db.rows("SELECT path FROM moves WHERE now = ?", old) { it.text(0) }.isNotEmpty()
+            db.run("DELETE FROM moves WHERE now = ? AND path = ?", old, now)
+            db.run("UPDATE moves SET now = ? WHERE now = ?", now, old)
+            db.run("UPDATE OR REPLACE wanted SET path = ? WHERE path = ?", now, old)
+            // 推过、没听到回音的，也许已经在对面了：改名推到一半又挪走的，两处都要记。
+            db.run(
+                "INSERT OR IGNORE INTO moves SELECT ?, ? WHERE EXISTS (SELECT 1 FROM sent WHERE path = ?) OR ? AND EXISTS (SELECT 1 FROM bases WHERE path = ?)", old, now, old, !isKnown, old,
+            )
+        }
+    }
+
+    /** 挪过去的那几个又不在了：以后同一个名字上的是另一篇。 */
+    fun unmove(paths: Collection<String>) = db.transaction { for (path in paths) for (table in listOf("moves WHERE now", "wanted WHERE path")) db.run("DELETE FROM $table = ?", path.canon()) }
+
+    /** 只在还是这么挪的时候才算。 */
+    fun unmove(from: String, now: String) = db.run("DELETE FROM moves WHERE path = ? AND now = ?", from, now)
+
+    /** 人说了要放回对面去的：那里照规矩不推也推，到了为止。 */
+    fun wanted(): Set<String> = db.rows("SELECT path FROM wanted") { it.text(0) }.toSet()
+
+    fun want(path: String) = db.run("INSERT OR IGNORE INTO wanted VALUES (?)", path.canon())
+
+    /** 单独推也太大、服务器不收的，和当时的内容。 */
+    fun heavy(): Map<String, String> = pairs("SELECT path, hash FROM heavy")
+
+    fun setHeavy(path: String, hash: String) = db.run("INSERT OR REPLACE INTO heavy VALUES (?, ?)", path.canon(), hash)
+
+    /** 人说再试一次，也许服务器肯收了。 */
+    fun lighten() = db.run("DELETE FROM heavy")
+
+    private fun pairs(sql: String): Map<String, String> = db.rows(sql) { it.text(0) to it.text(1) }.toMap()
+
+    // 对面的目录
+
+    /** Git 仓库里每一级目录的原样字节，照编号放。没变过的下次不用再取。 */
+    fun trees(): Map<String, ByteArray> = db.rows("SELECT id, data FROM trees") { it.text(0) to it.data(1) }.toMap()
+
+    /** 换成这些，不在里面的不留。 */
+    fun setTrees(all: Map<String, ByteArray>) = db.transaction {
+        val known = db.rows("SELECT id FROM trees") { it.text(0) }.toSet()
+        for (id in known) if (id !in all) db.run("DELETE FROM trees WHERE id = ?", id)
+        for ((id, data) in all) if (id !in known) db.run("INSERT INTO trees VALUES (?, ?)", id, data)
+    }
+
     // 本地内容
 
     fun hashes(): Map<String, Hash> = db.rows("SELECT path, stamp, hash FROM hashes") { it.text(0) to Hash(it.text(1), it.text(2)) }.toMap()
@@ -146,6 +261,16 @@ internal class Ledger(file: File) : AutoCloseable {
     }
 
     private companion object {
+        val LATER = listOf(
+            "CREATE TABLE IF NOT EXISTS trees (id TEXT PRIMARY KEY, data BLOB)",
+            "CREATE TABLE IF NOT EXISTS strays (path TEXT PRIMARY KEY, hash TEXT)",
+            "CREATE TABLE IF NOT EXISTS moves (path TEXT PRIMARY KEY, now TEXT)",
+            // 挪一大夹的时候一篇一篇地找，没有它就要从头翻到尾。
+            "CREATE INDEX IF NOT EXISTS moves_now ON moves (now)",
+            "CREATE TABLE IF NOT EXISTS heavy (path TEXT PRIMARY KEY, hash TEXT)",
+            "CREATE TABLE IF NOT EXISTS wanted (path TEXT PRIMARY KEY)",
+            "CREATE TABLE IF NOT EXISTS pushes (id TEXT, since TEXT, at INTEGER, path TEXT, there TEXT, hash TEXT, tag TEXT, size INTEGER, old TEXT)",
+        )
         val SCHEMA = listOf(
             "CREATE TABLE bases (path TEXT PRIMARY KEY, there TEXT, hash TEXT, tag TEXT, weak INTEGER, size INTEGER, modified INTEGER, settled INTEGER)",
             "CREATE TABLE sent (id INTEGER PRIMARY KEY, path TEXT, before TEXT, mine TEXT, at INTEGER, heard INTEGER)",
@@ -155,6 +280,6 @@ internal class Ledger(file: File) : AutoCloseable {
             "CREATE TABLE leaving (path TEXT PRIMARY KEY)",
             "CREATE TABLE hashes (path TEXT PRIMARY KEY, stamp TEXT, hash TEXT)",
             "CREATE TABLE facts (name TEXT PRIMARY KEY, value TEXT)",
-        )
+        ) + LATER
     }
 }

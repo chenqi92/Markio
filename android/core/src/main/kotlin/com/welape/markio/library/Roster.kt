@@ -28,6 +28,7 @@ internal class Roster(private val home: File, private val files: File, private v
                 "folder" -> Place.Origin.Folder(row.text(3))
                 "webdav" -> Place.Origin.WebDAV(row.text(3), row.text(4))
                 "s3" -> Place.Origin.S3(row.text(3), row.text(5), row.text(6), row.text(7), row.text(4))
+                "git" -> row.text(6).split('\n').let { Place.Origin.Git(row.text(3), row.text(5), row.text(7), row.text(4), it[0], it.getOrElse(1) { "" }) }
                 else -> Place.Origin.Own
             }
             row.id(0)?.let { Entry(Place(it, row.text(1), origin, row.int(8) == 1), row.maybe(9)) to (row.int(10) == 1) }
@@ -64,6 +65,8 @@ internal class Roster(private val home: File, private val files: File, private v
                     is Place.Origin.Folder -> listOf("folder", origin.tree, null, null, null, null)
                     is Place.Origin.WebDAV -> listOf("webdav", origin.address, origin.user, null, null, null)
                     is Place.Origin.S3 -> listOf("s3", origin.endpoint, origin.keyID, origin.region, origin.bucket, origin.prefix)
+                    // 表里没有名字和邮箱的地方，两行写在一格里。
+                    is Place.Origin.Git -> listOf("git", origin.address, origin.user, origin.branch, "${origin.author}\n${origin.mail}", origin.path)
                 }
                 db.run("INSERT INTO places VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", at, place.id, place.name, *cells.toTypedArray(), place.isReadOnly, entry.name, isLeft)
             }

@@ -4,9 +4,10 @@ import java.io.File
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** 仓库里的 `dialect/`、`ai/`，几端的实现读的是同一份。 */
+/** 仓库里的 `dialect/`、`ai/`、`sync/`，几端的实现读的是同一份。 */
 val dialect: File = shared("dialect")
 val ai: File = shared("ai")
+val sync: File = shared("sync")
 private fun shared(name: String) = generateSequence(File("").absoluteFile) { it.parentFile }.map { File(it, name) }.first { it.isDirectory }
 
 /** 用例里的一条。JSON 的对象是 `Map`，数组是 `List`。 */

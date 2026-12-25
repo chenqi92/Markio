@@ -102,7 +102,11 @@ fun EditorScreen(model: AppModel, id: DocID, back: (() -> Unit)?) {
             opened ?: return@onDispose
             opened.rest()
             // 标签还开着的只是先放一边，撤销、光标都留着；没有标签的收掉。
-            model.finish(if (model.tabs[opened.doc] != null) opened::settle else opened::close)
+            model.finish {
+                if (model.tabs[opened.doc] != null) opened.settle() else opened.close()
+                // 字都存好了，攒着的这时候推。
+                model.library.depart(opened.doc)
+            }
         }
     }
 }

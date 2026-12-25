@@ -1,5 +1,6 @@
 package com.welape.markio.library
 
+import com.welape.markio.library.signin.Key
 import java.util.UUID
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
@@ -71,6 +72,7 @@ internal class Joining(private val sites: Sites) {
         } finally {
             site.folder = null
             site.engine = null
+            site.isOverfull = false
             site.isSurveyed = false
             site.isSwapping = false
             // 换的这会儿可能又叫醒过，别留下两个在看。
@@ -81,11 +83,11 @@ internal class Joining(private val sites: Sites) {
     }
 
     /** 先连上试一遍（能列、能写、认得版本），不行就说清楚哪里不行。 */
-    private suspend fun probed(origin: Place.Origin, secret: String, isWriting: Boolean): Pair<Remote, RemoteTraits> {
+    private suspend fun probed(origin: Place.Origin, key: Key, isWriting: Boolean): Pair<Remote, RemoteTraits> {
         val address = ((origin as? Place.Origin.WebDAV)?.address ?: (origin as? Place.Origin.S3)?.endpoint)?.trim()?.toHttpUrlOrNull()
         // 地址会记在名单里，密码不能跟着进去。
         if (address != null && address.username + address.password != "") throw Trouble(Trouble.Code.BadServer, "账号和密码不要写在地址里，请单独填")
-        val remote = sites.remote(origin, secret) ?: throw Trouble(Trouble.Code.BadServer, "服务器的地址不对")
+        val remote = sites.remote(origin, key) ?: throw Trouble(Trouble.Code.BadServer, "服务器的地址不对")
         return remote to try {
             remote.probe(isWriting)
         } catch (refused: Refused) {
@@ -93,7 +95,7 @@ internal class Joining(private val sites: Sites) {
         }
     }
 
-    private fun isAt(place: Place, remote: Remote) = sites.remote(place.origin, "")?.identity == remote.identity
+    private fun isAt(place: Place, remote: Remote) = sites.identity(place.origin) == remote.identity
 
     private fun checkFree(remote: Remote, own: PlaceID? = null) {
         sites.places.firstOrNull { it.id != own && isAt(it, remote) }?.let { throw Trouble(Trouble.Code.Exists, "已经连着了，就是“${it.name}”") }
@@ -102,35 +104,48 @@ internal class Joining(private val sites: Sites) {
     /** 连得上才加进来。以前连过的接着用。 */
     suspend fun remote(name: String, origin: Place.Origin, secret: String): Place {
         val label = label(name)
-        val (remote, traits) = probed(origin, secret, isWriting = true)
+        val key = sites.keyFor(secret)
+        val (remote, traits) = probed(origin, key, isWriting = true)
         // 试的这会儿也可能又点了一次。
         checkFree(remote)
         val id = sites.left.firstOrNull { isAt(it.place, remote) }?.place?.id ?: UUID.randomUUID()
-        sites.setSecret(secret, id)
+        val saved = key.secret
+        sites.setSecret(saved, id)
         sites.openLedger(id).use {
             it.belong(remote.identity)
             it.setTraits(traits)
+            Engine.forgive(it)
         }
-        return sites.join(Roster.Entry(Place(id, label, origin)))
+        return sites.join(Roster.Entry(Place(id, label, remote.settled ?: origin))).also { sites.adopt(key, id, saved) }
     }
 
     /** 改地址、换密码。`secret` 空着就用原来的。不成就还是老样子。 */
     suspend fun reconnect(place: PlaceID, origin: Place.Origin, secret: String) {
         val about = sites.place(place)
         if (!sites.isRemote(place)) throw Trouble(Trouble.Code.Other, "“${about.name}”不是连着服务器的")
-        val key = secret.ifEmpty { sites.secret(place) } ?: throw Trouble(Trouble.Code.BadCredentials, "要填密码")
+        // 没换密码的接着用正用着的那一个：令牌同时只能有一个人在换。
+        val key = (if (secret.isEmpty()) sites.key(place) else sites.keyFor(secret)) ?: throw Trouble(Trouble.Code.BadCredentials, "要填密码")
         val (remote, traits) = probed(origin, key, isWriting = !about.isReadOnly)
         checkFree(remote, own = place)
         swap(place) {
-            sites.setSecret(key, place)
-            sites.change(sites.place(place).copy(origin = origin))
+            val saved = key.secret
+            sites.setSecret(saved, place)
+            sites.adopt(key, place, saved)
+            sites.change(sites.place(place).copy(origin = remote.settled ?: origin))
             sites.ledger(place)?.let {
                 // 换到了别处，以前说好的就都不算数，两边重新对一遍。
                 it.belong(remote.identity)
                 if (!about.isReadOnly) it.setTraits(traits)
+                Engine.forgive(it)
             }
             sites.site(place).written += 1
         }
+    }
+
+    /** 对面说过不让写、改成只收了的，再试一次。 */
+    suspend fun retry(place: PlaceID) {
+        Engine.forgive(sites.ledger(place) ?: return)
+        sites.keeper.refresh(place)
     }
 
     fun rename(place: PlaceID, name: String) {

@@ -97,7 +97,7 @@ private fun Sync(model: AppModel) {
         status.any { it.isSyncing } -> Word("正在同步")
         broken != null -> Word(model.complaint(broken), act = { model.placing = PlaceTask.Mend(broken) }, use = Use.Need)
         editor?.isWaiting == true -> Word("还没存")
-        places.any { it.origin is Place.Origin.WebDAV || it.origin is Place.Origin.S3 } && status.any { it.lastSynced != null } -> Word("已同步")
+        places.any { it.origin.isRemote } && status.any { it.lastSynced != null } -> Word("已同步")
         editor != null -> Word("已存好")
     }
 }

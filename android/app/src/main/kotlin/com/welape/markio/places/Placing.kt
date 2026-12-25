@@ -96,8 +96,13 @@ fun Placing(model: AppModel) {
             when (place.origin) {
                 Place.Origin.Own -> LaunchedEffect(task) { close(); model.run { model.library.refresh(place.id) } }
                 is Place.Origin.Folder -> LaunchedEffect(task) { choose(MEND, place) }
-                // 点了头也还是这个窗口，不半路换成表单。
-                else -> if (isBarred(model, place).let { remember(task) { it } }) Barred(model, place, close) else RemoteSheet(model, place.origin is Place.Origin.S3, place, close)
+                else -> {
+                    // 点了头也还是这个窗口，不半路换成表单。
+                    val isBarred = isBarred(model, place).let { remember(task) { it } }
+                    // 仓库的连接页还没有。对面不让写的，再试一次能不能写。
+                    if (isBarred) Barred(model, place, close) else if (place.origin is Place.Origin.Git) LaunchedEffect(task) { close(); model.run { model.library.retry(place.id) } }
+                    else RemoteSheet(model, place.origin is Place.Origin.S3, place, close)
+                }
             }
         }
         is PlaceTask.Rehome -> LaunchedEffect(task) { choose(HOME, task.place) }
@@ -119,7 +124,12 @@ private fun Ask(title: String, text: String, name: String, use: Use, close: () -
     dismissButton = { TextButton(close) { Text("取消") } }, title = { Text(title) }, text = { Text(text) },
 )
 
-private val Place.address get() = (origin as? Place.Origin.WebDAV)?.address ?: (origin as? Place.Origin.S3)?.endpoint
+private val Place.address get() = when (val origin = origin) {
+    Place.Origin.Own, is Place.Origin.Folder -> null
+    is Place.Origin.WebDAV -> origin.address
+    is Place.Origin.S3 -> origin.endpoint
+    is Place.Origin.Git -> origin.address
+}
 
 /** 不是地址密码的事，是系统没让连本地网络。 */
 @Composable

@@ -1,11 +1,16 @@
 package com.welape.markio.library
 
+import com.welape.markio.library.signin.Entrance
+import com.welape.markio.library.signin.Grant
+import com.welape.markio.library.signin.Key
+import com.welape.markio.library.signin.SignIn
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** 隔多久看一眼，都是毫秒。 */
 internal class Pace(
@@ -18,6 +23,10 @@ internal class Pace(
     val recheck: Long = (Engine.CROSSING + 1) * 1_000,
     /** 刚叫醒过，这么久之内不再从头来。 */
     val doze: Long = 10_000,
+    /** 攒着推的，停笔这么久才推。 */
+    val pause: Long = 30_000,
+    /** 两次推送至少隔这么久。 */
+    val gap: Long = 15_000,
 )
 
 /** 一处来源正在用的东西。 */
@@ -34,6 +43,18 @@ internal class Site(scope: CoroutineScope) {
     var written = 0
     var sent = 0
     val isDirty: Boolean get() = written > sent
+
+    /** 应用里上次写是什么时候，单调的钟，毫秒。 */
+    var lastWrite: Long? = null
+
+    /** 不等停笔了，下一趟就推：离开了那一篇、切到了后台、点了“现在同步”。 */
+    var isUrgent = false
+
+    /** 人点了同步：放不下、没收的那些，下一趟再试一次。 */
+    var isRetrying = false
+
+    /** 递给对面的凭据。令牌会换，全应用只能有这一个在换。 */
+    var key: Key? = null
     val surveys = Turns(scope)
     val syncs = Turns(scope)
     val minding = ArrayList<Job>()
@@ -48,6 +69,12 @@ internal class Site(scope: CoroutineScope) {
 
     /** 密码不对，在等人来填。 */
     val isLockedOut: Boolean get() = status.kind == Trouble.Code.BadCredentials
+
+    /** 大得放不下，等多久都一样，人点了才再试。 */
+    var isOverfull = false
+
+    /** 要人来管，自己再试也没用。 */
+    val isStuck: Boolean get() = isLockedOut || isOverfull
 
     /** 不再隔一会儿看一眼。正看着、传着的不打断。 */
     fun doze() {
@@ -65,6 +92,8 @@ internal class Site(scope: CoroutineScope) {
         syncs.stop()
         surveys.stop()
         jobs.forEach { it.join() }
+        // 正换着令牌的，等新的存好：旧的已经作废，丢了就要重新登录。没有回音的不一直等。
+        withTimeoutOrNull(5_000) { key?.settled() }
     }
 }
 
@@ -84,6 +113,11 @@ internal class Sites(
     val marks by lazy { Marks(home, scope) }
     val lones = Lones(this, home, trees)
     val seats = Seats(this, home)
+    private val signIn = SignIn(transport)
+    val entrance = Entrance(secrets, signIn)
+
+    /** 登录换来的，照拿来时的样子找正用着的那一个。 */
+    private val keys = HashMap<String, Key>()
 
     /** 这次打开以后扔进回收站的。编辑器收尾时可能还有几个字要存。 */
     val binned = HashSet<DocID>()
@@ -131,7 +165,7 @@ internal class Sites(
 
     fun drop(place: PlaceID): Site? {
         roster.drop(place)
-        return all.remove(place)
+        return all.remove(place)?.also { it.key?.leave(it) }
     }
 
     suspend fun rest() = all.values.toList().forEach { it.rest() }
@@ -161,7 +195,10 @@ internal class Sites(
 
     // 同步要用的
 
-    fun isRemote(place: PlaceID): Boolean = place(place).origin.let { it is Place.Origin.WebDAV || it is Place.Origin.S3 }
+    fun isRemote(place: PlaceID): Boolean = place(place).origin.isRemote
+
+    /** 写的先攒着，停笔一会儿再一起推的。 */
+    fun isBatched(place: PlaceID): Boolean = place(place).origin is Place.Origin.Git
 
     /** 不同步的来源没有。 */
     fun ledger(place: PlaceID): Ledger? {
@@ -191,22 +228,65 @@ internal class Sites(
         ledger(place)?.allow(paths)
     }
 
-    fun remote(origin: Place.Origin, secret: String): Remote? = origin.remote(secret, transport)
+    /** 攒着推的，应用里挪了什么要记在这里：挪的时候改过链接也认得出是同一篇。别的来源没有。 */
+    fun moves(place: PlaceID): Ledger? = if (isBatched(place)) ledger(place) else null
+
+    /** 这几个扔掉了。以前是从哪里挪来的，不再算数。 */
+    fun dropped(paths: List<String>, place: PlaceID) = passing { moves(place)?.unmove(paths) }
+
+    fun remote(origin: Place.Origin, key: Key): Remote? = origin.remote(key, transport)
+
+    /** 只拿来认是不是同一处，不会真的去连。 */
+    fun identity(origin: Place.Origin): String? = remote(origin, Key("", signIn, scope))?.identity
 
     fun engine(place: PlaceID): Engine {
         val site = site(place)
         site.engine?.let { return it }
         val about = place(place)
         val ledger = ledger(place) ?: throw unknown()
-        val secret = secret(place) ?: throw Trouble(Trouble.Code.BadCredentials, "这台设备上没有“${about.name}”的密码")
-        val remote = remote(about.origin, secret) ?: throw Trouble(Trouble.Code.BadServer, "“${about.name}”的地址不对")
+        val key = key(place) ?: throw Trouble(Trouble.Code.BadCredentials, "这台设备上没有“${about.name}”的密码")
+        val remote = remote(about.origin, key) ?: throw Trouble(Trouble.Code.BadServer, "“${about.name}”的地址不对")
         return Engine(
             folder(place), remote, ledger, device, writes = !about.isReadOnly, keep = { path, old -> records.keep(old, path, place) },
-            progress = { done, all -> scope.launch { keeper.told(done, all, place) } },
+            progress = { done, all -> scope.launch { keeper.told(done, all, place) } }, gap = pace.gap, patience = pace.sync,
         ).also { site.engine = it }
     }
 
-    fun secret(place: PlaceID): String? = secrets.secret(secretName(place))
+    private fun secret(place: PlaceID): String? = secrets.secret(secretName(place))
+
+    /** 这一处正用着的凭据。没有存着密码就是空的。 */
+    fun key(place: PlaceID): Key? {
+        val site = site(place)
+        if (site.key == null) secret(place)?.let { adopt(keyFor(it), place, it) }
+        return site.key
+    }
+
+    /**
+     * 同一次登录只有一个在用：看仓库、连上、两处来源用同一份的，都是它。令牌换一次旧的就作废，各换各的，先换的那一份就丢了。
+     */
+    fun keyFor(secret: String): Key {
+        if (Grant.of(secret) == null) return Key(secret, signIn, scope)
+        // 看仓库的时候换过的，拿新的那一份来也是它。登录好了还没连上的，换过了也要跟着存。
+        return keys[secret] ?: keys.values.firstOrNull { it.secret == secret } ?: Key(secret, signIn, scope).also {
+            it.store(entrance, entrance::renewed)
+            keys[secret] = it
+        }
+    }
+
+    /** 从现在起这一处就用它，换了新的令牌也由它存回密钥库。`saved` 是密钥库里现在存着的。 */
+    fun adopt(key: Key, place: PlaceID, saved: String) {
+        val site = site(place)
+        if (site.key !== key) {
+            site.key?.leave(site)
+            site.key = key
+            key.store(site) { setSecret(it, place) }
+        }
+        // 定下来之前就换过的，补存一次。
+        val now = key.secret
+        if (now != saved) setSecret(now, place)
+        key.leave(entrance)
+        entrance.used(now)
+    }
 
     fun setSecret(secret: String?, place: PlaceID) = secrets.set(secret, secretName(place))
 

@@ -47,7 +47,7 @@ import com.welape.markio.shell.Split
 val Place.glyph
     get() = when (origin) {
         Place.Origin.Own, is Place.Origin.Folder -> Glyph.Folder
-        is Place.Origin.WebDAV -> Glyph.Drive
+        is Place.Origin.WebDAV, is Place.Origin.Git -> Glyph.Drive
         is Place.Origin.S3 -> Glyph.Bucket
     }
 
@@ -96,6 +96,8 @@ fun PlaceChoices(model: AppModel, place: Place, close: () -> Unit) {
     when (place.origin) {
         Place.Origin.Own -> if (!isMoving) Choice("搬到手机的文件夹里…", Glyph.Move) { close(); model.placing = PlaceTask.Rehome(place) }
         is Place.Origin.Folder -> Choice("重新选文件夹…", Glyph.Folder) { close(); model.placing = PlaceTask.Mend(place) }
+        // 仓库的连接页还没有。
+        is Place.Origin.Git -> Unit
         else -> Choice("改地址和密码…", Glyph.Settings) { close(); model.placing = PlaceTask.Mend(place) }
     }
     Choice("改名", Glyph.Edit) { close(); model.placing = PlaceTask.Rename(place) }

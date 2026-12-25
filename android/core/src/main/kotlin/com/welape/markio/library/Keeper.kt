@@ -42,7 +42,7 @@ internal class Keeper(private val sites: Sites) {
 
     /** 回到前台了、网又通了：不管等到了哪里，马上看一遍，同步一趟。刚叫过的，只是接着看。 */
     fun wake() {
-        val now = System.nanoTime() / 1_000_000
+        val now = now()
         val isFresh = woken?.let { now - it < sites.pace.doze } ?: false
         if (!isStarted || isFresh && !isAway) return
         isAway = false
@@ -57,17 +57,39 @@ internal class Keeper(private val sites: Sites) {
     suspend fun flush() = coroutineScope {
         for (place in sites.places) {
             val site = sites.find(place.id) ?: continue
-            if (!site.isDirty || site.isLockedOut) continue
-            site.waiting?.cancel()
+            if (site.isDirty && !site.isStuck) launch { isDone { hurry(place.id) } }
+        }
+    }
+
+    /** 不再等停笔，马上传一趟。 */
+    private suspend fun hurry(place: PlaceID) {
+        val site = sites.site(place)
+        site.waiting?.cancel()
+        site.waiting = null
+        site.isUrgent = true
+        sync(place)
+    }
+
+    /** 离开了这一处的一篇。写过就推的早就在传了，攒着的这时候推，不等它传完。 */
+    fun depart(place: PlaceID) {
+        val site = sites.find(place) ?: return
+        if (!isStarted || !site.isDirty || site.isStuck || !sites.isBatched(place)) return
+        site.waiting?.cancel()
+        site.isUrgent = true
+        // 也算“等着的”：这一下就关掉应用的，跟着停，下次打开再推。
+        site.waiting = sites.scope.launch {
             site.waiting = null
-            launch { isDone { sync(place.id) } }
+            isDone { sync(place) }
         }
     }
 
     /** 看一遍磁盘，远端的再同步一次。 */
     suspend fun refresh(place: PlaceID) {
         survey(place)
-        if (sites.isRemote(place)) sync(place)
+        if (!sites.isRemote(place)) return
+        // 太大没收的、放不下的，人点了就再试一次。
+        sites.site(place).isRetrying = true
+        hurry(place)
     }
 
     /** 确认那一批是真删了，还是要从还有的那一边补回来。 */
@@ -77,7 +99,7 @@ internal class Keeper(private val sites: Sites) {
         val engine = sites.engine(place)
         if (isGone) engine.approve(held) else engine.putBack(held)
         sites.update(place) { it.copy(held = emptyList()) }
-        sync(place)
+        hurry(place)
     }
 
     // 看一遍
@@ -150,19 +172,35 @@ internal class Keeper(private val sites: Sites) {
         if (site.isSwapping) throw CancellationException()
         // 传着的时候又写的，算下一趟的。
         val written = site.written
+        // 正写着的先不推，只把对面的取进来。攒着的来源才这样。
+        val isPatient = sites.isBatched(place) && !site.isUrgent
+        val isHolding = isPatient && site.lastWrite?.let { now() - it < sites.pace.pause } == true
+        val isRetrying = site.isRetrying
+        site.isUrgent = false
+        site.isRetrying = false
+        site.isOverfull = false
         sites.update(place) { it.copy(isSyncing = true) }
         try {
             val engine = sites.engine(place)
-            val report = withContext(Dispatchers.Default) { engine.run() }
+            val report = withContext(Dispatchers.Default) {
+                if (isRetrying) engine.retry()
+                engine.run(isHolding, if (isPatient) sites.pace.pause else 0)
+            }
             if (report.didWork || report.pulled.isNotEmpty() || report.clashes.isNotEmpty()) survey(place)
             val stopped = report.stopped
-            sites.update(place) { it.copy(held = report.held, trouble = words(report), kind = null, lastSynced = if (stopped == null) Instant.now() else it.lastSynced) }
+            sites.update(place) {
+                it.copy(
+                    held = report.held, trouble = words(report), kind = if (report.refused == null) null else Trouble.Code.NoPermission, refused = report.refused,
+                    untouched = report.untouched, lastSynced = if (stopped == null) Instant.now() else it.lastSynced,
+                )
+            }
             if (stopped != null) throw stopped
-            if (report.troubles.isEmpty()) site.sent = written
+            // 再来几趟也一样的那些不算没传完：不然每离开一篇、每切走一次，都要为它白跑一趟。
+            if (report.troubles.keys.all { it in report.final } && (report.refused != null || !report.isWaiting)) site.sent = written
             passing { engine.ledger.setFact(SYNCED, "${Instant.now().toEpochMilli()}") }
             recheck(place)
         } catch (error: Exception) {
-            throw noted(error, place)
+            throw noted(error, place).also { site.isOverfull = (it as? Trouble)?.code == Trouble.Code.TooLarge && sites.find(place) === site && sites.isBatched(place) }
         } finally {
             sites.update(place) { it.copy(isSyncing = false, progress = null) }
         }
@@ -183,6 +221,7 @@ internal class Keeper(private val sites: Sites) {
 
     private fun words(report: Engine.Report): String? {
         report.stopped?.let { return it.message }
+        report.refused?.let { return if (it.isEmpty()) "服务器不让写，改成只收了" else "服务器不让写，改成只收了：$it" }
         val (path, why) = report.troubles.minByOrNull { it.key } ?: return null
         val more = if (report.troubles.size > 1) "等 ${report.troubles.size} 个文件" else ""
         return "“${Paths.name(path)}”${more}没同步成：$why"
@@ -211,7 +250,7 @@ internal class Keeper(private val sites: Sites) {
             while (isActive) {
                 val longest = sites.pace.sync * 15
                 // 连不上就越等越久，别一直敲门。密码不对的，敲多了会被对面拉黑，等人来填。
-                pause = if (isDone { sync(place) }) sites.pace.sync else if (site.isLockedOut) longest else minOf(pause * 2, longest)
+                pause = if (site.isOverfull || isDone { sync(place) }) sites.pace.sync else if (site.isLockedOut) longest else minOf(pause * 2, longest)
                 delay(pause)
             }
         }
@@ -224,10 +263,17 @@ internal class Keeper(private val sites: Sites) {
         false
     }
 
+    /** 拨钟也不会变的钟，毫秒。 */
+    private fun now() = System.nanoTime() / 1_000_000
+
     /** 刚写过去的还没把握，过一会儿再看一眼。早点看清楚，别处的改动才不会被当成是没看见我写的。 */
     private fun recheck(place: PlaceID) {
         val site = sites.find(place) ?: return
-        if (!isStarted || site.recheck != null || site.ledger?.isWaiting() != true) return
+        // 攒着的那种，对面收了就是收了，没有要回头核实的；没有回音的照平常的节奏来。
+        if (!isStarted || site.recheck != null || sites.isBatched(place)) return
+        // 正问着人的，答了自然会再来一趟。
+        val held = site.status.held.toSet()
+        if (site.ledger?.waiting()?.any { it !in held } != true) return
         site.recheck = sites.scope.launch {
             delay(sites.pace.recheck)
             site.recheck = null
@@ -240,10 +286,14 @@ internal class Keeper(private val sites: Sites) {
         val site = sites.find(place) ?: return
         if (!sites.isRemote(place)) return
         site.written += 1
-        if (!isStarted || site.isLockedOut) return
+        site.lastWrite = now()
+        val isBatched = sites.isBatched(place)
+        if (!isStarted || site.isStuck) return
         site.waiting?.cancel()
         site.waiting = sites.scope.launch {
-            delay(sites.pace.settle)
+            delay(if (isBatched) sites.pace.pause else sites.pace.settle)
+            // 时候到了就是到了，不用再比一遍钟。
+            if (isBatched) site.isUrgent = true
             // 从这里起就不再是“等着的”了，接着写不能把正传着的那一趟叫停。
             site.waiting = null
             isDone { sync(place) }

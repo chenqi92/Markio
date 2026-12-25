@@ -162,7 +162,8 @@ class OpeningTest : OnScreen() {
         for (one in elements("intent-filter")) {
             val actions = one.children("action").map { it.getAttribute("android:name") }
             assertTrue(actions.none { it == Intent.ACTION_SEND } || actions.none { it == Intent.ACTION_VIEW || it == Intent.ACTION_EDIT }, "分开写，互不沾边")
-            assertEquals(listOf(Intent.CATEGORY_DEFAULT).takeIf { Intent.ACTION_MAIN !in actions } ?: listOf(Intent.CATEGORY_LAUNCHER), one.children("category").map { it.getAttribute("android:name") })
+            val categories = if (Intent.ACTION_MAIN in actions) listOf(Intent.CATEGORY_LAUNCHER) else if (one.isReturn) listOf(Intent.CATEGORY_DEFAULT, Intent.CATEGORY_BROWSABLE) else listOf(Intent.CATEGORY_DEFAULT)
+            assertEquals(categories, one.children("category").map { it.getAttribute("android:name") })
         }
     }
 
@@ -171,8 +172,11 @@ class OpeningTest : OnScreen() {
         for (one in elements("intent-filter")) {
             assertEquals("", one.getAttribute("android:priority")); assertEquals("", one.getAttribute("android:autoVerify"))
             val categories = one.children("category").map { it.getAttribute("android:name") }
-            assertFalse("android.intent.category.HOME" in categories || "android.intent.category.BROWSABLE" in categories)
+            assertFalse("android.intent.category.HOME" in categories)
+            // 网页只叫得动登录回来的那一下，不能让它打开文件、往里分享。
+            assertEquals(one.isReturn, Intent.CATEGORY_BROWSABLE in categories)
         }
+        assertEquals(2, elements("intent-filter").count { it.isReturn })
         // 从外面点开也还是这一个窗口，两边不会各拿着一份在写。
         assertEquals("singleTask", elements("activity").single().getAttribute("android:launchMode"))
         assertEquals("false", elements("provider").single().getAttribute("android:exported"))
@@ -191,6 +195,11 @@ class OpeningTest : OnScreen() {
         return root.getElementsByTagName(name).let { all -> List(all.length) { all.item(it) as Element } }
     }
     private fun Element.children(name: String) = getElementsByTagName(name).let { all -> List(all.length) { all.item(it) as Element } }
+
+    /** 在网页上登录好了，回来的那一种：只认自己的协议名。 */
+    private val Element.isReturn get() = children("action").map { it.getAttribute("android:name") } == listOf(Intent.ACTION_VIEW) && children("data").let { all ->
+        all.isNotEmpty() && all.all { it.getAttribute("android:scheme") == "com.welape.markio" || it.getAttribute("android:scheme") == "msauth" && it.getAttribute("android:host") == "com.welape.markio" }
+    }
 
     private fun filters() = elements("intent-filter").map { one ->
         IntentFilter().apply {

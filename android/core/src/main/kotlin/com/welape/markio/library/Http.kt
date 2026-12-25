@@ -1,5 +1,6 @@
 package com.welape.markio.library
 
+import java.io.OutputStream
 import java.time.DateTimeException
 import java.time.Instant
 import java.time.LocalDate
@@ -8,8 +9,21 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 import okhttp3.HttpUrl
 
-internal class HttpRequest(val method: String, val url: HttpUrl, val headers: Map<String, String> = emptyMap(), val body: ByteArray? = null) {
-    fun with(url: HttpUrl = this.url, headers: Map<String, String> = this.headers) = HttpRequest(method, url, headers, body)
+internal class HttpRequest(
+    val method: String, val url: HttpUrl, val headers: Map<String, String> = emptyMap(), val body: ByteArray? = null,
+    /** 太大、不整个放在内存里的，给了它就不看 `body`。 */
+    val cargo: Cargo? = null,
+) {
+    /** 要送出去多少字节。 */
+    val size: Long get() = cargo?.size ?: body?.size?.toLong() ?: 0
+
+    fun with(url: HttpUrl = this.url, headers: Map<String, String> = this.headers) = HttpRequest(method, url, headers, body, cargo)
+}
+
+/** 送的时候才一段一段读出来的正文。 */
+internal interface Cargo {
+    val size: Long
+    fun pour(out: OutputStream)
 }
 
 internal class HttpReply(
@@ -62,8 +76,18 @@ internal sealed class Refused(message: String) : Exception(message) {
 
 /** 一边来一边给的。 */
 internal interface Streaming : Transport {
-    /** 成了的先叫一声 `begin`，再一收到就交给 `take`，它说假就不收了；没成的整个收下来放在回应里。都在网络的线程上叫。 */
-    suspend fun stream(request: HttpRequest, begin: () -> Unit = {}, take: (ByteArray, Int) -> Boolean): HttpReply
+    /**
+     * 成了的先叫一声 `begin`，再一收到就交给 `take`，它说假就不收了；没成的整个收下来放在回应里。都在网络的线程上叫。
+     *
+     * `most` 是最多收多少，不给就照内存算。收下来不放在内存里的才给。
+     */
+    suspend fun stream(request: HttpRequest, begin: () -> Unit = {}, most: Long? = null, take: (ByteArray, Int) -> Boolean): HttpReply
+}
+
+/** 收到一点给一点。不会这样的（测试里的）整个收下来再给。 */
+internal suspend fun Transport.pour(request: HttpRequest, take: (ByteArray, Int) -> Unit): HttpReply {
+    if (this is Streaming) return stream(request, most = Long.MAX_VALUE) { bytes, count -> take(bytes, count).let { true } }
+    return send(request).also { if (it.isDone) take(it.body, it.body.size) }
 }
 
 /** `Sun, 06 Nov 1994 08:49:37 GMT`，连同破折号隔开的老写法都自己拆：格式化器认得太死。 */

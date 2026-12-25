@@ -27,6 +27,13 @@ internal class Database private constructor(
     private val statements = HashMap<String, SQLiteStatement>()
     private var depth = 0
 
+    /** 这会儿写进日志就算，不等磁盘。 */
+    private var isLight = false
+
+    /** 落过几次盘。真的磁盘上一次要好几毫秒，几千篇不能一篇一次。 */
+    var commits = 0
+        private set
+
     init {
         try {
             open()
@@ -44,6 +51,7 @@ internal class Database private constructor(
             throw Failure(CANNOT_OPEN, "打不开：${error.message}")
         }
         script("PRAGMA busy_timeout = 5000", "PRAGMA journal_mode = WAL", "PRAGMA synchronous = ${if (isPrecious) "FULL" else "NORMAL"}")
+        isLight = false
         when (val found = all("PRAGMA user_version", emptyArray()) { it.int(0) }.first()) {
             layout -> Unit
             0 -> {
@@ -104,7 +112,11 @@ internal class Database private constructor(
     }
 
     fun run(sql: String, vararg values: Any?) {
-        healing { all(sql, values) {} }
+        healing {
+            if (depth == 0) weigh(isLight = false)
+            all(sql, values) {}
+            if (depth == 0) commits += 1
+        }
     }
 
     fun <T> rows(sql: String, vararg values: Any?, map: (Row) -> T): List<T> = healing { all(sql, values, map) }
@@ -129,13 +141,25 @@ internal class Database private constructor(
     private fun ready(): SQLiteConnection = connection ?: throw Failure(CANNOT_OPEN, "已经关上了")
 
     /** 要么都成，要么都不算。套着用时只算最外面那一层。 */
-    fun <T> transaction(work: () -> T): T = healing {
+    fun <T> transaction(work: () -> T): T = committing(isLight = false, work)
+
+    /** 一样要么都成要么都不算，只是写进日志就算，不等磁盘：进程没了也还在，怕的只有断电。下一次照常写的时候一起落盘。 */
+    fun <T> lightly(work: () -> T): T = committing(isLight = true, work)
+
+    private fun weigh(isLight: Boolean) {
+        if (!isPrecious || this.isLight == isLight) return
+        script("PRAGMA synchronous = ${if (isLight) "NORMAL" else "FULL"}")
+        this.isLight = isLight
+    }
+
+    private fun <T> committing(isLight: Boolean, work: () -> T): T = healing {
         depth += 1
         try {
             if (depth > 1) return@healing work()
+            weigh(isLight)
             script("BEGIN IMMEDIATE")
             try {
-                work().also { script("COMMIT") }
+                work().also { script("COMMIT") }.also { if (!isLight) commits += 1 }
             } catch (error: Throwable) {
                 rollback()
                 throw error

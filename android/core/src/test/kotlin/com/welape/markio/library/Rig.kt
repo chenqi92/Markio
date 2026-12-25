@@ -2,8 +2,8 @@ package com.welape.markio.library
 
 import java.util.Collections
 
-/** 一台设备对着一个假服务器。 */
-internal class Rig(bench: Bench, val server: FakeServer) {
+/** 一台设备对着一个假服务器。`gap` 是两次推送至少隔多少毫秒，`isBlind` 是磁盘不分大小写。 */
+internal class Rig(bench: Bench, val server: FakeServer, private val name: String = "书房", private val width: Int = 1, private val gap: Long = 0, isBlind: Boolean = false) {
     val disk = bench.scratch()
     private val books = bench.scratch()
     val clock = Clock()
@@ -13,12 +13,15 @@ internal class Rig(bench: Bench, val server: FakeServer) {
 
     /** 报过的进度。 */
     val steps: MutableList<Pair<Int, Int>> = Collections.synchronizedList(ArrayList())
-    val folder = Folder(DiskTree(disk.root.toPath()))
 
-    suspend fun sync(remote: Remote? = null, over: Transport = server, isApproving: Boolean = false): Engine.Report {
+    /** 歇过几次、各歇多少毫秒，不真的等。 */
+    val rests: MutableList<Long> = Collections.synchronizedList(ArrayList())
+    val folder = Folder(if (isBlind) BlindTree(disk.root) else DiskTree(disk.root.toPath()))
+
+    suspend fun sync(remote: Remote? = null, over: Transport = server, isApproving: Boolean = false, isHolding: Boolean = false, pause: Long = 0): Engine.Report {
         val engine = engine(remote ?: server.remote(over))
         return engine.ledger.use {
-            engine.run().also { if (isApproving) engine.approve(it.held) }
+            engine.run(isHolding, pause).also { if (isApproving) engine.approve(it.held) }
         }
     }
 
@@ -27,15 +30,30 @@ internal class Rig(bench: Bench, val server: FakeServer) {
         sync(over = over)
     } catch (_: Trouble) {
         null
+    } catch (_: Refused) {
+        null
     } catch (_: Closed) {
         null
     }
 
     private fun engine(remote: Remote) =
         Engine(
-            folder, remote, Ledger(books.file("同步.sqlite")), "书房", width = 1, now = { clock.now }, keep = { _, old -> kept.add(String(old)) },
-            progress = { done, all -> steps.add(done to all) },
+            folder, remote, Ledger(books.file("同步.sqlite")), name, width = width, now = { clock.now }, keep = { _, old -> kept.add(String(old)) },
+            progress = { done, all -> steps.add(done to all) }, gap = gap,
+            rest = { time ->
+                rests += time
+                clock.skip(time / 1_000.0)
+            },
         )
+
+    /** 账本这会儿在磁盘上的样子。进程这时候没了，剩下的就是它。 */
+    fun snapshot(): Map<String, ByteArray> = books.root.listFiles()!!.filter { !it.name.endsWith("-shm") }.associate { it.name to it.readBytes() }
+
+    /** 退回到那时候的账本。 */
+    fun rewind(books: Map<String, ByteArray>) {
+        this.books.root.listFiles()!!.forEach { it.delete() }
+        for ((name, data) in books) this.books.put(data, name)
+    }
 
     fun loseBooks() = Database.delete(books.file("同步.sqlite"))
 

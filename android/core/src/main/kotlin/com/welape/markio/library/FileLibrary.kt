@@ -1,5 +1,9 @@
 package com.welape.markio.library
 
+import com.welape.markio.library.git.GitRemote
+import com.welape.markio.library.git.GitRepo
+import com.welape.markio.library.signin.DeviceCode
+import com.welape.markio.library.signin.Service
 import com.welape.markio.text.Glob
 import com.welape.markio.text.Heading
 import com.welape.markio.text.Query
@@ -7,6 +11,7 @@ import com.welape.markio.text.TextCodec
 import java.io.File
 import java.io.OutputStream
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -66,6 +71,26 @@ class FileLibrary internal constructor(home: File, files: File, device: String, 
     override suspend fun remove(place: PlaceID) = writing { joining.remove(place) }
     override suspend fun refresh(place: PlaceID) = seeing { sites.keeper.refresh(place) }
     override suspend fun unsent(place: PlaceID) = seeing { sites.keeper.unsent(place) }
+    override suspend fun retry(place: PlaceID) = seeing { joining.retry(place) }
+
+    // 登录
+
+    override suspend fun signIn(service: Service, app: String, redirect: String?) = writing { sites.entrance.start(service, app, redirect) }
+
+    // 授权码只能用一次，换到一半不能停。
+    override suspend fun signedIn(address: String) = writing { sites.entrance.finish(address) }
+    override suspend fun askCode(service: Service, app: String) = seeing { sites.entrance.code(service, app) }
+    override suspend fun signIn(code: DeviceCode) = seeing { sites.entrance.wait(code) }
+    override suspend fun waitingCode() = seeing { sites.entrance.waiting() }
+    override suspend fun freshGrant() = seeing { sites.entrance.done() }
+    override suspend fun forgetSignIn() = writing { sites.entrance.forget() }
+
+    override suspend fun survey(origin: Place.Origin.Git, secret: String): GitRepo = seeing {
+        val remote = sites.remote(origin, sites.keyFor(secret)) as? GitRemote ?: throw Trouble(Trouble.Code.BadServer, "这个地址不是 Git 仓库")
+        // 大仓库光是把目录读一遍也要一会儿，别的不能跟着等。
+        withContext(Dispatchers.Default) { remote.survey() }
+    }
+
     override suspend fun answerHeld(place: PlaceID, isGone: Boolean) = writing { sites.keeper.answerHeld(place, isGone) }
 
     // 文档
@@ -160,6 +185,7 @@ class FileLibrary internal constructor(home: File, files: File, device: String, 
     }
     override suspend fun lookAgain() = seeing { sites.lones.changed().forEach { sites.hub.tell(LibraryEvent.Incoming(it)) } }
     override fun wake() = telling { sites.keeper.wake() }
+    override suspend fun depart(id: DocID) = seeing { sites.records.catalog.known(id)?.let { sites.keeper.depart(it.place) } ?: Unit }
     override suspend fun flush() = withContext(sites.lane) { quietly { sites.keeper.flush() } }
 
     /** 说一声就走，按说的先后来。 */

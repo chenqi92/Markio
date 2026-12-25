@@ -1,10 +1,15 @@
 package com.welape.markio.library
 
+import com.welape.markio.library.git.GitLine
+import com.welape.markio.library.git.GitWire
+import java.io.OutputStream
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.SocketTimeoutException
 import java.time.Instant
+import java.util.Collections
+import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -18,6 +23,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
 import okhttp3.HttpUrl.Companion.toHttpUrl
 
@@ -146,6 +152,58 @@ class NetworkTest : Bench() {
             }
         }
         assertNull(remote.look("一.md"))
+    }
+
+    /** 一边收一边交出去的，收的那边出了什么错都要交给等着的人：漏在网络的线程上，手机上整个应用就没了。 */
+    @Test
+    fun 收到一半收的人出了错也交得回来() = test {
+        val door = Handmade.Door { out ->
+            out.write("HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n".toByteArray())
+            repeat(50) { out.write(ByteArray(10_000)) }
+        }.also { closeLater { it.close() } }
+        val loose = Collections.synchronizedList(ArrayList<Throwable>())
+        val before = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { _, error -> loose += error }
+        try {
+            val trouble = throws<IllegalStateException> { withTimeout(5_000) { web.stream(HttpRequest("GET", door.at.toHttpUrl())) { _, _ -> error("收不下了") } } }
+            assertEquals("收不下了", trouble.message)
+            val cargo = object : Cargo {
+                override val size = 10L
+                override fun pour(out: OutputStream) = error("送不出去了")
+            }
+            throws<Trouble> { withTimeout(5_000) { web.send(HttpRequest("POST", door.at.toHttpUrl(), cargo = cargo)) } }
+            delay(100)
+        } finally {
+            Thread.setDefaultUncaughtExceptionHandler(before)
+        }
+        assertEquals(emptyList(), loose.toList())
+    }
+
+    /** 断开来源、关掉连接页的时候，网络那边常常还在往下收。取消多少次，都没有一个错漏在外面。 */
+    @Test
+    fun 取一大包的时候取消不会出乱子() = test {
+        val noise = ByteArray(60_000).also(Random(1)::nextBytes)
+        val door = Handmade.Door { out ->
+            out.write("HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n".toByteArray() + Handmade.packet("packfile"))
+            while (true) out.write(Handmade.packet(byteArrayOf(1) + noise))
+        }.also { closeLater { it.close() } }
+        val loose = Collections.synchronizedList(ArrayList<Throwable>())
+        val before = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { _, error -> loose += error }
+        try {
+            val address = "${door.at}/a.git"
+            repeat(200) { turn ->
+                val line = GitLine(address, "chen", typed("令牌", web), web)
+                line.recall(GitLine.Home(address, "sha1", canFilter = true, tellsUnborn = true)) {}
+                val going = launch(Dispatchers.Default) { line.fetch(GitWire.askFetch(line.home!!.talents, listOf("a".repeat(40)))) }
+                delay(5L + turn % 40)
+                going.cancelAndJoin()
+            }
+            delay(300)
+        } finally {
+            Thread.setDefaultUncaughtExceptionHandler(before)
+        }
+        assertEquals(emptyList(), loose.toList())
     }
 
     @Test

@@ -40,6 +40,14 @@ internal object Paths {
         return path
     }
 
+    /** 这个名字放得进这台设备的文件夹。 */
+    fun isSound(name: String): Boolean = try {
+        check(name)
+        true
+    } catch (_: Trouble) {
+        false
+    }
+
     /** 文件名最长 255 个字节，编号和扩展名要占掉一些。 */
     const val LONGEST = 240
 

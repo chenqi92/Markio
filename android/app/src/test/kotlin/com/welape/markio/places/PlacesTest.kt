@@ -256,6 +256,23 @@ class PlacesTest : OnScreen() {
         assertTrue("重连 " in library.calls)
     }
 
+    /** 仓库不让写了，点那一行再试一次；家里自己搭的，系统没让连本地网络也一样会问。 */
+    @Test fun refusedRepositoryIsTriedAgain() {
+        val home = nas.copy(origin = Place.Origin.Git("http://git.local/tea/notes.git", "main"))
+        val stage = stage(home)
+        val why = "服务器不让写，改成只收了：protected branch hook declined"
+        library.say(home.id, PlaceStatus(trouble = why, kind = Trouble.Code.NoPermission, refused = "protected branch hook declined"))
+        stage.pass(300)
+        stage.tap("家里：$why")
+        assertTrue("再试" in library.calls, "${library.calls}")
+        assertFalse(stage.isShowing(ADDRESS))
+
+        library.say(home.id, PlaceStatus(trouble = LocalNetwork.BARRED, kind = Trouble.Code.NoPermission))
+        stage.pass(300)
+        stage.answer(true)
+        assertTrue("同步" in library.calls)
+    }
+
     @Test fun connectedBeforeTheUpgradeIsAskedOnce() {
         val home = nas.copy(origin = Place.Origin.WebDAV("http://nas.local/dav", "tea"))
         val stage = stage(home)

@@ -71,7 +71,7 @@ internal class WebDAV(
             if (Skipped.hides(name) || '/' in name) continue
             val path = Paths.join(folder, name)
             when {
-                !isSound(name) -> out.unclear[path] = "“$name”这个名字放不进文件夹"
+                !Paths.isSound(name) -> out.unclear[path] = "“$name”这个名字放不进文件夹"
                 entry.status !in 200..299 -> out.unclear[path] = "服务器没说清楚（${entry.status}）"
                 entry.isFolder -> out.folders.add(path)
                 else -> out.files.add(RemoteFile(path, version(entry, reply.date)))
@@ -219,13 +219,6 @@ internal class WebDAV(
 
     private companion object {
         fun bad(text: String) = Trouble(Trouble.Code.BadServer, text)
-
-        fun isSound(name: String) = try {
-            Paths.check(name)
-            true
-        } catch (_: Trouble) {
-            false
-        }
 
         fun isSamePlace(one: String?, other: String) = one != null && com.welape.markio.text.isSameText(one, other)
 

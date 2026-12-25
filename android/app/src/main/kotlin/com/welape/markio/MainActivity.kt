@@ -25,7 +25,9 @@ import com.welape.markio.model.Shade
 import com.welape.markio.platform.open
 import com.welape.markio.platform.receive
 import com.welape.markio.platform.toGift
+import com.welape.markio.platform.signedIn
 import com.welape.markio.platform.toOpen
+import com.welape.markio.platform.toSignIn
 import com.welape.markio.settings.Wardrobe
 import com.welape.markio.shelf.LocalWardrobe
 import com.welape.markio.shell.Act
@@ -61,11 +63,12 @@ class MainActivity : ComponentActivity() {
         take(intent)
     }
 
-    /** 别的应用让打开一个文件，或者分享来的。 */
+    /** 别的应用让打开一个文件，或者分享来的，或者在网页上登录好了。 */
     private fun take(intent: Intent) {
         val model = (application as MarkioApp).model
         intent.toOpen()?.let { model.open(it, contentResolver, isVisit = true) }
         intent.toGift()?.let(model::receive)
+        intent.toSignIn()?.let(model::signedIn)
     }
 
     private val holding = Holding()

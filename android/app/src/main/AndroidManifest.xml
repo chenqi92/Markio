@@ -68,6 +68,19 @@
                 <data android:pathPattern=".*\\..*\\..*\\.markdown" />
                 <data android:pathPattern=".*\\..*\\..*\\..*\\.markdown" />
             </intent-filter>
+            <!-- 在浏览器里登录好了，从网页上回来。地址照 sync/services.json 里登记的。 -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="com.welape.markio" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="msauth" android:host="com.welape.markio" />
+            </intent-filter>
             <!-- 别的应用分享来的文字和图。放在哪里由人挑，也不抢着当默认的。 -->
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />

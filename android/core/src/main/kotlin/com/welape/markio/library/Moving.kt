@@ -52,6 +52,7 @@ internal class Moving(private val sites: Sites) {
         val mentions = Lookup(sites).ask(isWaiting = true) { it.mentions(tails, place) }.mapTo(HashSet()) { it.doc }
         // 应用里改的名，旧名字不见了不用再问。
         sites.allow(files, place)
+        val moves = sites.moves(place)
         folder.run {
             try {
                 if (isFolder) it.moveFolder(old, new) else it.move(old, new)
@@ -59,6 +60,8 @@ internal class Moving(private val sites: Sites) {
                 val isDoc = !isFolder && Paths.isDoc(new)
                 throw Trouble(Trouble.Code.Exists, "已经有一${if (isDoc) "篇" else "个"}叫“${if (isDoc) Paths.stem(new) else Paths.name(new)}”的了")
             }
+            // 真的挪成了才记。没挪成的记了，那里本来就有的一篇会被当成它推上去。
+            passing { moves?.move(files.map { file -> file to Links.moved(file, old, new) }) }
             try {
                 records.moved(old, new, isFolder, place, it)
             } catch (_: Trouble) {
@@ -190,6 +193,7 @@ internal class Folders(private val sites: Sites, private val docs: Docs) {
             }
             throw error
         }
+        sites.dropped(inside, place)
         docs.wrote(place)
         // 看不见的不替人删，也不能装作删干净了。
         rest?.let { throw Trouble(Trouble.Code.Other, "看得见的都进了回收站，“${Paths.name(path)}”里还有藏着的文件（$it），文件夹留着了") }

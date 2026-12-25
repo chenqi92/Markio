@@ -1,0 +1,118 @@
+package com.welape.markio.library.signin
+
+import com.welape.markio.library.Digest
+import com.welape.markio.library.Json
+import com.welape.markio.library.Trouble
+import com.welape.markio.library.decodedPlace
+import com.welape.markio.library.encoded
+import com.welape.markio.text.TextCodec
+import java.security.SecureRandom
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okio.ByteString.Companion.toByteString
+
+/**
+ * 登录时要写的、要看懂的几样。只管文字，不碰网络。
+ *
+ * 报错的话里只有对面给的错误名，绝不带回应的原文：里面可能有令牌。
+ */
+internal object Tokens {
+    /** 不到这么多秒就先换。 */
+    private const val EARLY = 300
+
+    /** 随机的一串，验证码和记号都用它。 */
+    fun random(): String = plain(ByteArray(32).also(SecureRandom()::nextBytes))
+
+    private fun plain(data: ByteArray) = data.toByteString().base64Url().trimEnd('=')
+
+    fun challenge(verifier: String): String = plain(Digest.sha256(verifier.toByteArray()))
+
+    fun form(vararg fields: Pair<String, String>): String = fields.joinToString("&") { (name, value) -> "${whole(name)}=${whole(value)}" }
+
+    private fun whole(text: String) = encoded(text).replace("/", "%2F")
+
+    /** 要在浏览器里打开的网页。 */
+    fun page(service: Service, app: String, redirect: String, verifier: String, state: String): String = service.authorize + "?" + form(
+        "client_id" to app, "response_type" to "code", "redirect_uri" to redirect, "code_challenge" to challenge(verifier), "code_challenge_method" to "S256",
+        "state" to state, "scope" to service.scope, *service.extra.toList().toTypedArray(),
+    )
+
+    /** 登录好以后回来的那个地址里的授权码。地址、记号有一样对不上就是空的：不是我们发起的。 */
+    fun code(address: String, redirect: String, state: String): String? {
+        val query = query(address)
+        if (at(address) != at(redirect) || query["state"] != state) return null
+        query["code"]?.takeIf { it.isNotEmpty() }?.let { return it }
+        throw if (query["error"] == "access_denied" || query["error"] == "consent_required") cancelled() else expired(query["error"])
+    }
+
+    /** 不带问号后面那一段的地址。只有主机的，末尾有没有斜杠都一样。 */
+    private fun at(address: String): String = address.substringBefore('?').substringBefore('#').let { if (it.endsWith("/") && it.count { unit -> unit == '/' } == 3) it.dropLast(1) else it }
+
+    private fun query(address: String): Map<String, String> = address.substringAfter('?', "").substringBefore('#').split('&').filter { it.indexOf('=') > 0 }.mapNotNull { part ->
+        val name = decodedPlace(part.substringBefore('=')) ?: return@mapNotNull null
+        decodedPlace(part.substringAfter('=').replace('+', ' '))?.let { name to it }
+    }.toMap()
+
+    fun exchange(app: String, code: String, redirect: String, verifier: String): String =
+        form("client_id" to app, "grant_type" to "authorization_code", "code" to code, "redirect_uri" to redirect, "code_verifier" to verifier)
+
+    fun refresh(app: String, refresh: String): String = form("client_id" to app, "grant_type" to "refresh_token", "refresh_token" to refresh)
+
+    /** 换回来的令牌。`at` 是这会儿，1970 年以来的秒数。`before` 是续之前的，没给新的续期令牌就接着用它的。 */
+    fun read(body: ByteArray, at: Long, service: String, app: String, before: Grant? = null): Grant {
+        val answer = answer(body)
+        val access = answer["access_token"]?.takeIf { it.isNotEmpty() } ?: throw expired(answer["error"])
+        val refresh = answer["refresh_token"]?.takeIf { it.isNotEmpty() } ?: before?.inside?.refresh
+        return Grant(Grant.Shape(service, app, access, refresh, number(answer, "expires_in")?.let { at + it }))
+    }
+
+    private fun number(answer: Map<String, String>, name: String): Long? = answer[name]?.toDoubleOrNull()?.takeIf { it > 0 && it < 1e12 }?.toLong()
+
+    /** 回应里第一层的几样。原文、出错的位置都不往外带。 */
+    private fun answer(body: ByteArray): Map<String, String> {
+        val page = TextCodec.strictly(body, Charsets.UTF_8)?.let { Json.read(it) as? Map<*, *> } ?: throw Trouble(Trouble.Code.BadServer, "登录的服务器回的看不懂")
+        return page.entries.filter { it.value is String || it.value is Number }.associate { "${it.key}" to "${it.value}" }
+    }
+
+    /** 该先换了。不知道什么时候到期的，等它说不行再换。 */
+    fun isDue(until: Long?, at: Long): Boolean = until != null && until - at <= EARLY
+
+    /** 设备码那种登录问了一次以后，还要等多久再问。空的是成了，`body` 里就是令牌。 */
+    fun pause(body: ByteArray, interval: Int): Int? {
+        val answer = answer(body)
+        return when (val error = answer["error"]) {
+            null -> null
+            "authorization_pending" -> interval
+            "slow_down" -> number(answer, "interval")?.let { maxOf(it.toInt(), interval) } ?: (interval + 5)
+            "expired_token" -> throw late()
+            "access_denied", "authorization_declined" -> throw cancelled()
+            else -> throw expired(error)
+        }
+    }
+
+    /** 对面给的几位字。`at` 是这会儿，1970 年以来的秒数。 */
+    fun device(body: ByteArray, at: Long, service: String, app: String): DeviceCode {
+        val answer = answer(body)
+        val code = answer["device_code"].orEmpty()
+        val words = answer["user_code"].orEmpty()
+        if (code.isEmpty() || words.isEmpty()) throw expired(answer["error"])
+        // 要在浏览器里打开的，只认网页。
+        val page: HttpUrl? = answer["verification_uri"]?.toHttpUrlOrNull()
+        if (page?.isHttps != true) throw Trouble(Trouble.Code.BadServer, "登录的服务器回的看不懂")
+        return DeviceCode(words, "$page", at + (number(answer, "expires_in") ?: 900), service, app, code, number(answer, "interval")?.toInt() ?: 5)
+    }
+
+    fun cancelled() = Trouble(Trouble.Code.Cancelled, "没有同意登录")
+
+    fun late() = Trouble(Trouble.Code.Slow, "等太久，这几位字已经过期了，重新来一次")
+
+    /** 要重新登录。服务器自己出了错的不算。 */
+    fun expired(error: String? = null): Trouble = when {
+        error == "server_error" || error == "temporarily_unavailable" -> Trouble(Trouble.Code.BadServer, "登录的服务器出错了（$error）")
+        // 编号填错了，重新登录多少次都没用。
+        error == "invalid_client" || error == "unauthorized_client" || error == "incorrect_client_credentials" -> Trouble(Trouble.Code.BadCredentials, "应用编号不对（$error）")
+        error == "device_flow_disabled" -> Trouble(Trouble.Code.BadCredentials, "这个应用编号没有打开设备码登录")
+        !error.isNullOrEmpty() && error.length < 60 && error.all { it in 'a'..'z' || it == '_' } -> Trouble(Trouble.Code.BadCredentials, "要重新登录（$error）")
+        else -> Trouble(Trouble.Code.BadCredentials, "要重新登录")
+    }
+}

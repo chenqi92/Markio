@@ -2,6 +2,7 @@ package com.welape.markio.library
 
 import com.welape.markio.text.Dice
 import com.welape.markio.text.canon
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.Continuation
 import kotlin.coroutines.resume
 import kotlin.coroutines.suspendCoroutine
@@ -55,6 +56,15 @@ internal class World(
     private val alive = HashSet<Int>()
     private var count = 0
     val log = ArrayList<String>()
+
+    /** 对面是攒着推的：还没停笔的时候只收不推。 */
+    val isBatched = this.server is FakeGit
+
+    /** 真的有东西压着没推的有几趟，半路被关掉的有几次：一次都没有，就等于没测到。只说了“只收”、其实没有东西可压的不算。 */
+    private val held = AtomicInteger()
+    val holds: Int get() = held.get()
+    private val cut = AtomicInteger()
+    val cuts: Int get() = cut.get()
 
     // 人在改
 
@@ -121,7 +131,7 @@ internal class World(
     // 同步
 
     private fun engine(who: Device, transport: Transport) =
-        Engine(who.folder, server.remote(transport), Ledger(who.books.file("同步.sqlite")), who.name, width = 1, now = { clock.now })
+        Engine(who.folder, server.remote(transport), Ledger(who.books.file("同步.sqlite")), who.name, width = 1, now = { clock.now }, rest = {})
 
     private fun breakNetwork(percent: Int) {
         val dice = Dice(dice.roll(0..Int.MAX_VALUE - 1))
@@ -145,11 +155,14 @@ internal class World(
     private suspend fun syncSome() {
         val going = devices.indices.filter { dice.roll(0..99) < 66 }
         if (going.isEmpty()) return
+        val holding = HashSet<Int>()
         val limits = going.map { who ->
-            val limit = if (dice.roll(0..99) < 33) dice.roll(1..39) else Int.MAX_VALUE
+            // Git 一趟也就几个请求，数到几十就碰不上了。
+            val limit = if (dice.roll(0..99) < 33) dice.roll(1..if (isBatched) 8 else 39) else Int.MAX_VALUE
+            if (isBatched && dice.roll(0..99) < 40) holding += who
             val isLost = losesBooks && dice.roll(0..99) < 5
             if (isLost) Database.delete(devices[who].books.file("同步.sqlite"))
-            log.add("${devices[who].name}：${if (isLost) "记录坏了，从头" else ""}同步${if (limit == Int.MAX_VALUE) "" else "，会被关掉"}")
+            log.add("${devices[who].name}：${if (isLost) "记录坏了，从头" else ""}${if (who in holding) "只收不推" else "同步"}${if (limit == Int.MAX_VALUE) "" else "，会被关掉"}")
             limit
         }
         val stage = Stage(going.size) { count ->
@@ -161,15 +174,17 @@ internal class World(
                 val line = Kill(server, limits[at])
                 val engine = engine(devices[who]) { request ->
                     stage.enter(who)
+                    check(who !in holding || !request.isPush) { "说好了只收，还是推了" }
                     line.send(request)
                 }
                 launch(Dispatchers.Default) {
                     try {
-                        engine.ledger.use { engine.run() }
+                        val report = engine.ledger.use { engine.run(isHolding = who in holding) }
+                        if (who in holding && report.isWaiting) held.incrementAndGet()
                     } catch (_: Trouble) {
                         // 断了就断了，下次再来。
                     } catch (_: Closed) {
-                        // 也一样。
+                        cut.incrementAndGet()
                     } finally {
                         stage.leave()
                     }

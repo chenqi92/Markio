@@ -26,6 +26,7 @@ import com.welape.markio.library.Rescue
 import com.welape.markio.library.Session
 import com.welape.markio.library.TagCount
 import com.welape.markio.library.Trouble
+import com.welape.markio.library.signin.Grant
 import com.welape.markio.platform.Gift
 import com.welape.markio.side.SideState
 import com.welape.markio.side.TreeState
@@ -219,6 +220,9 @@ class AppModel(val library: Library, private val memory: Memory, private val sco
 
     /** 别的应用分享来的，等人挑放在哪里。 */
     var gift by mutableStateOf<Gift?>(null)
+
+    /** 刚登录好、还没用来连上的，连接页看见它就接着往下走。应用被收走过的，从 [Library.freshGrant] 找回来。 */
+    var grant by mutableStateOf<Grant?>(null)
 
     /** 自己打不开的一个，等着交给别的应用。 */
     var handing by mutableStateOf<Where?>(null)

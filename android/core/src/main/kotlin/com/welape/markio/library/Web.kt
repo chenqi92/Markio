@@ -44,7 +44,7 @@ internal class Web(timeout: Long = 30, private val most: Long = roomy(), names: 
 
     override suspend fun send(request: HttpRequest): HttpReply = call(request, ::take)
 
-    override suspend fun stream(request: HttpRequest, begin: () -> Unit, take: (ByteArray, Int) -> Boolean): HttpReply = call(request.with(headers = request.headers + ("Accept-Encoding" to "identity"))) { response ->
+    override suspend fun stream(request: HttpRequest, begin: () -> Unit, most: Long?, take: (ByteArray, Int) -> Boolean): HttpReply = call(request.with(headers = request.headers + ("Accept-Encoding" to "identity"))) { response ->
         if (!response.isSuccessful) take(response) else {
             begin()
             val source = response.body.source()
@@ -54,7 +54,7 @@ internal class Web(timeout: Long = 30, private val most: Long = roomy(), names: 
                 val count = source.read(bytes)
                 if (count < 0 || !take(bytes, count)) break
                 all += count
-                if (all > most) throw tooLarge("对面的回应")
+                if (all > (most ?: this.most)) throw tooLarge("对面的回应")
             }
             HttpReply(response.code, headers(response))
         }
@@ -78,8 +78,9 @@ internal class Web(timeout: Long = 30, private val most: Long = roomy(), names: 
                         response.use(take)
                     } catch (error: IOException) {
                         return done.resumeWithException(explain(error, contact.isMade))
-                    } catch (trouble: Trouble) {
-                        return done.resumeWithException(trouble)
+                    } catch (error: Throwable) {
+                        // 收的那边出的错，不管是哪一种，都交给等着的人。漏在这个线程上，手机上整个应用就没了。
+                        return done.resumeWithException(error)
                     }
                     done.resume(reply)
                 }
@@ -112,7 +113,22 @@ internal class Web(timeout: Long = 30, private val most: Long = roomy(), names: 
     private fun headers(response: Response) = response.headers.names().associate { it.lowercase(java.util.Locale.ROOT) to response.headers.values(it).joinToString(", ") }
 
     private fun body(request: HttpRequest): RequestBody? =
-        if (request.method == "GET" || request.method == "HEAD") null else Once(request.body ?: ByteArray(0), isOneShot = request.method != "PROPFIND")
+        if (request.method == "GET" || request.method == "HEAD") null else request.cargo?.let(::Poured) ?: Once(request.body ?: ByteArray(0), isOneShot = request.method != "PROPFIND")
+
+    /** 不整个放在内存里的，也只送一次。 */
+    private class Poured(private val cargo: Cargo) : RequestBody() {
+        override fun contentType() = null
+        override fun contentLength() = cargo.size
+        override fun isOneShot() = true
+        override fun writeTo(sink: BufferedSink) = try {
+            cargo.pour(sink.outputStream())
+        } catch (error: IOException) {
+            throw error
+        } catch (error: Exception) {
+            // 这一段在它的线程上，别的错误会把整个应用带倒。
+            throw IOException(error.message, error)
+        }
+    }
 
     /** 写的、删的只送一次：断在半路时对面可能已经收了，自己悄悄再送一遍就说不清成没成了。 */
     private class Once(private val data: ByteArray, private val isOneShot: Boolean) : RequestBody() {

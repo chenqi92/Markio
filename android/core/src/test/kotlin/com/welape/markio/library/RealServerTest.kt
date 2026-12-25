@@ -130,7 +130,7 @@ internal class RealServer : FakeServer(), AutoCloseable {
     /** 模拟里几台设备轮着走，每台一次只能有一个请求。 */
     override fun remote(over: Transport): Remote = when (origin) {
         is Place.Origin.WebDAV -> WebDAV(origin.address.toHttpUrl(), origin.user, secret, over, width = 1)
-        else -> origin.remote(secret, over)!!
+        else -> origin.remote(typed(secret, over), over)!!
     }
 
     override fun isList(request: HttpRequest) = request.method == "PROPFIND" || "list-type" in request.url.encodedQuery.orEmpty()

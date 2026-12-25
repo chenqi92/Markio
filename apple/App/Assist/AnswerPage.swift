@@ -349,7 +349,7 @@ struct AnswerView: View {
 
     #if os(iOS)
     /// 上下多留一截，翻过一截才算变了。
-    private static func sight(_ seen: CGRect?) -> Range<CGFloat>? {
+    nonisolated private static func sight(_ seen: CGRect?) -> Range<CGFloat>? {
         guard let seen else { return nil }
         let step: CGFloat = 240, top = (seen.minY / step).rounded(.down) * step - step
         return top..<max(top, (seen.maxY / step).rounded(.up) * step + step)

@@ -46,25 +46,6 @@ struct GitKit {
     }
 }
 
-/// 等到它是真的为止，等太久就算没等到。
-func until(_ what: Comment = "", _ limit: Duration = .seconds(60), at: SourceLocation = #_sourceLocation, _ isIt: () async throws -> Bool) async throws {
-    let start = ContinuousClock.now
-    while try await !isIt() {
-        guard ContinuousClock.now - start < limit else {
-            Issue.record("一直没等到\(what.rawValue)", sourceLocation: at)
-            throw Trouble(.slow, "一直没等到")
-        }
-        try await Task.sleep(for: .milliseconds(15))
-    }
-}
-
-func trouble(_ work: () async throws -> Void) async -> Trouble? {
-    do {
-        try await work()
-        return nil
-    } catch { return error as? Trouble ?? Trouble(.other, "\(error)") }
-}
-
 /// 从资料库这一层看 Git：看看仓库、连上、不让写。
 extension RealGit { @Suite struct GitPlaceTests {
     @Test(arguments: ["sha1", "sha256"]) func 看看仓库连上写了传回去再打开还在(_ format: String) async throws {

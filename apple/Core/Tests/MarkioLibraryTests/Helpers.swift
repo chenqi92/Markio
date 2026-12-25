@@ -65,3 +65,22 @@ final class Box<T>: @unchecked Sendable {
     var value: T { lock.withLock { inside } }
     @discardableResult func change<R>(_ work: (inout T) throws -> R) rethrows -> R { try lock.withLock { try work(&inside) } }
 }
+
+/// 等到它是真的为止，等太久就算没等到。
+func until(_ what: Comment = "", _ limit: Duration = .seconds(60), at: SourceLocation = #_sourceLocation, _ isIt: () async throws -> Bool) async throws {
+    let start = ContinuousClock.now
+    while try await !isIt() {
+        guard ContinuousClock.now - start < limit else {
+            Issue.record("一直没等到\(what.rawValue)", sourceLocation: at)
+            throw Trouble(.slow, "一直没等到")
+        }
+        try await Task.sleep(for: .milliseconds(15))
+    }
+}
+
+func trouble(_ work: () async throws -> Void) async -> Trouble? {
+    do {
+        try await work()
+        return nil
+    } catch { return error as? Trouble ?? Trouble(.other, "\(error)") }
+}

@@ -109,6 +109,100 @@ internal sealed class Doorbell : IDisposable
         }
     }
 
+    /// <summary>简化模式：浏览器首次回来时井号片段不会发给服务器，先回一页极简脚本把 <c>#…</c> 换成 <c>?…</c> 再交回来。</summary>
+    public async Task<Grant> WaitImplicit(string state, Func<long> now, Service service, string app, CancellationToken cancel)
+    {
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+        var found = new TaskCompletionSource<Grant>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var expectedPath = new Uri(Address).AbsolutePath;
+        var listening = Listen();
+        try
+        {
+            return await await Task.WhenAny(found.Task, listening);
+        }
+        finally
+        {
+            stop.Cancel();
+            listener.Stop();
+            await Crowd.Ended(listening);
+        }
+
+        async Task<Grant> Listen()
+        {
+            while (true)
+            {
+                TcpClient caller;
+                try
+                {
+                    caller = await listener.AcceptTcpClientAsync(stop.Token);
+                }
+                catch (SocketException)
+                {
+                    await Task.Delay(50, stop.Token);
+                    continue;
+                }
+                _ = Serve(caller);
+            }
+        }
+
+        async Task Serve(TcpClient caller)
+        {
+            using (caller)
+            {
+                try
+                {
+                    using var soon = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
+                    soon.CancelAfter(TimeSpan.FromSeconds(10));
+                    var stream = caller.GetStream();
+                    if (await Asked(stream, soon.Token) is not { } path) return;
+                    if (!path.Contains('?') && (path == expectedPath || (expectedPath == "/" && path.Length == 0)))
+                    {
+                        await ReplyHashBridge(stream, CancellationToken.None);
+                        return;
+                    }
+                    Grant? grant = null;
+                    Trouble? trouble = null;
+                    try
+                    {
+                        grant = Tokens.Implicit(new Uri(Address).GetLeftPart(UriPartial.Authority) + path, Address, state, now(), service, app);
+                    }
+                    catch (Trouble error)
+                    {
+                        trouble = error;
+                    }
+                    var isOurs = grant is not null || trouble is not null;
+                    try
+                    {
+                        await Reply(stream, isOurs, trouble is null, CancellationToken.None);
+                    }
+                    finally
+                    {
+                        if (grant is not null) found.TrySetResult(grant);
+                        else if (trouble is not null) found.TrySetException(trouble);
+                    }
+                }
+                catch (Exception error) when (error is IOException or SocketException or OperationCanceledException or ObjectDisposedException)
+                {
+                }
+            }
+        }
+    }
+
+    private static async Task ReplyHashBridge(NetworkStream stream, CancellationToken cancel)
+    {
+        const string page = """
+            <!doctype html><html lang="zh"><meta charset="utf-8"><meta name="color-scheme" content="light dark"><title>Markio</title>
+            <body style="font:20px system-ui;display:grid;place-content:center;height:90vh">正在完成登录…<script>
+            if(location.hash.length>1)location.replace(location.pathname+"?"+location.hash.slice(1));
+            else document.body.textContent="没有收到登录结果，可以关掉这一页";
+            </script>
+            """;
+        var body = Encoding.UTF8.GetBytes(page);
+        var head = $"HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {body.Length}\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\n\r\n";
+        await stream.WriteAsync((byte[])[.. Encoding.ASCII.GetBytes(head), .. body], cancel);
+        await stream.FlushAsync(cancel);
+    }
+
     /// <summary>要的是哪个地址。只认 GET，头太长的不看。</summary>
     private static async Task<string?> Asked(NetworkStream stream, CancellationToken cancel)
     {

@@ -55,6 +55,11 @@ public sealed class Inbox
             var clean = word.Trim().Trim('"');
             // 带横杠的是给程序的话，不是文件。
             if (clean.Length == 0 || clean.StartsWith('-') && !Path.Exists(Path.Combine(folder, clean))) continue;
+            if (ConnectLink.Parse(clean) is not null)
+            {
+                if (!files.Contains(clean)) files.Add(clean);
+                continue;
+            }
             try
             {
                 var path = Uri.TryCreate(clean, UriKind.Absolute, out var link) && link.IsFile && clean.StartsWith("file:", StringComparison.OrdinalIgnoreCase) ? link.LocalPath : clean;

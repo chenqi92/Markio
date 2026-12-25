@@ -117,6 +117,19 @@ public interface ILibrary : IAsyncDisposable
     /// <summary>整份记录写成文字，给人存成文件。没有正文、账号和令牌。</summary>
     Task<string> SyncLogText(PlaceId place);
 
+    /// <summary>自己设备之间直连的正本开关、六位码配对与已配对设备管理。</summary>
+    Task<PeerHostSnapshot> StartPeerHost(PlaceId place, int port = 0) => Task.FromException<PeerHostSnapshot>(new Trouble(TroubleCode.Other, "不支持正本直连服务"));
+    Task<PeerHostSnapshot> StopPeerHost(PlaceId place) => Task.FromResult(new PeerHostSnapshot());
+    Task<PeerHostSnapshot> PeerHostStatus(PlaceId place) => Task.FromResult(new PeerHostSnapshot());
+    Task<PeerHostSnapshot> OpenPeerPairing(PlaceId place, int port = 0) => Task.FromException<PeerHostSnapshot>(new Trouble(TroubleCode.Other, "不支持正本直连服务"));
+    Task<PeerHostSnapshot> ClosePeerPairing(PlaceId place) => Task.FromResult(new PeerHostSnapshot());
+    Task<PeerHostSnapshot> ApprovePeerPairing(PlaceId place, string session, bool matched) => Task.FromException<PeerHostSnapshot>(new Trouble(TroubleCode.Other, "不支持正本直连服务"));
+    Task<PeerHostSnapshot> RemovePairedPeer(string spki, PlaceId place) => Task.FromResult(new PeerHostSnapshot());
+    Task<PeerPairingSession> BeginPeerPairing(string host, string? expectedSpki = null, string ticket = "", CancellationToken cancel = default) =>
+        Task.FromException<PeerPairingSession>(new Trouble(TroubleCode.Other, "不支持设备配对"));
+    Task<Origin.Peer?> ConfirmPeerPairing(PeerPairingSession pairing, bool matched, CancellationToken cancel = default) =>
+        Task.FromException<Origin.Peer?>(new Trouble(TroubleCode.Other, "不支持设备配对"));
+
     /// <summary>断开。原来的文件都不动。</summary>
     Task Remove(PlaceId place);
     Task Refresh(PlaceId place);

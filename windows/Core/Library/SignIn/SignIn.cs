@@ -40,6 +40,28 @@ internal sealed class SignIn(ITransport transport)
         var (verifier, state) = (Tokens.Random(), Tokens.Random());
         using var late = CancellationTokenSource.CreateLinkedTokenSource(cancel);
         late.CancelAfter(Patience);
+        if (Tokens.IsImplicit(service))
+        {
+            try
+            {
+                var waiting = door.WaitImplicit(state, () => Now().ToUnixTimeSeconds(), service, id, late.Token);
+                try
+                {
+                    await open(Tokens.Page(service, id, door.Address, verifier, state));
+                }
+                catch
+                {
+                    late.Cancel();
+                    await Crowd.Ended(waiting);
+                    throw;
+                }
+                return await waiting;
+            }
+            catch (OperationCanceledException) when (!cancel.IsCancellationRequested)
+            {
+                throw new Trouble(TroubleCode.Slow, "等了五分钟，网页上没有登录");
+            }
+        }
         string code;
         try
         {

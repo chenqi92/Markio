@@ -400,7 +400,11 @@ internal sealed class Keeper(Sites sites)
     {
         try
         {
-            await sites.Lane.Run(() => IsDone(() => isStarted ? Survey(place) : Task.CompletedTask));
+            await sites.Lane.Run(() =>
+            {
+                sites.PeerServers.GetValueOrDefault(place)?.NoteLocalChange();
+                return IsDone(() => isStarted ? Survey(place) : Task.CompletedTask);
+            });
         }
         catch (Trouble)
         {
@@ -453,7 +457,7 @@ internal sealed class Keeper(Sites sites)
     {
         if (!isStarted || !isFront || sites.Find(place) is not { Listening: null } site || IsAsked(place)) return;
         var origin = sites.Place(place).Origin;
-        if (origin is not Origin.Dropbox && !(origin is Origin.WebDav dav && WebDav.MayListen(dav.Address))) return;
+        if (origin is not Origin.Dropbox and not Origin.Peer && !(origin is Origin.WebDav dav && WebDav.MayListen(dav.Address))) return;
         // 自己的服务端断了，最多隔一分钟就再来。
         var longest = origin is Origin.Dropbox ? sites.Pace.Sync * 5 : sites.Pace.Sync;
         site.Listening = new Chore(sites.Lane, async cancel =>
@@ -474,7 +478,7 @@ internal sealed class Keeper(Sites sites)
                     {
                         var (hasChanged, rest) = await ear.Listen(cancel);
                         site.ListenAgain = Stopwatch.GetTimestamp() + (long)(rest.TotalSeconds * Stopwatch.Frequency);
-                        site.IsHearing = origin is Origin.WebDav && ear is not WebDav { IsDeaf: true };
+                        site.IsHearing = origin is Origin.WebDav or Origin.Peer && ear is not WebDav { IsDeaf: true };
                         // 只算挂着的时候：取目录等了很久才失败的，不是挂得稳。
                         var isSteady = Stopwatch.GetElapsedTime(began) > sites.Pace.Steady;
                         var isDone = !hasChanged || await IsDone(() => Sync(place));
@@ -498,6 +502,7 @@ internal sealed class Keeper(Sites sites)
     /// <summary>应用里刚写过，过一会儿同步出去。</summary>
     public void SyncSoon(PlaceId place)
     {
+        sites.PeerServers.GetValueOrDefault(place)?.NoteLocalChange();
         if (sites.Find(place) is not { } site || !sites.IsRemote(place)) return;
         site.Written++;
         site.LastWrite = Stopwatch.GetTimestamp();

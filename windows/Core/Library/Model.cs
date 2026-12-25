@@ -19,10 +19,16 @@ public sealed record Place(PlaceId Id, string Name, Origin Origin, bool IsReadOn
 [JsonDerivedType(typeof(Git), "git")]
 [JsonDerivedType(typeof(OneDrive), "onedrive")]
 [JsonDerivedType(typeof(Dropbox), "dropbox")]
+[JsonDerivedType(typeof(Baidu), "baidu")]
+[JsonDerivedType(typeof(Alipan), "alipan")]
+[JsonDerivedType(typeof(Peer), "peer")]
 public abstract record Origin
 {
     /// <summary>和别处同步着的，不只是这台电脑上的一个文件夹。</summary>
     public bool IsRemote => this is not (Own or Folder);
+
+    /// <summary>天生只读的网盘来源（百度网盘、阿里云盘），不做上传或写回。</summary>
+    public bool IsAlwaysReadOnly => this is Baidu or Alipan;
 
     /// <summary>应用自己建的文件夹，资源管理器里也看得见。</summary>
     public sealed record Own : Origin;
@@ -52,6 +58,18 @@ public abstract record Origin
     /// <param name="Path">像 <c>/笔记</c>，空的是整个。</param>
     /// <param name="Account">是谁的，连上以后补上。</param>
     public sealed record Dropbox(string Path = "", string Account = "") : Origin;
+
+    /// <summary>百度网盘里的一个文件夹（只读，不做上传或写回）。</summary>
+    public sealed record Baidu(string Path = "", string Account = "") : Origin;
+
+    /// <summary>阿里云盘里的一个文件夹（只读，不做上传或写回）。</summary>
+    public sealed record Alipan(string Id = "", string Path = "", string Drive = "") : Origin;
+
+    /// <summary>自己另一台设备上开着的正本（双向 TLS + 六位短码核对）。</summary>
+    /// <param name="Address">主机加端口（或包含子夹路径的地址），如 <c>192.168.1.18:48721</c>。</param>
+    /// <param name="Spki">配对时核对并钉死的正本端公钥 SPKI SHA-256（64 位小写十六进制）。</param>
+    /// <param name="Device">对面设备的名字，给人看的。</param>
+    public sealed record Peer(string Address, string Spki, string Device = "") : Origin;
 }
 
 /// <summary>一处来源这会儿怎么样。</summary>

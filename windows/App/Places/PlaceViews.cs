@@ -9,10 +9,11 @@ internal static class PlaceViews
 {
     public static Glyph Glyph(Place place) => place.Origin switch
     {
+        Origin.Peer => Design.Glyph.Share,
         Origin.Git => Design.Glyph.Code,
         Origin.OneDrive => Design.Glyph.Layers,
         Origin.Dropbox => Design.Glyph.PutDown,
-        Origin.WebDav => Design.Glyph.Drive,
+        Origin.Baidu or Origin.Alipan or Origin.WebDav => Design.Glyph.Drive,
         Origin.S3 => Design.Glyph.Bucket,
         _ => Design.Glyph.Folder,
     };
@@ -40,11 +41,13 @@ internal static class PlaceViews
     [
         Menus.Item("现在同步", Design.Glyph.Sync, () => model.Run(() => model.Library.Refresh(place.Id))),
         place.Origin.IsRemote ? Menus.Item("同步设置与记录…", Design.Glyph.Filter, () => _ = adder.Settings(place, root)) : null,
+        !place.Origin.IsRemote ? Menus.Item("让别的设备连这处…", Design.Glyph.Share, () => _ = adder.Host(place, root)) : null,
         place.Origin switch
         {
             Origin.Own => null,
             Origin.Folder => Menus.Item("重新选文件夹…", Design.Glyph.Move, () => _ = adder.Mend(place, root)),
-            Origin.Git or Origin.OneDrive or Origin.Dropbox => Menus.Item("改文件夹或重新登录…", Design.Glyph.Settings, () => _ = adder.Mend(place, root)),
+            Origin.Peer => Menus.Item("改设备地址…", Design.Glyph.Settings, () => _ = adder.Mend(place, root)),
+            Origin.Git or Origin.OneDrive or Origin.Dropbox or Origin.Baidu or Origin.Alipan => Menus.Item("改文件夹或重新登录…", Design.Glyph.Settings, () => _ = adder.Mend(place, root)),
             _ => Menus.Item("改地址和密码…", Design.Glyph.Settings, () => _ = adder.Mend(place, root)),
         },
         Menus.Item("打开所在的文件夹", Design.Glyph.Folder, () => _ = Reveal(model, place)),
@@ -54,7 +57,7 @@ internal static class PlaceViews
             await model.Library.Rename(place.Id, name);
             await model.Refresh();
         })),
-        Menus.Toggle("只看不改", place.IsReadOnly, () => _ = adder.SetReadOnly(place)),
+        place.Origin.IsAlwaysReadOnly ? null : Menus.Toggle("只看不改", place.IsReadOnly, () => _ = adder.SetReadOnly(place)),
         Menus.Split(),
         Menus.Item("断开", Design.Glyph.Close, () => _ = adder.Leave(place, root), Use.Bad),
     ];

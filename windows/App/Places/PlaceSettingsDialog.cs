@@ -16,6 +16,7 @@ internal sealed class PlaceSettingsDialog
     private readonly TextBlock folderSummary, laterLabel;
     private readonly Button fetchButton;
     private readonly TextBox ignoredBox;
+    private readonly bool isAlwaysReadOnly;
     private FolderTicks folders;
     private CancellationTokenSource? fetching;
 
@@ -24,7 +25,7 @@ internal sealed class PlaceSettingsDialog
 
     private PlaceSettingsDialog(MainWindow window, XamlRoot root, AppModel model, Place place)
     {
-        (this.window, this.root, this.model, placeId, folders) = (window, root, model, place.Id, place.Habits.Folders);
+        (this.window, this.root, this.model, placeId, isAlwaysReadOnly, folders) = (window, root, model, place.Id, place.Origin.IsAlwaysReadOnly, place.Habits.Folders);
         var status = model.Status.GetValueOrDefault(place.Id) ?? new PlaceStatus();
 
         UIElement? certBanner = status.Certificate is { } cert
@@ -41,12 +42,14 @@ internal sealed class PlaceSettingsDialog
                 () => model.Run(() => model.Library.Retry(place.Id)))
             : null;
 
-        directionBox = Picker("方向", ["两边都同步", "只收", "只发"], place.Habits.Direction switch
-        {
-            Direction.Receive => 1,
-            Direction.Send => 2,
-            _ => 0,
-        });
+        directionBox = isAlwaysReadOnly
+            ? Picker("方向", ["只收"], 0).With(it => it.IsEnabled = false)
+            : Picker("方向", ["两边都同步", "只收", "只发"], place.Habits.Direction switch
+            {
+                Direction.Receive => 1,
+                Direction.Send => 2,
+                _ => 0,
+            });
 
         folderSummary = Make.Words(folders.IsAll ? "全部" : "部分", Voice.Ui, 13.5, use: Use.Ink2);
         var chooseFolders = Press.Of("选择…", () => _ = PickFolders());
@@ -196,12 +199,14 @@ internal sealed class PlaceSettingsDialog
 
     private async Task Save()
     {
-        var direction = directionBox.SelectedIndex switch
-        {
-            1 => Direction.Receive,
-            2 => Direction.Send,
-            _ => Direction.Both,
-        };
+        var direction = isAlwaysReadOnly
+            ? Direction.Receive
+            : directionBox.SelectedIndex switch
+            {
+                1 => Direction.Receive,
+                2 => Direction.Send,
+                _ => Direction.Both,
+            };
         var attaching = attachBox.SelectedIndex switch
         {
             1 => Attaching.All,

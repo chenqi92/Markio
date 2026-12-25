@@ -14,4 +14,17 @@ internal static class Copier
         if (isSecret) Clipboard.SetContentWithOptions(parcel, new ClipboardContentOptions { IsAllowedInHistory = false, IsRoamable = false });
         else Clipboard.SetContent(parcel);
     }
+
+    public static async Task<string?> Get()
+    {
+        try
+        {
+            var content = Clipboard.GetContent();
+            return content is not null && content.Contains(StandardDataFormats.Text) ? await content.GetTextAsync() : null;
+        }
+        catch
+        {
+            return null;
+        }
+    }
 }

@@ -149,6 +149,90 @@ public sealed class FileLibrary : ILibrary
         return Task.Run(() => ledger is null ? "" : SyncText.Of(name, ledger));
     });
 
+    public Task<PeerHostSnapshot> StartPeerHost(PlaceId place, int port = 0) => Do(() =>
+    {
+        var about = sites.Place(place);
+        if (sites.PeerServers.TryGetValue(place, out var existing))
+        {
+            existing.UpdatePlaceName(about.Name);
+            return existing.Snapshot();
+        }
+        var server = MakePeerServer(place, about.Name);
+        server.Start(port);
+        sites.PeerServers[place] = server;
+        return server.Snapshot();
+    });
+
+    public Task<PeerHostSnapshot> StopPeerHost(PlaceId place) => Do(() =>
+    {
+        if (sites.PeerServers.Remove(place, out var server)) server.Stop();
+        return InactivePeerSnapshot(place);
+    });
+
+    public Task<PeerHostSnapshot> PeerHostStatus(PlaceId place) => Do(() =>
+        sites.PeerServers.TryGetValue(place, out var server) ? server.Snapshot() : InactivePeerSnapshot(place));
+
+    public Task<PeerHostSnapshot> OpenPeerPairing(PlaceId place, int port = 0) => Do(() =>
+    {
+        var about = sites.Place(place);
+        if (!sites.PeerServers.TryGetValue(place, out var server))
+        {
+            server = MakePeerServer(place, about.Name);
+            server.Start(port);
+            sites.PeerServers[place] = server;
+        }
+        else
+        {
+            server.UpdatePlaceName(about.Name);
+        }
+        return server.OpenPairing();
+    });
+
+    public Task<PeerHostSnapshot> ClosePeerPairing(PlaceId place) => Do(() =>
+        sites.PeerServers.TryGetValue(place, out var server) ? server.ClosePairing() : InactivePeerSnapshot(place));
+
+    public Task<PeerHostSnapshot> ApprovePeerPairing(PlaceId place, string session, bool matched) => Do(() =>
+    {
+        if (!sites.PeerServers.TryGetValue(place, out var server)) throw new Trouble(TroubleCode.NotFound, "正本直连服务没有开着");
+        return server.ApprovePairing(session, matched);
+    });
+
+    public Task<PeerHostSnapshot> RemovePairedPeer(string spki, PlaceId place) => Do(() =>
+    {
+        if (sites.PeerServers.TryGetValue(place, out var server)) return server.RemovePeer(spki);
+        using var temp = MakePeerServer(place, sites.Place(place).Name);
+        return temp.RemovePeer(spki);
+    });
+
+    public Task<PeerPairingSession> BeginPeerPairing(string host, string? expectedSpki = null, string ticket = "", CancellationToken cancel = default) =>
+        PeerClient.BeginPairing(host, expectedSpki, ticket, sites.Device, sites.Wires, cancel);
+
+    public Task<Origin.Peer?> ConfirmPeerPairing(PeerPairingSession pairing, bool matched, CancellationToken cancel = default) =>
+        PeerClient.ConfirmPairing(pairing, matched, sites.Wires, cancel);
+
+    private PeerServer MakePeerServer(PlaceId place, string placeName) => new(
+        home: sites.Home,
+        placeId: place,
+        placeName: placeName,
+        deviceName: sites.Device,
+        folder: sites.FolderOf(place),
+        identity: sites.Wires.DeviceIdentity(),
+        onChanged: () => Quietly(() => keeper.Survey(place)));
+
+    private PeerHostSnapshot InactivePeerSnapshot(PlaceId place)
+    {
+        var saved = PeerServer.LoadPeers(sites.Home, place).Values.OrderByDescending(p => p.Added).ToList();
+        var spki = "";
+        try
+        {
+            spki = sites.Wires.DeviceIdentity().SpkiHex;
+        }
+        catch (Exception)
+        {
+        }
+        return new PeerHostSnapshot(IsRunning: false, Spki: spki, Peers: saved);
+    }
+
     public Task Remove(PlaceId place) => Do(() => joining.Remove(place));
 
     public Task Refresh(PlaceId place) => Do(() => keeper.Refresh(place));
@@ -342,6 +426,17 @@ public sealed class FileLibrary : ILibrary
         catch (Trouble)
         {
             // 打不开的，界面取列表时会说原因。
+        }
+    }
+
+    private async void Quietly(Func<Task> work)
+    {
+        try
+        {
+            await Do(work);
+        }
+        catch (Trouble)
+        {
         }
     }
 

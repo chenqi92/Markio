@@ -20,6 +20,9 @@ internal sealed class Web : ITransport, IStreams, IDisposable
     private readonly Lock gate = new();
     private readonly Dictionary<string, Line> lines = new(StringComparer.OrdinalIgnoreCase);
     private readonly Vouched? vouched;
+    private readonly DeviceIdentity? peerClient;
+    private readonly string? pinnedServerSpki;
+    private readonly Action<byte[]>? serverSpkiRecorder;
 
     /// <summary>这么久没有动静就算断了。整个要多久不限，大文件慢慢来。</summary>
     private readonly TimeSpan patience;
@@ -29,11 +32,20 @@ internal sealed class Web : ITransport, IStreams, IDisposable
     private bool isShut;
 
     /// <param name="vouched">系统不信的证书可以问人的，问过记在这里。不给就是一概不认。</param>
-    public Web(TimeSpan? patience = null, long most = 512 << 20, Vouched? vouched = null)
+    public Web(
+        TimeSpan? patience = null,
+        long most = 512 << 20,
+        Vouched? vouched = null,
+        DeviceIdentity? peerClient = null,
+        string? pinnedServerSpki = null,
+        Action<byte[]>? serverSpkiRecorder = null)
     {
         this.most = most;
         this.patience = patience ?? TimeSpan.FromSeconds(30);
         this.vouched = vouched;
+        this.peerClient = peerClient;
+        this.pinnedServerSpki = pinnedServerSpki?.ToLowerInvariant();
+        this.serverSpkiRecorder = serverSpkiRecorder;
     }
 
     /// <summary>系统信哪些根证书。只有测试才换。</summary>
@@ -44,7 +56,9 @@ internal sealed class Web : ITransport, IStreams, IDisposable
     /// </summary>
     private Line LineTo(Uri url)
     {
-        var at = vouched is not null && url.Scheme == "https" ? url.Authority : "";
+        var at = peerClient is not null && url.Scheme == "https"
+            ? $"peer:{pinnedServerSpki ?? "probe"}:{url.Authority}"
+            : vouched is not null && url.Scheme == "https" ? url.Authority : "";
         lock (gate)
         {
             ObjectDisposedException.ThrowIf(isShut, this);
@@ -64,7 +78,27 @@ internal sealed class Web : ITransport, IStreams, IDisposable
             };
             if (Chain is not null) handler.SslOptions.CertificateChainPolicy = Chain;
             var line = new Line { Client = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan } };
-            if (at.Length > 0)
+            if (peerClient is not null && url.Scheme == "https")
+            {
+                handler.SslOptions.ClientCertificates = [peerClient.Certificate];
+                handler.SslOptions.LocalCertificateSelectionCallback = (_, _, _, _, _) => peerClient.Certificate;
+                handler.SslOptions.CertificateRevocationCheckMode = System.Security.Cryptography.X509Certificates.X509RevocationMode.NoCheck;
+                handler.SslOptions.RemoteCertificateValidationCallback = (_, certificate, _, _) =>
+                {
+                    if (certificate is null) return false;
+                    using var copy = new System.Security.Cryptography.X509Certificates.X509Certificate2(certificate);
+                    var spkiDer = copy.PublicKey.ExportSubjectPublicKeyInfo();
+                    if (spkiDer.Length == 0) return false;
+                    serverSpkiRecorder?.Invoke(spkiDer);
+                    if (!string.IsNullOrEmpty(pinnedServerSpki))
+                    {
+                        var actualHex = PeerSAS.SpkiFingerprint(spkiDer);
+                        return PeerSAS.ConstantTimeEquals(actualHex, pinnedServerSpki);
+                    }
+                    return true;
+                };
+            }
+            else if (at.Length > 0)
             {
                 handler.SslOptions.RemoteCertificateValidationCallback = (_, certificate, chain, errors) =>
                 {

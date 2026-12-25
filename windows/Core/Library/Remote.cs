@@ -182,6 +182,9 @@ internal static class Remotes
         Origin.Git git => new GitRemote(git, key ?? new Key(secret, new SignIn(transport)), transport),
         Origin.OneDrive one => new OneDrive(one, key ?? new Key(secret, new SignIn(transport)), transport),
         Origin.Dropbox box => new Dropbox(box, key ?? new Key(secret, new SignIn(transport)), transport),
+        Origin.Baidu baidu => new BaiduRemote(baidu, key ?? new Key(secret, new SignIn(transport)), transport),
+        Origin.Alipan ali => new AlipanRemote(ali, key ?? new Key(secret, new SignIn(transport)), transport),
+        Origin.Peer peer => new WebDav(PeerDavAddress(peer.Address), "", "", transport, customIdentity: $"peer://{peer.Spki.ToLowerInvariant()}", peerTemplate: peer),
         // 登录来的那一整份里有能一直换新的令牌，绝不能当成密码送给别的服务器。
         Origin.WebDav or Origin.S3 when Grant.Of(secret) is not null => throw Tokens.Elsewhere(),
         Origin.WebDav dav => new WebDav(Address(dav.Address), dav.User, secret, transport),
@@ -199,6 +202,20 @@ internal static class Remotes
         // 地址会原样存在名单里，密码不能跟着进去。
         return url.UserInfo.Length == 0 ? url : throw new Trouble(TroubleCode.BadServer, "地址里不要带账号和密码，单独填");
     }
+
+    public static Uri PeerDavAddress(string raw)
+    {
+        var trimmed = raw.Trim();
+        if (trimmed.Length == 0) throw new Trouble(TroubleCode.BadServer, "要填对面设备的地址和端口");
+        var withScheme = trimmed.Contains("://", StringComparison.Ordinal) ? trimmed : $"https://{trimmed}";
+        if (!Uri.TryCreate(withScheme, UriKind.Absolute, out var url) || url.Scheme != "https" || url.Host.Length == 0 || url.UserInfo.Length > 0)
+        {
+            throw new Trouble(TroubleCode.BadServer, "设备地址不对，像 192.168.1.18:48721");
+        }
+        var basePart = url.GetComponents(UriComponents.SchemeAndServer | UriComponents.Path, UriFormat.UriEscaped);
+        if (url.AbsolutePath is "" or "/") return new Uri($"{basePart.TrimEnd('/')}/dav/");
+        return new Uri(basePart.EndsWith('/') ? basePart : $"{basePart}/");
+    }
 }
 
 /// <summary>存成文字的几样东西。写明了有哪些，裁剪过的应用里也认得。</summary>
@@ -211,4 +228,5 @@ internal static class Remotes
 [JsonSerializable(typeof(List<Marks.Visited>))]
 [JsonSerializable(typeof(Session))]
 [JsonSerializable(typeof(Dictionary<string, Vouched.Voucher>))]
+[JsonSerializable(typeof(List<PairedPeer>))]
 internal sealed partial class Shapes : JsonSerializerContext;

@@ -225,5 +225,7 @@ internal sealed partial class WebDav : IListening
         return reply.IsDone ? new CloudFolder(name, Inside(name)) : throw reply.Refusal($"新建文件夹“{name}”");
     }
 
-    private Origin Inside(string name) => new Origin.WebDav($"{home}{Percent.Encode(name)}/", user);
+    private Origin Inside(string name) => peerTemplate is { } peer
+        ? peer with { Address = $"{home}{Percent.Encode(name)}/" }
+        : new Origin.WebDav($"{home}{Percent.Encode(name)}/", user);
 }

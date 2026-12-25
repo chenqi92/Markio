@@ -16,6 +16,7 @@ public class SyncCaseTests
         ["git.json"] = Git, ["ignore.json"] = Ignore, ["login.json"] = Login, ["push.json"] = Push,
         ["onedrive.json"] = file => DriveCases.Run(file, isOne: true), ["dropbox.json"] = file => DriveCases.Run(file, isOne: false),
         ["sharepoint.json"] = file => DriveCases.Run(file, isOne: true), ["pause.json"] = DriveCases.Pause, ["names.json"] = DriveCases.Names,
+        ["pair.json"] = PeerAndReadOnlyTests.RunPair, ["readonly.json"] = PeerAndReadOnlyTests.RunReadOnly,
         // 要接上假的对面才跑得动的，在 SceneTests 里走；这里只看写得对不对。
         ["scenes.json"] = SceneTests.Check,
     };

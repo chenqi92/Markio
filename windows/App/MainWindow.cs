@@ -163,7 +163,17 @@ internal sealed partial class MainWindow : Window
     {
         // 从外面打开的，键盘跟过去，不留在树里。
         desk?.Rest();
-        foreach (var file in MarkioApp.Inbox.Take()) await model.Open(file);
+        foreach (var file in MarkioApp.Inbox.Take())
+        {
+            if (ConnectLink.Parse(file) is { } connect)
+            {
+                if (root.XamlRoot is { } xamlRoot) await RemoteDialog.Show(xamlRoot, model, connect);
+            }
+            else
+            {
+                await model.Open(file);
+            }
+        }
     }
 
     /// <summary>和点右上角的叉一样。</summary>

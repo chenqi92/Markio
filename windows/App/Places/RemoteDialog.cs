@@ -5,7 +5,7 @@ using Windows.System;
 
 namespace Markio.Ui;
 
-internal enum RemoteKind { Git, OneDrive, Dropbox, WebDav, S3 }
+internal enum RemoteKind { Peer, Git, OneDrive, Dropbox, Baidu, Alipan, WebDav, S3 }
 
 /// <summary>统一的远端连接页与改地址/重新登录页：一排图标加名字，粘地址自动认，连好可一层一层点着挑文件夹。</summary>
 internal sealed class RemoteDialog
@@ -18,7 +18,7 @@ internal sealed class RemoteDialog
     private readonly StackPanel notes = new() { Spacing = 8 };
 
     private RemoteKind kind;
-    private readonly TextBox nameField, gitAddressField, gitBranchField, gitFolderField, gitAuthorField, gitMailField;
+    private readonly TextBox nameField, peerHostField, gitAddressField, gitBranchField, gitFolderField, gitAuthorField, gitMailField;
     private readonly TextBox customAppField, addressField, bucketField, prefixField, regionField, userField;
     private readonly PasswordBox secretBox;
     private readonly ComboBox davKindBox, gitBranchPicker;
@@ -31,7 +31,12 @@ internal sealed class RemoteDialog
     private DeviceCode? deviceCode;
     private Origin? cloudOrigin;
     private string cloudFolderLabel = "";
+    private string? peerExpectedSpki;
+    private string peerTicket = "";
+    private PeerPairingSession? pairingSession;
+    private Origin.Peer? pairedPeerOrigin;
     private CancellationTokenSource? authCancel;
+    private CancellationTokenSource? pairingCancel;
     private bool isTrying;
     private bool isRebuilding;
 
@@ -39,9 +44,17 @@ internal sealed class RemoteDialog
         Show(root, model, isS3 ? RemoteKind.S3 : RemoteKind.WebDav, mending);
 
     public static Task Show(XamlRoot root, AppModel model, RemoteKind initialKind, Place? mending = null) =>
-        Menus.Show(new RemoteDialog(root, model, initialKind, mending).dialog);
+        Menus.Show(new RemoteDialog(root, model, initialKind, mending, initialLink: null).dialog);
 
-    private RemoteDialog(XamlRoot root, AppModel model, RemoteKind initialKind, Place? mending)
+    public static Task Show(XamlRoot root, AppModel model, ConnectLink link) =>
+        Menus.Show(new RemoteDialog(
+            root,
+            model,
+            link is ConnectLink.Peer ? RemoteKind.Peer : RemoteKind.WebDav,
+            mending: null,
+            initialLink: link).dialog);
+
+    private RemoteDialog(XamlRoot root, AppModel model, RemoteKind initialKind, Place? mending, ConnectLink? initialLink)
     {
         (this.root, this.model, this.mending) = (root, model, mending);
         kind = mending is not null ? KindOf(mending.Origin) : initialKind;
@@ -57,6 +70,22 @@ internal sealed class RemoteDialog
         }
 
         nameField = Field("名字（可不填）");
+        peerHostField = Field("对面设备地址", placeholder: "192.168.1.18:48721");
+        peerHostField.TextChanged += (_, _) =>
+        {
+            if (isRebuilding) return;
+            var text = peerHostField.Text.Trim();
+            if (ConnectLink.Parse(text) is { } parsed)
+            {
+                ApplyConnectLink(parsed);
+                return;
+            }
+            if (pairedPeerOrigin is { } existing && text.Length > 0)
+            {
+                pairedPeerOrigin = existing with { Address = text };
+                Check();
+            }
+        };
         gitAddressField = Field("仓库地址", placeholder: "https://github.com/user/notes");
         gitAddressField.TextChanged += (_, _) =>
         {
@@ -128,11 +157,16 @@ internal sealed class RemoteDialog
         gitUseTokenCheck.Click += (_, _) => RebuildForm();
 
         if (mending is not null) FillFromExisting(mending);
+        else if (initialLink is not null) ApplyConnectLink(initialLink, rebuild: false);
 
         container.Width = Menus.Wide(root, 440, 14);
         dialog = Menus.Dialog(root, mending?.Name ?? TitleOf(kind), Rows.Scroll(container.With(it => it.Margin = new Thickness(0, 0, 14, 0))));
         (dialog.PrimaryButtonText, dialog.CloseButtonText) = (mending is null ? "连接" : "保存", "取消");
-        dialog.Closed += (_, _) => authCancel?.Cancel();
+        dialog.Closed += (_, _) =>
+        {
+            authCancel?.Cancel();
+            pairingCancel?.Cancel();
+        };
         dialog.PrimaryButtonClick += (_, args) =>
         {
             args.Cancel = true;
@@ -144,18 +178,24 @@ internal sealed class RemoteDialog
 
     private static RemoteKind KindOf(Origin origin) => origin switch
     {
+        Origin.Peer => RemoteKind.Peer,
         Origin.Git => RemoteKind.Git,
         Origin.OneDrive => RemoteKind.OneDrive,
         Origin.Dropbox => RemoteKind.Dropbox,
+        Origin.Baidu => RemoteKind.Baidu,
+        Origin.Alipan => RemoteKind.Alipan,
         Origin.S3 => RemoteKind.S3,
         _ => RemoteKind.WebDav,
     };
 
     private static string TitleOf(RemoteKind k) => k switch
     {
+        RemoteKind.Peer => "另一台设备",
         RemoteKind.Git => "Git",
         RemoteKind.OneDrive => "OneDrive",
         RemoteKind.Dropbox => "Dropbox",
+        RemoteKind.Baidu => "百度网盘",
+        RemoteKind.Alipan => "阿里云盘",
         RemoteKind.WebDav => "WebDAV",
         RemoteKind.S3 => "S3",
         _ => "连接",
@@ -163,6 +203,7 @@ internal sealed class RemoteDialog
 
     private static Glyph GlyphOf(RemoteKind k) => k switch
     {
+        RemoteKind.Peer => Glyph.Share,
         RemoteKind.Git => Glyph.Code,
         RemoteKind.OneDrive => Glyph.Layers,
         RemoteKind.Dropbox => Glyph.PutDown,
@@ -175,6 +216,11 @@ internal sealed class RemoteDialog
         isRebuilding = true;
         switch (place.Origin)
         {
+            case Origin.Peer peer:
+                peerHostField.Text = peer.Address;
+                peerExpectedSpki = peer.Spki;
+                pairedPeerOrigin = peer;
+                break;
             case Origin.WebDav dav:
                 davKind = DavKind.Of(dav.Address);
                 davKindBox.SelectedIndex = DavKind.All.ToList().FindIndex(it => it.Id == davKind.Id);
@@ -199,8 +245,78 @@ internal sealed class RemoteDialog
                 cloudOrigin = box;
                 cloudFolderLabel = box.Path;
                 break;
+            case Origin.Baidu baidu:
+                cloudOrigin = baidu;
+                cloudFolderLabel = baidu.Path;
+                break;
+            case Origin.Alipan ali:
+                cloudOrigin = ali;
+                cloudFolderLabel = ali.Path;
+                break;
         }
         isRebuilding = false;
+    }
+
+    private void ApplyConnectLink(ConnectLink link, bool rebuild = true)
+    {
+        isRebuilding = true;
+        switch (link)
+        {
+            case ConnectLink.Peer peer:
+                kind = RemoteKind.Peer;
+                peerHostField.Text = peer.Host;
+                peerExpectedSpki = peer.Spki;
+                peerTicket = peer.Ticket;
+                pairingSession = null;
+                pairedPeerOrigin = null;
+                break;
+            case ConnectLink.WebDav dav:
+                kind = RemoteKind.WebDav;
+                davKind = DavKind.Of(dav.Address);
+                davKindBox.SelectedIndex = DavKind.All.ToList().FindIndex(it => it.Id == davKind.Id);
+                addressField.Text = davKind.Fixed is not null ? "" : dav.Address;
+                userField.Text = dav.User;
+                break;
+        }
+        isRebuilding = false;
+        if (rebuild)
+        {
+            dialog.Title = Make.Words(TitleOf(kind), Voice.Heading, 19, Math.Max(500, Worn.Skin.Type.HeadingWeight), Use.Heading, lines: 3);
+            RebuildForm();
+            if (link is ConnectLink.Peer)
+            {
+                _ = BeginPeerPairingAsync();
+            }
+        }
+    }
+
+    private async Task PasteConnectLinkAsync()
+    {
+        var raw = (await Copier.Get())?.Trim() ?? "";
+        if (raw.Length == 0)
+        {
+            Check("剪贴板里还没有连接码或地址");
+            return;
+        }
+        if (ConnectLink.Parse(raw) is { } link)
+        {
+            ApplyConnectLink(link);
+            return;
+        }
+        if (kind == RemoteKind.Peer && ConnectLink.IsValidHostPort(raw))
+        {
+            peerHostField.Text = raw;
+            return;
+        }
+        if (kind == RemoteKind.WebDav && Uri.TryCreate(raw, UriKind.Absolute, out var u) && u.Scheme is "http" or "https")
+        {
+            davKind = DavKind.All[^1];
+            davKindBox.SelectedIndex = DavKind.All.Count - 1;
+            addressField.Text = raw;
+            RebuildForm();
+            return;
+        }
+        Check("剪贴板里的内容不是有效的连接码或设备地址");
     }
 
     private bool KeepsSecret => mending is not null
@@ -213,13 +329,16 @@ internal sealed class RemoteDialog
     {
         RemoteKind.OneDrive => chinaCheck.IsChecked == true ? Services.China : Services.Find("onedrive"),
         RemoteKind.Dropbox => Services.Find("dropbox"),
+        RemoteKind.Baidu => Services.Find("baidu"),
+        RemoteKind.Alipan => Services.Find("alipan"),
         RemoteKind.Git when gitUseTokenCheck.IsChecked != true => DetectedGitHost?.Login,
         _ => null,
     };
 
     private string? ActiveSecret => kind switch
     {
-        RemoteKind.OneDrive or RemoteKind.Dropbox => grantSecret.Length > 0 ? grantSecret : null,
+        RemoteKind.Peer => pairedPeerOrigin is not null ? "" : null,
+        RemoteKind.OneDrive or RemoteKind.Dropbox or RemoteKind.Baidu or RemoteKind.Alipan => grantSecret.Length > 0 ? grantSecret : null,
         RemoteKind.Git when ActiveOAuthService is not null => grantSecret.Length > 0 ? grantSecret : null,
         _ => secretBox.Password.Length > 0 ? secretBox.Password : null,
     };
@@ -247,6 +366,9 @@ internal sealed class RemoteDialog
 
     private Origin? CurrentOrigin => kind switch
     {
+        RemoteKind.Peer => pairedPeerOrigin is { } peer && peerHostField.Text.Trim().Length > 0
+            ? peer with { Address = peerHostField.Text.Trim() }
+            : null,
         RemoteKind.Git => DetectedGitHost is null ? null : new Origin.Git(
             surveyedRepo?.Origin.Address ?? gitAddressField.Text.Trim(),
             gitBranchField.Text.Trim(),
@@ -256,6 +378,8 @@ internal sealed class RemoteDialog
             gitMailField.Text.Trim()),
         RemoteKind.OneDrive => cloudOrigin ?? new Origin.OneDrive(IsChina: chinaCheck.IsChecked == true),
         RemoteKind.Dropbox => cloudOrigin ?? new Origin.Dropbox(),
+        RemoteKind.Baidu => cloudOrigin ?? new Origin.Baidu(),
+        RemoteKind.Alipan => cloudOrigin ?? new Origin.Alipan(),
         RemoteKind.WebDav => ResolvedWebDavAddress is { } addr && userField.Text.Trim().Length > 0
             ? new Origin.WebDav(addr, userField.Text.Trim())
             : null,
@@ -269,7 +393,7 @@ internal sealed class RemoteDialog
     {
         FrameworkElement[] reused =
         [
-            nameField, gitAddressField, gitBranchField, gitFolderField, gitAuthorField, gitMailField,
+            nameField, peerHostField, gitAddressField, gitBranchField, gitFolderField, gitAuthorField, gitMailField,
             customAppField, addressField, bucketField, prefixField, regionField, userField,
             secretBox, davKindBox, gitBranchPicker, chinaCheck, gitUseTokenCheck, notes,
         ];
@@ -292,11 +416,16 @@ internal sealed class RemoteDialog
 
         switch (kind)
         {
+            case RemoteKind.Peer:
+                BuildPeerForm();
+                break;
             case RemoteKind.Git:
                 BuildGitForm();
                 break;
             case RemoteKind.OneDrive:
             case RemoteKind.Dropbox:
+            case RemoteKind.Baidu:
+            case RemoteKind.Alipan:
                 BuildDriveForm();
                 break;
             case RemoteKind.WebDav:
@@ -312,25 +441,24 @@ internal sealed class RemoteDialog
         Check();
     }
 
-    /// <summary>一排图标加名字，不写副标题。</summary>
-    private Grid ProviderRow()
+    /// <summary>两排四列图标加名字，不写副标题。</summary>
+    private StackPanel ProviderRow()
     {
         var all = Enum.GetValues<RemoteKind>();
-        var cells = new UIElement?[all.Length];
-        for (var i = 0; i < all.Length; i++)
+        UIElement Cell(RemoteKind item)
         {
-            var item = all[i];
             var isOn = item == kind;
             var label = Make.Column(
                 4,
                 Make.Icon(GlyphOf(item), 19, isOn ? Use.Accent : Use.Ink2).With(it => it.HorizontalAlignment = HorizontalAlignment.Center),
                 Make.Words(TitleOf(item), Voice.Ui, 11.5, isOn ? 600 : 450, isOn ? Use.Accent : Use.Ink2).With(it => it.HorizontalAlignment = HorizontalAlignment.Center));
-            var border = new Border
+            return new Border
             {
                 Child = new Flat(label.With(it => it.Padding = new Thickness(4, 7, 4, 7)), TitleOf(item), () =>
                 {
                     if (kind == item) return;
                     authCancel?.Cancel();
+                    pairingCancel?.Cancel();
                     deviceCode = null;
                     kind = item;
                     dialog.Title = Make.Words(TitleOf(kind), Voice.Heading, 19, Math.Max(500, Worn.Skin.Type.HeadingWeight), Use.Heading, lines: 3);
@@ -341,9 +469,140 @@ internal sealed class RemoteDialog
                 BorderThickness = new Thickness(isOn ? 1.5 : 1),
                 CornerRadius = new CornerRadius(Worn.Skin.Radius),
             };
-            cells[i] = border;
         }
-        return Make.Line("*,*,*,*,*", 6, cells);
+        return Make.Column(
+            6,
+            Make.Line("*,*,*,*", 6, Cell(all[0]), Cell(all[1]), Cell(all[2]), Cell(all[3])),
+            Make.Line("*,*,*,*", 6, Cell(all[4]), Cell(all[5]), Cell(all[6]), Cell(all[7])));
+    }
+
+    private void BuildPeerForm()
+    {
+        var pasteBtn = Press.Of("粘贴连接码", () => _ = PasteConnectLinkAsync());
+        pasteBtn.VerticalAlignment = VerticalAlignment.Bottom;
+        container.Children.Add(Make.Line("*,Auto", 8, peerHostField, pasteBtn));
+
+        if (pairedPeerOrigin is { } paired)
+        {
+            var shortFp = paired.Spki.Length >= 16 ? $"{paired.Spki[..8]}…{paired.Spki[^8..]}" : paired.Spki;
+            var label = paired.Device.Length > 0 ? $"{paired.Device}（{shortFp}）" : shortFp;
+            container.Children.Add(Make.Row(
+                10,
+                Make.Icon(Glyph.Check, 18, Use.Ok),
+                Make.Words($"已配对：{label}", Voice.Ui, 13.5, 500, Use.Ink2),
+                Press.Of("挑文件夹…", () => _ = BrowseFoldersAsync(paired)),
+                mending is null ? Press.Of("重新配对", () =>
+                {
+                    pairedPeerOrigin = null;
+                    pairingSession = null;
+                    RebuildForm();
+                }) : null));
+            return;
+        }
+
+        if (pairingSession is { } session)
+        {
+            var card = new Border
+            {
+                Child = Make.Column(
+                    10,
+                    Make.Words($"核对与“{session.ServerName}”上的六位数字", Voice.Ui, 13.5, 600),
+                    Make.Words(PeerSAS.Grouped(session.Code), Voice.Mono, 28, 700, Use.Accent).With(it => it.HorizontalAlignment = HorizontalAlignment.Center),
+                    Make.Row(
+                        10,
+                        Press.Of("两边数字一样", () => _ = ConfirmPeerPairingAsync(session, true), isMain: true, isEnabled: !isTrying),
+                        Press.Of("不一样", () => _ = ConfirmPeerPairingAsync(session, false), isEnabled: !isTrying))),
+                Padding = new Thickness(12),
+                Background = Worn.Brush(Use.Sunk),
+                CornerRadius = new CornerRadius(Worn.Skin.Radius),
+            };
+            container.Children.Add(card);
+        }
+        else
+        {
+            container.Children.Add(Make.Row(
+                10,
+                Press.Of(
+                    "发起六位码配对",
+                    () => _ = BeginPeerPairingAsync(),
+                    isMain: true,
+                    isEnabled: !isTrying && peerHostField.Text.Trim().Length > 0)));
+        }
+    }
+
+    private async Task BeginPeerPairingAsync()
+    {
+        var host = peerHostField.Text.Trim();
+        if (host.Length == 0)
+        {
+            Check("请先填对面设备的地址和端口，或粘贴连接码");
+            return;
+        }
+        pairingCancel?.Cancel();
+        using var cts = new CancellationTokenSource();
+        pairingCancel = cts;
+        isTrying = true;
+        Check();
+        string? trouble = null;
+        try
+        {
+            var session = await model.Library.BeginPeerPairing(host, peerExpectedSpki, peerTicket, cts.Token);
+            peerTicket = "";
+            pairingSession = session;
+            if (nameField.Text.Trim().Length == 0 && session.PlaceName.Length > 0)
+            {
+                isRebuilding = true;
+                nameField.Text = session.PlaceName;
+                isRebuilding = false;
+            }
+            RebuildForm();
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception error)
+        {
+            trouble = error.Message;
+        }
+        finally
+        {
+            if (ReferenceEquals(pairingCancel, cts)) pairingCancel = null;
+        }
+        isTrying = false;
+        Check(trouble);
+    }
+
+    private async Task ConfirmPeerPairingAsync(PeerPairingSession session, bool matched)
+    {
+        pairingCancel?.Cancel();
+        using var cts = new CancellationTokenSource();
+        pairingCancel = cts;
+        isTrying = true;
+        Check();
+        string? trouble = null;
+        try
+        {
+            var origin = await model.Library.ConfirmPeerPairing(session, matched, cts.Token);
+            pairingSession = null;
+            pairedPeerOrigin = origin;
+            if (!matched) trouble = "已取消这次配对";
+            RebuildForm();
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception error)
+        {
+            pairingSession = null;
+            RebuildForm();
+            trouble = error.Message;
+        }
+        finally
+        {
+            if (ReferenceEquals(pairingCancel, cts)) pairingCancel = null;
+        }
+        isTrying = false;
+        Check(trouble);
     }
 
     private void BuildGitForm()
@@ -415,13 +674,21 @@ internal sealed class RemoteDialog
     private void BuildDriveForm()
     {
         if (kind == RemoteKind.OneDrive) container.Children.Add(chinaCheck);
+        if (kind is RemoteKind.Baidu or RemoteKind.Alipan)
+        {
+            container.Children.Add(Make.Words("只读来源（只收不往网盘写回）", Voice.Ui, 13, use: Use.Ink3));
+        }
         if (ActiveOAuthService is { } service) AddOAuthBlock(service);
         if (grantSecret.Length > 0 || KeepsSecret)
         {
             var labelText = cloudFolderLabel.Length == 0 ? "整个网盘" : cloudFolderLabel;
-            var rootOrigin = kind == RemoteKind.OneDrive
-                ? (Origin)new Origin.OneDrive(IsChina: chinaCheck.IsChecked == true)
-                : new Origin.Dropbox();
+            Origin rootOrigin = kind switch
+            {
+                RemoteKind.OneDrive => new Origin.OneDrive(IsChina: chinaCheck.IsChecked == true),
+                RemoteKind.Baidu => new Origin.Baidu(),
+                RemoteKind.Alipan => new Origin.Alipan(),
+                _ => new Origin.Dropbox(),
+            };
             container.Children.Add(Make.Line(
                 "*,Auto", 10,
                 Make.Words($"文件夹：{labelText}", Voice.Ui, 13.5, use: Use.Ink2),
@@ -431,7 +698,7 @@ internal sealed class RemoteDialog
 
     private void BuildWebDavForm()
     {
-        container.Children.Add(davKindBox);
+        container.Children.Add(Make.Line("*,Auto", 8, davKindBox, Press.Of("粘贴连接码", () => _ = PasteConnectLinkAsync()).With(it => it.VerticalAlignment = VerticalAlignment.Bottom)));
         if (davKind.Fixed is null)
         {
             addressField.Header = davKind.Id == "other" ? "地址" : "主机或地址";
@@ -642,11 +909,15 @@ internal sealed class RemoteDialog
             Check("请先填密码或登录，再挑文件夹");
             return;
         }
-        var picked = await CloudFolderDialog.Show(root, model, rootOrigin, KeepsSecret && ActiveSecret is null ? mending?.Id : null, ActiveSecret ?? "");
+        var picked = await CloudFolderDialog.Show(root, model, rootOrigin, (KeepsSecret && ActiveSecret is null) || (mending is not null && rootOrigin is Origin.Peer) ? mending?.Id : null, ActiveSecret ?? "");
         if (picked is null) return;
         isRebuilding = true;
         switch (picked)
         {
+            case Origin.Peer peer:
+                pairedPeerOrigin = peer;
+                peerHostField.Text = peer.Address;
+                break;
             case Origin.WebDav dav:
                 davKind = DavKind.All[^1];
                 davKindBox.SelectedIndex = DavKind.All.Count - 1;
@@ -666,6 +937,14 @@ internal sealed class RemoteDialog
                 cloudOrigin = box;
                 cloudFolderLabel = box.Path;
                 break;
+            case Origin.Baidu baidu:
+                cloudOrigin = baidu;
+                cloudFolderLabel = baidu.Path;
+                break;
+            case Origin.Alipan ali:
+                cloudOrigin = ali;
+                cloudFolderLabel = ali.Path;
+                break;
         }
         isRebuilding = false;
         RebuildForm();
@@ -676,6 +955,7 @@ internal sealed class RemoteDialog
         if (nameField.Text.Trim() is { Length: > 0 } own) return own;
         return kind switch
         {
+            RemoteKind.Peer => pairedPeerOrigin?.Device is { Length: > 0 } dev ? dev : "另一台设备",
             RemoteKind.Git => gitFolderField.Text.Trim('/').Split('/', StringSplitOptions.RemoveEmptyEntries).LastOrDefault()
                 ?? gitAddressField.Text.Trim().Replace(".git", "").Split(['/', ':'], StringSplitOptions.RemoveEmptyEntries).LastOrDefault()
                 ?? "Git",
@@ -683,6 +963,10 @@ internal sealed class RemoteDialog
                 ?? (chinaCheck.IsChecked == true ? "OneDrive（世纪互联）" : "OneDrive"),
             RemoteKind.Dropbox => cloudFolderLabel.Trim('/').Split('/', StringSplitOptions.RemoveEmptyEntries).LastOrDefault()
                 ?? "Dropbox",
+            RemoteKind.Baidu => cloudFolderLabel.Trim('/').Split('/', StringSplitOptions.RemoveEmptyEntries).LastOrDefault()
+                ?? "百度网盘",
+            RemoteKind.Alipan => cloudFolderLabel.Trim('/').Split('/', StringSplitOptions.RemoveEmptyEntries).LastOrDefault()
+                ?? "阿里云盘",
             RemoteKind.S3 => bucketField.Text.Trim(),
             _ => davKind.Id != "other" ? davKind.Name : (Uri.TryCreate(ResolvedWebDavAddress, UriKind.Absolute, out var u) ? u.Host : "WebDAV"),
         };
@@ -824,8 +1108,11 @@ internal static class CloudFolderDialog
                     _ = LoadLevelAsync();
                 }));
             }
-            barButtons.Add(Press.Of("新建文件夹…", () => _ = CreateSubfolderAsync()));
-            list.Children.Add(Make.Row(8, [.. barButtons]));
+            if (!Current().IsAlwaysReadOnly)
+            {
+                barButtons.Add(Press.Of("新建文件夹…", () => _ = CreateSubfolderAsync()));
+            }
+            if (barButtons.Count > 0) list.Children.Add(Make.Row(8, [.. barButtons]));
 
             if (trouble is not null)
             {

@@ -12,6 +12,7 @@ internal sealed partial class WebDav : IRemote, IBrowsing
     private readonly Server server;
     private readonly Login login;
     private readonly string user;
+    private readonly Origin.Peer? peerTemplate;
 
     /// <summary>确定有的文件夹，写新文件时不用再建。</summary>
     private readonly ConcurrentDictionary<string, bool> folders = new(Paths.It);
@@ -21,12 +22,12 @@ internal sealed partial class WebDav : IRemote, IBrowsing
 
     public string Identity { get; }
 
-    public WebDav(Uri address, string user, string password, ITransport transport, int width = 4)
+    public WebDav(Uri address, string user, string password, ITransport transport, int width = 4, string? customIdentity = null, Origin.Peer? peerTemplate = null)
     {
-        (this.width, this.user) = (width, user);
+        (this.width, this.user, this.peerTemplate) = (width, user, peerTemplate);
         home = address.GetComponents(UriComponents.SchemeAndServer | UriComponents.Path, UriFormat.UriEscaped);
         if (!home.EndsWith('/')) home += "/";
-        Identity = $"webdav|{home}|{user}";
+        Identity = customIdentity ?? $"webdav|{home}|{user}";
         login = new Login(user, password, address.Scheme == "https");
         server = new Server(new Uri(home), transport, login.Sign);
         post = PostOf(home);

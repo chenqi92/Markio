@@ -130,25 +130,27 @@ internal sealed class Joining(Sites sites, Keeper keeper)
     public async Task<Place> Remote(string name, Origin origin, string secret, Habits? habits)
     {
         var label = Label(name);
+        var forceReadOnly = origin.IsAlwaysReadOnly;
         var key = sites.KeyFor(secret);
         var wire = sites.Wires.Make(origin);
         try
         {
-            var (remote, traits) = await Probed(origin, key, wire, isWriting: habits?.Direction != Direction.Receive);
+            var (remote, traits) = await Probed(origin, key, wire, isWriting: !forceReadOnly && habits?.Direction != Direction.Receive);
             CheckFree(remote);
             var old = sites.Left.FirstOrDefault(entry => IsAt(entry.Place, remote))?.Place;
             var id = old?.Id ?? Guid.NewGuid();
             var saved = key.Secret;
             sites.SetSecret(saved, id);
-            // 以前说过不同步的，断开再连上也不能一下子都传出去。
-            var kept = habits ?? old?.Habits ?? new Habits();
+            // 以前说过不同步的，断开再连上也不能一下子都传出去。只读网盘来源一律只收不发。
+            var baseHabits = habits ?? old?.Habits ?? new Habits();
+            var kept = forceReadOnly ? baseHabits with { Direction = Direction.Receive } : baseHabits;
             using (var ledger = sites.OpenLedger(id))
             {
                 ledger.Belong(remote.Identity);
                 ledger.Traits = kept.Direction == Direction.Receive && !traits.IsBatched ? null : traits;
                 Engine.Forgive(ledger);
             }
-            var place = sites.Join(new Roster.Entry(new Place(id, label, remote.Settled ?? origin) { Habits = kept }));
+            var place = sites.Join(new Roster.Entry(new Place(id, label, remote.Settled ?? origin, IsReadOnly: forceReadOnly || (old?.IsReadOnly ?? false)) { Habits = kept }));
             sites.Wires.Adopt(id, wire);
             sites.Adopt(key, id, saved);
             keeper.Mind(id);
@@ -168,23 +170,34 @@ internal sealed class Joining(Sites sites, Keeper keeper)
         var about = sites.Place(place);
         if (!sites.IsRemote(place)) throw new Trouble(TroubleCode.Other, $"“{about.Name}”不是连着服务器的");
         // 换成另一种来源的，原来的密码、令牌都不是给它的。
-        if (secret is not { Length: > 0 } && origin.GetType() != about.Origin.GetType()) throw Tokens.Elsewhere();
+        if (secret is not { Length: > 0 } && origin is not Origin.Peer && origin.GetType() != about.Origin.GetType()) throw Tokens.Elsewhere();
         // 没换密码的接着用正用着的那一个：令牌同时只能有一个人在换。
-        var (key, isWriting) = (KeyFor(place, secret), !about.IsReadOnly && about.Habits.Direction != Direction.Receive);
+        var forceReadOnly = origin.IsAlwaysReadOnly;
+        var (key, isWriting) = (KeyFor(place, secret), !forceReadOnly && !about.IsReadOnly && about.Habits.Direction != Direction.Receive);
         var wire = sites.Wires.Make(origin);
         try
         {
             var (remote, traits) = await Probed(origin, key, wire, isWriting);
             CheckFree(remote, place);
             // 换了地址的，先看看那里有什么：还是那一版的接着算，不用从头对。网盘照编号认，换了就是换了一夹，不为这个把整个盘翻一遍。
-            var there = remote.Identity == sites.LedgerOf(place)!.Identity ? null : origin is Origin.OneDrive or Origin.Dropbox ? new RemoteListing() : await remote.List(CancellationToken.None);
+            var there = remote.Identity == sites.LedgerOf(place)!.Identity
+                ? null
+                : origin is Origin.OneDrive or Origin.Dropbox or Origin.Baidu or Origin.Alipan
+                    ? new RemoteListing()
+                    : await remote.List(CancellationToken.None);
             var door = Vouched.DoorOf(about.Origin);
             await Swap(place, () =>
             {
                 var saved = key.Secret;
                 sites.SetSecret(saved, place);
                 sites.Adopt(key, place, saved);
-                sites.Change(sites.Place(place) with { Origin = remote.Settled ?? origin });
+                var current = sites.Place(place);
+                sites.Change(current with
+                {
+                    Origin = remote.Settled ?? origin,
+                    IsReadOnly = forceReadOnly || current.IsReadOnly,
+                    Habits = forceReadOnly ? current.Habits with { Direction = Direction.Receive } : current.Habits,
+                });
                 var ledger = sites.LedgerOf(place)!;
                 if (there is not null) ledger.Rebase(remote.Identity, there, Paths.Set(sites.FolderOf(place).List().Items.Select(item => item.Path)));
                 if (isWriting) ledger.Traits = traits;
@@ -203,14 +216,15 @@ internal sealed class Joining(Sites sites, Keeper keeper)
 
     /// <summary>没换密码的接着用正用着的那一个：令牌同时只能有一个人在换。</summary>
     private Key KeyFor(PlaceId place, string? secret) =>
-        (secret is { Length: > 0 } ? sites.KeyFor(secret) : sites.KeyOf(place)) ?? throw new Trouble(TroubleCode.BadCredentials, "要填密码");
+        (secret is { Length: > 0 } ? sites.KeyFor(secret) : sites.KeyOf(place) ?? (sites.Place(place).Origin is Origin.Peer ? sites.KeyFor("") : null))
+        ?? throw new Trouble(TroubleCode.BadCredentials, "要填密码");
 
     /// <summary>换到这个地址的话，是不是还是原来那一处。只是看看，什么都不动。</summary>
     public async Task<Likeness> Compare(PlaceId place, Origin origin, string? secret)
     {
         var about = sites.Place(place);
         if (!sites.IsRemote(place)) throw new Trouble(TroubleCode.Other, $"“{about.Name}”不是连着服务器的");
-        if (secret is not { Length: > 0 } && origin.GetType() != about.Origin.GetType()) throw Tokens.Elsewhere();
+        if (secret is not { Length: > 0 } && origin is not Origin.Peer && origin.GetType() != about.Origin.GetType()) throw Tokens.Elsewhere();
         var ledger = sites.LedgerOf(place)!;
         return await sites.Briefly(origin, KeyFor(place, secret), async remote =>
         {
@@ -231,6 +245,10 @@ internal sealed class Joining(Sites sites, Keeper keeper)
     {
         var about = sites.Place(place);
         if (!sites.IsRemote(place)) throw new Trouble(TroubleCode.Other, $"“{about.Name}”不是连着服务器的");
+        if (about.Origin.IsAlwaysReadOnly && habits.Direction != Direction.Receive)
+        {
+            throw new Trouble(TroubleCode.ReadOnly, $"“{about.Name}”只看不改，不能往对面发");
+        }
         if (habits == about.Habits && !sites.Site(place).IsSwapping) return;
         await Swap(place, () =>
         {
@@ -305,13 +323,20 @@ internal sealed class Joining(Sites sites, Keeper keeper)
 
     public void Rename(PlaceId place, string name)
     {
-        sites.Change(sites.Place(place) with { Name = Label(name) });
+        var label = Label(name);
+        sites.Change(sites.Place(place) with { Name = label });
+        sites.PeerServers.GetValueOrDefault(place)?.UpdatePlaceName(label);
         sites.Hub.DocsChanged(place);
     }
 
     public async Task SetReadOnly(PlaceId place, bool isReadOnly)
     {
-        if (sites.Place(place).IsReadOnly == isReadOnly) return;
+        var about = sites.Place(place);
+        if (about.Origin.IsAlwaysReadOnly && !isReadOnly)
+        {
+            throw new Trouble(TroubleCode.ReadOnly, $"“{about.Name}”是只读网盘来源，不能改为可写");
+        }
+        if (about.IsReadOnly == isReadOnly) return;
         // 能不能写是连接时定下的，换了要重新连。正写着的那一趟先停下来：说了不写，就一个字都不能再写过去。
         if (sites.IsRemote(place)) await Swap(place, Set, keeps: true);
         else Set();
@@ -324,6 +349,7 @@ internal sealed class Joining(Sites sites, Keeper keeper)
     /// <summary>只断开，原件和本地文件都不删。</summary>
     public async Task Remove(PlaceId place)
     {
+        if (sites.PeerServers.Remove(place, out var peerServer)) peerServer.Stop();
         var door = sites.Find(place) is null ? null : Vouched.DoorOf(sites.Place(place).Origin);
         if (sites.Drop(place) is not { } site) return;
         await site.Rest();

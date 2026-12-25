@@ -24,15 +24,35 @@ public sealed class PlainNetwork : INetwork
 
 /// <summary>每处来源一根自己的线：认过的证书、断过的连接都不串到别处去。</summary>
 /// <param name="only">给了就都走它，测试用的。</param>
-internal sealed class Wires(ITransport? only, Vouched vouched) : IDisposable
+internal sealed class Wires(ITransport? only, Vouched vouched, string? home = null) : IDisposable
 {
     private readonly Dictionary<PlaceId, ITransport> all = [];
+    private readonly Lock identityGate = new();
+    private DeviceIdentity? identity;
 
     /// <summary>登录走的这一根。几家的地址都是固定的，证书不对绝不放行。</summary>
     public ITransport Plain { get; } = only ?? new Web();
 
+    public DeviceIdentity DeviceIdentity()
+    {
+        lock (identityGate)
+        {
+            return identity ??= Markio.DeviceIdentity.LoadOrCreate(home ?? Path.Combine(Path.GetTempPath(), "markio-ephemeral-peer"));
+        }
+    }
+
+    public Web MakePeerPairingWire(string? expectedSpki, Action<byte[]> spkiRecorder) =>
+        new(
+            patience: TimeSpan.FromSeconds(15),
+            vouched: null,
+            peerClient: DeviceIdentity(),
+            pinnedServerSpki: expectedSpki,
+            serverSpkiRecorder: spkiRecorder);
+
     /// <summary>还没定下是哪一处的时候先用的。用完关掉，或者交给 <see cref="Adopt"/>。</summary>
-    public ITransport Make(Origin origin) => only ?? new Web(vouched: Vouched.MayAsk(origin) ? vouched : null);
+    public ITransport Make(Origin origin) => only ?? (origin is Origin.Peer peer
+        ? new Web(vouched: null, peerClient: DeviceIdentity(), pinnedServerSpki: peer.Spki)
+        : new Web(vouched: Vouched.MayAsk(origin) ? vouched : null));
 
     public ITransport For(PlaceId place, Origin origin) => all.TryGetValue(place, out var ready) ? ready : all[place] = Make(origin);
 
@@ -60,5 +80,10 @@ internal sealed class Wires(ITransport? only, Vouched vouched) : IDisposable
         foreach (var wire in all.Values) Close(wire);
         all.Clear();
         (Plain as IDisposable)?.Dispose();
+        lock (identityGate)
+        {
+            identity?.Dispose();
+            identity = null;
+        }
     }
 }

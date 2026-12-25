@@ -161,7 +161,7 @@ internal sealed class Sites(string home, string files, string device, ISecretSto
     public Vouched Vouched => vouched ??= new Vouched(home);
     private Vouched? vouched;
 
-    public Wires Wires => wires ??= new Wires(transport, Vouched);
+    public Wires Wires => wires ??= new Wires(transport, Vouched, home);
     private Wires? wires;
 
     public INetwork Network => network;
@@ -172,7 +172,11 @@ internal sealed class Sites(string home, string files, string device, ISecretSto
     public Lane Lane { get; } = new();
     public Hub Hub { get; } = new();
     public Pace Pace => pace;
+    public string Home => home;
     public string Device => device;
+
+    /// <summary>正在开着供别的设备直连的正本服务。</summary>
+    public Dictionary<PlaceId, PeerServer> PeerServers { get; } = [];
 
     public Records Records => records ??= new Records(home);
 
@@ -227,6 +231,8 @@ internal sealed class Sites(string home, string files, string device, ISecretSto
     /// <summary>都停了、都做完了才能叫。</summary>
     public void Close()
     {
+        foreach (var server in PeerServers.Values) server.Stop();
+        PeerServers.Clear();
         foreach (var site in all?.Values.AsEnumerable() ?? []) site.Ledger?.Dispose();
         records?.Dispose();
         wires?.Dispose();
@@ -274,6 +280,8 @@ internal sealed class Sites(string home, string files, string device, ISecretSto
 
     public async Task Rest()
     {
+        foreach (var server in PeerServers.Values) server.Stop();
+        PeerServers.Clear();
         await Task.WhenAll(All.Values.ToList().Select(site => site.Rest()));
     }
 
@@ -294,7 +302,9 @@ internal sealed class Sites(string home, string files, string device, ISecretSto
     public Folder Writable(PlaceId place)
     {
         var about = Place(place);
-        return about.IsReadOnly ? throw new Trouble(TroubleCode.ReadOnly, $"“{about.Name}”设成了只看不改") : FolderOf(place);
+        return about.IsReadOnly || about.Origin.IsAlwaysReadOnly
+            ? throw new Trouble(TroubleCode.ReadOnly, $"“{about.Name}”设成了只看不改")
+            : FolderOf(place);
     }
 
     public void Update(PlaceId place, Func<PlaceStatus, PlaceStatus> work)
@@ -410,10 +420,13 @@ internal sealed class Sites(string home, string files, string device, ISecretSto
     {
         if (site.Key is { } key)
         {
-            if (Grant.Of(key.Secret) is not { Inside: var inside }) yield return key.Secret;
-            else foreach (var word in (string?[])[inside.Access, inside.Refresh, inside.Account]) if (word is not null) yield return word;
+            if (Grant.Of(key.Secret) is not { Inside: var inside })
+            {
+                if (key.Secret.Length > 0) yield return key.Secret;
+            }
+            else foreach (var word in (string?[])[inside.Access, inside.Refresh, inside.Account]) if (!string.IsNullOrEmpty(word)) yield return word;
         }
-        if (origin switch { Origin.WebDav dav => dav.User, Origin.S3 s3 => s3.KeyId, Origin.Git git => git.User, Origin.Dropbox box => box.Account, _ => "" } is { Length: > 0 } user) yield return user;
+        if (origin switch { Origin.WebDav dav => dav.User, Origin.S3 s3 => s3.KeyId, Origin.Git git => git.User, Origin.Dropbox box => box.Account, Origin.Baidu baidu => baidu.Account, _ => "" } is { Length: > 0 } user) yield return user;
     }
 
     /// <summary>名字不分大小写的：这台设备的磁盘，或者对面。</summary>
@@ -450,7 +463,11 @@ internal sealed class Sites(string home, string files, string device, ISecretSto
     public Key? KeyOf(PlaceId place)
     {
         var site = Site(place);
-        if (site.Key is null && Secret(place) is { } secret) Adopt(KeyFor(secret), place, secret);
+        if (site.Key is null)
+        {
+            if (Secret(place) is { } secret) Adopt(KeyFor(secret), place, secret);
+            else if (Place(place).Origin is Origin.Peer) Adopt(KeyFor(""), place, "");
+        }
         return site.Key;
     }
 

@@ -26,11 +26,19 @@ internal static class Tokens
         return string.Join('&', parts);
     }
 
+    /// <summary>简化模式（百度网盘 <c>response_type=token</c>）：令牌直接在回调片段或查询串里带回，不再走授权码换取。</summary>
+    public static bool IsImplicit(Service service) => service.Extra?.GetValueOrDefault("response_type") == "token";
+
     /// <summary>要在浏览器里打开的网页。</summary>
-    public static Uri Page(Service service, string app, string redirect, string verifier, string state) => new($"{service.Authorize}?" + Form([
-        ("client_id", app), ("response_type", "code"), ("redirect_uri", redirect), ("code_challenge", Challenge(verifier)), ("code_challenge_method", "S256"),
-        ("state", state), ("scope", service.Scope), .. (service.Extra ?? new Dictionary<string, string>()).Select(one => (one.Key, one.Value)),
-    ]));
+    public static Uri Page(Service service, string app, string redirect, string verifier, string state) => IsImplicit(service)
+        ? new($"{service.Authorize}?" + Form([
+            ("client_id", app), ("redirect_uri", redirect), ("state", state), ("scope", service.Scope),
+            .. (service.Extra ?? new Dictionary<string, string>()).Select(one => (one.Key, one.Value)),
+        ]))
+        : new($"{service.Authorize}?" + Form([
+            ("client_id", app), ("response_type", "code"), ("redirect_uri", redirect), ("code_challenge", Challenge(verifier)), ("code_challenge_method", "S256"),
+            ("state", state), ("scope", service.Scope), .. (service.Extra ?? new Dictionary<string, string>()).Select(one => (one.Key, one.Value)),
+        ]));
 
     /// <summary>登录好以后回来的那个地址里的授权码。地址、记号有一样对不上就是空的：不是我们发起的。</summary>
     public static string? Code(string url, string redirect, string state)
@@ -38,6 +46,33 @@ internal static class Tokens
         var (at, query) = Split(url);
         if (at != Split(redirect).At || query.GetValueOrDefault("state") != state) return null;
         if (query.GetValueOrDefault("code") is { Length: > 0 } code) return code;
+        throw query.GetValueOrDefault("error") is "access_denied" or "consent_required" ? Cancelled() : Expired(query.GetValueOrDefault("error"));
+    }
+
+    /// <summary>简化模式回调（支持 <c>#access_token=…</c> 片段与本机回环页转发的 <c>?access_token=…</c>）。不是这一次发起的返回空的。</summary>
+    public static Grant? Implicit(string url, string redirect, string state, long at, Service service, string app)
+    {
+        var hashAt = url.IndexOf('#');
+        var (basePart, fragment) = hashAt >= 0 ? (url[..hashAt], url[(hashAt + 1)..]) : (url, "");
+        var (atUrl, query) = Split(basePart);
+        if (atUrl != Split(redirect.Split('#')[0]).At) return null;
+        if (fragment.Length > 0)
+        {
+            foreach (var part in fragment.Split('&', StringSplitOptions.RemoveEmptyEntries))
+            {
+                var equal = part.IndexOf('=');
+                if (equal > 0 && Percent.Decode(part[..equal]) is { } name && Percent.Decode(part[(equal + 1)..].Replace('+', ' ')) is { } value)
+                {
+                    query[name] = value;
+                }
+            }
+        }
+        if (query.GetValueOrDefault("state") != state) return null;
+        if (query.GetValueOrDefault("access_token") is { Length: > 0 } access)
+        {
+            var refresh = query.GetValueOrDefault("refresh_token") is { Length: > 0 } fresh ? fresh : null;
+            return new Grant(new Grant.Shape(service.Id, app, access, refresh, Number(query, "expires_in") is { } left ? at + left : null));
+        }
         throw query.GetValueOrDefault("error") is "access_denied" or "consent_required" ? Cancelled() : Expired(query.GetValueOrDefault("error"));
     }
 

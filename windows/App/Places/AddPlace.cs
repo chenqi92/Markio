@@ -17,9 +17,12 @@ internal sealed class AddPlace(MainWindow window, AppModel model)
     [
         Menus.Item("打开文件夹", Glyph.Folder, () => _ = model.Attempt(Folder)),
         Menus.Split(),
+        Menus.Item("另一台设备", Glyph.Share, () => _ = model.Attempt(() => RemoteDialog.Show(root, model, RemoteKind.Peer))),
         Menus.Item("Git", Glyph.Code, () => _ = model.Attempt(() => RemoteDialog.Show(root, model, RemoteKind.Git))),
         Menus.Item("OneDrive", Glyph.Layers, () => _ = model.Attempt(() => RemoteDialog.Show(root, model, RemoteKind.OneDrive))),
         Menus.Item("Dropbox", Glyph.PutDown, () => _ = model.Attempt(() => RemoteDialog.Show(root, model, RemoteKind.Dropbox))),
+        Menus.Item("百度网盘", Glyph.Drive, () => _ = model.Attempt(() => RemoteDialog.Show(root, model, RemoteKind.Baidu))),
+        Menus.Item("阿里云盘", Glyph.Drive, () => _ = model.Attempt(() => RemoteDialog.Show(root, model, RemoteKind.Alipan))),
         Menus.Item("WebDAV", Glyph.Drive, () => _ = model.Attempt(() => RemoteDialog.Show(root, model, RemoteKind.WebDav))),
         Menus.Item("S3", Glyph.Bucket, () => _ = model.Attempt(() => RemoteDialog.Show(root, model, RemoteKind.S3))),
     ];
@@ -31,6 +34,8 @@ internal sealed class AddPlace(MainWindow window, AppModel model)
     }
 
     public Task Settings(Place place, XamlRoot root) => model.Attempt(() => PlaceSettingsDialog.Show(window, root, model, place));
+
+    public Task Host(Place place, XamlRoot root) => model.Attempt(() => PeerHostDialog.Show(root, model, place));
 
     /// <summary>直接到能修的地方：文件夹重新选一个，证书变了先核对，不让写的再试一次，其余打开连接页。</summary>
     public Task Mend(Place place, XamlRoot root) => model.Attempt(async () =>
@@ -55,6 +60,9 @@ internal sealed class AddPlace(MainWindow window, AppModel model)
             case Origin.Own:
                 await model.Library.Refresh(place.Id);
                 break;
+            case Origin.Peer:
+                await RemoteDialog.Show(root, model, RemoteKind.Peer, place);
+                break;
             case Origin.Git:
                 await RemoteDialog.Show(root, model, RemoteKind.Git, place);
                 break;
@@ -63,6 +71,12 @@ internal sealed class AddPlace(MainWindow window, AppModel model)
                 break;
             case Origin.Dropbox:
                 await RemoteDialog.Show(root, model, RemoteKind.Dropbox, place);
+                break;
+            case Origin.Baidu:
+                await RemoteDialog.Show(root, model, RemoteKind.Baidu, place);
+                break;
+            case Origin.Alipan:
+                await RemoteDialog.Show(root, model, RemoteKind.Alipan, place);
                 break;
             case Origin.S3:
                 await RemoteDialog.Show(root, model, RemoteKind.S3, place);

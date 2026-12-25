@@ -228,12 +228,41 @@ final class PageView: NSTextView, EditorSurface {
         super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
     }
 
+    override func insertText(_ string: Any, replacementRange: NSRange) {
+        if !hasMarkedText(),
+           (replacementRange.location == NSNotFound || replacementRange == selectedRange()),
+           let str = string as? String, str.count == 1,
+           editor.handlePageTyping(str) {
+            return
+        }
+        super.insertText(string, replacementRange: replacementRange)
+    }
+
+    override func copy(_ sender: Any?) {
+        let range = selectedRange()
+        super.copy(sender)
+        if range.length > 0, range.upperBound <= (string as NSString).length {
+            let raw = (string as NSString).substring(with: range)
+            Clip.board.setString(raw, forType: NSPasteboard.PasteboardType(MarkioPasteboard.rawType))
+        }
+    }
+
+    override func cut(_ sender: Any?) {
+        let range = selectedRange()
+        let raw = (range.length > 0 && range.upperBound <= (string as NSString).length) ? (string as NSString).substring(with: range) : nil
+        super.cut(sender)
+        if let raw {
+            Clip.board.setString(raw, forType: NSPasteboard.PasteboardType(MarkioPasteboard.rawType))
+        }
+    }
+
     override func insertNewline(_ sender: Any?) {
         if editor.choose(.accept) { return }
         if !editor.press(.enter) { super.insertNewline(sender) }
     }
 
     override func deleteBackward(_ sender: Any?) {
+        if !hasMarkedText(), editor.handlePageBackspace() { return }
         if !editor.press(.backspace) { super.deleteBackward(sender) }
     }
 
@@ -275,11 +304,16 @@ final class PageView: NSTextView, EditorSurface {
     }
 
     override func paste(_ sender: Any?) {
-        guard isEditable else { return }
+        guard isEditable, editor.admits() else { return }
         let board = Clip.board
         if let files = Self.files(on: board), editor.insert(files: files) { return }
-        if let text = board.string(forType: .string) { return insertText(editor.fitted(text), replacementRange: NSRange(location: NSNotFound, length: 0)) }
+        if editor.performSmartPaste(plainOnly: false) { return }
         if let image = NSImage(pasteboard: board) { editor.insert(image: image) }
+    }
+
+    override func pasteAsPlainText(_ sender: Any?) {
+        guard isEditable, editor.admits() else { return }
+        _ = editor.performSmartPaste(plainOnly: true)
     }
 
     // MARK: 拖
@@ -362,20 +396,208 @@ final class PageView: NSTextView, EditorSurface {
         }
     }
 
+    private var hoverTracking: NSTrackingArea?
+    private var hoverPreviewTask: Task<Void, Never>?
+    private var hoveredGoal: Goal?
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let hoverTracking { removeTrackingArea(hoverTracking) }
+        let area = NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self, userInfo: nil)
+        addTrackingArea(area)
+        hoverTracking = area
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        super.mouseMoved(with: event)
+        if case let .link(goal) = target(event), !goal.isExternal {
+            guard hoveredGoal != goal else { return }
+            hoveredGoal = goal
+            hoverPreviewTask?.cancel()
+            let localInScroll: CGPoint = if let scroll = enclosingScrollView {
+                scroll.contentView.convert(event.locationInWindow, from: nil)
+                    .applying(.init(translationX: -scroll.contentView.bounds.minX, y: -scroll.contentView.bounds.minY))
+            } else {
+                convert(event.locationInWindow, from: nil)
+            }
+            hoverPreviewTask = Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(400))
+                guard !Task.isCancelled, let self, let preview = await self.editor.loadLinkPreview(goal: goal) else { return }
+                self.editor.hoveredWikiPreview = (preview.title, preview.body, goal, localInScroll)
+            }
+        } else if hoveredGoal != nil {
+            hoveredGoal = nil
+            hoverPreviewTask?.cancel()
+            if editor.hoveredWikiPreview != nil { editor.hoveredWikiPreview = nil }
+        }
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        super.mouseExited(with: event)
+        hoveredGoal = nil
+        hoverPreviewTask?.cancel()
+        if editor?.hoveredWikiPreview != nil { editor.hoveredWikiPreview = nil }
+    }
+
     override func menu(for event: NSEvent) -> NSMenu? {
         let menu = super.menu(for: event)
-        if case let .link(goal) = target(event) {
+        let hit = target(event)
+        let charIdx = characterIndexForInsertion(at: convert(event.locationInWindow, from: nil))
+
+        if case let .link(goal) = hit {
+            let linkObj = editor.linkNode(at: charIdx)
+            var idx = 0
             let open = NSMenuItem(title: "打开链接", action: #selector(openGoal), keyEquivalent: "")
             open.representedObject = goal
-            menu?.insertItem(open, at: 0)
+            menu?.insertItem(open, at: idx); idx += 1
+
+            let copyAddr = NSMenuItem(title: "拷贝地址", action: #selector(copyGoalAddress), keyEquivalent: "")
+            copyAddr.representedObject = goal.target
+            menu?.insertItem(copyAddr, at: idx); idx += 1
+
+            if !editor.isLocked, let linkObj {
+                let editItem = NSMenuItem(title: "改链接…", action: #selector(editLinkItem(_:)), keyEquivalent: "")
+                editItem.representedObject = linkObj
+                menu?.insertItem(editItem, at: idx); idx += 1
+
+                let unlinkItem = NSMenuItem(title: "去掉链接", action: #selector(unlinkItem(_:)), keyEquivalent: "")
+                unlinkItem.representedObject = linkObj
+                menu?.insertItem(unlinkItem, at: idx); idx += 1
+            }
+            menu?.insertItem(.separator(), at: idx)
+        } else if case let .later(picTarget) = hit {
+            insertPictureMenuItems(for: picTarget, isLater: true, into: menu)
+        } else if case let .picture(picTarget) = hit {
+            insertPictureMenuItems(for: picTarget, isLater: false, into: menu)
         }
+
+        if !editor.isLocked, editor.currentTableLocation() != nil {
+            let tableMenu = NSMenu(title: "表格")
+            let addItems: [(String, Selector)] = [
+                ("上面加一行", #selector(tableRowAbove)),
+                ("下面加一行", #selector(tableRowBelow)),
+                ("左边加一列", #selector(tableColLeft)),
+                ("右边加一列", #selector(tableColRight)),
+                ("左对齐", #selector(tableAlignLeft)),
+                ("居中", #selector(tableAlignCenter)),
+                ("右对齐", #selector(tableAlignRight)),
+                ("删掉这一行", #selector(tableRemoveRow)),
+                ("删掉这一列", #selector(tableRemoveCol)),
+            ]
+            for (title, sel) in addItems {
+                let item = NSMenuItem(title: title, action: sel, keyEquivalent: "")
+                item.target = self
+                tableMenu.addItem(item)
+            }
+            let holder = NSMenuItem(title: "表格", action: nil, keyEquivalent: "")
+            holder.submenu = tableMenu
+            menu?.insertItem(holder, at: 0)
+        }
+
         if let help = editor.helpMenu { menu?.insertItem(help, at: 0) }
         return menu
+    }
+
+    private func insertPictureMenuItems(for picTarget: String, isLater: Bool, into menu: NSMenu?) {
+        var idx = 0
+        if RemoteImageGate.isRemote(picTarget) {
+            if isLater {
+                let loadOnce = NSMenuItem(title: "加载这张图", action: #selector(loadRemotePictureOnce(_:)), keyEquivalent: "")
+                loadOnce.target = self
+                loadOnce.representedObject = picTarget
+                menu?.insertItem(loadOnce, at: idx); idx += 1
+            }
+            if !RemoteImageGate.isAllowed(picTarget) {
+                let allowSite = NSMenuItem(title: "这个网站都加载", action: #selector(allowRemotePictureSite(_:)), keyEquivalent: "")
+                allowSite.target = self
+                allowSite.representedObject = picTarget
+                menu?.insertItem(allowSite, at: idx); idx += 1
+            }
+        } else {
+            let saveItem = NSMenuItem(title: "另存一份…", action: #selector(savePictureAs(_:)), keyEquivalent: "")
+            saveItem.target = self
+            saveItem.representedObject = picTarget
+            menu?.insertItem(saveItem, at: idx); idx += 1
+
+            if !editor.isLocked {
+                let replaceItem = NSMenuItem(title: "换一张…", action: #selector(replacePictureWithNew(_:)), keyEquivalent: "")
+                replaceItem.target = self
+                replaceItem.representedObject = picTarget
+                menu?.insertItem(replaceItem, at: idx); idx += 1
+            }
+
+            let revealItem = NSMenuItem(title: "在访达中显示", action: #selector(revealPictureFile(_:)), keyEquivalent: "")
+            revealItem.target = self
+            revealItem.representedObject = picTarget
+            menu?.insertItem(revealItem, at: idx); idx += 1
+        }
+
+        if !editor.isLocked {
+            let widthMenu = NSMenu(title: "图片宽度")
+            for (title, w) in [("小（240）", 240 as Int?), ("中（360）", 360), ("宽（520）", 520), ("原始宽度", nil)] {
+                let wi = NSMenuItem(title: title, action: #selector(changePicWidth(_:)), keyEquivalent: "")
+                wi.target = self
+                wi.representedObject = (picTarget, w)
+                widthMenu.addItem(wi)
+            }
+            let widthHolder = NSMenuItem(title: "图片宽度", action: nil, keyEquivalent: "")
+            widthHolder.submenu = widthMenu
+            menu?.insertItem(widthHolder, at: idx); idx += 1
+        }
+        menu?.insertItem(.separator(), at: idx)
     }
 
     @objc private func openGoal(_ item: NSMenuItem) {
         if let goal = item.representedObject as? Goal { editor.follow(goal) }
     }
+
+    @objc private func copyGoalAddress(_ item: NSMenuItem) {
+        if let s = item.representedObject as? String { Clipboard.put(s) }
+    }
+
+    @objc private func editLinkItem(_ item: NSMenuItem) {
+        if let link = item.representedObject as? MarkioText.Link { editor.editingLink = link }
+    }
+
+    @objc private func unlinkItem(_ item: NSMenuItem) {
+        if let link = item.representedObject as? MarkioText.Link { editor.removeLinkShell(link) }
+    }
+
+    @objc private func loadRemotePictureOnce(_ item: NSMenuItem) {
+        if let t = item.representedObject as? String { editor.fetchPicture(t) }
+    }
+
+    @objc private func allowRemotePictureSite(_ item: NSMenuItem) {
+        if let t = item.representedObject as? String { editor.pictures.allowRemoteDomain(of: t) }
+    }
+
+    @objc private func savePictureAs(_ item: NSMenuItem) {
+        if let t = item.representedObject as? String { editor.savePictureCopy(target: t) }
+    }
+
+    @objc private func replacePictureWithNew(_ item: NSMenuItem) {
+        if let t = item.representedObject as? String { editor.replacePictureFile(target: t) }
+    }
+
+    @objc private func revealPictureFile(_ item: NSMenuItem) {
+        if let t = item.representedObject as? String { editor.revealPictureInFinder(target: t) }
+    }
+
+    @objc private func changePicWidth(_ item: NSMenuItem) {
+        if let pair = item.representedObject as? (String, Int?) {
+            editor.setPictureWidth(target: pair.0, width: pair.1)
+        }
+    }
+
+    @objc private func tableRowAbove() { _ = editor.applyTable(.insertRow(.above)) }
+    @objc private func tableRowBelow() { _ = editor.applyTable(.insertRow(.below)) }
+    @objc private func tableColLeft() { _ = editor.applyTable(.insertColumn(.left)) }
+    @objc private func tableColRight() { _ = editor.applyTable(.insertColumn(.right)) }
+    @objc private func tableAlignLeft() { _ = editor.applyTable(.align(.left)) }
+    @objc private func tableAlignCenter() { _ = editor.applyTable(.align(.center)) }
+    @objc private func tableAlignRight() { _ = editor.applyTable(.align(.right)) }
+    @objc private func tableRemoveRow() { _ = editor.applyTable(.removeRow) }
+    @objc private func tableRemoveCol() { _ = editor.applyTable(.removeColumn) }
 }
 
 extension NSTextView {

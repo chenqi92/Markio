@@ -8,6 +8,7 @@ struct StatusBar: View {
     @Environment(Seat.self) private var seat
     @Environment(\.skin) private var skin
     @AppStorage("zoom") private var zoom = 1.0
+    @State private var showsDocStats = false
 
     #if os(macOS)
     static let height: CGFloat = 24, size: CGFloat = 11.5
@@ -71,7 +72,9 @@ struct StatusBar: View {
             .help("跳到第几行").accessibilityLabel("第 \(editor.caret.line) 行，第 \(editor.caret.column) 个字")
         if editor.caret.count > 1 { word("\(editor.caret.count) 个光标") }
         if editor.caret.picked > 0 { word("选中 \(editor.caret.picked.formatted()) 字") }
-        word("\(editor.count.formatted()) 字")
+        Button { showsDocStats.toggle() } label: { word("\(editor.count.formatted()) 字", interactive: true) }
+            .popover(isPresented: $showsDocStats) { DocStatsPopover(editor: editor) }
+            .help("字数与阅读时间")
         Menu {
             Section("改存成") {
                 ForEach(TextCodec.Encoding.allCases, id: \.self) { own in

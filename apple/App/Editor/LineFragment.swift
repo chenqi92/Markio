@@ -396,7 +396,7 @@ private struct Art {
             context.setFillColor(ink(.sunk))
             context.fillPath()
             context.restoreGState()
-            let icon = picture.percent == nil ? "arrow.down.circle" : "xmark"
+            let icon = picture.percent == nil ? (picture.isRemote ? "globe" : "arrow.down.circle") : "xmark"
             symbol(icon, center: CGPoint(x: rect.minX + 25, y: rect.midY), side: 18, ink: .ink2)
             let labelText = picture.percent.map { "\($0)%" } ?? picture.laterName
             let font = page.ui((size * 0.86).rounded())

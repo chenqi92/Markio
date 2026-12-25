@@ -126,7 +126,7 @@ public enum TaskDates {
 
     private static func buildParsed(_ bodyUnits: [UInt16], bodyOffset: Int, hit: TokenHit) -> ParsedTask {
         var cutStart = hit.range.lowerBound
-        var cutEnd = hit.range.upperBound
+        let cutEnd = hit.range.upperBound
         let hasSpaceBefore = cutStart > 0 && bodyUnits[cutStart - 1] == 0x20
         let hasSpaceAfter = cutEnd < bodyUnits.count && bodyUnits[cutEnd] == 0x20
 

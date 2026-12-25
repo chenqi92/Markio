@@ -55,6 +55,12 @@ targets:
         NSLocalNetworkUsageDescription: 连接你家里或公司网络里的存储和模型：读写放在那里的文档，把你问的话和带上的笔记发给你填的那台机器。
         NSBonjourServices: [_markio._tcp]
         NSCameraUsageDescription: 扫描另一台设备或服务端显示的连接二维码。
+        NSRemindersFullAccessUsageDescription: 把选中的待办或笔记加进系统的提醒事项。
+        NSServices:
+          - NSMenuItem: { default: 收进 Markio }
+            NSMessage: captureToMarkio
+            NSPortName: Markio
+            NSSendTypes: [NSStringPboardType, public.utf8-plain-text]
         CFBundleURLTypes:
           - CFBundleURLName: com.welape.markio
             CFBundleURLSchemes: [com.welape.markio, msauth.com.welape.markio]
@@ -78,6 +84,45 @@ targets:
         TARGETED_DEVICE_FAMILY: "1,2"
     dependencies:
       - package: MarkioCore
+      - target: MarkioWidget
+        embed: true
+        platformFilter: iOS
+      - target: MarkioShare
+        embed: true
+        platformFilter: iOS
+  MarkioWidget:
+    type: app-extension
+    platform: iOS
+    sources: [Widget]
+    info:
+      path: Generated/MarkioWidget-Info.plist
+      properties:
+        CFBundleDisplayName: Markio
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.welape.markio.widget
+        SKIP_INSTALL: YES
+  MarkioShare:
+    type: app-extension
+    platform: iOS
+    sources: [Share]
+    info:
+      path: Generated/MarkioShare-Info.plist
+      properties:
+        CFBundleDisplayName: 收进 Markio
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.share-services
+          NSExtensionPrincipalClass: ShareViewController
+          NSExtensionAttributes:
+            NSExtensionActivationRule:
+              NSExtensionActivationSupportsWebURLWithMaxCount: 5
+              NSExtensionActivationSupportsText: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.welape.markio.share
+        SKIP_INSTALL: YES
   # 界面里要真的文本视图才测得了的那些。
   MarkioTests:
     type: bundle.unit-test

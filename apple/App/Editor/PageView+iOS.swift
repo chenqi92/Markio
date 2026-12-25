@@ -239,7 +239,20 @@ final class PageView: UITextView, EditorSurface {
         if admits { super.replace(range, withText: text) }
     }
 
-    override func cut(_ sender: Any?) { if admits { super.cut(sender) } }
+    override func copy(_ sender: Any?) {
+        let r = selectedRange
+        let raw = (r.length > 0 && r.upperBound <= (text as NSString).length) ? (text as NSString).substring(with: r) : nil
+        super.copy(sender)
+        if let raw { MarkioPasteboard.writeRawMarkdown(raw) }
+    }
+
+    override func cut(_ sender: Any?) {
+        guard admits else { return }
+        let r = selectedRange
+        let raw = (r.length > 0 && r.upperBound <= (text as NSString).length) ? (text as NSString).substring(with: r) : nil
+        super.cut(sender)
+        if let raw { MarkioPasteboard.writeRawMarkdown(raw) }
+    }
     override func delete(_ sender: Any?) { if admits { super.delete(sender) } }
 
     override func insertText(_ text: String) {
@@ -247,12 +260,14 @@ final class PageView: UITextView, EditorSurface {
         align()
         if text == "\n", editor.choose(.accept) || editor.press(.enter) { return }
         if text == "\t", editor.choose(.accept) || editor.press(.tab) { return }
+        if !isComposing, text.count == 1, editor.handlePageTyping(text) { return }
         super.insertText(text)
     }
 
     override func deleteBackward() {
         guard admits else { return }
         align()
+        if !isComposing, editor.handlePageBackspace() { return }
         if editor.press(.backspace) { return }
         grasp()
         super.deleteBackward()
@@ -261,7 +276,8 @@ final class PageView: UITextView, EditorSurface {
     override var keyCommands: [UIKeyCommand]? {
         let indent = UIKeyCommand(input: "\t", modifierFlags: [], action: #selector(indent))
         let outdent = UIKeyCommand(input: "\t", modifierFlags: .shift, action: #selector(outdent))
-        var own = [indent, outdent]
+        let plainPaste = UIKeyCommand(input: "v", modifierFlags: [.command, .shift], action: #selector(pastePlain))
+        var own = [indent, outdent, plainPaste]
         // 列着东西的时候才占用上下键和 esc，卡片开着的时候只占 esc。
         let keys = editor?.choices.isEmpty == false ? [UIKeyCommand.inputUpArrow, UIKeyCommand.inputDownArrow, UIKeyCommand.inputEscape] : editor?.job != nil ? [UIKeyCommand.inputEscape] : []
         for key in keys { own.append(UIKeyCommand(input: key, modifierFlags: [], action: #selector(choose))) }
@@ -279,15 +295,16 @@ final class PageView: UITextView, EditorSurface {
 
     @objc private func indent() { insertText("\t") }
     @objc private func outdent() { editor.press(.backTab) }
+    @objc private func pastePlain() { _ = editor.performSmartPaste(plainOnly: true) }
 
     override func toggleBoldface(_ sender: Any?) { editor.press(.strong) }
     override func toggleItalics(_ sender: Any?) { editor.press(.emphasis) }
+    override func toggleUnderline(_ sender: Any?) { editor.toggleUnderlineTag() }
 
     override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
         switch action {
         case #selector(paste(_:)) where UIPasteboard.general.hasImages: isEditable
-        case #selector(toggleBoldface(_:)), #selector(toggleItalics(_:)): isEditable
-        case #selector(toggleUnderline(_:)): false
+        case #selector(toggleBoldface(_:)), #selector(toggleItalics(_:)), #selector(toggleUnderline(_:)): isEditable
         default: super.canPerformAction(action, withSender: sender)
         }
     }
@@ -295,8 +312,12 @@ final class PageView: UITextView, EditorSurface {
     override func paste(_ sender: Any?) {
         guard admits else { return }
         let board = UIPasteboard.general
-        guard !board.hasStrings, let image = board.image else { return super.paste(sender) }
-        editor.insert(image: image)
+        if !board.hasStrings, let image = board.image {
+            editor.insert(image: image)
+            return
+        }
+        if editor.performSmartPaste(plainOnly: false) { return }
+        super.paste(sender)
     }
 
     // MARK: 旁白
@@ -372,9 +393,28 @@ extension PageView: UITextViewDelegate, UIGestureRecognizerDelegate {
     }
 
     func textView(_ view: UITextView, editMenuForTextIn range: NSRange, suggestedActions: [UIMenuElement]) -> UIMenu? {
-        let open = editor.goal(at: range.location).map { goal in UIAction(title: "打开链接") { [editor] _ in editor?.follow(goal) } }
+        var leading: [UIMenuElement] = []
+        if let goal = editor.goal(at: range.location) {
+            leading.append(UIAction(title: "打开链接") { [editor] _ in editor?.follow(goal) })
+            if !editor.isLocked, let link = editor.linkNode(at: range.location) {
+                leading.append(UIAction(title: "改链接…") { [editor] _ in editor?.editingLink = link })
+                leading.append(UIAction(title: "去掉链接", attributes: .destructive) { [editor] _ in editor?.removeLinkShell(link) })
+            }
+        }
+        var formatMenu: UIMenu?
+        if isEditable, range.length > 0, editor.isDoc {
+            formatMenu = UIMenu(title: "格式", children: [
+                UIAction(title: "加粗") { [editor] _ in editor?.press(.strong) },
+                UIAction(title: "斜体") { [editor] _ in editor?.press(.emphasis) },
+                UIAction(title: "下划线") { [editor] _ in editor?.toggleUnderlineTag() },
+                UIAction(title: "删除线") { [editor] _ in editor?.press(.strike) },
+                UIAction(title: "划重点") { [editor] _ in editor?.press(.highlight) },
+                UIAction(title: "代码") { [editor] _ in editor?.press(.code) },
+                UIAction(title: "链接") { [editor] _ in editor?.press(.link) },
+            ])
+        }
         // 剪切拷贝这几样还排在最前面。
-        return UIMenu(children: [open].compactMap(\.self) + suggestedActions.prefix(1) + [editor.helpMenu].compactMap(\.self) + suggestedActions.dropFirst())
+        return UIMenu(children: leading + suggestedActions.prefix(1) + [formatMenu, editor.helpMenu].compactMap(\.self) + suggestedActions.dropFirst())
     }
 
     func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { gesture === tap }

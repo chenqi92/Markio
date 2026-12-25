@@ -137,6 +137,12 @@ final class AppModel {
     var showsPhoneOutline = false
     /// 正在添加、修、断开哪个来源。
     var placing: PlaceTask?
+    /// 正在盘点哪一处来源的附件。
+    var attachmentsPlace: Place?
+    /// 资料库字数与每月统计弹层。
+    var showsLibraryStats = false
+    /// 随手记弹层（iOS / 快捷入口）。
+    var showsQuickNoteSheet = false
 
     func toggleOutline(isNarrow: Bool) {
         if isNarrow {
@@ -251,14 +257,9 @@ final class AppModel {
         await create(in: room.place, folder: room.path, name: "未命名", text: "")
     }
 
-    /// 今天的日记，有就打开，没有就新建。
+    /// 今天的日记，有就打开，没有就新建（支持设置里的文件夹、文件名格式和模板）。
     func today() async {
-        guard let place = writable.first?.id else { return trouble = Self.nowhere }
-        let day = Self.day(.now)
-        // 刚同步下来、还没列进来的也算有了，不另外再建一篇。
-        if let id = try? await library.id(of: "日记/\(day).md", in: place) { return await head(for: id, nil, false) { id } }
-        let title = Date.now.formatted(.dateTime.locale(Locale(identifier: "zh-Hans")).month().day().weekday(.wide))
-        await create(in: place, folder: "日记", name: day, text: "# \(title)\n\n")
+        await openDailyNote(for: Templates.Moment.from(.now).day)
     }
 
     /// 这里的日历上是哪一天。

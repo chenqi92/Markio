@@ -38,6 +38,7 @@ final class Pictures {
     private var slots: [String: Slot] = [:]
     private var fetching: [String: (got: Fetched, id: UUID, task: Task<Void, Never>)] = [:]
     private var fading: [String: Task<Void, Never>] = [:]
+    private var loadedRemoteTargets: Set<String> = []
     /// 图来了（或读出头部尺寸了），用到它的几行要重新排。
     var onArrive: (String) -> Void = { _ in }
     /// 淡入过程中只需重绘片段，不动排版。
@@ -89,12 +90,20 @@ final class Pictures {
             let size = CGSize(width: (natural.width * scale).rounded(), height: (natural.height * scale).rounded())
             return .init(target: target, label: "", size: size)
         case let .later(path):
-            let name = path.split(separator: "/").last.map(String.init) ?? path
-            return .init(target: target, label: "", size: CGSize(width: width, height: Self.low), isLater: true, laterName: name, percent: percent(target))
+            let remote = RemoteImageGate.isRemote(target)
+            let name = remote ? path : (path.split(separator: "/").last.map(String.init) ?? path)
+            return .init(target: target, label: "", size: CGSize(width: remote ? min(width, 320) : width, height: Self.low), isLater: true, isRemote: remote, laterName: name, percent: percent(target))
         case .missing:
             return .init(target: target, label: "")
         case .loading, nil:
-            if slots[target] == nil { load(target) }
+            if slots[target] == nil {
+                if RemoteImageGate.isRemote(target), !RemoteImageGate.isAllowed(target), !loadedRemoteTargets.contains(target) {
+                    let host = RemoteImageGate.domain(of: target) ?? target
+                    slots[target] = .later(host)
+                    return .init(target: target, label: "", size: CGSize(width: min(width, 320), height: Self.low), isLater: true, isRemote: true, laterName: host)
+                }
+                load(target)
+            }
             return .init(target: target, label: "", size: CGSize(width: width, height: (width * 0.5).rounded()))
         }
     }
@@ -111,10 +120,25 @@ final class Pictures {
         }
     }
 
-    /// 点开了才取的，现在就取，再点一次就不取了。
+    /// 点开了才取的，现在就取，再点一次就不取了。网上的图点一下只取这一张。
     func toggleFetch(_ target: String, in model: AppModel) {
         if let running = fetching[target] {
             running.task.cancel()
+            return
+        }
+        if RemoteImageGate.isRemote(target) {
+            loadedRemoteTargets.insert(target)
+            let id = UUID()
+            let task = Task { @MainActor [weak self] in
+                guard let self else { return }
+                let next = await self.find(target)
+                if self.fetching[target]?.id == id {
+                    self.fetching.removeValue(forKey: target)
+                }
+                self.install(next, for: target)
+            }
+            fetching[target] = (Fetched(done: 0, all: nil), id, task)
+            onArrive(target)
             return
         }
         guard let path = later(target) else { return }
@@ -192,7 +216,38 @@ final class Pictures {
         return await Self.decode(bytes, maxPixelSize: 4096)
     }
 
+    func allowRemoteDomain(of target: String) {
+        guard let host = RemoteImageGate.domain(of: target) else { return }
+        RemoteImageGate.allowDomain(of: target)
+        let matching = slots.keys.filter { RemoteImageGate.domain(of: $0) == host }
+        for key in matching {
+            loadedRemoteTargets.insert(key)
+            load(key)
+        }
+    }
+
     private func find(_ target: String) async -> Slot {
+        if RemoteImageGate.isRemote(target) {
+            guard RemoteImageGate.isAllowed(target) || loadedRemoteTargets.contains(target) else {
+                return .later(RemoteImageGate.domain(of: target) ?? target)
+            }
+            guard let url = URL(string: target),
+                  let (bytes, response) = try? await URLSession.shared.data(from: url),
+                  (response as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? true
+            else { return .missing }
+            let isSVG = url.pathExtension.lowercased() == "svg"
+            if let (pxW, pxH) = ImageSize.of(bytes) {
+                let natural = Self.naturalPointSize(pxW: pxW, pxH: pxH, isSVG: isSVG)
+                slots[target] = .sized(natural)
+                onArrive(target)
+            }
+            if isSVG {
+                let now = ProcessInfo.processInfo.systemUptime
+                return InkFile(svg: bytes).map { .ready(.ink(InkPicture($0)), arrivedAt: now) } ?? .missing
+            }
+            guard let decoded = await Self.decode(bytes) else { return .missing }
+            return .ready(.photo(decoded), arrivedAt: ProcessInfo.processInfo.systemUptime)
+        }
         guard !target.contains("://"), let path = try? await library.locate(target, from: card.id) else { return .missing }
         do {
             let bytes = try await library.read(path, in: card.place)

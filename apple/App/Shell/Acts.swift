@@ -85,13 +85,29 @@ struct Act: Identifiable {
         (self.name, self.key, self.need, self.isOn, work) = (name, key, need, isOn, run)
     }
 
-    @MainActor static let make: [Act] = [
-        Act("新建文档", .init("n"), need: .nothing) { $0.inMain { await $0.newDoc() } },
-        Act("今日笔记", .init("d", modifiers: [.command, .shift]), need: .nothing) { $0.inMain { await $0.today() } },
-        Act("新建文件夹…", need: .desk) { $0.window?.startNaming(in: nil, isFolder: true) },
-        Act("新建文集…", need: .main) { $0.window?.nameBook() },
-        Act("新窗口", .init("n", modifiers: [.command, .shift]), need: .nothing) { $0.open?(id: "main") },
-    ]
+    @MainActor static let make: [Act] = {
+        var list: [Act] = [
+            Act("新建文档", .init("n"), need: .nothing) { $0.inMain { await $0.newDoc() } },
+            Act("从剪贴板新建", need: .nothing) { $0.inMain { await $0.newDocFromClipboard() } },
+            Act("今日笔记", .init("d", modifiers: [.command, .shift]), need: .nothing) { $0.inMain { await $0.today() } },
+            Act("随手记…", need: .nothing) { hands in
+                #if os(macOS)
+                hands.open?(id: "quick-note")
+                #else
+                hands.inMain { $0.showsQuickNoteSheet = true }
+                #endif
+            },
+        ]
+        #if os(macOS)
+        list.append(Act("钉住的待办", need: .nothing) { $0.open?(id: "pinned-todos") })
+        #endif
+        list += [
+            Act("新建文件夹…", need: .desk) { $0.window?.startNaming(in: nil, isFolder: true) },
+            Act("新建文集…", need: .main) { $0.window?.nameBook() },
+            Act("新窗口", .init("n", modifiers: [.command, .shift]), need: .nothing) { $0.open?(id: "main") },
+        ]
+        return list
+    }()
 
     @MainActor static let pick: [Act] = [
         Act("打开文件…", .init("o"), need: .nothing) { pick(isFolder: false, $0) },
@@ -149,6 +165,7 @@ struct Act: Identifiable {
         Act("在全部文件里查找", .init("f", modifiers: [.command, .shift]), need: .main) { $0.window?.look(.search) },
         Act("全部标签", need: .main) { $0.window?.look(.tags) },
         Act("全部待办", need: .main) { $0.window?.look(.todos) },
+        Act("统计…", need: .main) { $0.window?.showsLibraryStats = true },
         Act("回收站", need: .main) { $0.window?.go(to: .bin) },
     ]
 
@@ -257,12 +274,18 @@ struct Act: Identifiable {
             if let card = hands.editor?.card, card.isDoc, !card.isLoose { Task { await hands.window?.handOff([Where(place: card.place, path: card.path)]) } }
         },
         Act("以前的版本", .init("y"), need: .editor) { $0.editor?.showsHistory = true },
+        Act("加进提醒事项", need: .editor) { hands in if let editor = hands.editor { Task { await ShareAndSystemExport.addToSystemReminders(editor: editor) } } },
         Act("打印…", .init("p", modifiers: [.command, .option]), need: .editor) { hands in if let editor = hands.editor { Task { await Exporter.print(editor) } } },
     ]
 
     @MainActor static let copies: [Act] = [
+        Act("粘贴纯文字", need: .writing) { _ = $0.editor?.performSmartPaste(plainOnly: true) },
+        Act("中英文之间加空格", need: .page) { $0.editor?.applyCjkSpacing() },
+        Act("拷贝 Markdown", need: .editor) { hands in if let editor = hands.editor { Task { await ShareAndSystemExport.copy(editor, as: .markdown) } } },
         Act("拷贝带格式的文字", .init("c", modifiers: [.command, .option]), need: .editor) { hands in if let editor = hands.editor { Task { await Exporter.copy(editor, asCode: false) } } },
         Act("拷贝成 HTML", need: .editor) { hands in if let editor = hands.editor { Task { await Exporter.copy(editor, asCode: true) } } },
+        Act("拷贝纯文字", need: .editor) { hands in if let editor = hands.editor { Task { await ShareAndSystemExport.copy(editor, as: .plainText) } } },
+        Act("拷贝成微信公众号格式", need: .editor) { hands in if let editor = hands.editor { Task { await ShareAndSystemExport.copy(editor, as: .wechat) } } },
     ]
 
     @MainActor static let find: [Act] = FindStep.allCases.map { step in Act(step.name, step.shortcut, need: .editor) { $0.editor?.finding.take(step) } }
@@ -271,7 +294,7 @@ struct Act: Identifiable {
     @MainActor static let help: [Act] = Mind.catalogue.jobs.map { job in Act(job.name, need: .help) { $0.editor?.start(job) } }
 
     @MainActor static func format(_ items: [FormatItem]) -> [Act] {
-        items.map { item in Act(item.name, item.shortcut, need: .page) { $0.editor?.press(item.key) } }
+        items.map { item in Act(item.name, item.shortcut, need: .page) { $0.editor?.use(item) } }
     }
 
     /// 快速打开里打 `>` 列的全部。

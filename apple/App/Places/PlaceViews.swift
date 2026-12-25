@@ -86,6 +86,7 @@ struct PlaceMenu: View {
                 systemImage: place.origin == .folder ? "folder.badge.gearshape" : "key"
             ) { model.placing = .mend(place) }
             Button("改名", systemImage: "pencil") { model.placing = .rename(place) }
+            Button("附件…", systemImage: "paperclip") { model.attachmentsPlace = place }
             if !place.origin.isAlwaysReadOnly {
                 Toggle("只看不改", systemImage: "lock", isOn: .init { place.isReadOnly } set: { only in Task { await model.setReadOnly(only, place.id) } })
             }

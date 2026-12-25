@@ -6,6 +6,7 @@ struct MarkioApp: App {
     @State private var opened: Result<Store, any Error>
     @AppStorage("skin") private var skin = Skin.first
     @AppStorage("shade") private var shade = Shade.auto
+    @AppStorage("showsMenuBarExtra") private var showsMenuBarExtra = false
     #if os(macOS)
     @NSApplicationDelegateAdaptor private var opener: Opener
     #else
@@ -54,6 +55,20 @@ struct MarkioApp: App {
         #endif
 
         #if os(macOS)
+        Window("随手记", id: "quick-note") {
+            root { QuickNotePanel(store: $0) }
+        }
+        .defaultSize(width: 380, height: 260)
+
+        Window("待办", id: "pinned-todos") {
+            root { PinnedTodosWindowView(store: $0) }
+        }
+        .defaultSize(width: 320, height: 420)
+
+        MenuBarExtra("Markio", systemImage: "doc.text", isInserted: $showsMenuBarExtra) {
+            root { MarkioMenuBarMenu(store: $0) }
+        }
+
         Settings {
             root { SettingsWindow(store: $0) }.frame(width: 640, height: 620)
         }
@@ -63,12 +78,29 @@ struct MarkioApp: App {
     @ViewBuilder private func root(@ViewBuilder _ content: (Store) -> some View) -> some View {
         switch opened {
         case let .success(store):
-            content(store)
+            StoreHost(store: store) { content(store) }
                 .themed(with: Skin.named(skin), shade: shade)
-                .task { await store.begin() }
         case .failure(is CancellationError): Color.clear
         case let .failure(error):
             ContentUnavailableView("资料库打不开", systemImage: "exclamationmark.triangle", description: Text(error.localizedDescription))
+        }
+    }
+}
+
+private struct StoreHost<Content: View>: View {
+    let store: Store
+    @ViewBuilder let content: Content
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        content.task {
+            TodoReminderCenter.shared.configure(store: store)
+            #if os(macOS)
+            MacSystemCaptureBridge.shared.install(store: store) {
+                openWindow(id: "quick-note")
+            }
+            #endif
+            await store.begin()
         }
     }
 }

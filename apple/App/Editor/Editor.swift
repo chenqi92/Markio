@@ -115,6 +115,12 @@ final class Editor: NSObject, Unfinished {
     var isExporting = false
     /// 点开看大图的图片目标。
     var viewingPicture: String?
+    /// 就地编辑链接弹层与插入查询构造器。
+    var editingLink: MarkioText.Link?
+    var showsQueryBuilder = false
+    /// 桌面上双链悬停 0.4 秒后露出的小预览卡片。
+    var hoveredWikiPreview: (title: String, body: String, goal: Goal, spot: CGPoint)?
+    @ObservationIgnored private var targetHeadingsCache: (target: String, headings: [String])?
     /// 光标前面打了 `[[` 或者行首打了 `/`，列出来给人挑的，和现在停在哪一个上。
     private(set) var asking: Asking?
     private(set) var choices: [Choice] = []
@@ -652,6 +658,8 @@ final class Editor: NSObject, Unfinished {
             if isPlain {
                 found = opened(words, line..<end).map { Asking(kind: .link, at: $0, words: words.substring(with: NSRange(location: $0 + 2, length: end - $0 - 2))) }
                     ?? commanded(words, line..<end)
+                    ?? tagged(words, line..<end)
+                    ?? datedTask(words, line..<end)
             }
         }
         askAt = end == typedAt || found?.at == askAt ? found?.at : nil
@@ -672,20 +680,124 @@ final class Editor: NSObject, Unfinished {
         return Asking(kind: .command, at: before.lowerBound + lead.utf16.count, words: String(rest.dropFirst()))
     }
 
+    /// 正打着的 `#标签`（避免拦截 `# ` 标题写法；库里已有标签时才补全）。
+    private func tagged(_ words: NSString, _ before: Range<Int>) -> Asking? {
+        guard !model.tags.isEmpty, !before.isEmpty else { return nil }
+        let lineText = words.substring(with: NSRange(before))
+        guard let hashIdx = lineText.lastIndex(of: "#") else { return nil }
+        if hashIdx > lineText.startIndex {
+            let prev = lineText[lineText.index(before: hashIdx)]
+            guard prev == " " || prev == "\t" else { return nil }
+        }
+        let after = String(lineText[lineText.index(after: hashIdx)...])
+        // 行首裸 `#` 可能是准备打 `# 标题`，至少打了一个标签字符（或前面有空格）才补全。
+        if hashIdx == lineText.startIndex, after.isEmpty { return nil }
+        guard after.count <= 24, !after.contains(where: { $0.isWhitespace || "#[]()".contains($0) }) else { return nil }
+        let utf16Offset = lineText[..<hashIdx].utf16.count
+        return Asking(kind: .tag, at: before.lowerBound + utf16Offset, words: after)
+    }
+
+    /// 待办行里正打着的 `@日子`（如 `- [ ] 交周报 @明`）。
+    private func datedTask(_ words: NSString, _ before: Range<Int>) -> Asking? {
+        guard !before.isEmpty else { return nil }
+        let lineText = words.substring(with: NSRange(before))
+        let trimmedLead = lineText.drop { $0 == " " || $0 == "\t" }
+        let isTaskLine = trimmedLead.hasPrefix("- [ ] ") || trimmedLead.hasPrefix("* [ ] ") || trimmedLead.hasPrefix("+ [ ] ")
+        guard isTaskLine, let atIdx = lineText.lastIndex(of: "@"), atIdx > lineText.startIndex else { return nil }
+        let prev = lineText[lineText.index(before: atIdx)]
+        guard prev == " " || prev == "\t" else { return nil }
+        let after = String(lineText[lineText.index(after: atIdx)...])
+        guard after.count <= 16, !after.contains(where: \.isWhitespace) else { return nil }
+        let utf16Offset = lineText[..<atIdx].utf16.count
+        return Asking(kind: .date, at: before.lowerBound + utf16Offset, words: after)
+    }
+
     private func list(_ asking: Asking) -> [Choice] {
         switch asking.kind {
         case .link:
             // 别的来源里的连不过去，不列。
             let cards = Array(near.lazy.filter { [doc] in $0.id != doc && $0.original == nil && (asking.words.isEmpty || $0.name.localizedStandardContains(asking.words) || $0.stem.localizedStandardContains(asking.words)) }.prefix(12))
             let twins = Dictionary(cards.map { ($0.name, 1) }, uniquingKeysWith: +)
-            return cards.map { card in
+            var out = cards.map { card in
                 Choice(name: card.name, symbol: "doc.text", note: twins[card.name]! > 1 ? card.folder.isEmpty ? model.place(card.place)?.name ?? "/" : card.folder : "") { [weak self] in self?.link(to: card) }
             }
+            // 支持 `[[#小节` 与 `[[文档#小节` 补全（不破坏名字本身带 `#` 的文档）。
+            if let hashPos = asking.words.firstIndex(of: "#") {
+                let docPart = String(asking.words[..<hashPos])
+                let secQuery = String(asking.words[asking.words.index(after: hashPos)...])
+                if docPart.isEmpty {
+                    let matched = headings.map(\.text).filter { secQuery.isEmpty || $0.localizedStandardContains(secQuery) }.prefix(10)
+                    out += matched.map { h in
+                        Choice(name: "#" + h, symbol: "number") { [weak self] in self?.completeBracketLink("#\(h)") }
+                    }
+                } else if let targetCard = near.first(where: { $0.stem == docPart || $0.name == docPart || $0.path == docPart + ".md" }) {
+                    if targetHeadingsCache?.target == targetCard.path, let cached = targetHeadingsCache?.headings {
+                        let matched = cached.filter { secQuery.isEmpty || $0.localizedStandardContains(secQuery) }.prefix(10)
+                        let linkDoc = target(of: targetCard) ?? docPart
+                        out += matched.map { h in
+                            Choice(name: "\(targetCard.name)#\(h)", symbol: "number") { [weak self] in self?.completeBracketLink("\(linkDoc)#\(h)") }
+                        }
+                    } else {
+                        preloadHeadings(for: targetCard)
+                    }
+                }
+            }
+            return out
+        case .tag:
+            let q = asking.words
+            let matched = model.tags.filter { q.isEmpty || $0.name.localizedStandardContains(q) }.prefix(12)
+            return matched.map { tag in
+                Choice(name: "#" + tag.name, symbol: "number", note: "\(tag.count)") { [weak self] in
+                    self?.replaceAskingToken(with: "#" + tag.name)
+                }
+            }
+        case .date:
+            let now = Templates.Moment.from(.now)
+            let seeds = asking.words.isEmpty ? ["今天", "明天", "后天", "下周一", "下周五"] : [asking.words] + ["今天", "明天", "后天", "下周一", "下周二", "下周三", "下周四", "下周五", "下周六", "下周日"].filter { $0.hasPrefix(asking.words) && $0 != asking.words }
+            var seen = Set<String>()
+            var items: [Choice] = []
+            for word in seeds {
+                guard let resolvedToken = TaskDates.complete(word, now: now), seen.insert(word + resolvedToken).inserted else { continue }
+                let note = String(resolvedToken.dropFirst())
+                items.append(Choice(name: word, symbol: "calendar", note: note) { [weak self] in
+                    self?.replaceAskingToken(with: resolvedToken)
+                })
+            }
+            return items
         case .command:
             let found = FormatItem.commands.filter { $0.matches(asking.words) }
             // 说得正好的排在前面。
             return (found.filter { $0.isExactly(asking.words) } + found.filter { !$0.isExactly(asking.words) }).map { item in Choice(name: item.name, symbol: item.symbol) { [weak self] in self?.put(item) } } + helps(asking)
         }
+    }
+
+    private func preloadHeadings(for targetCard: DocCard) {
+        let wantedPath = targetCard.path
+        Task {
+            guard let opened = try? await model.library.open(targetCard.id, quietly: true) else { return }
+            let hs = analyze(opened.text).headings.map(\.text)
+            targetHeadingsCache = (wantedPath, hs)
+            if let cur = asking, cur.kind == .link {
+                choices = list(cur)
+            }
+        }
+    }
+
+    private func completeBracketLink(_ inner: String) {
+        guard let surface, let asking else { return }
+        let end = surface.selection.location, start = asking.at + 2
+        let rest = (surface.words.string as NSString).substring(from: end).hasPrefix("]]") ? 2 : 0
+        let text = inner + "]]", caret = start + text.utf16.count
+        apply(TextChange(edits: [TextEdit(range: start..<end + rest, text: text)], select: caret..<caret), isFresh: true)
+        scheduleSave()
+    }
+
+    private func replaceAskingToken(with replacement: String) {
+        guard let surface, let asking else { return }
+        let end = surface.selection.location
+        let caret = asking.at + replacement.utf16.count
+        apply(TextChange(edits: [TextEdit(range: asking.at..<end, text: replacement)], select: caret..<caret), isFresh: true)
+        scheduleSave()
     }
 
     /// 列着东西的时候，上下键、回车、esc 归它用。
@@ -761,7 +873,15 @@ final class Editor: NSObject, Unfinished {
     }
 
     func use(_ item: FormatItem) {
-        if let extra = item.extra { add(extra) } else { press(item.key) }
+        if let extra = item.extra {
+            switch extra {
+            case .underline: toggleUnderlineTag()
+            case .queryBuilder: showsQueryBuilder = true
+            case .picture, .ink: add(extra)
+            }
+        } else {
+            press(item.key)
+        }
     }
 
     /// 光标前面还没收尾的 `[[` 在哪里。

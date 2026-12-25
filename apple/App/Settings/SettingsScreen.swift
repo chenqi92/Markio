@@ -12,6 +12,16 @@ struct SettingsScreen: View {
     @AppStorage("savesItself") private var savesItself = true
     @AppStorage("isWrapped") private var isWrapped = true
     @AppStorage("showsBlanks") private var showsBlanks = false
+    @AppStorage("smartQuotes") private var smartQuotes = false
+    @AppStorage("showsBubbleBar") private var showsBubbleBar = true
+    @AppStorage("dailyFolder") private var dailyFolder = "日记"
+    @AppStorage("dailyFormat") private var dailyFormat = "YYYY-MM-DD"
+    @AppStorage("dailyTemplate") private var dailyTemplate = "日记.md"
+    #if os(macOS)
+    @AppStorage("showsMenuBarExtra") private var showsMenuBarExtra = false
+    @AppStorage("globalQuickNoteHotKey") private var globalQuickNoteHotKey = ""
+    #endif
+    @State private var allowedDomainsCount = RemoteImageGate.allowedDomains.count
 
     var body: some View {
         Form {
@@ -46,9 +56,42 @@ struct SettingsScreen: View {
             Section {
                 Picker("新打开的用", selection: $opensIn) { ForEach(ViewMode.allCases, id: \.self) { Text($0.name).tag($0) } }
                 Toggle("自动保存", isOn: $savesItself)
+                Toggle("弯引号", isOn: $smartQuotes)
+                #if os(macOS)
+                Toggle("选中文字浮出格式条", isOn: $showsBubbleBar)
+                #endif
                 Toggle("源码自动换行", isOn: $isWrapped)
                 Toggle("源码里看得见空格和制表符", isOn: $showsBlanks)
+                if allowedDomainsCount > 0 {
+                    Button("清除已允许加载图片的网站（\(allowedDomainsCount)）") {
+                        RemoteImageGate.clearAll()
+                        allowedDomainsCount = 0
+                    }
+                }
             } header: { Text("写") }.listRowBackground(skin.color(.page))
+            Section {
+                LabeledContent("文件夹") {
+                    TextField("日记", text: $dailyFolder).multilineTextAlignment(.trailing)
+                }
+                LabeledContent("文件名格式") {
+                    TextField("YYYY-MM-DD", text: $dailyFormat).multilineTextAlignment(.trailing)
+                }
+                LabeledContent("模板") {
+                    TextField("日记.md", text: $dailyTemplate).multilineTextAlignment(.trailing)
+                }
+            } header: { Text("日记") }.listRowBackground(skin.color(.page))
+            #if os(macOS)
+            Section {
+                Toggle("菜单栏图标", isOn: $showsMenuBarExtra)
+                LabeledContent("随手记全局快捷键") {
+                    TextField("如 ⌃⌥M", text: $globalQuickNoteHotKey)
+                        .multilineTextAlignment(.trailing)
+                        .frame(width: 140)
+                        .onSubmit { MacSystemCaptureBridge.shared.applySavedGlobalHotKey() }
+                        .onChange(of: globalQuickNoteHotKey) { MacSystemCaptureBridge.shared.applySavedGlobalHotKey() }
+                }
+            } header: { Text("桌面") }.listRowBackground(skin.color(.page))
+            #endif
             Section {
                 ForEach(model.places) { place in
                     Menu { PlaceMenu(place: place) } label: { PlaceRow(place: place).contentShape(.rect) }.buttonStyle(.plain)
@@ -65,6 +108,7 @@ struct SettingsScreen: View {
         .tellingTrouble(model)
         .listPaper(skin)
         .navigationTitle("设置")
+        .onAppear { allowedDomainsCount = RemoteImageGate.allowedDomains.count }
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }

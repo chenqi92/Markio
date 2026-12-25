@@ -57,8 +57,10 @@ final class LineLook: NSObject, @unchecked Sendable {
         var target: String
         var label: String
         var size: CGSize = .zero
+        var desiredWidth: CGFloat?
         var isInk = false
         var isLater = false
+        var isRemote = false
         var laterName = ""
         var percent: Int?
     }

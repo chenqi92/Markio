@@ -5,6 +5,7 @@ import SwiftUI
 struct SideBar: View {
     @Environment(AppModel.self) private var model
     @Environment(\.skin) private var skin
+    @State private var showsCalendar = false
 
     var body: some View {
         @Bindable var model = model
@@ -54,6 +55,10 @@ struct SideBar: View {
             #else
             SideFoot(name: "设置", symbol: "gearshape") { model.isSetting = true }
             #endif
+            SideFoot(name: "统计", symbol: "chart.bar") { model.showsLibraryStats = true }
+            Button { showsCalendar.toggle() } label: { SideFoot.icon("calendar", skin) }
+                .buttonStyle(.plain).help("今天与日历").accessibilityLabel("今天与日历")
+                .popover(isPresented: $showsCalendar) { MonthlyCalendarPopover().environment(model) }
             Spacer()
             SideFoot(name: "新建文件夹", symbol: "folder.badge.plus") { model.startNaming(in: nil, isFolder: true) }
             SideFoot(name: "新建文档", symbol: "square.and.pencil") { Task { await model.newDoc() } }

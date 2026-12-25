@@ -393,8 +393,15 @@ private struct TreeRow: View {
         case let .recent(one): line(depth: 0, isOpen: nil, symbol: TreeSymbol.of(one.path), name: one.name) { folder(one.name, one.path) }
         case let .place(place, isOpen): line(depth: 0, isOpen: isOpen, symbol: place.symbol, name: place.name) { PlaceMark(status: model.status[place.id]) }
         case let .file(node, _, depth, isOpen):
+            let docCard = node.doc.flatMap(model.card)
             line(depth: depth, isOpen: node.kind == .folder ? isOpen : nil, symbol: TreeSymbol.of(node.kind), name: node.name) {
-                if node.isAway || node.isLater { Image(systemName: "icloud.and.arrow.down").font(.system(size: 11)).foregroundStyle(ink2).accessibilityLabel("还没下载") }
+                HStack(spacing: 4) {
+                    if docCard?.isPinned == true {
+                        Image(systemName: "pin.fill").font(.system(size: 9)).foregroundStyle(ink2).accessibilityLabel("已置顶")
+                    }
+                    DocColorDot(color: docCard?.color)
+                    if node.isAway || node.isLater { Image(systemName: "icloud.and.arrow.down").font(.system(size: 11)).foregroundStyle(ink2).accessibilityLabel("还没下载") }
+                }
             }
         case let .fresh(depth): line(depth: depth, isOpen: nil, symbol: naming?.isFolder == true ? "folder" : "doc.text", name: "")
         }

@@ -12,9 +12,9 @@ struct Choice: Identifiable {
     var id: String { "\(symbol) \(name) \(note)" }
 }
 
-/// 正打着的 `[[…` 或者行首的 `/…`。
+/// 正打着的 `[[…`、`#…`、`@…` 或者行首的 `/…`。
 struct Asking: Equatable {
-    enum Kind { case link, command }
+    enum Kind: Equatable { case link, tag, date, command }
 
     var kind: Kind
     /// 记号从哪里开始。

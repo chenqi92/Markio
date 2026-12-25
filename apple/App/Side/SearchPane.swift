@@ -8,6 +8,7 @@ struct SearchPane: View {
     @Environment(\.skin) private var skin
     @FocusState private var focus: Field?
     @State private var quotes = Quotes()
+    @State private var savedSearches = SavedSearchStore.load()
 
     private enum Field { case words, filler, glob }
 
@@ -31,8 +32,42 @@ struct SearchPane: View {
                 HStack(spacing: 2) {
                     reach
                     Spacer(minLength: 4)
+                    if !sweep.query.words.trimmingCharacters(in: .whitespaces).isEmpty {
+                        Button {
+                            savedSearches = SavedSearchStore.save(words: sweep.query.words, glob: sweep.isFiltering ? sweep.glob : "")
+                        } label: {
+                            Image(systemName: "pin").font(.system(size: 11, weight: .medium)).frame(width: 24, height: 22)
+                                .foregroundStyle(skin.color(.sideInk2))
+                        }
+                        .buttonStyle(.plain).help("存下这次搜索")
+                    }
                     toggle("只看这些文件", "line.3.horizontal.decrease", $sweep.isFiltering)
                     toggle("替换", "arrow.left.arrow.right", $sweep.isReplacing)
+                }
+                if !savedSearches.isEmpty, sweep.query.words.isEmpty {
+                    ScrollView(.horizontal) {
+                        HStack(spacing: 5) {
+                            ForEach(savedSearches) { item in
+                                Button {
+                                    sweep.query.words = item.words
+                                    if !item.glob.isEmpty {
+                                        sweep.glob = item.glob
+                                        sweep.isFiltering = true
+                                    }
+                                } label: {
+                                    Text(item.words).themed(.ui, 11.5, .sideInk)
+                                        .padding(.horizontal, 8).padding(.vertical, 3)
+                                        .background(skin.color(.page), in: Capsule())
+                                        .overlay { Capsule().strokeBorder(skin.color(.sideLine), lineWidth: 0.8) }
+                                }
+                                .buttonStyle(.plain)
+                                .contextMenu {
+                                    Button("删掉", role: .destructive) { savedSearches = SavedSearchStore.remove(id: item.id) }
+                                }
+                            }
+                        }
+                    }
+                    .scrollIndicators(.hidden)
                 }
             }
             .padding(.horizontal, 10).padding(.bottom, 8)

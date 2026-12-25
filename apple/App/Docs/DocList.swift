@@ -11,7 +11,13 @@ struct DocRow: View {
     var body: some View {
         HStack(spacing: 14) {
             VStack(alignment: .leading, spacing: 3) {
-                Text(card.name).themed(.text, skin.type.rowSize, weight: 550).lineLimit(1)
+                HStack(spacing: 6) {
+                    if card.isPinned {
+                        Image(systemName: "pin.fill").font(.system(size: 10.5)).foregroundStyle(skin.color(.accent)).accessibilityLabel("已置顶")
+                    }
+                    DocColorDot(color: card.color)
+                    Text(card.name).themed(.text, skin.type.rowSize, weight: 550).lineLimit(1)
+                }
                 if showsExcerpt, !card.lead.isEmpty {
                     Text(card.lead).themed(.ui, 13, .ink3).lineLimit(1)
                 }
@@ -43,7 +49,11 @@ private struct DocCell: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            HStack(alignment: .firstTextBaseline) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                if card.isPinned {
+                    Image(systemName: "pin.fill").font(.system(size: 10.5)).foregroundStyle(skin.color(isOn ? .washInk : .accent)).accessibilityLabel("已置顶")
+                }
+                DocColorDot(color: card.color)
                 Text(card.name).themed(.text, skin.type.rowSize, weight: 600, isOn ? .washInk : .ink).lineLimit(1)
                 Spacer(minLength: 8)
                 Text(card.modified.short).font(skin.digits(12.5)).foregroundStyle(skin.color(isOn ? .washInk : .ink3)).layoutPriority(1)
@@ -56,14 +66,30 @@ private struct DocCell: View {
     }
 }
 
+extension BookSortMode {
+    var menuLabel: String {
+        switch self {
+        case .custom: "自己排"
+        case .recent: "最近"
+        case .name: "名字"
+        }
+    }
+}
+
 struct DocList: View {
     let section: AppModel.Section
     @Environment(AppModel.self) private var model
     @Environment(\.skin) private var skin
+    @AppStorage("bookSortMode") private var bookSort = BookSortMode.custom
     @State private var tagged: [DocCard]?
     @State private var renaming: DocCard?
     @State private var displayedCards: [DocCard] = []
     @State private var hoveredId: DocID?
+    @State private var collapsedChapters: Set<String> = []
+    @State private var isSelecting = false
+    @State private var selectedDocs: Set<DocID> = []
+    @State private var askingBatchTag = false
+    @State private var batchTagInput = ""
 
     #if os(macOS)
     private static let insets = EdgeInsets(top: 4, leading: 12, bottom: 4, trailing: 10)
@@ -71,7 +97,18 @@ struct DocList: View {
     private static let insets = EdgeInsets(top: 4, leading: 20, bottom: 4, trailing: 18)
     #endif
 
-    private var cards: [DocCard] { tagged ?? model.docs(in: section) }
+    private var rawCards: [DocCard] { tagged ?? model.docs(in: section) }
+
+    private var cards: [DocCard] {
+        let base = rawCards
+        if bookInSection != nil {
+            return ChapterOrder.sort(base, mode: bookSort)
+        }
+        return base.sorted { a, b in
+            if a.isPinned != b.isPinned { return a.isPinned }
+            return false
+        }
+    }
 
     private var isTag: Bool { if case .tag = section { true } else { false } }
 
@@ -88,67 +125,206 @@ struct DocList: View {
         return nil
     }
 
+    private var chapterGroups: [BookChapter]? {
+        guard let book = bookInSection else { return nil }
+        let groups = ChapterOrder.chapters(of: displayedCards, bookFolder: book.folder, mode: bookSort)
+        let hasNamedChapter = groups.contains { !$0.subfolder.isEmpty }
+        return hasNamedChapter ? groups : nil
+    }
+
     var body: some View {
-        List {
-            ForEach(displayedCards) { card in
-                Button { model.show(card.id) } label: { DocCell(card: card, isOn: model.doc == card.id, isHovered: hoveredId == card.id) }
-                    .buttonStyle(.plain)
-                    .listRowInsets(Self.insets)
-                    .listRowBackground(background(card))
-                    .ruled(isFirst: card.id == displayedCards.first?.id)
-                    .onHover { over in
-                        Motion.run(Motion.hover) {
-                            if over { hoveredId = card.id } else if hoveredId == card.id { hoveredId = nil }
-                        }
-                    }
-                    .contextMenu { DocMenu(card: card) { renaming = card } }
-                    .onDrag {
-                        let own = Where(place: card.place, path: card.path)
-                        model.store.dragging = [own]
-                        return NSItemProvider(object: model.store.link(to: own) as NSString)
-                    }
-                    .swipeActions {
-                        if model.isWritable(card.place) {
-                            Button("删除", systemImage: "trash", role: .destructive) { Task { await model.trash(card) } }
-                            Button("改名", systemImage: "pencil") { renaming = card }.tint(skin.color(.accent))
-                        }
-                    }
-            }
-        }
-        .listStyle(.plain)
-        .scrollContentBackground(.hidden)
-        .background(skin.color(.list).ignoresSafeArea())
-        .overlay { if displayedCards.isEmpty, model.isLoaded, !isTag || tagged != nil { ContentUnavailableView("还没有文档", systemImage: "doc.text") } }
-        .bringing(into: goal)
-        .screenTitle(model.title(of: section))
-        .toolbar {
-            if let book = bookInSection {
-                ToolbarItem(placement: Self.bookBadgePlacement) {
-                    HStack(spacing: 8) {
-                        Cover(book: book).frame(width: 17)
-                        #if os(macOS)
-                        Text(book.name).themed(.heading, 15, weight: 600, .heading).lineLimit(1)
-                        #endif
-                    }
-                    .accessibilityHidden(true)
+        listContent
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .background(skin.color(.list).ignoresSafeArea())
+            .overlay { if displayedCards.isEmpty, model.isLoaded, !isTag || tagged != nil { ContentUnavailableView("还没有文档", systemImage: "doc.text") } }
+            .bringing(into: goal)
+            .screenTitle(model.title(of: section))
+            .toolbar { listToolbar }
+            .alert("一起加标签", isPresented: $askingBatchTag) {
+                TextField("标签名", text: $batchTagInput)
+                Button("取消", role: .cancel) {}
+                Button("加上") {
+                    let tag = batchTagInput
+                    let ids = selectedDocs
+                    (batchTagInput, isSelecting) = ("", false)
+                    selectedDocs.removeAll()
+                    Task { await model.batchAddTag(tag, to: ids) }
                 }
             }
-            if case let .place(id) = section, let place = model.place(id), place.origin.isRemote {
+            .renaming($renaming)
+            .onChange(of: cards, initial: true) { oldCards, newCards in
+                applyRowChanges(from: oldCards, to: newCards)
+            }
+            .onChange(of: bookSort) { displayedCards = cards }
+            .task(id: model.docs) {
+                guard case let .tag(name) = section else { return }
+                tagged = await model.attempt { try await model.library.docs(tagged: name) } ?? tagged ?? []
+            }
+    }
+
+    private var listContent: some View {
+        let moveAction: ((IndexSet, Int) -> Void)? = canReorderBook ? { moveBookRows(from: $0, to: $1) } : nil
+        return List {
+            if let chapterGroups {
+                ForEach(chapterGroups) { group in
+                    chapterSectionView(group)
+                }
+            } else {
+                ForEach(displayedCards) { card in
+                    docListRow(card, firstId: displayedCards.first?.id)
+                }
+                .onMove(perform: moveAction)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func chapterSectionView(_ group: BookChapter) -> some View {
+        if group.subfolder.isEmpty {
+            ForEach(group.docs) { card in docListRow(card, firstId: group.docs.first?.id) }
+        } else {
+            let isCollapsed = collapsedChapters.contains(group.id)
+            Section {
+                if !isCollapsed {
+                    ForEach(group.docs) { card in docListRow(card, firstId: group.docs.first?.id) }
+                }
+            } header: {
+                chapterHeaderButton(group: group, isCollapsed: isCollapsed)
+            }
+        }
+    }
+
+    private func chapterHeaderButton(group: BookChapter, isCollapsed: Bool) -> some View {
+        Button {
+            Motion.run(Motion.quick) {
+                if collapsedChapters.remove(group.id) == nil {
+                    collapsedChapters.insert(group.id)
+                }
+            }
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10, weight: .semibold))
+                    .rotationEffect(.degrees(isCollapsed ? 0 : 90))
+                Text(group.subfolder).themed(.ui, 12.5, weight: 600, .ink2)
+                Spacer()
+                Text("\(group.docs.count)").font(skin.digits(11.5)).foregroundStyle(skin.color(.ink3))
+            }
+        }
+        .buttonStyle(.plain)
+    }
+
+    @ToolbarContentBuilder
+    private var listToolbar: some ToolbarContent {
+        if let book = bookInSection {
+            ToolbarItem(placement: Self.bookBadgePlacement) {
+                HStack(spacing: 8) {
+                    Cover(book: book).frame(width: 17)
+                    #if os(macOS)
+                    Text(book.name).themed(.heading, 15, weight: 600, .heading).lineLimit(1)
+                    #endif
+                }
+                .accessibilityHidden(true)
+            }
+        }
+        if case let .place(id) = section, let place = model.place(id) {
+            ToolbarItem(placement: .primaryAction) {
+                Button("附件", systemImage: "paperclip") { model.attachmentsPlace = place }
+            }
+            if place.origin.isRemote {
                 ToolbarItem(placement: .primaryAction) {
                     Button("同步设置", systemImage: "slider.horizontal.3") { model.placing = .settings(place) }
                 }
             }
-            if model.room(in: section) != nil {
-                ToolbarItem(placement: .primaryAction) { Button("新建", systemImage: "plus") { Task { await model.newDoc() } } }
+        }
+        if bookInSection != nil {
+            ToolbarItem(placement: .primaryAction) {
+                Menu("排序", systemImage: "arrow.up.arrow.down") {
+                    Picker("排序", selection: $bookSort) {
+                        ForEach(BookSortMode.allCases, id: \.self) { Text($0.menuLabel).tag($0) }
+                    }
+                }
             }
         }
-        .renaming($renaming)
-        .onChange(of: cards, initial: true) { oldCards, newCards in
-            applyRowChanges(from: oldCards, to: newCards)
+        #if os(iOS)
+        if !displayedCards.isEmpty {
+            ToolbarItem(placement: .primaryAction) {
+                if isSelecting {
+                    HStack(spacing: 10) {
+                        Button("加标签") { askingBatchTag = true }.disabled(selectedDocs.isEmpty)
+                        Button("完成") {
+                            isSelecting = false
+                            selectedDocs.removeAll()
+                        }
+                    }
+                } else {
+                    Button("多选", systemImage: "checkmark.circle") {
+                        isSelecting = true
+                        selectedDocs.removeAll()
+                    }
+                }
+            }
         }
-        .task(id: model.docs) {
-            guard case let .tag(name) = section else { return }
-            tagged = await model.attempt { try await model.library.docs(tagged: name) } ?? tagged ?? []
+        #endif
+        if model.room(in: section) != nil {
+            ToolbarItem(placement: .primaryAction) { Button("新建", systemImage: "plus") { Task { await model.newDoc() } } }
+        }
+    }
+
+    private var canReorderBook: Bool {
+        guard let book = bookInSection, bookSort == .custom else { return false }
+        return model.isWritable(book.place)
+    }
+
+    private func moveBookRows(from source: IndexSet, to destination: Int) {
+        guard let fromIdx = source.first, displayedCards.indices.contains(fromIdx) else { return }
+        let movedCard = displayedCards[fromIdx]
+        let targetIdx = destination > fromIdx ? max(0, destination - 1) : destination
+        let snapshot = displayedCards
+        Task { await model.applyBookReorder(current: snapshot, movedId: movedCard.id, toIndex: targetIdx) }
+    }
+
+    @ViewBuilder
+    private func docListRow(_ card: DocCard, firstId: DocID?) -> some View {
+        Button {
+            if isSelecting {
+                if selectedDocs.remove(card.id) == nil { selectedDocs.insert(card.id) }
+            } else {
+                model.show(card.id)
+            }
+        } label: {
+            HStack(spacing: 10) {
+                if isSelecting {
+                    Image(systemName: selectedDocs.contains(card.id) ? "checkmark.circle.fill" : "circle")
+                        .foregroundStyle(skin.color(selectedDocs.contains(card.id) ? .accent : .ink3))
+                }
+                DocCell(card: card, isOn: model.doc == card.id, isHovered: hoveredId == card.id)
+            }
+        }
+        .buttonStyle(.plain)
+        .listRowInsets(Self.insets)
+        .listRowBackground(background(card))
+        .ruled(isFirst: card.id == firstId)
+        .onHover { over in
+            Motion.run(Motion.hover) {
+                if over { hoveredId = card.id } else if hoveredId == card.id { hoveredId = nil }
+            }
+        }
+        .contextMenu { DocMenu(card: card) { renaming = card } }
+        .onDrag {
+            let own = Where(place: card.place, path: card.path)
+            model.store.dragging = [own]
+            return NSItemProvider(object: model.store.link(to: own) as NSString)
+        }
+        .swipeActions {
+            if model.isWritable(card.place) {
+                Button("删除", systemImage: "trash", role: .destructive) { Task { await model.trash(card) } }
+                Button("改名", systemImage: "pencil") { renaming = card }.tint(skin.color(.accent))
+                Button(card.isPinned ? "取消置顶" : "置顶", systemImage: card.isPinned ? "pin.slash" : "pin") {
+                    Task { await model.toggleDocPinned(card) }
+                }
+            }
         }
     }
 
@@ -203,12 +379,34 @@ struct DocMenu: View {
             Divider()
         }
         let isMine = model.isWritable(card.place)
-        if isMine { Button("改名", systemImage: "pencil", action: rename) }
+        if isMine {
+            Button(card.isPinned ? "取消置顶" : "置顶", systemImage: card.isPinned ? "pin.slash" : "pin") {
+                Task { await model.toggleDocPinned(card) }
+            }
+            Menu("颜色", systemImage: "circle.fill") {
+                Button("无") { Task { await model.setDocColor(card.id, color: nil) } }
+                Divider()
+                ForEach(DocColor.allCases, id: \.self) { c in
+                    Button(c.chineseName) { Task { await model.setDocColor(card.id, color: c) } }
+                }
+            }
+            Button("改名", systemImage: "pencil", action: rename)
+        }
         if !model.writable.isEmpty { Button("再来一份", systemImage: "plus.square.on.square") { Task { await model.duplicate(card) } } }
         if isMine {
-            Menu("移到", systemImage: "folder") {
-                ForEach(model.books.filter { $0.place == card.place && $0.id != Book.id(of: card) }) { book in
-                    Button(book.name) { Task { await model.move(card.id, into: book) } }
+            let samePlaceBooks = model.books.filter { $0.place == card.place && $0.id != Book.id(of: card) }
+            let otherWritablePlaces = model.writable.filter { $0.id != card.place }
+            if !samePlaceBooks.isEmpty || !otherWritablePlaces.isEmpty {
+                Menu("移到", systemImage: "folder") {
+                    ForEach(samePlaceBooks) { book in
+                        Button(book.name) { Task { await model.move(card.id, into: book) } }
+                    }
+                    if !samePlaceBooks.isEmpty && !otherWritablePlaces.isEmpty { Divider() }
+                    ForEach(otherWritablePlaces) { targetPlace in
+                        Button("来源：\(targetPlace.name)") {
+                            Task { await model.moveDocToAnotherPlace(card.id, targetPlace: targetPlace.id) }
+                        }
+                    }
                 }
             }
         }

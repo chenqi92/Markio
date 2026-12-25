@@ -667,7 +667,7 @@ private enum MiniDom {
         let tag = units.string(nameStart, p).lowercased()
 
         var attrs: [String: String] = [:]
-        var isSelfClosing = false
+        let isSelfClosing = false
 
         while p < units.count {
             while p < units.count && isHtmlSpace(units[p]) { p += 1 }

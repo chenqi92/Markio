@@ -4,9 +4,12 @@ import SwiftUI
 struct ShelfScreen: View {
     @Environment(AppModel.self) private var model
     @Environment(\.skin) private var skin
+    @Environment(\.openWindow) private var openWindow
+    @AppStorage("shelfShowsTimeline") private var showsTimeline = false
     @State private var width: CGFloat = 0
     @State private var clash: DocCard?
     @State private var showsAll = false
+    @State private var showsCalendar = false
 
     private var isWide: Bool { width >= 760 }
     private var margin: CGFloat { width < 500 ? 20 : 32 }
@@ -22,20 +25,42 @@ struct ShelfScreen: View {
         .refreshable { for place in model.places { await model.attempt { try await model.library.refresh(place.id) } } }
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
+                Button("今天", systemImage: "calendar") { showsCalendar.toggle() }
+                    .popover(isPresented: $showsCalendar) { MonthlyCalendarPopover().environment(model) }
+                Button(showsTimeline ? "书架" : "时间线", systemImage: showsTimeline ? "books.vertical" : "calendar.day.timeline.left") {
+                    Motion.run(Motion.list) { showsTimeline.toggle() }
+                }
                 Button("新建", systemImage: "plus") { Task { await model.newDoc() } }
-                #if os(iOS)
-                if !isWide {
-                    Menu("更多", systemImage: "ellipsis") {
-                        Button("今日笔记", systemImage: "calendar") { Task { await model.today() } }
-                        Button("新建文集", systemImage: "books.vertical") { model.nameBook() }
+                Menu("更多", systemImage: "ellipsis") {
+                    Button("今日笔记", systemImage: "calendar") { Task { await model.today() } }
+                    Button("从剪贴板新建", systemImage: "doc.on.clipboard") { Task { await model.newDocFromClipboard() } }
+                    if !model.templateDocs.isEmpty {
+                        Menu("从模板新建", systemImage: "doc.badge.plus") {
+                            ForEach(model.templateDocs) { tpl in
+                                Button(tpl.name) { Task { await model.newDocFromTemplate(tpl) } }
+                            }
+                        }
+                    }
+                    Button("随手记…", systemImage: "note.text.badge.plus") {
+                        #if os(macOS)
+                        openWindow(id: "quick-note")
+                        #else
+                        model.showsQuickNoteSheet = true
+                        #endif
+                    }
+                    Button("新建文集", systemImage: "books.vertical") { model.nameBook() }
+                    Button("统计…", systemImage: "chart.bar") { model.showsLibraryStats = true }
+                    #if os(iOS)
+                    if !isWide {
+                        Divider()
                         Button("助手", systemImage: Talk.symbol) { model.talk.open() }
                         Button("打开文件", systemImage: "folder") { model.isPicking = true }
                         AddPlaceMenu { Label("添加来源", systemImage: "externaldrive.badge.plus") }
                         Button("回收站", systemImage: "trash") { model.section = .bin }
                         Button("设置", systemImage: "gearshape") { model.isSetting = true }
                     }
+                    #endif
                 }
-                #endif
             }
         }
         .sheet(item: $clash) { ClashScreen(copy: $0) }
@@ -43,7 +68,9 @@ struct ShelfScreen: View {
 
     private var content: some View {
         VStack(spacing: 30) {
-            if isWide {
+            if showsTimeline {
+                ShelfTimelineView().padding(.horizontal, margin)
+            } else if isWide {
                 grid
                 HStack(alignment: .top, spacing: 56) {
                     recent

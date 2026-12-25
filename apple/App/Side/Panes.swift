@@ -1,4 +1,5 @@
 import MarkioLibrary
+import MarkioText
 import SwiftUI
 
 /// 侧栏里几种看法共用的一行。
@@ -41,6 +42,14 @@ struct TagsPane: View {
     /// 正在给哪一个改名。
     @State private var renaming: String?
     @State private var name = ""
+    @State private var mergingTags: TagMergeAsk?
+
+    private struct TagMergeAsk: Identifiable {
+        let from: String
+        let to: String
+        let count: Int
+        var id: String { "\(from)->\(to)" }
+    }
 
     private enum Row: Identifiable {
         case tag(name: String, short: String, depth: Int, count: Int?, isOpen: Bool)
@@ -87,6 +96,12 @@ struct TagsPane: View {
             Button("取消", role: .cancel) {}
             Button("改名") { model.side.sweep.rename(tag: old, to: name, model) }
         }
+        .alert("合并标签", isPresented: .init { mergingTags != nil } set: { if !$0 { mergingTags = nil } }, presenting: mergingTags) { ask in
+            Button("取消", role: .cancel) {}
+            Button("并进去") { model.side.sweep.rename(tag: ask.from, to: ask.to, model) }
+        } message: { ask in
+            Text("把 #\(ask.from) 并进 #\(ask.to)（改 \(ask.count) 篇）？")
+        }
     }
 
     private var list: some View {
@@ -102,6 +117,13 @@ struct TagsPane: View {
                     }
                 }
                 .buttonStyle(.plain)
+                .draggable(name)
+                .dropDestination(for: String.self) { dropped, _ in
+                    guard !model.writable.isEmpty, let source = dropped.first, source != name, !name.hasPrefix(source + "/") else { return false }
+                    let affected = model.tags.first { $0.name == source }?.count ?? 0
+                    mergingTags = TagMergeAsk(from: source, to: name, count: affected)
+                    return true
+                }
                 .contextMenu {
                     if !model.writable.isEmpty { Button("改名", systemImage: "pencil") { (self.name, renaming) = (name, name) } }
                     Button("拷贝", systemImage: "doc.on.doc") { Clipboard.put("#" + name) }
@@ -141,42 +163,94 @@ struct TagsPane: View {
     }
 }
 
-/// 没做完的事，按文档分开。
+/// 没做完的事，按日子分成四组：过了 / 今天 / 以后 / 没定日子。
 struct TodosPane: View {
     @Environment(AppModel.self) private var model
     @Environment(\.skin) private var skin
     @State private var chores = Chores()
 
+    private var bucketedTodos: [(bucket: TaskDates.Bucket, items: [(todo: Todo, parsed: TaskDates.ParsedTask)])] {
+        let all = (chores.groups ?? []).flatMap(\.todos)
+        guard !all.isEmpty else { return [] }
+        let now = Templates.Moment.from(.now)
+        var map: [TaskDates.Bucket: [(Todo, TaskDates.ParsedTask)]] = [:]
+        for todo in all {
+            let p = TaskDates.parse(todo.text)
+            let b = TaskDates.group(day: p.day, at: p.at, now: now)
+            map[b, default: []].append((todo, p))
+        }
+        return [TaskDates.Bucket.over, .today, .later, .none].compactMap { b in
+            guard let items = map[b], !items.isEmpty else { return nil }
+            return (b, items)
+        }
+    }
+
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
-                ForEach(chores.groups ?? []) { group in
-                    Text(group.card.name).themed(.ui, SideLine<EmptyView, EmptyView>.size - 1, weight: 600, .sideInk2).lineLimit(1)
+                ForEach(bucketedTodos, id: \.bucket) { section in
+                    Text(section.bucket.displayTitle)
+                        .themed(.ui, SideLine<EmptyView, EmptyView>.size - 1, weight: 600, section.bucket == .over ? .bad : .sideInk2)
+                        .lineLimit(1)
                         .padding(.horizontal, 18).padding(.top, 12).padding(.bottom, 4)
-                    ForEach(group.todos) { row($0) }
+                    ForEach(section.items, id: \.todo.id) { pair in
+                        row(pair.todo, parsed: pair.parsed, isOver: section.bucket == .over)
+                    }
                 }
             }
             .padding(.bottom, 12)
         }
         .overlay { if chores.groups?.isEmpty == true { ContentUnavailableView("没有没做完的事", systemImage: "checkmark.circle") } }
-        .task(id: model.docs) { await chores.load(model) }
+        .task(id: model.docs) {
+            await chores.load(model)
+            await TodoReminderCenter.shared.syncReminders(todos: (chores.groups ?? []).flatMap(\.todos))
+        }
         .onDisappear { Task { await chores.save() } }
     }
 
-    private func row(_ todo: Todo) -> some View {
+    private func row(_ todo: Todo, parsed: TaskDates.ParsedTask, isOver: Bool) -> some View {
         let isDone = chores.ticked.contains(todo.id)
+        let today = Templates.Moment.from(.now).day
         return HStack(alignment: .firstTextBaseline, spacing: 8) {
             Button { Motion.run(Motion.image) { chores.tick(todo) } } label: {
                 Image(systemName: isDone ? "checkmark.square.fill" : "square").font(.system(size: 14)).foregroundStyle(skin.color(isDone ? .accent : .sideInk2)).frame(width: 20, height: 22).contentShape(.rect)
             }
             .disabled(!model.isWritable(todo.card.place))
-            .accessibilityLabel(isDone ? "还没做完：\(todo.text)" : "做完了：\(todo.text)")
+            .accessibilityLabel(isDone ? "还没做完：\(parsed.show)" : "做完了：\(parsed.show)")
             Button { model.show(todo.card.id, at: todo.mark..<todo.mark, isPassing: true) } label: {
-                Text(todo.text).strikethrough(isDone).themed(.ui, SideLine<EmptyView, EmptyView>.size, isDone ? .sideInk2 : .sideInk).lineLimit(3)
-                    .frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(parsed.show.isEmpty ? todo.text : parsed.show)
+                        .strikethrough(isDone)
+                        .themed(.ui, SideLine<EmptyView, EmptyView>.size, isDone ? .sideInk2 : .sideInk)
+                        .lineLimit(3)
+                    HStack(spacing: 6) {
+                        Text(todo.card.name).themed(.ui, 11.5, .sideInk2).lineLimit(1)
+                        if let d = parsed.day {
+                            Text(parsed.at.map { "\(d.formatted) \($0)" } ?? d.formatted)
+                                .font(skin.digits(11))
+                                .foregroundStyle(skin.color(isOver ? .bad : .accent))
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
             }
         }
         .buttonStyle(.plain)
+        .contextMenu {
+            if model.isWritable(todo.card.place) {
+                let nowMoment = Templates.Moment.from(.now)
+                Button("今天") { Task { await model.setTodoDate(todo, day: today, at: parsed.at) } }
+                Button("明天") { Task { await model.setTodoDate(todo, day: today.addingDays(1), at: parsed.at) } }
+                if let nextMonToken = TaskDates.complete("下周一", now: nowMoment),
+                   let nextMon = CalendarDay.parse(String(nextMonToken.dropFirst())) {
+                    Button("下周一") { Task { await model.setTodoDate(todo, day: nextMon, at: parsed.at) } }
+                }
+                if parsed.day != nil {
+                    Divider()
+                    Button("去掉日子") { Task { await model.setTodoDate(todo, day: nil, at: nil) } }
+                }
+            }
+        }
         .padding(.leading, 16).padding(.trailing, 14).padding(.vertical, 3)
     }
 }

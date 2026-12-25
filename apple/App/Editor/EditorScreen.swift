@@ -156,6 +156,14 @@ private struct EditorBody: View {
         .toolbar { if holdsBack { ToolbarItem(placement: .topBarLeading) { Button("返回", systemImage: "chevron.backward", action: model.stepBack).tint(skin.color(.ink)) } } }
         #endif
         .sheet(isPresented: $editor.showsHistory) { HistoryScreen(editor: editor) }
+        .sheet(isPresented: .init { editor.editingLink != nil } set: { if !$0 { editor.editingLink = nil } }) {
+            if let link = editor.editingLink { LinkEditSheet(editor: editor, link: link) }
+        }
+        .sheet(isPresented: $editor.showsQueryBuilder) {
+            QueryBuilderSheet { block in
+                editor.press(.insert(block: block))
+            }
+        }
         .confirmationDialog("导出", isPresented: $editor.isExporting, titleVisibility: .visible) {
             ForEach(Export.allCases) { kind in Button(kind.name) { Task { await Exporter.export(editor, as: kind) } } }
         }
@@ -205,6 +213,27 @@ private struct EditorBody: View {
                 Page(editor: editor, skin: skin, fonts: fonts, covered: room.safeAreaInsets, zoom: zoom, isFocusing: isFocusing, isLocked: editor.isLocked)
             }
                 .overlay(alignment: .topLeading) {
+                    if !isNarrow { PageBlockChromeOverlay(editor: editor, room: room.size) }
+                }
+                #if os(macOS)
+                .overlay(alignment: .topLeading) {
+                    SelectionBubbleOverlay(editor: editor, room: room.size)
+                }
+                .overlay(alignment: .topLeading) {
+                    if let preview = editor.hoveredWikiPreview {
+                        WikiPreviewCard(title: preview.title, content: preview.body) {
+                            let goal = preview.goal
+                            editor.hoveredWikiPreview = nil
+                            editor.follow(goal)
+                        }
+                        .offset(
+                            x: min(max(12, preview.spot.x), max(12, room.size.width - 296)),
+                            y: min(max(12, preview.spot.y + 18), max(12, room.size.height - 210))
+                        )
+                    }
+                }
+                #endif
+                .overlay(alignment: .topLeading) {
                     if !isNarrow { GeometryReader { JobLayer(editor: editor, covered: room.safeAreaInsets, room: $0.size).id(editor.doc) } }
                 }
                 .overlay(alignment: .topLeading) {
@@ -213,10 +242,14 @@ private struct EditorBody: View {
                 .ignoresSafeArea(.all, edges: .vertical)
         }
             .safeAreaInset(edge: .top, spacing: 0) {
-                if editor.finding.isShown { FindBar(finding: editor.finding, isLocked: editor.isLocked, canPickAll: canPickAll).id(editor.doc).transition(Motion.edgeTransition(.top)) }
+                VStack(spacing: 0) {
+                    if editor.finding.isShown { FindBar(finding: editor.finding, isLocked: editor.isLocked, canPickAll: canPickAll).id(editor.doc).transition(Motion.edgeTransition(.top)) }
+                    if editor.isDoc, editor.mode != .code { FrontMatterPropsBar(editor: editor) }
+                }
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 VStack(spacing: 0) {
+                    if editor.isDoc, editor.mode != .code { DocRichBlocksDeck(editor: editor) }
                     if isNarrow, let run = editor.job { JobCard(run: run, most: 240).id(ObjectIdentifier(run)).padding(.horizontal, 10).padding(.vertical, 8).transition(Motion.edgeTransition(.bottom)) }
                     if let offer = editor.offer { TitleOffer(editor: editor, offer: offer).transition(Motion.edgeTransition(.bottom)) }
                     #if os(iOS)
@@ -273,11 +306,21 @@ private struct EditorBody: View {
                 }
                 Toggle("源码自动换行", systemImage: "text.append", isOn: $isWrapped)
                 Button("查找", systemImage: "magnifyingglass") { editor.finding.take(.find) }
+                if !editor.isLocked, editor.isDoc {
+                    Button("中英文之间加空格", systemImage: "textformat.abc.dottedunderline") { editor.applyCjkSpacing() }
+                    Button("插入查询…", systemImage: "sparkle.magnifyingglass") { editor.showsQueryBuilder = true }
+                }
                 Divider()
+                Menu("拷成", systemImage: "doc.on.doc") {
+                    ForEach(CopyFormat.allCases, id: \.self) { fmt in
+                        Button(fmt.menuTitle) { Task { await ShareAndSystemExport.copy(editor, as: fmt) } }
+                    }
+                }
                 Menu("导出", systemImage: "square.and.arrow.up") {
                     ShareLink("分享原文", item: Handed(editor: editor), preview: SharePreview(editor.card.name))
                     ForEach(Export.allCases) { kind in Button(kind.name, systemImage: kind.symbol) { Task { await Exporter.export(editor, as: kind) } } }
-                    Button("拷贝带格式的文字", systemImage: "doc.on.clipboard") { Task { await Exporter.copy(editor, asCode: false) } }
+                    Button("发邮件", systemImage: "envelope") { ShareAndSystemExport.sendMail(editor: editor, openURL: openURL) }
+                    Button("加进提醒事项", systemImage: "checklist") { Task { await ShareAndSystemExport.addToSystemReminders(editor: editor) } }
                     Button("打印…", systemImage: "printer") { Task { await Exporter.print(editor) } }
                 }
                 if editor.card.isDoc, !editor.card.isLoose { Button("带走一份…", systemImage: "shippingbox") { Task { await model.handOff([Where(place: editor.card.place, path: editor.card.path)]) } } }
@@ -307,6 +350,10 @@ private struct EditorBody: View {
                 #if os(iOS)
                 seat.ink = InkPadModel(editor)
                 #endif
+            case .underline:
+                editor.toggleUnderlineTag()
+            case .queryBuilder:
+                editor.showsQueryBuilder = true
             }
         }
         editor.follow = { goal in
@@ -418,6 +465,10 @@ private struct EditorSide: View {
                 }
                 .listRowBackground(skin.color(.page))
             }
+            Section {
+                UnlinkedMentionsSection(editor: editor)
+            }
+            .listRowBackground(skin.color(.page))
             Section { LabeledContent("字数") { Text(editor.count, format: .number).monospacedDigit() } }.listRowBackground(skin.color(.page))
         }
         .buttonStyle(.plain)

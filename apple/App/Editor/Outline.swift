@@ -38,6 +38,7 @@ struct Outline: View {
                         }
                     }
                 }
+                UnlinkedMentionsSection(editor: editor)
             }
             .padding(.horizontal, 8).padding(.bottom, 16)
         }

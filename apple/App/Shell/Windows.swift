@@ -203,6 +203,11 @@ private struct Windowed: ViewModifier {
             .onOpenURL { url in
                 if let link = ConnectLink.parse(url.absoluteString) {
                     model.placing = .connectLink(link)
+                } else if url.scheme?.lowercased() == "com.welape.markio" {
+                    Task {
+                        await model.store.begin()
+                        _ = await model.handleAppActionURL(url)
+                    }
                 } else if url.isFileURL {
                     Task { await take([url]) }
                 }
@@ -215,6 +220,18 @@ private struct Windowed: ViewModifier {
             #endif
             .sheet(item: $model.retitling) { RetitleSheet(ask: $0).environment(model) }
             .sheet(item: $model.handing) { HandoffSheet(ask: $0).environment(model) }
+            .sheet(item: $model.attachmentsPlace) { AttachmentsSheet(place: $0).environment(model) }
+            .sheet(isPresented: $model.showsLibraryStats) { LibraryStatsSheet().environment(model) }
+            .sheet(isPresented: $model.showsQuickNoteSheet) {
+                NavigationStack {
+                    QuickNotePanel(store: model.store)
+                        .navigationTitle("随手记")
+                        #if os(iOS)
+                        .navigationBarTitleDisplayMode(.inline)
+                        #endif
+                }
+                .environment(model)
+            }
             .onAppear {
                 // 没有名字的、和别的窗口撞了名字的，用新的。
                 if mark.isEmpty || model.store.windows.allObjects.contains(where: { $0 !== model && $0.mark == mark }) { mark = model.mark } else { model.mark = mark }
@@ -231,7 +248,17 @@ private struct Windowed: ViewModifier {
             #endif
             .onChange(of: errands.next, initial: true) { Task { await run() } }
             // 别的软件可能刚改过直接打开的那几篇。
-            .onChange(of: phase) { if phase == .active { Task { await model.library.lookAgain() } } }
+            .onChange(of: phase) {
+                if phase == .active {
+                    Task {
+                        await model.library.lookAgain()
+                        await model.syncWidgetSnapshotAndDrainShareInbox()
+                    }
+                }
+            }
+            .onChange(of: model.store.turn) {
+                Task { await model.syncWidgetSnapshotAndDrainShareInbox() }
+            }
             .environment(model)
             .focusedSceneValue(\.window, model)
     }
@@ -244,6 +271,12 @@ private struct Windowed: ViewModifier {
             case .new: await window.newDoc()
             case .today: await window.today()
             case .search: window.look(.search)
+            case .quickNote:
+                #if os(macOS)
+                openWindow(id: "quick-note")
+                #else
+                window.showsQuickNoteSheet = true
+                #endif
             }
         }
     }
@@ -384,6 +417,8 @@ final class Opener: NSObject, NSApplicationDelegate {
             for url in urls {
                 if let link = ConnectLink.parse(url.absoluteString) {
                     model.placing = .connectLink(link)
+                } else if url.scheme?.lowercased() == "com.welape.markio" {
+                    _ = await model.handleAppActionURL(url)
                 } else if url.isFileURL, let doc = await model.open(url) {
                     model.show(doc)
                 }

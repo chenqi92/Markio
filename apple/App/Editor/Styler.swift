@@ -271,8 +271,8 @@ struct Styler {
         case let .picture(target, label):
             var source = code
             source.color = color(.syn)
-            var picture = picture(target)
-            picture.label = label
+            let parsed = PictureLabelWidth.parse(label)
+            let picture = Self.scaledPicture(self.picture(target), label: parsed.label, desiredWidth: parsed.width, maxWidth: page.width)
             look.picture = picture
             look.above = room(for: picture)
             if look.isFolded { source.height = 4 }
@@ -300,9 +300,20 @@ struct Styler {
     /// 图取来了，知道有多大了。
     func fit(_ look: LineLook) -> LineLook {
         guard let old = look.picture else { return look }
-        var new = picture(old.target)
-        new.label = old.label
+        let new = Self.scaledPicture(picture(old.target), label: old.label, desiredWidth: old.desiredWidth, maxWidth: page.width)
         return look.with { ($0.picture, $0.above) = (new, room(for: new)) }
+    }
+
+    private static func scaledPicture(_ base: LineLook.Picture, label: String, desiredWidth: CGFloat?, maxWidth: CGFloat) -> LineLook.Picture {
+        var pic = base
+        pic.label = label
+        pic.desiredWidth = desiredWidth
+        if let desiredWidth, pic.size.width > 0, pic.size.height > 0, !pic.isLater {
+            let clamped = min(maxWidth, desiredWidth)
+            let ratio = clamped / pic.size.width
+            pic.size = CGSize(width: clamped.rounded(), height: (pic.size.height * ratio).rounded())
+        }
+        return pic
     }
 
     // MARK: 公式和图表

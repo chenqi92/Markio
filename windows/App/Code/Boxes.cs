@@ -2,7 +2,6 @@ using Markio.Design;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
-using Microsoft.UI.Xaml.Media.Animation;
 using Microsoft.UI.Xaml.Shapes;
 
 namespace Markio.Ui.Code;
@@ -55,20 +54,12 @@ internal static class Boxes
         floor.Children.Add(box);
     }
 
-    /// <summary>亮一会儿再暗下去，暗完了叫 <paramref name="done"/>。系统里关了动画的，到时候直接没有。</summary>
-    public static void Fade(Canvas floor, Action done)
-    {
-        var isMoving = new Windows.UI.ViewManagement.UISettings().AnimationsEnabled;
-        var fade = new DoubleAnimation { From = 1, To = isMoving ? 0 : 1, BeginTime = TimeSpan.FromMilliseconds(1100), Duration = new Duration(TimeSpan.FromMilliseconds(isMoving ? 500 : 10)) };
-        Storyboard.SetTarget(fade, floor);
-        Storyboard.SetTargetProperty(fade, "Opacity");
-        var story = new Storyboard { Children = { fade } };
-        floor.Opacity = 1;
-        story.Completed += (_, _) =>
+    /// <summary>0.12 秒亮起、停 0.9 秒、0.4 秒退掉，退完叫 <paramref name="done"/>。返回的动作可随时打断。</summary>
+    public static Action Flash(Canvas floor, Action done) => Motion.RunFlash(
+        alpha => floor.Opacity = alpha,
+        () =>
         {
             floor.Opacity = 1;
             done();
-        };
-        story.Begin();
-    }
+        });
 }

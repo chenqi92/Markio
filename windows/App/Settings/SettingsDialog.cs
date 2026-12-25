@@ -27,16 +27,18 @@ internal static class SettingsDialog
         dialog.DefaultButton = ContentDialogButton.Close;
         // 换主题要把界面重搭一遍，对话框也得换新的，先关上再开。
         Stop? again = null;
-        void Then(Stop from, Action act)
+        Func<Task>? pendingChange = null;
+        void Then(Stop from, FrameworkElement? source, Func<Windows.Foundation.Point?, Task> act)
         {
+            var origin = CenterOf(source);
             again = from;
+            pendingChange = () => act(origin);
             Menus.Close(dialog);
-            act();
         }
         var sources = new Part();
         column.Children.Add(Make.Section("主题"));
-        column.Children.Add(Skins(wardrobe, skin => Then(Stop.Skin, () => wardrobe.Wear(skin)), out var skin));
-        column.Children.Add(Shades(wardrobe, shade => Then(Stop.Shade, () => wardrobe.Light(shade)), out var shade));
+        column.Children.Add(Skins(wardrobe, (picked, button) => Then(Stop.Skin, button, origin => wardrobe.WearAsync(picked, origin)), out var skin));
+        column.Children.Add(Shades(wardrobe, (picked, button) => Then(Stop.Shade, button, origin => wardrobe.LightAsync(picked, origin)), out var shade));
         // 换了主题再开的，停在刚挑的那一个上，键盘接着走。
         Action first = stop switch { Stop.Skin => () => skin?.Focus(FocusState.Programmatic), Stop.Shade => () => shade.Focus(FocusState.Programmatic), _ => () => { } };
         column.Children.Add(Make.Section("写").With(it => it.Margin = new Thickness(0, 28, 0, 0)));
@@ -95,13 +97,32 @@ internal static class SettingsDialog
             model.Changed -= Build;
             root.Changed -= Fit;
         }
+        if (pendingChange is not null) await pendingChange();
         if (again is { } next) await Show(root, model, wardrobe, adder, next);
     }
 
-    private static Tiles Skins(Wardrobe wardrobe, Action<Skin> wear, out Flat? now)
+    private static Windows.Foundation.Point? CenterOf(FrameworkElement? element)
+    {
+        if (element is not { IsLoaded: true, ActualWidth: > 0, ActualHeight: > 0 }) return null;
+        try
+        {
+            return element.TransformToVisual(null).TransformPoint(new Windows.Foundation.Point(element.ActualWidth / 2, element.ActualHeight / 2));
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    private static Tiles Skins(Wardrobe wardrobe, Action<Skin, Flat> wear, out Flat? now)
     {
         var all = new Tiles { Margin = new Thickness(0, 14, 0, 22) };
-        foreach (var skin in wardrobe.All) all.Children.Add(Card(skin, skin == wardrobe.Skin, () => wear(skin)));
+        foreach (var skin in wardrobe.All)
+        {
+            Flat card = null!;
+            card = Card(skin, skin == wardrobe.Skin, () => wear(skin, card));
+            all.Children.Add(card);
+        }
         now = all.Children.ElementAtOrDefault(wardrobe.All.ToList().IndexOf(wardrobe.Skin)) as Flat;
         return all;
     }
@@ -129,9 +150,14 @@ internal static class SettingsDialog
     }
 
     /// <summary>三选一：跟随系统、白天、夜里。</summary>
-    private static Border Shades(Wardrobe wardrobe, Action<Shade> pick, out Flat now)
+    private static Border Shades(Wardrobe wardrobe, Action<Shade, Flat> pick, out Flat now)
     {
-        Flat One(Shade shade, string name) => Choice(name, shade == wardrobe.Shade, () => pick(shade));
+        Flat One(Shade shade, string name)
+        {
+            Flat button = null!;
+            button = Choice(name, shade == wardrobe.Shade, () => pick(shade, button));
+            return button;
+        }
         Flat[] all = [One(Shade.Auto, "跟随系统"), One(Shade.Light, "白天"), One(Shade.Dark, "夜里")];
         now = all[(int)wardrobe.Shade];
         var line = Make.Line("*,*,*", 3, all);

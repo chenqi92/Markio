@@ -24,8 +24,19 @@ public interface ICodeSurface
     /// <summary>标出找到的几处，<paramref name="now"/> 是停在第几处。</summary>
     void Mark(IReadOnlyList<Span> ranges, int? now) { }
 
+    /// <summary>跳到这一处：离得远先跳到差 0.6 屏，再在 0.32 秒内滑到位，停稳后叫 <paramref name="landed"/>。</summary>
+    void Jump(Span range, bool isSection, Action? landed = null)
+    {
+        if (isSection) Turn(range.Start);
+        else Show(range);
+        landed?.Invoke();
+    }
+
     /// <summary>从别处跳过来的，这一段亮一下。</summary>
     void Flash(Span range) { }
+
+    /// <summary>一打字、一滚就立刻撤掉高亮和滑动。</summary>
+    void ClearFlash() { }
 
     /// <summary>最上面露着的是原文哪一处。</summary>
     int Top => 0;

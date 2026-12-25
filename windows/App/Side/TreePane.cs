@@ -169,11 +169,23 @@ internal sealed partial class TreePane : UserControl, IPart
         {
             if (IsNamed(own)) return;
             Focus(FocusState.Pointer);
+            var isAlt = IsHeldDown(VirtualKey.Menu);
             var reach = IsHeldDown(VirtualKey.Control) ? Reach.Toggle : IsHeldDown(VirtualKey.Shift) ? Reach.Extend : Reach.Only;
             Tree.Pick(own, reach);
-            if (reach == Reach.Only) open();
+            // 按住 Alt 准备双击开新窗口时，第一下只选中，不换掉当前窗口正看着的那篇。
+            if (reach == Reach.Only && !isAlt) open();
         }, () =>
         {
+            if (IsHeldDown(VirtualKey.Menu))
+            {
+                switch (own)
+                {
+                    case TreeRow.OfFile { Node.Kind: not FileKind.Folder }: hands.Apart(own.Where!); break;
+                    case TreeRow.OfStar { Star.IsFolder: false } star: hands.Apart(new Where(star.Star.Place, star.Star.Path)); break;
+                    case TreeRow.OfRecent recent: hands.Apart(recent.Recent.Id); break;
+                }
+                return;
+            }
             // 点第一下已经打开了，再点一下是把它固定住。
             if (own is TreeRow.OfFile { Node.Kind: not FileKind.Folder }) hands.KeepOpen(own.Where!);
             else if (own is TreeRow.OfRecent && model.Doc is { } id) model.Tabs.Keep(id);

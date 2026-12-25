@@ -119,7 +119,12 @@ public sealed class Pictures(ILibrary library, DocCard card, Func<double> room)
             path = await library.Locate(target, card.Id);
             if (path is null) return new Slot(true);
             var data = await library.Read(path, card.Place);
-            return new Slot(true, await Task.Run(() => Open(path, data)));
+            // 照片只读文件头里的宽高先占准地方，不用等整张图解码；手写 SVG 放到后台去解。
+            if (!path.EndsWith(".svg", StringComparison.OrdinalIgnoreCase))
+            {
+                return new Slot(true, ImageSize.Of(data) is { } size ? new Sight(path, data, size.Width / 2.0, size.Height / 2.0, null) : null);
+            }
+            return new Slot(true, await Task.Run(() => OpenSvg(path, data)));
         }
         catch (Trouble trouble)
         {
@@ -127,10 +132,6 @@ public sealed class Pictures(ILibrary library, DocCard card, Func<double> room)
         }
     }
 
-    private static Sight? Open(string path, byte[] data)
-    {
-        if (path.EndsWith(".svg", StringComparison.OrdinalIgnoreCase)) return Handwriting.InkFile.Parse(data) is { } ink ? new Sight(path, data, ink.Width, ink.Height - ink.Top, ink) : null;
-        // 照片按两倍屏算，和别处看到的一样大。
-        return ImageSize.Of(data) is { } size ? new Sight(path, data, size.Width / 2.0, size.Height / 2.0, null) : null;
-    }
+    private static Sight? OpenSvg(string path, byte[] data) =>
+        Handwriting.InkFile.Parse(data) is { } ink ? new Sight(path, data, ink.Width, ink.Height - ink.Top, ink) : null;
 }

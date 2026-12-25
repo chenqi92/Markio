@@ -103,14 +103,101 @@ internal sealed class Lookup(Sites sites, Keeper keeper)
     public async Task<IReadOnlyList<Found>> Search(string query, int limit)
     {
         var hits = await Ask(index => index.Search(query, limit));
+        var texts = new Dictionary<DocId, string?>();
         var output = new List<Found>();
         foreach (var hit in hits)
         {
             if (Records.Shelf.Card(hit.Doc) is not { } card) continue;
-            output.Add(hit.Block is { } block ? FoundIn(card, block, block.Range) : new Found(card, card.Excerpt, [], null));
+            if (hit.Block is not { } block)
+            {
+                output.Add(new Found(card, card.Excerpt, [], null));
+                continue;
+            }
+            if (!texts.TryGetValue(card.Id, out var raw)) texts[card.Id] = raw = await ReadDocText(card);
+            var exact = raw is null ? null : ExactMatchRange(raw, block, query);
+            output.Add(FoundIn(card, block, block.Range, exact));
         }
         return output;
     }
+
+    private async Task<string?> ReadDocText(DocCard card)
+    {
+        try
+        {
+            return await sites.FolderOf(card.Place).Run(folder => folder.ReadText(card.Path).Text);
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>在原文 <paramref name="block"/> 这一段里找出命中词本身的精确 UTF-16 范围（跨过行内星号、下划线等标记）。</summary>
+    private static Span? ExactMatchRange(string raw, SearchIndex.Passage block, string query)
+    {
+        var from = Math.Clamp(block.Range.Start, 0, raw.Length);
+        var to = Math.Clamp(block.Range.End, from, raw.Length);
+        if (from >= to) return null;
+        var slice = raw.AsSpan(from, to - from);
+        var candidates = new List<string>();
+        foreach (var mark in block.Marks.OrderBy(it => it.Start))
+        {
+            if (mark.Start >= 0 && mark.End <= block.Text.Length && !mark.IsEmpty) candidates.Add(block.Text[mark.Start..mark.End]);
+        }
+        foreach (var token in query.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (!candidates.Contains(token, StringComparer.Ordinal)) candidates.Add(token);
+        }
+        foreach (var target in candidates)
+        {
+            if (FindInSlice(slice, target) is { } local) return new Span(from + local.Start, from + local.End);
+        }
+        return null;
+    }
+
+    private static Span? FindInSlice(ReadOnlySpan<char> slice, string target)
+    {
+        var foldedTarget = Terms.Fold(target);
+        if (foldedTarget.Length == 0) return null;
+        var targetRunes = foldedTarget.EnumerateRunes().ToArray();
+        for (var start = 0; start < slice.Length;)
+        {
+            var step = RuneStep(slice, start);
+            if (!IsInlineMark(slice[start]) && MatchAt(slice, start, targetRunes) is { } end) return new Span(start, end);
+            start += step;
+        }
+        return null;
+    }
+
+    private static int? MatchAt(ReadOnlySpan<char> slice, int start, System.Text.Rune[] targetRunes)
+    {
+        var at = start;
+        var matched = 0;
+        while (matched < targetRunes.Length && at < slice.Length)
+        {
+            while (at < slice.Length && IsInlineMark(slice[at])) at++;
+            if (at >= slice.Length) return null;
+            var step = RuneStep(slice, at);
+            var folded = Terms.Fold(slice.Slice(at, step).ToString());
+            if (folded.Length == 0)
+            {
+                at += step;
+                continue;
+            }
+            foreach (var rune in folded.EnumerateRunes())
+            {
+                if (matched >= targetRunes.Length || rune != targetRunes[matched]) return null;
+                matched++;
+            }
+            at += step;
+        }
+        return matched == targetRunes.Length ? at : null;
+    }
+
+    private static bool IsInlineMark(char ch) => ch is '*' or '_' or '~' or '`' or '=';
+
+    private static int RuneStep(ReadOnlySpan<char> text, int at) =>
+        at + 1 < text.Length && char.IsHighSurrogate(text[at]) && char.IsLowSurrogate(text[at + 1]) ? 2 : 1;
 
     public async Task<Sought> Answers(string question, int most, Scope? scope, IReadOnlyDictionary<long, double>? near = null)
     {
@@ -228,7 +315,7 @@ internal sealed class Lookup(Sites sites, Keeper keeper)
     }
 
     /// <summary>太长的段落只留第一处命中的前后。</summary>
-    private static Found FoundIn(DocCard card, SearchIndex.Passage block, Span range)
+    private static Found FoundIn(DocCard card, SearchIndex.Passage block, Span range, Span? wordRange = null)
     {
         const int before = 24, most = 160;
         var text = block.Text;
@@ -243,6 +330,6 @@ internal sealed class Lookup(Sites sites, Keeper keeper)
         var snippet = lead + text[start..end].Replace('\n', ' ') + (end < text.Length ? "…" : "");
         var shift = lead.Length - start;
         var shown = marks.Where(mark => mark.Start >= start && mark.End <= end).Select(mark => new Span(mark.Start + shift, mark.End + shift));
-        return new Found(card, snippet, [.. shown], range) { Whole = (text, block.Sent) };
+        return new Found(card, snippet, [.. shown], range, wordRange) { Whole = (text, block.Sent) };
     }
 }

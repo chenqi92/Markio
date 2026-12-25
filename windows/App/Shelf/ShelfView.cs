@@ -55,8 +55,9 @@ internal sealed partial class ShelfView : IPane
         Lay(width >= 760, margin);
         Values<Book> books = [.. model.Books];
         Values<Place> places = [.. model.Places];
+        Values<PlaceId> syncing = [.. model.Places.Where(it => model.Status.TryGetValue(it.Id, out var s) && s.IsSyncing).Select(it => it.Id)];
         Values<DocCard> cards = [.. model.Docs.Take(isWide == true ? 10 : 12)];
-        shelves.Show((width, books, places, showsAll), () => Shelves(margin));
+        shelves.Show((width, books, places, syncing, showsAll, model.CanCreate(Section.Shelf.It)), () => Shelves(margin));
         // 同步的时候进度一直在变，只有话变了才重搭，不然指着的、按着的会一闪一闪。
         List<Need> all = [.. Needs()];
         needs.Show((Values<(object, string)>)[.. all.Select(it => (it.Of, it.Words))], () => Needs(all));
@@ -95,6 +96,20 @@ internal sealed partial class ShelfView : IPane
         var count = Math.Clamp((int)(room / 158), 2, 8);
         var each = Math.Min(150, Math.Floor(room / count - gap));
         var step = (room - gap - each) / Math.Max(1, count - 1);
+        if (model.Books.Count == 0)
+        {
+            var floor = new Canvas { Height = Math.Round(each * CoverArt.Height / CoverArt.Width) + 28, Margin = new Thickness(0, 14, 0, 0) };
+            var board = Make.Hairline(Use.Edge);
+            board.Width = width - (margin - 16) * 2;
+            Canvas.SetLeft(board, margin - 16);
+            Canvas.SetTop(board, Math.Round(each * CoverArt.Height / CoverArt.Width));
+            floor.Children.Add(board);
+            var blank = BlankVolume(each);
+            Canvas.SetLeft(blank, Math.Round(margin));
+            floor.Children.Add(blank);
+            all.Children.Add(floor);
+            return all;
+        }
         // 书太多就先摆两层，不把“最近”挤到底下去。
         var isLong = model.Books.Count > count * 2;
         foreach (var books in model.Books.Chunk(count).Take(isLong && !showsAll ? 2 : int.MaxValue))
@@ -127,18 +142,61 @@ internal sealed partial class ShelfView : IPane
         return new Flat(line, name, () => { showsAll = !showsAll; Build(); }) { HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 2, margin - 6, 0) };
     }
 
-    /// <summary>立在架子上的一本，下面写着有几篇。指上去抽出来一点。</summary>
+    /// <summary>书架没有书时摆一本空白封面，点了就新建。</summary>
+    private Flat BlankVolume(double each)
+    {
+        var lift = new TranslateTransform();
+        var high = Math.Round(each * CoverArt.Height / CoverArt.Width);
+        var face = new Border
+        {
+            Width = each,
+            Height = high,
+            Background = Worn.Brush(Use.Raised),
+            BorderBrush = Worn.Brush(Use.Edge),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(Math.Min(Worn.Skin.Radius, 6)),
+            RenderTransform = lift,
+            Child = Make.Column(10,
+                Make.Icon(Glyph.Add, 22, Use.Ink3).With(it => it.HorizontalAlignment = HorizontalAlignment.Center),
+                Make.Words("新建", Voice.Heading, 13.5, 500, Use.Ink2).With(it => it.HorizontalAlignment = HorizontalAlignment.Center))
+                .With(it => (it.HorizontalAlignment, it.VerticalAlignment) = (HorizontalAlignment.Center, VerticalAlignment.Center)),
+        };
+        var volume = new Flat(face, "新建文档", () => _ = model.Attempt(model.NewDoc))
+        {
+            Width = each,
+            Foreground = Worn.Brush(Tone.Black.Faded(0)),
+        };
+        volume.PointerEntered += (_, _) => Motion.ToY(lift, -5, Motion.HoverMs);
+        volume.PointerExited += (_, _) => Motion.ToY(lift, 0, Motion.HoverMs);
+        return volume;
+    }
+
+    /// <summary>立在架子上的一本，下面写着有几篇。指上去抽出来一点；正在传时底边一条细线。</summary>
     private Flat Volume(Book book, double each)
     {
         var lift = new TranslateTransform();
         var cover = new Grid { RenderTransform = lift, Children = { new CoverView(book, each) }, Shadow = new ThemeShadow(), Translation = new System.Numerics.Vector3(0, 0, 10) };
+        if (model.Status.TryGetValue(book.Place, out var status) && status.IsSyncing)
+        {
+            cover.Children.Add(new ProgressBar
+            {
+                IsIndeterminate = !Motion.IsReduced,
+                Value = 50,
+                Height = 2,
+                MinHeight = 0,
+                Foreground = Worn.Brush(Use.Accent),
+                Background = Worn.Brush(Tone.White.Faded(0)),
+                VerticalAlignment = VerticalAlignment.Bottom,
+                IsHitTestVisible = false,
+            });
+        }
         // 来源都一样时不用说在哪里。
         var place = PlaceViews.Differ(model) ? model.PlaceOf(book.Place) : null;
         var foot = Make.Line("*,Auto", 8, Make.Digits($"{book.Count} 篇", 13, Use.Ink2), place is null ? null : Make.Icon(PlaceViews.Glyph(place), 16, Use.Ink3));
         foot.Margin = new Thickness(0, 12, 0, 0);
         var volume = new Flat(Make.Column(0, cover, foot), $"{book.Name}，{book.Count} 篇", () => model.Section = new Section.OfBook(book.Id)) { Width = each, Foreground = Worn.Brush(Tone.Black.Faded(0)) };
-        volume.PointerEntered += (_, _) => lift.Y = -5;
-        volume.PointerExited += (_, _) => lift.Y = 0;
+        volume.PointerEntered += (_, _) => Motion.ToY(lift, -5, Motion.HoverMs);
+        volume.PointerExited += (_, _) => Motion.ToY(lift, 0, Motion.HoverMs);
         return volume;
     }
 

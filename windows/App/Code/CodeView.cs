@@ -77,6 +77,7 @@ internal sealed partial class CodeView : Pointed, ICodeSurface
     public void Leave()
     {
         isGone = true;
+        ClearFlash();
         blink.Stop();
         editor.Detach(this);
     }
@@ -128,8 +129,11 @@ internal sealed partial class CodeView : Pointed, ICodeSurface
 
     // 滚
 
-    public void Roll(double now)
+    public void Roll(double now) => Roll(now, isGlide: false);
+
+    private void Roll(double now, bool isGlide)
     {
+        if (!isGlide) ClearFlash();
         now = Math.Clamp(now, 0, Most);
         if (Math.Abs(now - top) < 0.01) return;
         top = now;
@@ -222,17 +226,48 @@ internal sealed partial class CodeView : Pointed, ICodeSurface
         Later();
     }
 
-    /// <summary>从别处跳过来的一段。画的时候照现在滚到的地方来，所以只记着是哪一段、还亮不亮。</summary>
+    /// <summary>从别处跳过来的一段。画的时候照现在滚到的地方来，所以只记着是哪一段、有多亮。</summary>
     private Span? lamp;
+    private double lampAlpha;
+    private Action? cancelJump, cancelFlash;
 
-    public async void Flash(Span range)
+    private void StopJump()
     {
-        lamp = range;
-        Later();
-        await Task.Delay(1500);
-        if (lamp != range) return;
+        var cancel = cancelJump;
+        cancelJump = null;
+        cancel?.Invoke();
+    }
+
+    public void ClearFlash()
+    {
+        StopJump();
+        var hadLamp = lamp is not null;
         lamp = null;
-        Later();
+        lampAlpha = 0;
+        var cancel = cancelFlash;
+        cancelFlash = null;
+        cancel?.Invoke();
+        if (hadLamp) Later();
+    }
+
+    public void Flash(Span range)
+    {
+        cancelFlash?.Invoke();
+        lamp = range;
+        cancelFlash = Motion.RunFlash(
+            alpha =>
+            {
+                lampAlpha = alpha;
+                Later();
+            },
+            () =>
+            {
+                if (lamp != range) return;
+                lamp = null;
+                lampAlpha = 0;
+                cancelFlash = null;
+                Later();
+            });
     }
 
     /// <summary>这一段在屏幕上从多高到多高。</summary>
@@ -242,22 +277,53 @@ internal sealed partial class CodeView : Pointed, ICodeSurface
         return (GutterWide + Lead + Math.Max(0, layout.X(layout.Row(row), Math.Min(range.Start, editor.Draft.Length)) - left), row * High - top, (layout.At(Math.Min(range.End, editor.Draft.Length)) + 1) * High - top);
     }
 
+    public void Jump(Span range, bool isSection, Action? landed = null)
+    {
+        StopJump();
+        var goal = GoalTop(range, isSection);
+        if (isSection) put = goal;
+        FitHorizontal(range);
+        cancelJump = Motion.SmoothScroll(
+            top,
+            goal,
+            Tall,
+            y =>
+            {
+                Roll(y, isGlide: true);
+                if (isSection) put = top;
+            },
+            () =>
+            {
+                cancelJump = null;
+                landed?.Invoke();
+            });
+    }
+
     public void Show(Span range)
     {
+        top = GoalTop(range, isSection: false);
+        FitHorizontal(range);
+        Later();
+    }
+
+    private double GoalTop(Span range, bool isSection)
+    {
+        if (isSection) return Math.Clamp(range.Start <= 0 ? 0 : layout.At(range.Start) * High, 0, Most);
         var (from, to) = (layout.At(range.Start) * High, (layout.At(range.End) + 1) * High);
         if (to - from > Tall) to = from + High;
-        // 离得远的摆在中间偏上，挨着的只挪到看得见。
-        if (from < top - Tall || to > top + Tall * 2) top = from - Tall * 0.3;
-        else if (from < top + High) top = from - High;
-        else if (to > top + Tall - High * 1.5) top = to - Tall + High * 1.5;
-        top = Math.Clamp(top, 0, Most);
-        if (!layout.IsWrapped)
-        {
-            var x = Lead + layout.X(layout.Row(layout.At(range.End)), range.End);
-            if (x < left + ruler.Cell * 4) left = Math.Max(0, x - ruler.Cell * 12);
-            else if (x > left + Wide - 40) left = x - Wide + 40 + ruler.Cell * 12;
-        }
-        Later();
+        var next = top;
+        if (from < top - Tall || to > top + Tall * 2) next = from - Tall * 0.3;
+        else if (from < top + High) next = from - High;
+        else if (to > top + Tall - High * 1.5) next = to - Tall + High * 1.5;
+        return Math.Clamp(next, 0, Most);
+    }
+
+    private void FitHorizontal(Span range)
+    {
+        if (layout.IsWrapped) return;
+        var x = Lead + layout.X(layout.Row(layout.At(range.End)), range.End);
+        if (x < left + ruler.Cell * 4) left = Math.Max(0, x - ruler.Cell * 12);
+        else if (x > left + Wide - 40) left = x - Wide + 40 + ruler.Cell * 12;
     }
 
     /// <summary>几件事连着来的，等都说完了画一遍。</summary>

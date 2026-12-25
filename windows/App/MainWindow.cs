@@ -4,6 +4,8 @@ using Markio.Design;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
 using Windows.Graphics;
 
 namespace Markio.Ui;
@@ -58,6 +60,7 @@ internal sealed partial class MainWindow : Window
             if (wardrobe.Shade == Shade.Auto) wardrobe.FollowSystem(root.ActualTheme == ElementTheme.Dark);
         };
         wardrobe.Changed += Build;
+        if (first is null) wardrobe.Transition = RevealTheme;
         model.Troubled += trouble => Say(trouble);
         model.Baffled += MarkioApp.Faults.Note;
         Build();
@@ -194,6 +197,110 @@ internal sealed partial class MainWindow : Window
         }
     }
 
+    private UIElement? themeVeil;
+    private Action? cancelThemeVeil;
+
+    /// <summary>换主题时先拍下旧画面盖在上面，从点的地方在 0.42 秒内晕开，遮住底下长文重排。</summary>
+    private async Task RevealTheme(Windows.Foundation.Point? origin, Action applyTheme)
+    {
+        var (w, h) = (root.ActualWidth, root.ActualHeight);
+        if (w < 2 || h < 2)
+        {
+            applyTheme();
+            return;
+        }
+        DismissThemeVeil();
+        RenderTargetBitmap? snapshot = null;
+        try
+        {
+            var captured = new RenderTargetBitmap();
+            await captured.RenderAsync(root);
+            if (captured.PixelWidth > 0 && captured.PixelHeight > 0) snapshot = captured;
+        }
+        catch (Exception)
+        {
+            // 预览宿主不支持截屏时直接换。
+        }
+        applyTheme();
+        if (snapshot is null) return;
+
+        if (Motion.IsReduced)
+        {
+            var fadeVeil = new Image { Source = snapshot, Width = w, Height = h, Stretch = Stretch.Fill, IsHitTestVisible = false };
+            Canvas.SetZIndex(fadeVeil, 100);
+            themeVeil = fadeVeil;
+            root.Children.Add(fadeVeil);
+            Motion.ToOpacity(fadeVeil, 0, Motion.ReducedFadeMs, from: 1, done: DismissThemeVeil);
+            return;
+        }
+
+        var center = origin ?? new Windows.Foundation.Point(w / 2, h / 2);
+        var cx = Math.Clamp(center.X, 0, w);
+        var cy = Math.Clamp(center.Y, 0, h);
+        var maxDx = Math.Max(cx, w - cx);
+        var maxDy = Math.Max(cy, h - cy);
+        var maxRadius = Math.Sqrt(maxDx * maxDx + maxDy * maxDy) + 4;
+
+        var veil = new Microsoft.UI.Xaml.Shapes.Path
+        {
+            Width = w,
+            Height = h,
+            Fill = new ImageBrush { ImageSource = snapshot, Stretch = Stretch.Fill },
+            Data = CutoutGeometry(w, h, cx, cy, 0),
+            IsHitTestVisible = false,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Top,
+        };
+        Canvas.SetZIndex(veil, 100);
+        themeVeil = veil;
+        root.Children.Add(veil);
+        cancelThemeVeil = Motion.AnimateScalar(0, maxRadius, Motion.RevealMs, r => veil.Data = CutoutGeometry(w, h, cx, cy, r), DismissThemeVeil);
+    }
+
+    private void DismissThemeVeil()
+    {
+        var cancel = cancelThemeVeil;
+        cancelThemeVeil = null;
+        cancel?.Invoke();
+        if (themeVeil is { } old)
+        {
+            themeVeil = null;
+            root.Children.Remove(old);
+        }
+    }
+
+    private static PathGeometry CutoutGeometry(double width, double height, double cx, double cy, double radius)
+    {
+        var outer = new PathFigure
+        {
+            StartPoint = new(0, 0),
+            IsClosed = true,
+            IsFilled = true,
+            Segments =
+            {
+                new LineSegment { Point = new(width, 0) },
+                new LineSegment { Point = new(width, height) },
+                new LineSegment { Point = new(0, height) },
+            },
+        };
+        var geometry = new PathGeometry { FillRule = FillRule.EvenOdd, Figures = { outer } };
+        if (radius <= 0.5) return geometry;
+
+        const int sides = 48;
+        Windows.Foundation.Point ClampedPoint(int step)
+        {
+            var angle = step * (Math.PI * 2 / sides);
+            return new(
+                Math.Clamp(cx + radius * Math.Cos(angle), 0, width),
+                Math.Clamp(cy + radius * Math.Sin(angle), 0, height));
+        }
+
+        var hole = new PathFigure { StartPoint = ClampedPoint(0), IsClosed = true, IsFilled = true };
+        for (var i = 1; i < sides; i++) hole.Segments.Add(new LineSegment { Point = ClampedPoint(i) });
+        geometry.Figures.Add(hole);
+        return geometry;
+    }
+
     /// <summary>照现在的主题搭一遍。正写着的那一篇不关，光标、撤销、滚到哪里都带过去。</summary>
     private void Build()
     {
@@ -206,6 +313,7 @@ internal sealed partial class MainWindow : Window
         root.Children.Clear();
         root.Children.Add(grip);
         root.Children.Add(desk);
+        if (themeVeil is { } veil) root.Children.Add(veil);
     }
 
     /// <param name="isAboutModels">直接看“模型”那一节。</param>

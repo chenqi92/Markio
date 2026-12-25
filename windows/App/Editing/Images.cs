@@ -15,15 +15,46 @@ internal static class Images
     /// <summary>别的软件都认得的几种，原样放进去。</summary>
     private static readonly HashSet<string> kept = new(StringComparer.OrdinalIgnoreCase) { ".jpg", ".jpeg", ".png", ".gif", ".webp" };
 
+    private sealed class DecodeState
+    {
+        public bool IsReady;
+        public List<Action>? Waiters = [];
+
+        public void MarkReady()
+        {
+            IsReady = true;
+            var pending = Waiters;
+            Waiters = null;
+            if (pending is null) return;
+            foreach (var waiter in pending) waiter();
+        }
+    }
+
     /// <summary>解一次就留着，这张图不用了跟着没。</summary>
     private static readonly ConditionalWeakTable<Pictures.Sight, BitmapImage> known = [];
+    private static readonly ConditionalWeakTable<BitmapImage, DecodeState> states = [];
 
-    public static BitmapImage Of(Pictures.Sight sight) => known.GetValue(sight, it =>
+    public static BitmapImage Of(Pictures.Sight sight) => Of(sight, out _);
+
+    public static BitmapImage Of(Pictures.Sight sight, out bool isReady, Action? onReady = null)
     {
-        var image = new BitmapImage();
-        Fill(image, it.Data);
-        return image;
-    });
+        var bitmap = known.GetValue(sight, it =>
+        {
+            var image = new BitmapImage();
+            var state = new DecodeState();
+            states.Add(image, state);
+            Fill(image, it.Data, state);
+            return image;
+        });
+        if (!states.TryGetValue(bitmap, out var tracked))
+        {
+            isReady = true;
+            return bitmap;
+        }
+        isReady = tracked.IsReady;
+        if (!isReady && onReady is not null) tracked.Waiters?.Add(onReady);
+        return bitmap;
+    }
 
     private static readonly ConditionalWeakTable<byte[], BitmapImage> drawn = [];
 
@@ -31,11 +62,11 @@ internal static class Images
     public static BitmapImage Of(DiagramDrawing drawing, bool isDark) => drawn.GetValue(isDark ? drawing.PngDark : drawing.Png, data =>
     {
         var image = new BitmapImage();
-        Fill(image, data);
+        Fill(image, data, null);
         return image;
     });
 
-    private static async void Fill(BitmapImage image, byte[] data)
+    private static async void Fill(BitmapImage image, byte[] data, DecodeState? state)
     {
         try
         {
@@ -43,10 +74,12 @@ internal static class Images
             await stream.WriteAsync(data.AsBuffer());
             stream.Seek(0);
             await image.SetSourceAsync(stream);
+            state?.MarkReady();
         }
         catch (Exception)
         {
             // 大小量得出来，内容却解不开：留着空白，不影响别的字。
+            state?.MarkReady();
         }
     }
 

@@ -54,15 +54,17 @@ internal sealed class Rows
         XYFocusKeyboardNavigation = XYFocusKeyboardNavigationMode.Enabled, TabFocusNavigation = KeyboardNavigationMode.Local,
     };
 
-    /// <summary>换成这些行，没变的留着，滚到的地方也不动。</summary>
+    /// <summary>换成这些行，没变的留着，滚到的地方也不动；少于 40 行的增删改名带 0.28 秒入场让位，40 行及以上直接换。</summary>
     public void Show(IReadOnlyList<Item> now)
     {
         var (fresh, old) = (now.Select(it => it.Key).ToHashSet(), items.Select(it => it.Key).ToHashSet());
-        if (fresh.Count(it => !old.Contains(it)) + old.Count(it => !fresh.Contains(it)) > 200 || items.Count == 0)
+        var changed = fresh.Count(it => !old.Contains(it)) + old.Count(it => !fresh.Contains(it));
+        if (changed >= 40 || items.Count == 0)
         {
             View.ItemsSource = items = [.. now];
             return;
         }
+        var animateEnter = changed > 0;
         for (var at = items.Count - 1; at >= 0; at--)
         {
             if (!fresh.Contains(items[at].Key)) items.RemoveAt(at);
@@ -70,15 +72,33 @@ internal sealed class Rows
         for (var at = 0; at < now.Count; at++)
         {
             if (at < items.Count && items[at].Key.Equals(now[at].Key)) continue;
+            var moved = false;
             for (var from = at + 1; from < items.Count; from++)
             {
                 if (!items[from].Key.Equals(now[at].Key)) continue;
                 items.RemoveAt(from);
+                moved = true;
                 break;
             }
-            items.Insert(at, now[at]);
+            var item = animateEnter && !moved && !old.Contains(now[at].Key) ? AnimatedItem(now[at]) : now[at];
+            items.Insert(at, item);
         }
         while (items.Count > now.Count) items.RemoveAt(items.Count - 1);
+    }
+
+    private static Item AnimatedItem(Item item)
+    {
+        var played = false;
+        return new Item(item.Key, () =>
+        {
+            var built = item.Make();
+            if (!played)
+            {
+                played = true;
+                Motion.RowEnter(built);
+            }
+            return built;
+        });
     }
 
     /// <summary>整块能滚的地方。</summary>

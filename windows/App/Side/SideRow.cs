@@ -37,13 +37,13 @@ internal static class SideRow
     /// <summary>一个文件用什么图标。</summary>
     public static Glyph GlyphOf(FileKind kind) => kind switch { FileKind.Folder => Glyph.Folder, FileKind.Doc => Glyph.Doc, FileKind.Text => Glyph.Code, FileKind.Picture => Glyph.Image, _ => Glyph.Share };
 
-    /// <summary>指上去垫一层淡淡的颜色。</summary>
+    /// <summary>指上去垫一层淡淡的颜色，0.12 秒过渡。</summary>
     public static T Hovers<T>(this T row) where T : Grid
     {
         var shade = new Border { Background = Worn.Brush(Use.SideInk), Opacity = 0, CornerRadius = new CornerRadius(Math.Min(Worn.Skin.Radius, 7)), Margin = new Thickness(8, 0.5, 8, 0.5), IsHitTestVisible = false };
         row.Children.Add(shade);
-        row.PointerEntered += (_, _) => shade.Opacity = 0.05;
-        row.PointerExited += (_, _) => shade.Opacity = 0;
+        row.PointerEntered += (_, _) => Motion.ToOpacity(shade, 0.05, Motion.HoverMs);
+        row.PointerExited += (_, _) => Motion.ToOpacity(shade, 0, Motion.HoverMs);
         return row;
     }
 

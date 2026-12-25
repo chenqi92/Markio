@@ -123,6 +123,7 @@ internal sealed partial class CodeView
     private void Hear()
     {
         if (isGone || isClearing) return;
+        ClearFlash();
         input.Heard(box.Text);
         if (!editor.IsComposing) Settle();
         else Later();
@@ -181,6 +182,7 @@ internal sealed partial class CodeView
     private bool Key(VirtualKey key)
     {
         if (editor.IsComposing || key == Taken) return false;
+        ClearFlash();
         var (isCtrl, isShift, isAlt) = (IsHeld(VirtualKey.Control), IsHeld(VirtualKey.Shift), IsHeld(VirtualKey.Menu));
         if (isAlt) return false;
         CaretStep? step = key switch
@@ -270,6 +272,7 @@ internal sealed partial class CodeView
 
     private void Down(object sender, PointerRoutedEventArgs args)
     {
+        ClearFlash();
         var point = args.GetCurrentPoint(paper);
         var (row, x) = Spot(point.Position);
         var place = layout.Place(row, x);

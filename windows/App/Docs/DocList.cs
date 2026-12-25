@@ -56,6 +56,7 @@ internal sealed partial class DocList : IPane
             Section.OfTag tag => "#" + tag.Name,
             _ => "文档",
         };
+        Bar.Badge = section is Section.OfBook b && model.BookOf(b.Id) is { } volume ? new CoverView(volume, 20) : null;
         if (syncSettings is not null)
         {
             syncSettings.Visibility = section is Section.OfPlace p && model.PlaceOf(p.Id) is { Origin.IsRemote: true }

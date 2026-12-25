@@ -273,7 +273,7 @@ public sealed class Sweeping
         {
             var card = same.First().Card;
             var key = $"{card.Place}/{card.Path}";
-            return new SweepFile(key, new Where(card.Place, card.Path), card.Id, [.. same.Select(one => new SweepLine($"{key}:{one.Range?.Start ?? -1}", one.Range ?? default, one.Snippet, one.Marks))]);
+            return new SweepFile(key, new Where(card.Place, card.Path), card.Id, [.. same.Select(one => new SweepLine($"{key}:{one.JumpRange?.Start ?? -1}", one.JumpRange ?? default, one.Snippet, one.Marks))]);
         })];
     }
 

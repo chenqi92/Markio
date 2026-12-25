@@ -54,6 +54,9 @@ internal sealed partial class PageView : Grid, ISurface
     /// <summary>点了一张手写，要接着写。</summary>
     public Action<string> OpenInk { get; init; } = _ => { };
 
+    /// <summary>点了正文里的图，放大看。</summary>
+    public Action<string> OpenPhoto { get; init; } = _ => { };
+
     /// <summary>粘贴了别的东西，不是字。返回假就是不认识。</summary>
     public Func<DataPackageView, Task<bool>> Take { get; init; } = _ => Task.FromResult(false);
 
@@ -88,7 +91,7 @@ internal sealed partial class PageView : Grid, ISurface
         }.Named(editor.Card.Name);
         dresser = new Dresser(box.Document);
         places = new Places(box.Document, () => editor.Sheet);
-        art = new LineArt(editor, under, over, places) { Check = editor.Check, OpenInk = target => OpenInk(target) };
+        art = new LineArt(editor, under, over, places) { Check = editor.Check, OpenInk = target => OpenInk(target), OpenPhoto = target => OpenPhoto(target) };
         lights = Boxes.On(lit);
         foreach (var layer in (UIElement[])[under, lit, glow, box, over]) Children.Add(layer);
         SizeChanged += (_, args) => Clip = new RectangleGeometry { Rect = new(default, args.NewSize) };
@@ -138,7 +141,11 @@ internal sealed partial class PageView : Grid, ISurface
     }
 
     /// <summary>撤走。编辑器还开着，新的一张已经在用它了，旧的这张不许再碰。</summary>
-    public void Leave() => isGone = true;
+    public void Leave()
+    {
+        isGone = true;
+        ClearFlash();
+    }
 
     /// <summary>光标在不在这张纸上。窗口切到后面去的时候也算。</summary>
     public bool IsWriting => box.XamlRoot is { } root && ReferenceEquals(FocusManager.GetFocusedElement(root), box);
@@ -331,15 +338,48 @@ internal sealed partial class PageView : Grid, ISurface
         if (scroll is null || range.End > editor.Draft.Text.Length) return;
         var (top, bottom) = (places.Baseline(range.Start) - editor.Page.LineHeight, places.Baseline(range.End) + editor.Page.LineHeight);
         var (from, to) = (scroll.VerticalOffset, scroll.VerticalOffset + scroll.ViewportHeight);
-        if (top < from || bottom > to) scroll.ChangeView(null, Math.Max(0, top - scroll.ViewportHeight * 0.25), null, false);
+        if (top < from || bottom > to) Motion.ChangeView(scroll, null, Math.Max(0, top - scroll.ViewportHeight * 0.25));
     });
+
+    public void Jump(Span range, bool isSection, Action? landed = null)
+    {
+        StopJump();
+        kept = isSection ? range.Start : null;
+        After(() =>
+        {
+            if (scroll is null || range.End > editor.Draft.Text.Length) return;
+            double goal;
+            if (isSection)
+            {
+                var row = editor.Sheet.Rows[editor.Sheet.At(Math.Min(range.Start, editor.Draft.Text.Length))];
+                goal = range.Start <= 0 ? 0 : range.Start <= row.Start ? art.Top(row) : LineTop(range.Start, row);
+            }
+            else
+            {
+                var (top, bottom) = (places.Baseline(range.Start) - editor.Page.LineHeight, places.Baseline(range.End) + editor.Page.LineHeight);
+                var (from, to) = (scroll.VerticalOffset, scroll.VerticalOffset + scroll.ViewportHeight);
+                goal = top < from || bottom > to ? Math.Max(0, top - scroll.ViewportHeight * 0.25) : scroll.VerticalOffset;
+            }
+            goal = Math.Clamp(goal, 0, Math.Max(0, scroll.ScrollableHeight));
+            cancelJump = Motion.SmoothScroll(
+                scroll.VerticalOffset,
+                goal,
+                scroll.ViewportHeight,
+                y => scroll.ChangeView(null, Math.Max(0, y), null, true),
+                () =>
+                {
+                    cancelJump = null;
+                    landed?.Invoke();
+                });
+        });
+    }
 
     public void Center(int place) => After(() =>
     {
         if (place > editor.Draft.Text.Length) return;
         kept = null;
         var to = Math.Max(0, places.Baseline(place) - editor.Page.LineHeight / 2 - scroll!.ViewportHeight * Editor.Steady);
-        if (Math.Abs(to - scroll.VerticalOffset) > 1) scroll.ChangeView(null, to, null, false);
+        if (Math.Abs(to - scroll.VerticalOffset) > 1) Motion.ChangeView(scroll, null, to);
     });
 
     public void Dim(Span? focus)
@@ -382,6 +422,7 @@ internal sealed partial class PageView : Grid, ISurface
         if (isGone) return;
         var (now, old, text) = (Read(), shown, editor.Draft.Text);
         if (now == old) return;
+        ClearFlash();
         (shown, kept) = (now, null);
         if (old.Length != text.Length) return;
         var head = old.AsSpan().CommonPrefixLength(now);
@@ -453,24 +494,70 @@ internal sealed partial class PageView : Grid, ISurface
     // 从别处跳过来的，亮一下
 
     private Span? lamp;
+    private Action? cancelJump, cancelFlash;
+
+    private void StopJump()
+    {
+        var cancel = cancelJump;
+        cancelJump = null;
+        cancel?.Invoke();
+    }
+
+    public void ClearFlash()
+    {
+        StopJump();
+        lamp = null;
+        var cancel = cancelFlash;
+        cancelFlash = null;
+        cancel?.Invoke();
+        glow.Children.Clear();
+    }
 
     public void Flash(Span range)
     {
+        cancelFlash?.Invoke();
+        cancelFlash = null;
         lamp = range;
         After(() =>
         {
             if (lamp != range || range.End > editor.Draft.Text.Length) return;
             glow.Children.Clear();
-            // 一行一行来，空行、行尾的换行符不亮。
-            for (var (at, text) = (range.Start, editor.Draft.Text); at < range.End && glow.Children.Count < 60;)
+            var lineIndex = editor.Draft.Lines.LineAt(Math.Clamp(range.Start, 0, editor.Draft.Text.Length));
+            var lineRange = editor.Draft.Lines.Range(lineIndex);
+            var trimmedEnd = lineRange.Start + editor.Draft.Words(lineRange).TrimEnd('\r', '\n').Length;
+            var isWholeLine = range.Start <= lineRange.Start && range.End >= trimmedEnd && trimmedEnd > lineRange.Start;
+            if (isWholeLine)
             {
-                var stop = text.IndexOf('\n', at, range.End - at) is >= 0 and var found ? found : range.End;
-                if (!text.AsSpan(at, stop - at).IsWhiteSpace()) foreach (var (left, right, baseline) in places.Pieces(new Text.Span(at, stop))) Boxes.Glow(glow, left - 3, baseline - editor.Page.Size * 1.12, right - left + 6, editor.Page.Size * 1.5);
-                at = stop + 1;
+                var row = editor.Sheet.Rows[editor.Sheet.At(Math.Min(range.Start, editor.Draft.Text.Length))];
+                var topY = art.Top(row) + row.Look.SpaceAbove;
+                var lastY = row.Length > 1 ? places.Baseline(row.End - 1) : places.Baseline(row.Start);
+                var bottomY = lastY + row.Look.Height - row.Look.Baseline;
+                var leftX = editor.Page.Margin + row.Look.Edge - 4;
+                var width = Math.Max(24, editor.Page.Width - row.Look.Edge + 8);
+                Boxes.Glow(glow, leftX, topY, width, Math.Max(editor.Page.Size * 1.4, bottomY - topY));
             }
-            Boxes.Fade(glow, () =>
+            else
             {
-                if (lamp == range) glow.Children.Clear();
+                // 一行一行来，空行、行尾的换行符不亮。
+                for (var (at, text) = (range.Start, editor.Draft.Text); at < range.End && glow.Children.Count < 60;)
+                {
+                    var stop = text.IndexOf('\n', at, range.End - at) is >= 0 and var found ? found : range.End;
+                    if (!text.AsSpan(at, stop - at).IsWhiteSpace())
+                    {
+                        foreach (var (left, right, baseline) in places.Pieces(new Text.Span(at, stop)))
+                        {
+                            Boxes.Glow(glow, left - 3, baseline - editor.Page.Size * 1.12, right - left + 6, editor.Page.Size * 1.5);
+                        }
+                    }
+                    at = stop + 1;
+                }
+            }
+            cancelFlash = Boxes.Flash(glow, () =>
+            {
+                if (lamp != range) return;
+                lamp = null;
+                cancelFlash = null;
+                glow.Children.Clear();
             });
         });
     }
@@ -574,6 +661,7 @@ internal sealed partial class PageView : Grid, ISurface
         box.AddHandler(PointerWheelChangedEvent, new PointerEventHandler((_, args) =>
         {
             kept = null;
+            ClearFlash();
             if (!args.KeyModifiers.HasFlag(VirtualKeyModifiers.Control)) return;
             args.Handled = true;
             Zoomed(Math.Sign(args.GetCurrentPoint(this).Properties.MouseWheelDelta));
@@ -608,6 +696,7 @@ internal sealed partial class PageView : Grid, ISurface
         // 正打着拼音，回车、退格、上下都是输入法的。
         if (editor.IsComposing || key == Taken) return false;
         kept = null;
+        ClearFlash();
         var with = (IsHeld(VirtualKey.Control) ? VirtualKeyModifiers.Control : 0) | (IsHeld(VirtualKey.Shift) ? VirtualKeyModifiers.Shift : 0) | (IsHeld(VirtualKey.Menu) ? VirtualKeyModifiers.Menu : 0);
         if (with == 0 && Peek(key)) return true;
         switch (key)
@@ -669,6 +758,7 @@ internal sealed partial class PageView : Grid, ISurface
     private void Down(PointerRoutedEventArgs args)
     {
         (isPressed, LastPoint, kept) = (true, args.GetCurrentPoint(this).Position, null);
+        ClearFlash();
         if (!editor.IsSlip && args.KeyModifiers.HasFlag(VirtualKeyModifiers.Control) && GoalAt(LastPoint) is { } goal) After(() => Follow(goal));
     }
 

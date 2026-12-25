@@ -38,8 +38,19 @@ public interface ISurface
     /// <summary>标出找到的几处，<paramref name="now"/> 是停在第几处。</summary>
     void Mark(IReadOnlyList<Span> ranges, int? now) { }
 
+    /// <summary>跳到这一处：离得远先跳到差 0.6 屏，再在 0.32 秒内滑到位，停稳后叫 <paramref name="landed"/>。</summary>
+    void Jump(Span range, bool isSection, Action? landed = null)
+    {
+        if (isSection) Turn(range.Start);
+        else Show(range);
+        landed?.Invoke();
+    }
+
     /// <summary>从别处跳过来的，这一段亮一下，看得见说的是哪里。</summary>
     void Flash(Span range) { }
+
+    /// <summary>一打字、一滚就立刻撤掉高亮和滑动。</summary>
+    void ClearFlash() { }
 }
 
 /// <summary>一篇正开着的文档。文字以 <see cref="Draft"/> 为准，屏幕上改了什么就告诉它，它说怎么涂就怎么涂。只在界面线程上用。</summary>
@@ -135,6 +146,7 @@ public sealed partial class Editor
         deafen = model.Listen(Doc, () => _ = model.Attempt(CatchUp));
         model.Changed += Look;
         model.Hold(this);
+        if (!Draft.IsPlain && size <= Long) Headings = Analysis.Analyze(text).Headings;
         Outline();
         if (rescue is not null) _ = model.Attempt(() => Resume(opened));
     }
@@ -340,6 +352,8 @@ public sealed partial class Editor
             Carets = new Carets(Carets.All.Select(it => new Carets.Caret(trail.Place(it.Anchor), trail.Place(it.Head))), Carets.Main);
         }
         Follow(edits);
+        surface?.ClearFlash();
+        code?.ClearFlash();
         code?.Rewrite(edits.ToList(), Carets);
         Finding.Edited(edits);
     }
@@ -463,13 +477,13 @@ public sealed partial class Editor
     {
         var most = Draft.Length;
         var here = new Span(Math.Min(range.Start, most), Math.Min(range.End, most));
+        var flash = isAfter ? (Span?)null : FlashRange(here, isSection);
         if (IsCoding && code is not null)
         {
             Carets = Draft.Sound(new Carets([isAfter ? Span.At(here.End) : here]));
             code.Hold(Carets);
-            if (isSection) code.Turn(here.Start);
-            else code.Show(here);
-            if (!isSection && !here.IsEmpty) code.Flash(here);
+            var activeCode = code;
+            activeCode.Jump(here, isSection, flash is { IsEmpty: false } lit ? () => activeCode.Flash(lit) : null);
             Settle();
         }
         if (surface is null)
@@ -478,9 +492,26 @@ public sealed partial class Editor
             return;
         }
         surface.Rewrite([], Span.At(isAfter ? here.End : here.Start));
-        if (isSection) surface.Turn(here.Start);
-        else surface.Show(here);
-        if (!isSection && !here.IsEmpty) surface.Flash(here);
+        var activeSurface = surface;
+        activeSurface.Jump(here, isSection, flash is { IsEmpty: false } pageLit ? () => activeSurface.Flash(pageLit) : null);
+    }
+
+    /// <summary>标题和待办亮整行，只有落点没有长度的也亮整行；搜到的具体词只亮那几个字。</summary>
+    private Span FlashRange(Span here, bool isSection)
+    {
+        if (Draft.Length == 0) return default;
+        var lineIndex = Draft.Lines.LineAt(Math.Clamp(here.Start, 0, Draft.Length));
+        var lineRange = Draft.Lines.Range(lineIndex);
+        var lineWords = Draft.Words(lineRange).TrimEnd('\r', '\n');
+        var trimmedLine = new Span(lineRange.Start, lineRange.Start + lineWords.Length);
+        if (isSection || here.IsEmpty) return trimmedLine;
+        var trimmed = lineWords.TrimStart();
+        var isHeadingOrTask = trimmed.StartsWith('#')
+            || trimmed.StartsWith("- [ ]", StringComparison.Ordinal)
+            || trimmed.StartsWith("- [x]", StringComparison.OrdinalIgnoreCase)
+            || trimmed.StartsWith("* [ ]", StringComparison.Ordinal)
+            || trimmed.StartsWith("* [x]", StringComparison.OrdinalIgnoreCase);
+        return isHeadingOrTask ? trimmedLine : here;
     }
 
     /// <param name="isFresh">刚写上去的。撤销、重做回来的不算，不再问要连哪一篇。</param>

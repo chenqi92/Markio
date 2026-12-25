@@ -6,7 +6,7 @@ public sealed class Chores(AppModel model)
     private readonly Dictionary<(DocId, int), CancellationTokenSource> ticked = [];
 
     /// <summary>停多久才算数。</summary>
-    internal TimeSpan Grace { get; set; } = TimeSpan.FromSeconds(1.5);
+    internal TimeSpan Grace { get; set; } = TimeSpan.FromSeconds(1.6);
 
     public event Action? Changed;
 

@@ -12,6 +12,7 @@ internal sealed partial class Bar : Grid
     public const double Tall = 52;
 
     private readonly TextBlock title;
+    private readonly Border badge = new() { VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed, Margin = new Thickness(0, 0, 10, 0) };
     private readonly StackPanel lead = new() { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
     private readonly StackPanel actions = new() { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Spacing = 2 };
     private readonly Grid middle = new() { Margin = new Thickness(0, 0, 8, 0) };
@@ -21,20 +22,31 @@ internal sealed partial class Bar : Grid
         (Height, VerticalAlignment, Padding) = (Tall, VerticalAlignment.Top, new Thickness(20, 0, 10, 0));
         title = Make.Words(name, Voice.Heading, 17, Math.Max(500, Worn.Skin.Type.HeadingWeight), Use.Heading);
         AutomationProperties.SetHeadingLevel(title, AutomationHeadingLevel.Level1);
+        var heading = Make.Line("Auto,*", 0, badge, title);
         foreach (var button in buttons) actions.Children.Add(button);
         ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        SetColumn(title, 1);
+        SetColumn(heading, 1);
         SetColumn(middle, 1);
         SetColumn(actions, 2);
-        foreach (var one in (UIElement[])[lead, title, middle, actions]) Children.Add(one);
+        foreach (var one in (UIElement[])[lead, heading, middle, actions]) Children.Add(one);
     }
 
     public string Title
     {
         get => title.Text;
         set => title.Text = value;
+    }
+
+    /// <summary>标题左边的小配图（如文集目录页的小封面）。</summary>
+    public UIElement? Badge
+    {
+        set
+        {
+            badge.Child = value;
+            badge.Visibility = value is null ? Visibility.Collapsed : Visibility.Visible;
+        }
     }
 
     /// <summary>题目和右边按钮中间的一排，照剩下多宽摆几个。</summary>

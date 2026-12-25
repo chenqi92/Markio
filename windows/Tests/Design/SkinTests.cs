@@ -62,6 +62,29 @@ public class SkinTests
     }
 
     [Fact]
+    public void 全部主题与封面画法书名对比度均达标()
+    {
+        var art = new CoverArt(File.ReadAllText(Path.Combine(Skins.Root, "design", "covers.json")));
+        Assert.NotEmpty(art.Styles);
+        foreach (var (file, skin) in Skins.All)
+        {
+            foreach (var isDark in (bool[])[false, true])
+            {
+                var look = new Look(skin, isDark);
+                foreach (var style in art.Styles)
+                {
+                    for (var book = 0; book < 12; book++)
+                    {
+                        var (ink, ground) = CoverContrast.TitlePair(art, look, style, book);
+                        var contrast = ink.Contrast(ground);
+                        Assert.True(contrast >= CoverContrast.LeastRatio, $"{file} {(isDark ? "夜里" : "白天")} {style}#{book} 书名对比度只有 {contrast:0.00}");
+                    }
+                }
+            }
+        }
+    }
+
+    [Fact]
     public void 图标都解得开而且在格子里()
     {
         var all = typeof(Glyph).GetFields().Where(it => it.FieldType == typeof(Glyph)).ToList();

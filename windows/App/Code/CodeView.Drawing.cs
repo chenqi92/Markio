@@ -192,7 +192,19 @@ internal sealed partial class CodeView
             Cover(marks[at], rows, shift, at == markAt ? now : mark, isLine: false);
             if (at == markAt) Cover(marks[at], rows, shift, Worn.Brush(Use.Accent), isLine: false, isUnder: true);
         }
-        if (lamp is { } lit && lit.End >= seen.Start && lit.Start <= seen.End) Cover(lit, rows, shift, now, isLine: false);
+        if (lamp is { } lit && lampAlpha > 0.01 && lit.End >= seen.Start && lit.Start <= seen.End)
+        {
+            var lineIndex = editor.Draft.Lines.LineAt(Math.Clamp(lit.Start, 0, editor.Draft.Length));
+            var lineRange = editor.Draft.Lines.Range(lineIndex);
+            var trimmedEnd = lineRange.Start + editor.Draft.Words(lineRange).TrimEnd('\r', '\n').Length;
+            var isWholeLine = lit.Start <= lineRange.Start && lit.End >= trimmedEnd && trimmedEnd > lineRange.Start;
+            var flashBrush = Worn.Brush(Worn.Look[Use.Mark].Faded(lampAlpha));
+            if (isWholeLine)
+            {
+                for (var at = 0; at < rows.Count; at++) if (rows[at].Line == lineIndex) boxes.Put(0, at * High - shift, Wide, High, flashBrush);
+            }
+            else Cover(lit, rows, shift, flashBrush, isLine: false);
+        }
         foreach (var caret in carets.All)
         {
             if (!caret.Range.IsEmpty && caret.Range.End >= seen.Start && caret.Range.Start <= seen.End) Cover(caret.Range, rows, shift, sel, isLine: true);

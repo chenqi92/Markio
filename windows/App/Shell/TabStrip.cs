@@ -75,8 +75,8 @@ internal sealed partial class TabStrip : Grid
         {
             if (!on.IsLoaded) return;
             var left = on.TransformToVisual(cells).TransformPoint(default).X;
-            if (left < scroll.HorizontalOffset) scroll.ChangeView(left, null, null);
-            else if (left + on.ActualWidth > scroll.HorizontalOffset + scroll.ViewportWidth) scroll.ChangeView(left + on.ActualWidth - scroll.ViewportWidth, null, null);
+            if (left < scroll.HorizontalOffset) Motion.ChangeView(scroll, left, null);
+            else if (left + on.ActualWidth > scroll.HorizontalOffset + scroll.ViewportWidth) Motion.ChangeView(scroll, left + on.ActualWidth - scroll.ViewportWidth, null);
         });
     }
 
@@ -139,7 +139,7 @@ internal sealed partial class TabCell : Grid
     private readonly TabStrip strip;
     private readonly AppModel model;
     private readonly Hands hands;
-    private readonly Border ground = new(), mark = new() { Width = 20, Height = 20, VerticalAlignment = VerticalAlignment.Center };
+    private readonly Border ground = new(), hover = new() { Background = Worn.Brush(Use.Ink), Opacity = 0, IsHitTestVisible = false }, mark = new() { Width = 20, Height = 20, VerticalAlignment = VerticalAlignment.Center };
     private readonly Rectangle edge = Make.Upright(Use.Line);
     private readonly ContentControl face = new() { IsTabStop = false, VerticalAlignment = VerticalAlignment.Center };
     private readonly TranslateTransform slide = new();
@@ -160,6 +160,7 @@ internal sealed partial class TabCell : Grid
         ground.Child = line;
         edge.HorizontalAlignment = HorizontalAlignment.Right;
         Children.Add(ground);
+        Children.Add(hover);
         Children.Add(edge);
         AutomationProperties.SetAutomationControlType(this, Microsoft.UI.Xaml.Automation.Peers.AutomationControlType.TabItem);
         PointerEntered += (_, _) => Over(true);
@@ -187,6 +188,8 @@ internal sealed partial class TabCell : Grid
         var now = (tab, isOn, hint, isOver, editor?.Trouble is not null, editor is { IsSaved: false }, Worn.Look);
         if (now.Equals(shown)) return;
         shown = now;
+        hover.Background = Worn.Brush(Use.Ink);
+        Motion.ToOpacity(hover, isOver && !isOn ? 0.05 : 0, Motion.HoverMs);
         ground.Background = Worn.Brush(isOn ? Worn.Look[Use.Page] : Tone.White.Faded(0));
         edge.Margin = isOn ? default : new Thickness(0, 9, 0, 9);
         var name = Make.Words(tab.Name, Voice.Ui, 13, isOn ? 600 : 400, isOn ? Use.Ink : Use.Ink2);

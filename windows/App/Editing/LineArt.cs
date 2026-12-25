@@ -36,6 +36,9 @@ internal sealed class LineArt(Editor editor, Canvas below, Canvas above, Places 
     /// <summary>点了手写。</summary>
     public Action<string> OpenInk { get; init; } = _ => { };
 
+    /// <summary>点了正文里的图，放大看。</summary>
+    public Action<string> OpenPhoto { get; init; } = _ => { };
+
     private double Size => page.Size;
     private double Left => page.Margin;
     private double Right => page.Margin + page.Width;
@@ -338,8 +341,29 @@ internal sealed class LineArt(Editor editor, Canvas below, Canvas above, Places 
                 }, left, top);
                 return;
             case { } sight:
-                over.Put(new Border { Width = picture.Width, Height = picture.Height, CornerRadius = corner, IsHitTestVisible = false, Background = new ImageBrush { ImageSource = Images.Of(sight), Stretch = Stretch.Fill } }, left, top)
-                    .Named(picture.Label.Length > 0 ? picture.Label : "图片");
+                var photoLabel = picture.Label.Length > 0 ? picture.Label : "图片";
+                Border? photo = null;
+                var bitmap = Images.Of(sight, out var isReady, () =>
+                {
+                    if (photo is { } readyPhoto) Motion.ToOpacity(readyPhoto, 1, Motion.ImageFadeMs, from: 0);
+                });
+                if (!isReady) under.Slab(left, top, left + picture.Width, top + picture.Height, page[Use.Sunk], corner);
+                var photoBox = photo = new Border
+                {
+                    Width = picture.Width,
+                    Height = picture.Height,
+                    CornerRadius = corner,
+                    Opacity = isReady ? 1 : 0,
+                    Background = new ImageBrush { ImageSource = bitmap, Stretch = Stretch.Fill },
+                };
+                over.Put(new Flat(photoBox, $"{photoLabel}，点开看大图", () => OpenPhoto(picture.Target))
+                {
+                    Width = picture.Width,
+                    Height = picture.Height,
+                    CornerRadius = corner,
+                    IsTabStop = false,
+                    AllowFocusOnInteraction = false,
+                }, left, top);
                 break;
             // 附件还没取到这台设备上：点一下就取，取着的时候再点就不取了。
             case null when picture.IsLater:

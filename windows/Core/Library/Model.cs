@@ -182,9 +182,13 @@ public sealed record Moved(string Path, int Links);
 
 /// <summary>搜到、引用到的一处。</summary>
 /// <param name="Snippet">命中的那一段，<paramref name="Marks"/> 是要标出来的地方。</param>
-/// <param name="Range">这一段在原文的哪里，跳过去用。只有题目对得上时没有。</param>
-public sealed record Found(DocCard Card, string Snippet, Values<Span> Marks, Span? Range)
+/// <param name="Range">这一段在原文的哪里。只有题目对得上时没有。</param>
+/// <param name="WordRange">命中词在原文里的精确位置，跳过去时优先落在它上面。</param>
+public sealed record Found(DocCard Card, string Snippet, Values<Span> Marks, Span? Range, Span? WordRange = null)
 {
+    /// <summary>跳过去时用的位置：有精确命中词就用词的位置，没有就回退到整段。</summary>
+    public Span? JumpRange => WordRange ?? Range;
+
     /// <summary>这一段全部的字，和照整篇洗过的那一份。</summary>
     internal (string Text, string? Sent)? Whole { get; init; }
 

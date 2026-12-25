@@ -47,9 +47,13 @@ internal sealed partial class OutlineView : Grid
         if (now.Equals(shown)) return;
         shown = now;
         headings.Children.Clear();
-        links.Margin = new Thickness(0, all.Count > 0 ? 16 : 0, 0, 0);
-        if (all.Count == 0) return;
+        links.Margin = new Thickness(0, 16, 0, 0);
         headings.Children.Add(Title("大纲"));
+        if (all.Count == 0)
+        {
+            headings.Children.Add(Make.Words("还没有标题", Voice.Ui, 13, use: Use.Ink3).With(it => it.Margin = new Thickness(8, 2, 8, 4)));
+            return;
+        }
         var least = all.Min(one => one.Level);
         for (var index = 0; index < all.Count; index++)
         {
@@ -95,7 +99,7 @@ internal sealed partial class OutlineView : Grid
             words.TextHighlighters.Add(DocRows.Marked(link.Marks.Where(it => it.End <= link.Snippet.Length)));
             links.Children.Add(new Flat(Make.Column(2, name, words).With(it => it.Margin = new Thickness(8, 5, 8, 6)), $"{link.Card.Name}：{link.Snippet}", () =>
             {
-                editor.Model.Show(link.Card.Id, link.Range);
+                editor.Model.Show(link.Card.Id, link.JumpRange);
                 done();
             }) { HorizontalAlignment = HorizontalAlignment.Stretch, AllowFocusOnInteraction = false });
         }

@@ -21,8 +21,9 @@ internal sealed partial class CoverView : Canvas
         unit = width / 100;
         (Width, Height) = (width, Math.Round(CoverArt.Height * scale));
         Clip = new RectangleGeometry { Rect = new Windows.Foundation.Rect(0, 0, Width, Height) };
-        foreach (var mark in Worn.Covers.Marks(this.look.Skin.Slot.Cover, book.Color)) Children.Add(Draw(mark, color, scale));
-        Print(book, color);
+        var marks = Worn.Covers.Marks(this.look.Skin.Slot.Cover, book.Color);
+        foreach (var mark in marks) Children.Add(Draw(mark, color, scale));
+        Print(book, color, marks);
     }
 
     private Path Draw(CoverArt.Mark mark, Tone color, double scale)
@@ -58,45 +59,48 @@ internal sealed partial class CoverView : Canvas
         return new RectangleGeometry { Rect = new Windows.Foundation.Rect(left, top, dots.Max(it => it.X) * scale - left, dots.Max(it => it.Y) * scale - top) };
     }
 
-    /// <summary>书名印在哪里、多大，跟着封面的画法走。</summary>
-    private void Print(Book book, Tone color)
+    /// <summary>书名印在哪里、多大，跟着封面的画法走；墨色按封面矢量数据算，保证与底色对比度不低于 4.5。</summary>
+    private void Print(Book book, Tone color, IReadOnlyList<CoverArt.Mark> marks)
     {
-        var (ink, paper, high) = (look[Use.CoverInk], look[Use.CoverPaper], Height / unit);
-        switch (look.Skin.Slot.Cover)
+        var (style, high) = (look.Skin.Slot.Cover, Height / unit);
+        var (spot, preferred) = CoverContrast.TitleLayout(style);
+        var on = CoverContrast.TitleInk(marks, spot, preferred, color, look);
+        switch (style)
         {
             case "thread":
                 // 每个字一格，不管哪种字体都不会撑出书签。
                 var letters = Letters(book.Name, 8);
                 var size = Math.Min(12.5, 78 / (letters.Count * 1.18));
                 var top = 8.67 + (89.33 - letters.Count * size * 1.18) / 2;
-                for (var at = 0; at < letters.Count; at++) Put(letters[at], 8.67, top + at * size * 1.18, 22.67, size, 600, ink, TextAlignment.Center);
+                for (var at = 0; at < letters.Count; at++) Put(letters[at], 8.67, top + at * size * 1.18, 22.67, size, 600, on, TextAlignment.Center);
                 break;
             case "exercise":
                 var words = Letters(book.Name, 5);
-                for (var at = 0; at < words.Count; at++) Put(words[at], 15 + at * 14.27, 38.67 + (16.67 - 12 * 1.18) / 2, 14.27, 12, 400, ink, TextAlignment.Center);
+                for (var at = 0; at < words.Count; at++) Put(words[at], 15 + at * 14.27, 38.67 + (16.67 - 12 * 1.18) / 2, 14.27, 12, 400, on, TextAlignment.Center);
                 break;
             case "glaze":
-                Put(book.Name, 4, high - 9.4 - 11 * 1.18, 92, 11, 500, ink, TextAlignment.Center, spacing: 60);
+                Put(book.Name, 4, high - 9.4 - 11 * 1.18, 92, 11, 500, on, TextAlignment.Center, spacing: 60);
                 break;
             case "photogram":
-                Put(book.Name, 7, high - 3.6 - 10.5 * 1.18, 86, 10.5, 500, paper, spacing: 60);
+                Put(book.Name, 7, high - 3.6 - 10.5 * 1.18, 86, 10.5, 500, on, spacing: 60);
                 break;
             case "plate":
-                var on = color.Luminance > 0.18 ? ink : paper;
-                Put(book.Count.ToString("000"), 11.3, 16.5, 60, 9.3, 500, on, voice: Voice.Mono);
+                var countOn = CoverContrast.TitleInk(marks, new Outline.Dot(30, 30), Use.CoverInk, color, look);
+                Put(book.Count.ToString("000"), 11.3, 16.5, 60, 9.3, 500, countOn, voice: Voice.Mono);
                 Put(book.Name, 11.5, high - 14 - 13.5 * 1.18, 80, 13.5, 650, on);
                 break;
             case "cloth":
                 var cloth = book.Name.Length > 8 ? 14 : 19;
-                Put(book.Lines(74.0 / cloth), 16, 13, 76, cloth, 800, paper, lines: 3);
+                Put(book.Lines(74.0 / cloth), 16, 13, 76, cloth, 800, on, lines: 3);
                 break;
             case "block":
-                Put(book.Glyph, 9, 6, 88, 52, 800, ink);
-                Put(book.Name, 11, high - 10 - 15 * 1.18, 81, 15, 700, ink);
+                var glyphOn = CoverContrast.TitleInk(marks, new Outline.Dot(45, 55), Use.CoverInk, color, look);
+                Put(book.Glyph, 9, 6, 88, 52, 800, glyphOn);
+                Put(book.Name, 11, high - 10 - 15 * 1.18, 81, 15, 700, on);
                 break;
             default:
                 Put(book.Glyph, 12, 15, 86, 50, 800, color);
-                Put(book.Name, 13, high - 12 - 11.5 * 1.18, 77, 11.5, 600, ink);
+                Put(book.Name, 13, high - 12 - 11.5 * 1.18, 77, 11.5, 600, on);
                 break;
         }
     }

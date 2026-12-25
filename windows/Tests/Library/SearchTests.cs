@@ -75,6 +75,8 @@ public class SearchTests : LibraryBench
         var hit = Assert.Single(await desk.Library.Search("茶叶一"));
         Assert.Equal("茶叶一", Cut(hit.Snippet, hit.Marks[0]));
         Assert.Contains("**茶叶**一斤", Cut(text, hit.Range!.Value));
+        Assert.NotNull(hit.WordRange);
+        Assert.Equal("**茶叶**一", Cut(text, hit.JumpRange!.Value));
     }
 
     [Fact]

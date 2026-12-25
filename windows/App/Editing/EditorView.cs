@@ -36,6 +36,7 @@ internal sealed partial class EditorView : IPane
     private FindBar? find;
     private OutlineView? beside;
     private OfferLine? offer;
+    private LightboxView? lightbox;
     private bool isLeft, isBegun, isCodeLeading;
 
     /// <summary>现在铺着的是哪一种。窄的时候说是对照，铺的只有源码。</summary>
@@ -207,7 +208,7 @@ internal sealed partial class EditorView : IPane
 
     private void NewPage(Editor own)
     {
-        var made = page = new PageView(own) { Follow = Follow, OpenInk = Continue, Take = Take, Peek = key => suggest?.Peek(key) == true, Zoomed = step => hands.Scale(Zoom.Next(hands.Memory.Zoom, step)) };
+        var made = page = new PageView(own) { Follow = Follow, OpenInk = Continue, OpenPhoto = ShowLightbox, Take = Take, Peek = key => suggest?.Peek(key) == true, Zoomed = step => hands.Scale(Zoom.Next(hands.Memory.Zoom, step)) };
         suggest = new ChoiceList(own, made);
         paper.Children.Add(made);
         paper.Children.Add(suggest);
@@ -361,9 +362,39 @@ internal sealed partial class EditorView : IPane
         }
     }
 
-    /// <summary>退出键：卡片正写着的先停下，已经出来的字留着；没在写的收起来。查找那一条开着就关上。</summary>
+    private void ShowLightbox(string target)
+    {
+        if (editor is not { } own) return;
+        CloseLightbox(restoreFocus: false);
+        var items = new List<LightboxView.Item>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var row in own.Sheet.Rows)
+        {
+            if (row.Look.Picture is not { Height: > 0 } pic || !seen.Add(pic.Target)) continue;
+            if (own.Pictures.Find(pic.Target) is { Ink: null } sight) items.Add(new LightboxView.Item(pic.Target, pic.Label, sight));
+        }
+        if (items.Count == 0 && own.Pictures.Find(target) is { Ink: null } single) items.Add(new LightboxView.Item(target, "", single));
+        if (items.Count == 0) return;
+        var startIndex = Math.Max(0, items.FindIndex(it => it.Target == target));
+        lightbox = new LightboxView(items, startIndex, () => CloseLightbox(restoreFocus: true));
+        Grid.SetRowSpan(lightbox, 3);
+        Grid.SetColumnSpan(lightbox, 2);
+        Canvas.SetZIndex(lightbox, 50);
+        body.Children.Add(lightbox);
+    }
+
+    private void CloseLightbox(bool restoreFocus)
+    {
+        if (lightbox is not { } active) return;
+        lightbox = null;
+        body.Children.Remove(active);
+        if (restoreFocus) Write();
+    }
+
+    /// <summary>退出键：大图正开着先关掉；卡片正写着的先停下，已经出来的字留着；没在写的收起来。查找那一条开着就关上。</summary>
     public bool Escape()
     {
+        if (lightbox is { } openPhoto) return body.After(openPhoto.Dismiss);
         if (card is { } own) return body.After(() =>
         {
             if (own.Errand.IsRunning) own.Errand.Stop();
@@ -383,6 +414,7 @@ internal sealed partial class EditorView : IPane
     /// <summary>标签关了，编辑器由 <see cref="AppModel.CloseTabs"/> 收，这里只管撤走。</summary>
     public void Leave()
     {
+        CloseLightbox(restoreFocus: false);
         Unpin();
         TakeDown();
         Depart();

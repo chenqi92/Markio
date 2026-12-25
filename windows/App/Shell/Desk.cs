@@ -7,7 +7,6 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
-using Microsoft.UI.Xaml.Media.Animation;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.System;
 using Windows.UI.Core;
@@ -184,6 +183,7 @@ internal sealed partial class Desk : Grid
             View?.Reveal();
             return;
         }
+        var wasOnShelf = shown is Section.Shelf;
         shown = now;
         // 从树里点来的，键盘还留在树里，接着按上下键；换标签、关标签的，直接就能写。
         var isStaying = IsIn(Side) || quick is not null;
@@ -195,12 +195,16 @@ internal sealed partial class Desk : Grid
             middle.Children.Remove(pane.Body);
             pane = null;
         }
-        if (model.Doc is not { } doc) Open(model.Section switch
+        if (model.Doc is not { } doc)
         {
-            Section.Bin => new BinView(model),
-            Section.OfBook or Section.OfPlace or Section.OfTag or Section.All => new DocList(model, model.Section, hands.Adder),
-            _ => new ShelfView(model, hands.Adder),
-        });
+            IPane nextPane = model.Section switch
+            {
+                Section.Bin => new BinView(model),
+                Section.OfBook or Section.OfPlace or Section.OfTag or Section.All => new DocList(model, model.Section, hands.Adder),
+                _ => new ShelfView(model, hands.Adder),
+            };
+            Open(nextPane, slidesFromLeft: wasOnShelf && nextPane is DocList);
+        }
         else if (model.Known(doc) is { } card && FileNode.KindOf(card.File) == FileKind.Picture) Open(new PictureView(model, hands, card));
         else Open(doc, isWriting: !isStaying);
     }
@@ -212,11 +216,11 @@ internal sealed partial class Desk : Grid
         return false;
     }
 
-    private void Open(IPane next)
+    private void Open(IPane next, bool slidesFromLeft = false)
     {
         pane = next;
         middle.Children.Add(next.Body);
-        Appear(next.Body);
+        Motion.Appear(next.Body, slidesFromLeft);
         top.Child = next.Bar;
         if (!IsIn(Side)) rest.Focus(FocusState.Programmatic);
     }
@@ -262,18 +266,6 @@ internal sealed partial class Desk : Grid
             middle.Children.Remove(old.Body);
             old.Detach();
         }
-    }
-
-    /// <summary>换一页的时候，内容轻轻浮上来。系统里关了动画就不动。</summary>
-    private static void Appear(UIElement child)
-    {
-        if (!new Windows.UI.ViewManagement.UISettings().AnimationsEnabled) return;
-        var story = new Storyboard();
-        var fade = new DoubleAnimation { From = 0, To = 1, Duration = new Duration(TimeSpan.FromMilliseconds(160)) };
-        Storyboard.SetTarget(fade, child);
-        Storyboard.SetTargetProperty(fade, "Opacity");
-        story.Children.Add(fade);
-        story.Begin();
     }
 
     // 侧栏

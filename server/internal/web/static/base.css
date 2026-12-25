@@ -1,6 +1,8 @@
 /* 底子：重置、字、按钮、输入框、封面。颜色和字体全部来自主题的变量，这里不写死 */
-*{box-sizing:border-box;min-width:0}
-html{height:100%;-webkit-text-size-adjust:100%;scrollbar-color:color-mix(in srgb,var(--edge) 55%,transparent) transparent}
+*{box-sizing:border-box;min-width:0;scrollbar-width:thin;scrollbar-color:var(--scrollbar-thumb) var(--scrollbar-track)}
+html{height:100%;-webkit-text-size-adjust:100%;--scrollbar-thumb:color-mix(in srgb,var(--ink2,currentColor) 38%,transparent);--scrollbar-track:transparent}
+@media(prefers-contrast:more){html{--scrollbar-thumb:var(--ink,currentColor)}}
+@supports not (scrollbar-color:auto){*{scrollbar-width:auto}.tabs::-webkit-scrollbar{display:none}::-webkit-scrollbar{width:5px;height:5px}::-webkit-scrollbar-track,::-webkit-scrollbar-corner{background:var(--scrollbar-track)}::-webkit-scrollbar-thumb{background:var(--scrollbar-thumb);border-radius:999px}}
 body{margin:0;min-height:100%;font:var(--ui)/1.5 var(--f-ui);background:var(--page);color:var(--ink);--focus:var(--ink);-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility;-webkit-tap-highlight-color:color-mix(in srgb,var(--ink) 10%,transparent)}
 button,input,textarea,select{font:inherit;color:inherit;letter-spacing:inherit}
 button{background:none;border:0;padding:0;cursor:pointer;text-align:start;touch-action:manipulation}

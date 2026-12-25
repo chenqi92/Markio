@@ -11,11 +11,12 @@ final class PageView: NSTextView, EditorSurface {
     static func make(_ editor: Editor) -> NSScrollView {
         let view = PageView(usingTextLayoutManager: true)
         view.begin(editor)
-        let scroll = NSScrollView()
+        let scroll = OverlayScrollView()
         scroll.documentView = view
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
         scroll.drawsBackground = false
+        scroll.applyScrollerTint(editor.page.skin.platformColor(.ink3))
         scroll.contentView.postsBoundsChangedNotifications = true
         NotificationCenter.default.addObserver(view, selector: #selector(moved), name: NSView.boundsDidChangeNotification, object: scroll.contentView)
         NotificationCenter.default.addObserver(view, selector: #selector(lead), name: NSScrollView.willStartLiveScrollNotification, object: scroll)
@@ -654,6 +655,7 @@ struct Page: NSViewRepresentable {
     func updateNSView(_ holder: Holder<NSScrollView>, context: Context) {
         holder.put(sheet)
         let scroll = holder.sheet
+        (scroll as? OverlayScrollView)?.applyScrollerTint(skin.platformColor(.ink3))
         editor.use(skin, fonts: fonts)
         (editor.zoom, editor.isFocusing) = (zoom, isFocusing)
         // 专注的时候，最后一行也要能停在中间。

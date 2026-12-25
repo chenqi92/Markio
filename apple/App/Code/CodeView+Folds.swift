@@ -317,7 +317,7 @@ final class HitStrip: NSView {
 
     override func draw(_ dirty: NSRect) {
         color.setFill()
-        for row in rows { CGRect(x: 0, y: (row * (bounds.height - 3)).rounded(), width: bounds.width, height: 3).fill() }
+        for row in rows { CGRect(x: 0, y: (row * (bounds.height - 2)).rounded(), width: bounds.width, height: 2).fill() }
     }
 }
 #endif

@@ -133,8 +133,8 @@ internal class CodeTouch(private val view: CodeView) {
         val (from, to) = view.covered.first.toFloat() to (view.height - view.covered.second).toFloat()
         val tall = max(style.dp(44f), (to - from) * (to - from) / style.lineHeight / view.lines.count)
         val y = from + (to - from - tall) * view.share
-        val wide = style.dp(if (isDraggingBar) 6f else 3.5f)
-        return RectF(view.width - wide - style.dp(3f), y, view.width - style.dp(3f), y + tall)
+        val wide = style.dp(if (isDraggingBar) 5f else 3f)
+        return RectF(view.width - wide - style.dp(2.5f), y, view.width - style.dp(2.5f), y + tall)
     }
 
     // endregion

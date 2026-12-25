@@ -317,7 +317,7 @@ internal sealed partial class CodeView
         {
             var y = Math.Round(layout.At(marks[at].Start) * High / total * (Tall - 4));
             if (y - last < 3 && at != markAt) continue;
-            ticks.Put(3, y, 8, at == markAt ? 4 : 2.5, Worn.Brush(at == markAt ? Use.Accent : Use.Need), 1);
+            ticks.Put(1.5, y, 3, at == markAt ? 3 : 2, Worn.Brush(at == markAt ? Use.Accent : Use.Need), 1);
             last = y;
         }
         ticks.Done();

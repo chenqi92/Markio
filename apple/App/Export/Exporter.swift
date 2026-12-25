@@ -219,6 +219,10 @@ enum Exporter {
         .doc .mk-ink svg{display:block;max-width:100%;height:auto;margin:0 auto}
         """
     private static let screen = common + """
+        html{--scrollbar-thumb:color-mix(in srgb,var(--ink2,currentColor) 38%,transparent);--scrollbar-track:transparent}
+        @media(prefers-contrast:more){html{--scrollbar-thumb:var(--ink,currentColor)}}
+        *{scrollbar-width:thin;scrollbar-color:var(--scrollbar-thumb) var(--scrollbar-track)}
+        @supports not (scrollbar-color:auto){*{scrollbar-width:auto}::-webkit-scrollbar{width:5px;height:5px}::-webkit-scrollbar-track,::-webkit-scrollbar-corner{background:var(--scrollbar-track)}::-webkit-scrollbar-thumb{background:var(--scrollbar-thumb);border-radius:999px}}
         .doc{margin:0 auto;padding:clamp(28px,7vw,72px) 22px 96px;max-width:calc(var(--measure)*var(--size) + 44px)}
         .night{display:none}
         @media(prefers-color-scheme:dark){.day{display:none}.night{display:block}}

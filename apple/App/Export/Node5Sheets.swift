@@ -1487,7 +1487,7 @@ private struct WeChatPreviewWebView: NSViewRepresentable {
     func updateNSView(_ web: WKWebView, context: Context) {
         let page = """
         <!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-        <style>body{margin:0;padding:24px;background:#ffffff;color:#1f2329;}</style></head>
+        <style>:root{--scrollbar-thumb:rgba(31,35,41,.28);--scrollbar-track:transparent}@media(prefers-contrast:more){:root{--scrollbar-thumb:#1f2329}}*{scrollbar-width:thin;scrollbar-color:var(--scrollbar-thumb) var(--scrollbar-track)}@supports not (scrollbar-color:auto){*{scrollbar-width:auto}::-webkit-scrollbar{width:5px;height:5px}::-webkit-scrollbar-track{background:transparent}::-webkit-scrollbar-thumb{background:var(--scrollbar-thumb);border-radius:999px}}body{margin:0;padding:24px;background:#ffffff;color:#1f2329;}</style></head>
         <body><div style="max-width:677px;margin:0 auto;">\(html)</div></body></html>
         """
         web.loadHTMLString(page, baseURL: nil)
@@ -1506,7 +1506,7 @@ private struct WeChatPreviewWebView: UIViewRepresentable {
     func updateUIView(_ web: WKWebView, context: Context) {
         let page = """
         <!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-        <style>body{margin:0;padding:18px;background:#ffffff;color:#1f2329;}</style></head>
+        <style>:root{--scrollbar-thumb:rgba(31,35,41,.28);--scrollbar-track:transparent}@media(prefers-contrast:more){:root{--scrollbar-thumb:#1f2329}}*{scrollbar-width:thin;scrollbar-color:var(--scrollbar-thumb) var(--scrollbar-track)}@supports not (scrollbar-color:auto){*{scrollbar-width:auto}::-webkit-scrollbar{width:5px;height:5px}::-webkit-scrollbar-track{background:transparent}::-webkit-scrollbar-thumb{background:var(--scrollbar-thumb);border-radius:999px}}body{margin:0;padding:18px;background:#ffffff;color:#1f2329;}</style></head>
         <body><div style="max-width:677px;margin:0 auto;">\(html)</div></body></html>
         """
         web.loadHTMLString(page, baseURL: nil)

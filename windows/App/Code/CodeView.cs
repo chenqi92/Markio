@@ -22,8 +22,8 @@ internal sealed partial class CodeView : Pointed, ICodeSurface
     private readonly Pointed paper = new() { Background = Worn.Brush(Tone.White.Faded(0)) };
     private readonly Canvas under = new() { IsHitTestVisible = false }, text = new() { IsHitTestVisible = false }, over = new() { IsHitTestVisible = false }, strip = new() { IsHitTestVisible = false };
     private readonly Pointed gutter = new();
-    private readonly ScrollBar down = new() { Orientation = Orientation.Vertical, IndicatorMode = ScrollingIndicatorMode.MouseIndicator, HorizontalAlignment = HorizontalAlignment.Right, Width = 14, IsTabStop = false };
-    private readonly ScrollBar across = new() { Orientation = Orientation.Horizontal, IndicatorMode = ScrollingIndicatorMode.MouseIndicator, VerticalAlignment = VerticalAlignment.Bottom, Height = 14, IsTabStop = false };
+    private readonly ScrollBar down = new() { Orientation = Orientation.Vertical, IndicatorMode = ScrollingIndicatorMode.TouchIndicator, HorizontalAlignment = HorizontalAlignment.Right, Width = 8, IsTabStop = false };
+    private readonly ScrollBar across = new() { Orientation = Orientation.Horizontal, IndicatorMode = ScrollingIndicatorMode.TouchIndicator, VerticalAlignment = VerticalAlignment.Bottom, Height = 8, IsTabStop = false };
 
     private CodeStyle style;
     private CodeRuler ruler;
@@ -57,7 +57,11 @@ internal sealed partial class CodeView : Pointed, ICodeSurface
             SetColumn(bar, 1);
             Children.Add(bar);
         }
-        (strip.Width, strip.HorizontalAlignment) = (14, HorizontalAlignment.Right);
+        (strip.Width, strip.HorizontalAlignment) = (6, HorizontalAlignment.Right);
+        down.PointerEntered += (_, _) => down.IndicatorMode = ScrollingIndicatorMode.MouseIndicator;
+        down.PointerExited += (_, _) => down.IndicatorMode = ScrollingIndicatorMode.TouchIndicator;
+        across.PointerEntered += (_, _) => across.IndicatorMode = ScrollingIndicatorMode.MouseIndicator;
+        across.PointerExited += (_, _) => across.IndicatorMode = ScrollingIndicatorMode.TouchIndicator;
         paper.Point(Microsoft.UI.Input.InputSystemCursorShape.IBeam);
         gutter.Point(Microsoft.UI.Input.InputSystemCursorShape.Arrow);
         paper.SizeChanged += (_, args) =>
@@ -87,10 +91,10 @@ internal sealed partial class CodeView : Pointed, ICodeSurface
     private double High => style.High;
 
     /// <summary>字能占多宽，右边让开滚动条。</summary>
-    private double Room => Math.Max(60, Wide - Lead - 18);
+    private double Room => Math.Max(60, Wide - Lead - 10);
 
     private double Most => Math.Max(0, layout.Count * High - Tall + Math.Min(Tall * 0.5, High * 12));
-    private double MostLeft => layout.IsWrapped ? 0 : Math.Max(0, layout.Widest + Lead + ruler.Cell * 4 + 18 - Wide);
+    private double MostLeft => layout.IsWrapped ? 0 : Math.Max(0, layout.Widest + Lead + ruler.Cell * 4 + 10 - Wide);
 
     /// <summary>宽窄变了、头一回摆上来。正看着的那一行还在顶上。</summary>
     private void Fit()

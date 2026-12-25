@@ -1572,8 +1572,11 @@ object StaticSiteExporter {
         return if (dot > slash + 1) path.substring(0, dot) else path
     }
 
-    private const val SITE_CSS = """:root{color-scheme:light dark;--bg:#faf9f5;--fg:#1d1d1f;--muted:#6b7280;--accent:#1f5f8b;--border:#e5e2dc;--card:#f2f0ea}
+    private const val SITE_CSS = """:root{color-scheme:light dark;--bg:#faf9f5;--fg:#1d1d1f;--muted:#6b7280;--accent:#1f5f8b;--border:#e5e2dc;--card:#f2f0ea;--scrollbar-thumb:color-mix(in srgb,var(--muted) 45%,transparent);--scrollbar-track:transparent}
 @media(prefers-color-scheme:dark){:root{--bg:#161718;--fg:#e8e6e1;--muted:#9ca3af;--accent:#5ca4d6;--border:#2d3034;--card:#202225}}
+@media(prefers-contrast:more){:root{--scrollbar-thumb:var(--fg)}}
+*{box-sizing:border-box;scrollbar-width:thin;scrollbar-color:var(--scrollbar-thumb) var(--scrollbar-track)}
+@supports not (scrollbar-color:auto){*{scrollbar-width:auto}::-webkit-scrollbar{width:5px;height:5px}::-webkit-scrollbar-track,::-webkit-scrollbar-corner{background:var(--scrollbar-track)}::-webkit-scrollbar-thumb{background:var(--scrollbar-thumb);border-radius:999px}}
 body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.75 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif}
 .site-head{max-width:760px;margin:0 auto;padding:18px 20px;display:flex;gap:16px;align-items:center;border-bottom:1px solid var(--border);position:relative}
 .site-brand{font-weight:700;color:var(--fg);text-decoration:none}

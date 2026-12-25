@@ -326,7 +326,7 @@ extension CodeView: NSTextViewDelegate, @preconcurrency NSTextStorageDelegate, @
 /// 行号、正文，左右摆好。
 final class CodeFrame: NSView {
     let view: CodeView
-    let scroll = NSScrollView()
+    let scroll: NSScrollView = OverlayScrollView()
     private let gutter: Gutter
     private let strip = HitStrip()
     /// 上次多宽。变了行就折得不一样，行号和标着的地方跟着重画，还要翻回 `held`。
@@ -367,7 +367,7 @@ final class CodeFrame: NSView {
         if isTurning, held == nil { held = view.perch }
         let width = Gutter.room(view)
         gutter.frame = CGRect(x: 0, y: 0, width: width, height: bounds.height)
-        strip.frame = CGRect(x: bounds.width - 4, y: scroll.contentInsets.top, width: 4, height: max(0, bounds.height - scroll.contentInsets.top - scroll.contentInsets.bottom))
+        strip.frame = CGRect(x: bounds.width - 3.5, y: scroll.contentInsets.top, width: 2.5, height: max(0, bounds.height - scroll.contentInsets.top - scroll.contentInsets.bottom))
         scroll.frame = CGRect(x: width, y: 0, width: max(0, bounds.width - width), height: bounds.height)
         if view.style.isWrapped, view.frame.width != scroll.contentSize.width { view.setFrameSize(NSSize(width: scroll.contentSize.width, height: view.frame.height)) }
         if wide != bounds.width {
@@ -456,6 +456,7 @@ struct Code: NSViewRepresentable {
     func updateNSView(_ holder: Holder<CodeFrame>, context: Context) {
         holder.put(sheet)
         let frame = holder.sheet
+        (frame.scroll as? OverlayScrollView)?.applyScrollerTint(skin.platformColor(.ink3))
         frame.view.isEditable = !isLocked
         frame.view.restyle(CodeStyle(skin: skin, scale: zoom, isWrapped: isWrapped, showsBlanks: showsBlanks))
         frame.cover(NSEdgeInsets(top: covered.top, left: 0, bottom: covered.bottom, right: 0))

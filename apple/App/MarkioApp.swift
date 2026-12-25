@@ -155,6 +155,9 @@ private struct ThemeRoot: ViewModifier {
             .environment(\.themeTransitioner, transitioner)
             .tint(skin.color(.accent))
             .preferredColorScheme(shade.scheme)
+            #if os(macOS)
+            .background { WindowScrollerTamer(ink: skin.platformColor(.ink3)).frame(width: 0, height: 0) }
+            #endif
             .overlay { ThemeRevealOverlay(transitioner: transitioner) }
             .task(id: skin.id) { if await Typeface.fetch(for: skin) { fetched += 1 } }
     }

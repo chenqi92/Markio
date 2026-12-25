@@ -1542,6 +1542,35 @@ final class ShellTests: XCTestCase {
             window.close()
         }
     }
+
+    func testThinOverlayScrollers() async throws {
+        try put(Self.sample)
+        let (window, model) = try await start()
+        await model.open(own(model, "项目/部署手册.md"))
+        try await until { window.contentView?.descendants(PageView.self).contains { $0.editor.doc == model.doc } == true }
+        let page = try XCTUnwrap(window.contentView?.descendants(PageView.self).first { $0.editor.doc == model.doc })
+        let editor = try XCTUnwrap(page.editor)
+        editor.turn(to: .both)
+        try await until { window.contentView?.descendants(CodeView.self).first != nil }
+        let code = try XCTUnwrap(window.contentView?.descendants(CodeView.self).first)
+        let pageScroll = try XCTUnwrap(page.enclosingScrollView)
+        let codeScroll = try XCTUnwrap(code.enclosingScrollView)
+
+        pageScroll.scrollerStyle = .legacy
+        codeScroll.scrollerStyle = .legacy
+        NotificationCenter.default.post(name: NSScroller.preferredScrollerStyleDidChangeNotification, object: nil)
+        try await Task.sleep(for: .milliseconds(50))
+
+        XCTAssertEqual(pageScroll.scrollerStyle, .overlay)
+        XCTAssertEqual(codeScroll.scrollerStyle, .overlay)
+        XCTAssertTrue(pageScroll.verticalScroller is ThinScroller)
+        XCTAssertTrue(codeScroll.verticalScroller is ThinScroller)
+        XCTAssertLessThanOrEqual(ThinScroller.scrollerWidth(for: .regular, scrollerStyle: .overlay), 8)
+        for scroll in window.contentView?.descendants(NSScrollView.self) ?? [] where scroll.hasVerticalScroller {
+            XCTAssertEqual(scroll.scrollerStyle, .overlay)
+            XCTAssertTrue(scroll.verticalScroller is ThinScroller)
+        }
+    }
 }
 
 /// 假装拖过来的一段字。

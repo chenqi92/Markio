@@ -52,8 +52,20 @@ internal static class SystemColors
         Put(look[Use.Page], "CheckBoxCheckBackgroundFillUnchecked");
         Put(look[Use.Sunk], "ProgressBarBackground");
 
-        Put(ink3.Faded(0.7), "ScrollBarThumbFill", "ScrollBarPanningThumbBackground");
-        Put(ink3, "ScrollBarThumbFillPointerOver", "ScrollBarThumbFillPressed");
+        all["ScrollBarSize"] = 6.0;
+        all["ScrollBarVerticalThumbMinWidth"] = 3.0;
+        all["ScrollBarHorizontalThumbMinHeight"] = 3.0;
+        all["ScrollBarPanningThumbMinWidth"] = 2.5;
+        all["ScrollBarPanningThumbMinHeight"] = 2.5;
+        Put(clear,
+            "ScrollBarBackground", "ScrollBarBackgroundPointerOver", "ScrollBarBackgroundDisabled",
+            "ScrollBarTrackFill", "ScrollBarTrackFillPointerOver", "ScrollBarTrackFillDisabled",
+            "ScrollBarTrackStroke", "ScrollBarTrackStrokePointerOver", "ScrollBarTrackStrokeDisabled",
+            "ScrollBarButtonBackground", "ScrollBarButtonBackgroundPointerOver", "ScrollBarButtonBackgroundPressed", "ScrollBarButtonBackgroundDisabled",
+            "ScrollBarButtonBorderBrush", "ScrollBarButtonBorderBrushPointerOver", "ScrollBarButtonBorderBrushPressed", "ScrollBarButtonBorderBrushDisabled",
+            "ScrollBarButtonArrowForeground", "ScrollBarButtonArrowForegroundPointerOver", "ScrollBarButtonArrowForegroundPressed", "ScrollBarButtonArrowForegroundDisabled");
+        Put(ink3.Faded(0.36), "ScrollBarThumbFill", "ScrollBarPanningThumbBackground");
+        Put(ink3.Faded(0.64), "ScrollBarThumbFillPointerOver", "ScrollBarThumbFillPressed");
         all["ContentControlThemeFontFamily"] = Worn.Family(Voice.Ui);
         var corner = new CornerRadius(Math.Min(look.Skin.RadiusLarge, 12));
         all["OverlayCornerRadius"] = corner;

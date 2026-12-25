@@ -307,6 +307,16 @@ interface Library {
     suspend fun docs(tag: String): List<DocCard>
     suspend fun todos(limit: Int = Int.MAX_VALUE): List<Todo>
 
+    /** 盘点一处来源里的全部附件（连同正打开编辑的草稿 `openDrafts` 一起算）。 */
+    suspend fun attachments(place: PlaceID, openDrafts: Map<DocID, String> = emptyMap()): List<AttachmentUsage> = emptyList()
+
+    /** 跨来源挪动一篇文档：先在目标来源写好正文与引用的本地附件、核对落盘内容一致，再把原来源里的放进回收站。 */
+    suspend fun moveAcrossPlaces(id: DocID, targetPlace: PlaceID, targetFolder: String = ""): DocCard =
+        throw Trouble(Trouble.Code.Other, "不支持跨来源挪动")
+
+    /** 按月份统计整个资料库每月写了多少字和多少篇。 */
+    suspend fun monthlyWritingStats(): List<MonthlyWriting> = emptyList()
+
     fun start()
 
     /** 有窗口看得见，就挂着等对面说变了；都看不见了就不挂。 */

@@ -22,6 +22,7 @@ internal sealed class Database : IDisposable
     private readonly string path, schema;
     private readonly int layout;
     private readonly bool isPrecious;
+    private readonly Action<Database, int>? migrate;
     private SqliteConnection? connection;
     private int depth;
 
@@ -43,22 +44,22 @@ internal sealed class Database : IDisposable
     }
 
     /// <summary>里面的东西别处没有：坏了先挪到一边留着，再开一个新的。</summary>
-    public static Database Precious(string path, int layout, string schema)
+    public static Database Precious(string path, int layout, string schema, Action<Database, int>? migrate = null)
     {
         try
         {
-            return new Database(path, layout, schema, isPrecious: true);
+            return new Database(path, layout, schema, isPrecious: true, migrate: migrate);
         }
         catch (DatabaseFailure failure) when (failure.IsBroken)
         {
             SetAside(path);
-            return new Database(path, layout, schema, isPrecious: true);
+            return new Database(path, layout, schema, isPrecious: true, migrate: migrate);
         }
     }
 
-    public Database(string path, int layout, string schema, bool isPrecious = false)
+    public Database(string path, int layout, string schema, bool isPrecious = false, Action<Database, int>? migrate = null)
     {
-        (this.path, this.layout, this.schema, this.isPrecious) = (path, layout, schema, isPrecious);
+        (this.path, this.layout, this.schema, this.isPrecious, this.migrate) = (path, layout, schema, isPrecious, migrate);
         try
         {
             Open();
@@ -113,9 +114,29 @@ internal sealed class Database : IDisposable
                     throw;
                 }
                 break;
+            case var other when other > 0 && other < layout && migrate is not null:
+                for (var step = other + 1; step <= layout; step++)
+                {
+                    Do("BEGIN IMMEDIATE");
+                    try
+                    {
+                        migrate(this, step);
+                        Do($"PRAGMA user_version = {step}; COMMIT");
+                    }
+                    catch
+                    {
+                        TryRollBack();
+                        throw;
+                    }
+                }
+                break;
             case var other: throw new DatabaseFailure(1, $"结构是第 {other} 版，这里只认第 {layout} 版");
         }
     }
+
+    /// <summary>某张表现在有哪些列，供可重入的结构升级检查用。</summary>
+    public HashSet<string> TableColumns(string table) =>
+        [.. Rows($"PRAGMA table_info({table})", row => row.Text(1))];
 
     /// <summary>用着用着才发现坏了的，这一次算失败，换上新的给下一次用。</summary>
     private T Healing<T>(Func<T> work)
@@ -275,6 +296,7 @@ internal sealed class Database : IDisposable
 
     internal readonly struct Row(SqliteDataReader reader)
     {
+        public bool IsNull(int at) => reader.IsDBNull(at);
         public int Int(int at) => reader.GetInt32(at);
         public long Long(int at) => reader.GetInt64(at);
         public bool Flag(int at) => reader.GetInt64(at) != 0;

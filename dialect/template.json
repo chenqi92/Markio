@@ -1,0 +1,83 @@
+{
+ "about": "照模板来一篇。now 是 2026-12-24 星期四 09:05:07，title 是这一篇的名字，folder 是放在哪。out 是写进文件的，光标在 ‸ 那里，没有就在最后。属性原样带过去。不认识的花括号原样留着。",
+ "now": "2026-12-24T09:05:07",
+ "title": "周会",
+ "folder": "工作/会议",
+ "cases": [
+  {
+   "name": "日期和名字",
+   "text": "# {{title}}\n\n{{date}} {{weekday}}\n",
+   "out": "# 周会\n\n2026-12-24 星期四\n"
+  },
+  {
+   "name": "时间",
+   "text": "{{time}}",
+   "out": "09:05"
+  },
+  {
+   "name": "自己写样子",
+   "text": "{{date:YYYY 年 M 月 D 日 dddd}}",
+   "out": "2026 年 12 月 24 日 星期四"
+  },
+  {
+   "name": "别的几种",
+   "text": "{{date:YY/MM/DD HH:mm:ss ddd}}",
+   "out": "26/12/24 09:05:07 周四"
+  },
+  {
+   "name": "方括号里照写",
+   "text": "{{date:[第] Q [季]}}",
+   "out": "第 4 季"
+  },
+  {
+   "name": "第几周",
+   "text": "{{date:GGGG-[W]WW}}",
+   "out": "2026-W52"
+  },
+  {
+   "name": "前后几天",
+   "text": "{{yesterday}} {{tomorrow}}",
+   "out": "2026-12-23 2026-12-25"
+  },
+  {
+   "name": "放在哪",
+   "text": "{{folder}}",
+   "out": "工作/会议"
+  },
+  {
+   "name": "光标",
+   "text": "- {{cursor}}\n- 二\n",
+   "out": "- ‸\n- 二\n"
+  },
+  {
+   "name": "两个光标只认第一个",
+   "text": "{{cursor}}a{{cursor}}",
+   "out": "‸a"
+  },
+  {
+   "name": "属性留着",
+   "text": "---\ntitle: {{title}}\ntags: [会议]\ncreated: {{date}}\n---\n# {{title}}\n",
+   "out": "---\ntitle: 周会\ntags: [会议]\ncreated: 2026-12-24\n---\n# 周会\n"
+  },
+  {
+   "name": "空格和大小写不管",
+   "text": "{{ Title }}{{DATE}}",
+   "out": "周会2026-12-24"
+  },
+  {
+   "name": "不认识的留着",
+   "text": "{{名字}} {{ }} {{title",
+   "out": "{{名字}} {{ }} {{title"
+  },
+  {
+   "name": "公式里的双花括号不动",
+   "text": "$x^{{2}}$",
+   "out": "$x^{{2}}$"
+  },
+  {
+   "name": "反斜杠挡住",
+   "text": "\\{{title}}",
+   "out": "{{title}}"
+  }
+ ]
+}

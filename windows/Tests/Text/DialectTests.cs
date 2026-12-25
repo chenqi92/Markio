@@ -19,7 +19,11 @@ public class DialectTests
         var found = Directory.GetFiles(Path.Combine(Case.Folder, "markdown"), "*.json").Select(Path.GetFileNameWithoutExtension).Order(StringComparer.Ordinal);
         Assert.Equal(Markdown, found);
         var others = Directory.GetFiles(Case.Folder, "*.json").Select(Path.GetFileNameWithoutExtension).Order(StringComparer.Ordinal);
-        Assert.Equal(["anchors", "carets", "compare", "edit", "encoding", "find", "handoff", "heading", "history", "lines", "quick", "rename", "resolve", "retag", "skipped", "tree"], others);
+        Assert.Equal(
+        [
+            "anchors", "carets", "compare", "dates", "edit", "encoding", "find", "handoff", "heading", "history", "lines", "mention",
+            "paste", "quick", "rename", "resolve", "retag", "skipped", "spacing", "table", "template", "tree", "typing", "view",
+        ], others);
     }
 
     /// <summary><c>html</c> 和 <c>public_html</c> 是渲染器的事，这里不看。</summary>

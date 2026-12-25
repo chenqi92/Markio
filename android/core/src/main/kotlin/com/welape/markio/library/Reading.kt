@@ -2,6 +2,7 @@ package com.welape.markio.library
 
 import com.welape.markio.ai.Cleaned
 import com.welape.markio.text.Block
+import com.welape.markio.text.FrontMatter
 import com.welape.markio.text.Graphemes
 import com.welape.markio.text.Span
 import com.welape.markio.text.TextCodec
@@ -22,6 +23,14 @@ internal class Reading(data: ByteArray) {
     var words = 0
         private set
     var aliases: List<String> = emptyList()
+        private set
+    var order: Int? = null
+        private set
+    var isPinned: Boolean = false
+        private set
+    var color: DocColor? = null
+        private set
+    var props: Map<String, FrontMatter.Value> = emptyMap()
         private set
     var blocks: List<Block> = emptyList()
         private set
@@ -46,6 +55,20 @@ internal class Reading(data: ByteArray) {
         title = about.title?.takeIf { title -> !title.all { isWhite(it.code) } }
         words = count(text)
         aliases = about.front?.aliases.orEmpty()
+        about.front?.let { front ->
+            val dict = LinkedHashMap<String, FrontMatter.Value>()
+            for (field in front.fields) {
+                if (field.key !in dict) dict[field.key] = field.value
+            }
+            props = dict
+            order = extractInt(dict["order"])
+            isPinned = extractBool(dict["pinned"])
+            color = when (val c = dict["color"]) {
+                is FrontMatter.Value.Text -> DocColor.fromTag(c.value)
+                is FrontMatter.Value.Raw -> DocColor.fromTag(c.value)
+                else -> null
+            }
+        }
         blocks = about.blocks.filter { it.kind != Block.Kind.CREDENTIAL && it.text.isNotEmpty() }
         val whole = Cleaned.Whole(text)
         clean = blocks.withIndex().filter { whole.hides(it.value.range) }.associate { it.index to whole.cut(it.value.range).text }
@@ -105,6 +128,20 @@ internal class Reading(data: ByteArray) {
                 at = Graphemes.next(text, at)
             }
             return count
+        }
+
+        private fun extractInt(value: FrontMatter.Value?): Int? = when (value) {
+            is FrontMatter.Value.Number -> kotlin.math.round(value.value).toInt()
+            is FrontMatter.Value.Text -> value.value.trim().toIntOrNull()
+            is FrontMatter.Value.Raw -> value.value.trim().toIntOrNull()
+            else -> null
+        }
+
+        private fun extractBool(value: FrontMatter.Value?): Boolean = when (value) {
+            is FrontMatter.Value.Bool -> value.value
+            is FrontMatter.Value.Text -> value.value.trim().lowercase(java.util.Locale.ROOT) in setOf("true", "是", "yes", "1")
+            is FrontMatter.Value.Raw -> value.value.trim().lowercase(java.util.Locale.ROOT) in setOf("true", "是", "yes", "1")
+            else -> false
         }
     }
 }

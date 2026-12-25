@@ -20,6 +20,10 @@ final class Catalog: @unchecked Sendable {
         var opened: Date?
         /// 什么时候不见的。留着这一行，回来的时候还认得是同一篇。
         var gone: Date?
+        var order: Int?
+        var isPinned = false
+        var color: DocColor?
+        var props: [String: FrontMatter.Value] = [:]
 
         /// 索引里的那一份是不是这个样子。
         var state: String { "\(hash) \(path)" }
@@ -60,7 +64,8 @@ final class Catalog: @unchecked Sendable {
 
     /// 不见了这么久就不再等它回来。
     private static let patience: TimeInterval = 90 * 86_400
-    private static let columns = "id, place, path, stamp, hash, title, excerpt, words, aliases, modified, opened, gone"
+    static let currentLayout = 2
+    private static let columns = "id, place, path, stamp, hash, title, excerpt, words, aliases, modified, opened, gone, sort_order, pinned, color, props"
 
     private let db: Database
     private let lock = NSRecursiveLock()
@@ -83,11 +88,33 @@ final class Catalog: @unchecked Sendable {
     private var sorted: [DocCard]?
 
     init(_ url: URL) throws {
-        db = try .precious(url, layout: 1, schema: """
-        CREATE TABLE docs (id TEXT PRIMARY KEY, place TEXT, path TEXT, stamp TEXT, hash TEXT, title TEXT, excerpt TEXT, words INTEGER,
-                           aliases TEXT, modified REAL, opened REAL, gone REAL)
-        """)
+        db = try .precious(
+            url,
+            layout: Self.currentLayout,
+            schema: """
+            CREATE TABLE docs (id TEXT PRIMARY KEY, place TEXT, path TEXT, stamp TEXT, hash TEXT, title TEXT, excerpt TEXT, words INTEGER,
+                               aliases TEXT, modified REAL, opened REAL, gone REAL,
+                               sort_order INTEGER, pinned INTEGER NOT NULL DEFAULT 0, color TEXT, props TEXT NOT NULL DEFAULT '{}')
+            """,
+            migrate: Self.migrate
+        )
         try db.run("CREATE TABLE IF NOT EXISTS papers (id TEXT PRIMARY KEY, place TEXT, path TEXT, stamp TEXT)")
+    }
+
+    /// 目录库结构升级（可重入：断在升级中间、部分列已加上时也不会报重复列错误）。
+    static func migrate(_ db: Database, to step: Int) throws {
+        if step == 2 {
+            let existing = try db.tableColumns("docs")
+            let additions: [(name: String, ddl: String)] = [
+                ("sort_order", "ALTER TABLE docs ADD COLUMN sort_order INTEGER"),
+                ("pinned", "ALTER TABLE docs ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0"),
+                ("color", "ALTER TABLE docs ADD COLUMN color TEXT"),
+                ("props", "ALTER TABLE docs ADD COLUMN props TEXT NOT NULL DEFAULT '{}'"),
+            ]
+            for col in additions where !existing.contains(col.name) {
+                try db.run(col.ddl)
+            }
+        }
     }
 
     /// 第一次用到才读，打开应用时不等它。
@@ -113,7 +140,11 @@ final class Catalog: @unchecked Sendable {
             return Row(
                 id: id, place: place, path: row.text(2), stamp: row.text(3), hash: row.text(4), title: row.maybe(5), excerpt: row.text(6),
                 words: row.int(7), aliases: row.text(8).split(separator: "\n").map(String.init), modified: row.date(9) ?? .distantPast,
-                opened: row.date(10), gone: row.date(11))
+                opened: row.date(10), gone: row.date(11),
+                order: row.isNull(12) ? nil : row.int(12),
+                isPinned: row.int(13) != 0,
+                color: DocColor(tag: row.maybe(14)),
+                props: PropsCodec.decode(row.text(15)))
         }
         rows.reserveCapacity(all?.count ?? 0)
         // 几万篇一篇篇放进几份名单要好一会儿，还在的先一下子放好。
@@ -168,7 +199,8 @@ final class Catalog: @unchecked Sendable {
     private func card(_ row: Row) -> DocCard {
         DocCard(
             id: row.id, place: row.place, path: row.path, name: row.title ?? Paths.stem(row.path), excerpt: row.excerpt, modified: row.modified,
-            opened: row.opened, words: row.words, original: copies[row.id].flatMap { paths[row.place]?[$0] })
+            opened: row.opened, words: row.words, original: copies[row.id].flatMap { paths[row.place]?[$0] },
+            order: row.order, isPinned: row.isPinned, color: row.color, props: row.props)
     }
 
     /// 找链接用的名单：文档、附件和别名都在里面。
@@ -498,6 +530,7 @@ final class Catalog: @unchecked Sendable {
         if let reading {
             (row.stamp, row.hash, row.title, row.excerpt) = (item.stamp, reading.hash, reading.title, reading.excerpt)
             (row.words, row.aliases) = (reading.words, reading.aliases)
+            (row.order, row.isPinned, row.color, row.props) = (reading.order, reading.isPinned, reading.color, reading.props)
         }
         insert(row)
         return row
@@ -561,9 +594,12 @@ final class Catalog: @unchecked Sendable {
         if changed.isEmpty { return }
         try? db.transaction {
             for row in changed {
+                let orderVal: (any Storable)? = row.order
+                let colorVal: (any Storable)? = row.color?.rawValue
                 try db.run(
-                    "INSERT OR REPLACE INTO docs (\(Self.columns)) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", row.id, row.place, row.path, row.stamp,
-                    row.hash, row.title, row.excerpt, row.words, row.aliases.joined(separator: "\n"), row.modified, row.opened, row.gone)
+                    "INSERT OR REPLACE INTO docs (\(Self.columns)) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", row.id, row.place, row.path, row.stamp,
+                    row.hash, row.title, row.excerpt, row.words, row.aliases.joined(separator: "\n"), row.modified, row.opened, row.gone,
+                    orderVal, row.isPinned, colorVal, PropsCodec.encode(row.props))
             }
         }
     }

@@ -155,6 +155,41 @@ public sealed record Likeness(bool IsSame, int Found, int Known, int Equal)
     public bool IsDoubtful => !IsSame && Found * 2 < Known;
 }
 
+/// <summary>文档颜色标记（写在属性 <c>color: red | orange | yellow | green | blue | gray</c> 里）。</summary>
+public enum DocColor
+{
+    Red,
+    Orange,
+    Yellow,
+    Green,
+    Blue,
+    Gray,
+}
+
+public static class DocColorExtensions
+{
+    public static string ToTag(this DocColor color) => color switch
+    {
+        DocColor.Red => "red",
+        DocColor.Orange => "orange",
+        DocColor.Yellow => "yellow",
+        DocColor.Green => "green",
+        DocColor.Blue => "blue",
+        _ => "gray",
+    };
+
+    public static DocColor? ParseTag(string? raw) => raw?.Trim().ToLowerInvariant() switch
+    {
+        "red" => DocColor.Red,
+        "orange" => DocColor.Orange,
+        "yellow" => DocColor.Yellow,
+        "green" => DocColor.Green,
+        "blue" => DocColor.Blue,
+        "gray" => DocColor.Gray,
+        _ => null,
+    };
+}
+
 /// <summary>列表和书架上的一篇。</summary>
 /// <param name="Path">在来源里的位置，用 <c>/</c> 隔开。</param>
 /// <param name="Name">标题，没有就是文件名。</param>
@@ -163,8 +198,17 @@ public sealed record Likeness(bool IsSame, int Found, int Known, int Equal)
 /// <param name="Original">自己是合不上时留下的另一份，这是原来那一篇。</param>
 public sealed record DocCard(
     DocId Id, PlaceId Place, string Path, string Name, string Excerpt, DateTimeOffset Modified, DateTimeOffset? Opened = null, int Words = 0,
-    DocId? Original = null)
+    DocId? Original = null, int? Order = null, bool IsPinned = false, DocColor? Color = null,
+    IReadOnlyDictionary<string, FrontValue>? Props = null)
 {
+    private static readonly IReadOnlyDictionary<string, FrontValue> EmptyProps = new Dictionary<string, FrontValue>();
+
+    /// <summary>全部 YAML 属性（供按属性查和属性表使用）。</summary>
+    public IReadOnlyDictionary<string, FrontValue> AllProps => Props ?? EmptyProps;
+
+    /// <summary>文件名，不带扩展名。</summary>
+    public string Stem => Paths.Stem(Path);
+
     /// <summary>所在的文件夹，最外面是空的。</summary>
     public string Folder => Paths.Folder(Path);
 

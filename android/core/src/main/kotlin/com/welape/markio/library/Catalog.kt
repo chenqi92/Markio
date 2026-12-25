@@ -1,5 +1,6 @@
 package com.welape.markio.library
 
+import com.welape.markio.text.FrontMatter
 import com.welape.markio.text.Links
 import com.welape.markio.text.byCode
 import com.welape.markio.text.canon
@@ -32,6 +33,10 @@ internal class Catalog(file: File) : AutoCloseable {
         val opened: Instant? = null,
         /** 什么时候不见的。留着这一行，回来的时候还认得是同一篇。 */
         val gone: Instant? = null,
+        val order: Int? = null,
+        val isPinned: Boolean = false,
+        val color: DocColor? = null,
+        val props: Map<String, FrontMatter.Value> = emptyMap(),
     ) {
         /** 索引里的那一份是不是这个样子。 */
         val state: String get() = "$hash $path"
@@ -61,7 +66,9 @@ internal class Catalog(file: File) : AutoCloseable {
     /** 上次看磁盘是什么样，和里面的依赖和产物。没变就不用再算一遍。 */
     private class Seeing(val listing: Folder.Listing, val aside: Set<String>)
 
-    private val db = Database.precious(file, layout = 1, schema = listOf(SCHEMA)).also { it.run("CREATE TABLE IF NOT EXISTS papers (id TEXT PRIMARY KEY, place TEXT, path TEXT, stamp TEXT)") }
+    private val db = Database.precious(file, layout = CURRENT_LAYOUT, schema = listOf(SCHEMA), migrate = ::migrate).also {
+        it.run("CREATE TABLE IF NOT EXISTS papers (id TEXT PRIMARY KEY, place TEXT, path TEXT, stamp TEXT)")
+    }
     private val lock = ReentrantLock()
     private var isLoaded = false
     private val rows = HashMap<DocID, Row>()
@@ -99,6 +106,10 @@ internal class Catalog(file: File) : AutoCloseable {
                     Row(
                         row.id(0) ?: return@rows null, row.id(1) ?: return@rows null, row.text(2), row.text(3), row.text(4), row.maybe(5), row.text(6), row.int(7),
                         row.text(8).split('\n').filter { it.isNotEmpty() }, row.date(9) ?: Instant.EPOCH, row.date(10), row.date(11),
+                        order = if (row.isNull(12)) null else row.int(12),
+                        isPinned = row.int(13) != 0,
+                        color = DocColor.fromTag(row.maybe(14)),
+                        props = PropsCodec.decode(row.text(15)),
                     )
                 }
         } catch (_: Database.Failure) {
@@ -140,6 +151,7 @@ internal class Catalog(file: File) : AutoCloseable {
     private fun card(row: Row) = DocCard(
         row.id, row.place, row.path, row.title ?: Paths.stem(row.path), row.excerpt, row.modified, row.opened, row.words,
         copies[row.id]?.let { paths[row.place]?.get(it) },
+        order = row.order, isPinned = row.isPinned, color = row.color, props = row.props,
     )
 
     /** 找链接用的名单：文档、附件和别名都在里面。拿去只查不改。 */
@@ -416,7 +428,10 @@ internal class Catalog(file: File) : AutoCloseable {
         val isSame = old != null && (seen.reading == null || seen.reading.hash == old.hash)
         var row = base.copy(path = item.path, gone = null, modified = if (isSame) base.modified else item.modified)
         seen.reading?.let {
-            row = row.copy(stamp = item.stamp, hash = it.hash, title = it.title, excerpt = it.excerpt, words = it.words, aliases = it.aliases)
+            row = row.copy(
+                stamp = item.stamp, hash = it.hash, title = it.title, excerpt = it.excerpt, words = it.words, aliases = it.aliases,
+                order = it.order, isPinned = it.isPinned, color = it.color, props = it.props,
+            )
         }
         insert(row)
         return row
@@ -477,19 +492,38 @@ internal class Catalog(file: File) : AutoCloseable {
             db.transaction {
                 for (row in changed) {
                     db.run(
-                        "INSERT OR REPLACE INTO docs ($COLUMNS) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", row.id, row.place, row.path, row.stamp,
+                        "INSERT OR REPLACE INTO docs ($COLUMNS) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", row.id, row.place, row.path, row.stamp,
                         row.hash, row.title, row.excerpt, row.words, row.aliases.joinToString("\n"), row.modified, row.opened, row.gone,
+                        row.order, row.isPinned, row.color?.tag, PropsCodec.encode(row.props),
                     )
                 }
             }
         }
     }
 
-    private companion object {
+    internal companion object {
         /** 不见了这么久就不再等它回来。 */
         const val PATIENCE = 90 * 86_400L
-        const val COLUMNS = "id, place, path, stamp, hash, title, excerpt, words, aliases, modified, opened, gone"
+        const val CURRENT_LAYOUT = 2
+        const val COLUMNS = "id, place, path, stamp, hash, title, excerpt, words, aliases, modified, opened, gone, sort_order, pinned, color, props"
         const val SCHEMA = "CREATE TABLE docs (id TEXT PRIMARY KEY, place TEXT, path TEXT, stamp TEXT, hash TEXT, title TEXT, excerpt TEXT, " +
-            "words INTEGER, aliases TEXT, modified INTEGER, opened INTEGER, gone INTEGER)"
+            "words INTEGER, aliases TEXT, modified INTEGER, opened INTEGER, gone INTEGER, " +
+            "sort_order INTEGER, pinned INTEGER NOT NULL DEFAULT 0, color TEXT, props TEXT NOT NULL DEFAULT '{}')"
+
+        /** 目录库结构升级（可重入：断在升级中间、部分列已加上时也不会报重复列错误）。 */
+        fun migrate(db: Database, step: Int) {
+            if (step == 2) {
+                val existing = db.tableColumns("docs")
+                val additions = listOf(
+                    "sort_order" to "ALTER TABLE docs ADD COLUMN sort_order INTEGER",
+                    "pinned" to "ALTER TABLE docs ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0",
+                    "color" to "ALTER TABLE docs ADD COLUMN color TEXT",
+                    "props" to "ALTER TABLE docs ADD COLUMN props TEXT NOT NULL DEFAULT '{}'",
+                )
+                for ((name, ddl) in additions) {
+                    if (name !in existing) db.run(ddl)
+                }
+            }
+        }
     }
 }

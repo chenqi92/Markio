@@ -3,18 +3,40 @@ namespace Markio;
 /// <summary>目录里一行一行怎么放、怎么存。都在锁里叫。</summary>
 internal sealed partial class Shelf
 {
-    private const string Columns = "id, place, path, stamp, hash, title, excerpt, words, aliases, modified, opened, gone";
+    public const int CurrentLayout = 2;
+    internal const string Schema = """
+        CREATE TABLE docs (id TEXT PRIMARY KEY, place TEXT, path TEXT, stamp TEXT, hash TEXT, title TEXT, excerpt TEXT, words INTEGER,
+                           aliases TEXT, modified INTEGER, opened INTEGER, gone INTEGER,
+                           sort_order INTEGER, pinned INTEGER NOT NULL DEFAULT 0, color TEXT, props TEXT NOT NULL DEFAULT '{}')
+        """;
+    private const string Columns = "id, place, path, stamp, hash, title, excerpt, words, aliases, modified, opened, gone, sort_order, pinned, color, props";
 
     private readonly Database db;
 
     public Shelf(string file)
     {
-        db = Database.Precious(file, layout: 1, """
-            CREATE TABLE docs (id TEXT PRIMARY KEY, place TEXT, path TEXT, stamp TEXT, hash TEXT, title TEXT, excerpt TEXT, words INTEGER,
-                               aliases TEXT, modified INTEGER, opened INTEGER, gone INTEGER)
-            """);
+        db = Database.Precious(file, layout: CurrentLayout, Schema, Migrate);
         Passing.Try(() => db.Run("CREATE TABLE IF NOT EXISTS papers (id TEXT PRIMARY KEY, place TEXT, path TEXT, stamp TEXT)"));
         Load();
+    }
+
+    internal static void Migrate(Database db, int step)
+    {
+        if (step == 2)
+        {
+            var existing = db.TableColumns("docs");
+            (string Name, string Ddl)[] additions =
+            [
+                ("sort_order", "ALTER TABLE docs ADD COLUMN sort_order INTEGER"),
+                ("pinned", "ALTER TABLE docs ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0"),
+                ("color", "ALTER TABLE docs ADD COLUMN color TEXT"),
+                ("props", "ALTER TABLE docs ADD COLUMN props TEXT NOT NULL DEFAULT '{}'"),
+            ];
+            foreach (var (name, ddl) in additions)
+            {
+                if (!existing.Contains(name)) db.Run(ddl);
+            }
+        }
     }
 
     public void Dispose() => db.Dispose();
@@ -42,6 +64,10 @@ internal sealed partial class Shelf
         {
             Stamp = row.Text(3), Hash = row.Text(4), Title = row.Maybe(5), Excerpt = row.Text(6), Words = row.Int(7),
             Aliases = [.. row.Text(8).Split('\n', StringSplitOptions.RemoveEmptyEntries)], Opened = row.Date(10), Gone = row.Date(11),
+            Order = row.IsNull(12) ? null : row.Int(12),
+            IsPinned = row.Flag(13),
+            Color = DocColorExtensions.ParseTag(row.Maybe(14)),
+            Props = PropsCodec.Decode(row.Text(15)),
         };
     }
 
@@ -53,8 +79,9 @@ internal sealed partial class Shelf
         {
             foreach (var row in all)
             {
-                db.Run($"INSERT OR REPLACE INTO docs ({Columns}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)", row.Id, row.Place, row.Path, row.Stamp,
-                    row.Hash, row.Title, row.Excerpt, row.Words, string.Join('\n', (IEnumerable<string>)row.Aliases), row.Modified, row.Opened, row.Gone);
+                db.Run($"INSERT OR REPLACE INTO docs ({Columns}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)", row.Id, row.Place, row.Path, row.Stamp,
+                    row.Hash, row.Title, row.Excerpt, row.Words, string.Join('\n', (IEnumerable<string>)row.Aliases), row.Modified, row.Opened, row.Gone,
+                    row.Order, row.IsPinned, row.Color?.ToTag(), PropsCodec.Encode(row.Props));
             }
         }));
     }
@@ -69,6 +96,7 @@ internal sealed partial class Shelf
             row = row with
             {
                 Stamp = item.Stamp, Hash = reading.Hash, Title = reading.Title, Excerpt = reading.Excerpt, Words = reading.Words, Aliases = [.. reading.Aliases],
+                Order = reading.Order, IsPinned = reading.IsPinned, Color = reading.Color, Props = reading.Props,
             };
         }
         Insert(row);

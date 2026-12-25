@@ -1,5 +1,6 @@
 package com.welape.markio.library
 
+import com.welape.markio.text.FrontMatter
 import com.welape.markio.text.Span
 import java.time.Instant
 import java.util.UUID
@@ -143,6 +144,19 @@ data class Moved(val path: String, val links: Int)
 
 data class Progress(val done: Int, val all: Int)
 
+/** 文档颜色标记（写在属性 `color: red | orange | yellow | green | blue | gray` 里）。 */
+enum class DocColor(val tag: String) {
+    Red("red"), Orange("orange"), Yellow("yellow"), Green("green"), Blue("blue"), Gray("gray");
+
+    companion object {
+        fun fromTag(raw: String?): DocColor? {
+            val lower = raw?.trim()?.lowercase(java.util.Locale.ROOT).orEmpty()
+            if (lower.isEmpty()) return null
+            return entries.firstOrNull { it.tag == lower }
+        }
+    }
+}
+
 /** 列表和书架上的一篇。 */
 data class DocCard(
     val id: DocID,
@@ -159,6 +173,14 @@ data class DocCard(
     val words: Int = 0,
     /** 合不上时留下的另一份，`original` 是原来那一篇。 */
     val original: DocID? = null,
+    /** 属性里的 `order`，自己排先后时用。 */
+    val order: Int? = null,
+    /** 属性里 `pinned: true` 的钉在最前。 */
+    val isPinned: Boolean = false,
+    /** 属性里的 `color`。 */
+    val color: DocColor? = null,
+    /** 全部 YAML 属性（供按属性查和属性表使用）。 */
+    val props: Map<String, FrontMatter.Value> = emptyMap(),
 ) {
     /** 所在的文件夹，最外面是空的。 */
     val folder: String get() = path.substringBeforeLast('/', "")

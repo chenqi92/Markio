@@ -409,6 +409,15 @@ public sealed class FileLibrary : ILibrary
 
     public Task<IReadOnlyList<Todo>> Todos() => Do(() => lookup.Todos());
 
+    public Task<IReadOnlyList<AttachmentUsage>> Attachments(PlaceId place, IReadOnlyDictionary<DocId, string>? openDrafts = null) =>
+        Do(() => Node4LibraryHelpers.ScanAttachments(sites, keeper, place, openDrafts));
+
+    public Task<DocCard> MoveAcrossPlaces(DocId id, PlaceId targetPlace, string targetFolder = "") =>
+        Do(() => Node4LibraryHelpers.MoveAcrossPlaces(this, sites, docs, keeper, id, targetPlace, targetFolder));
+
+    public Task<IReadOnlyList<MonthlyWriting>> MonthlyWritingStats() =>
+        Do(() => Node4LibraryHelpers.ComputeMonthlyWriting(sites));
+
     // 跟上外面的变化
 
     public void Start() => Quietly(keeper.Start);

@@ -1,4 +1,5 @@
 import Foundation
+import MarkioText
 
 public typealias DocID = UUID
 
@@ -244,6 +245,16 @@ public struct Likeness: Hashable, Sendable {
     public var isDoubtful: Bool { !isSame && found * 2 < known }
 }
 
+/// 文档颜色标记（写在属性 `color: red | orange | yellow | green | blue | gray` 里）。
+public enum DocColor: String, Codable, CaseIterable, Hashable, Sendable {
+    case red, orange, yellow, green, blue, gray
+
+    public init?(tag: String?) {
+        guard let raw = tag?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), !raw.isEmpty else { return nil }
+        self.init(rawValue: raw)
+    }
+}
+
 /// 列表和书架上的一篇。
 public struct DocCard: Identifiable, Hashable, Sendable {
     public var id: DocID
@@ -260,13 +271,23 @@ public struct DocCard: Identifiable, Hashable, Sendable {
     public var words: Int
     /// 合不上时留下的另一份，`original` 是原来那一篇。
     public var original: DocID?
+    /// 属性里的 `order`，自己排先后时用。
+    public var order: Int?
+    /// 属性里 `pinned: true` 的钉在最前。
+    public var isPinned: Bool
+    /// 属性里的 `color`。
+    public var color: DocColor?
+    /// 全部 YAML 属性（供按属性查和属性表使用）。
+    public var props: [String: FrontMatter.Value]
 
     public init(
         id: DocID, place: Place.ID, path: String, name: String, excerpt: String, modified: Date, opened: Date? = nil,
-        words: Int = 0, original: DocID? = nil
+        words: Int = 0, original: DocID? = nil, order: Int? = nil, isPinned: Bool = false, color: DocColor? = nil,
+        props: [String: FrontMatter.Value] = [:]
     ) {
         (self.id, self.place, self.path, self.name, self.excerpt) = (id, place, path, name, excerpt)
         (self.modified, self.opened, self.words, self.original) = (modified, opened, words, original)
+        (self.order, self.isPinned, self.color, self.props) = (order, isPinned, color, props)
     }
 
     /// 是 Markdown。别的文字文件只有源码可看。

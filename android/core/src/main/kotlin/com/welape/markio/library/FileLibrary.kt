@@ -363,6 +363,9 @@ class FileLibrary internal constructor(
     override suspend fun tags() = seeing { lookup.tags() }
     override suspend fun docs(tag: String) = seeing { lookup.docs(tag) }
     override suspend fun todos(limit: Int) = seeing { lookup.todos(limit) }
+    override suspend fun attachments(place: PlaceID, openDrafts: Map<DocID, String>) = seeing { scanAttachmentsInPlace(place, openDrafts) }
+    override suspend fun moveAcrossPlaces(id: DocID, targetPlace: PlaceID, targetFolder: String) = writing { moveDocAcrossPlaces(id, targetPlace, targetFolder) }
+    override suspend fun monthlyWritingStats() = seeing { computeMonthlyWritingStats() }
 
     // 跟上外面的变化
 

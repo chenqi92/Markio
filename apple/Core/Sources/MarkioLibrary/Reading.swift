@@ -17,6 +17,10 @@ struct Reading: Sendable {
     var excerpt = ""
     var words = 0
     var aliases: [String] = []
+    var order: Int?
+    var isPinned = false
+    var color: DocColor?
+    var props: [String: FrontMatter.Value] = [:]
     var blocks: [Block] = []
     /// 里面有密钥的那几块，洗过是什么样。发出去只用这一份。照整篇认的：光看一段，认不出是密钥。
     var cleans: [Int: String] = [:]
@@ -37,6 +41,17 @@ struct Reading: Sendable {
         title = about.title.flatMap { $0.allSatisfy(\.isWhitespace) ? nil : $0 }
         words = text.count { !$0.isWhitespace }
         aliases = about.front?.aliases ?? []
+        if let front = about.front {
+            var dict: [String: FrontMatter.Value] = [:]
+            for field in front.fields where dict[field.key] == nil {
+                dict[field.key] = field.value
+            }
+            props = dict
+            order = Self.extractInt(dict["order"])
+            isPinned = Self.extractBool(dict["pinned"])
+            if case .text(let c)? = dict["color"] { color = DocColor(tag: c) }
+            else if case .raw(let c)? = dict["color"] { color = DocColor(tag: c) }
+        }
         blocks = about.blocks.filter { $0.kind != .credential && !$0.text.isEmpty }
         clean(text, about)
         sections = about.headings.map(\.text)
@@ -106,5 +121,23 @@ struct Reading: Sendable {
         // 只有题目没有正文的也要找得到。
         if blocks.isEmpty { out.append((Passage(title: title, section: "", text: ""), 0..<0, 0..<0)) }
         return out
+    }
+
+    private static func extractInt(_ value: FrontMatter.Value?) -> Int? {
+        switch value {
+        case .number(let n)?: return Int(n.rounded())
+        case .text(let s)?, .raw(let s)?: return Int(s.trimmingCharacters(in: .whitespaces))
+        default: return nil
+        }
+    }
+
+    private static func extractBool(_ value: FrontMatter.Value?) -> Bool {
+        switch value {
+        case .bool(let b)?: return b
+        case .text(let s)?, .raw(let s)?:
+            let lower = s.trimmingCharacters(in: .whitespaces).lowercased()
+            return lower == "true" || lower == "是" || lower == "yes" || lower == "1"
+        default: return false
+        }
     }
 }

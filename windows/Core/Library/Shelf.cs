@@ -20,6 +20,12 @@ internal sealed partial class Shelf : IDisposable
         public Values<string> Aliases { get; init; }
         public DateTimeOffset? Opened { get; init; }
         public DateTimeOffset? Gone { get; init; }
+        public int? Order { get; init; }
+        public bool IsPinned { get; init; }
+        public DocColor? Color { get; init; }
+        public IReadOnlyDictionary<string, FrontValue> Props { get; init; } = EmptyProps;
+
+        private static readonly IReadOnlyDictionary<string, FrontValue> EmptyProps = new Dictionary<string, FrontValue>();
 
         /// <summary>索引里的那一份是不是这个样子。</summary>
         public string State => $"{Hash} {Path}";
@@ -128,7 +134,8 @@ internal sealed partial class Shelf : IDisposable
     private DocCard Card(Row row)
     {
         var original = copies.TryGetValue(row.Id, out var path) ? Here(row.Place, path)?.Id : null;
-        return new DocCard(row.Id, row.Place, row.Path, row.Title ?? Paths.Stem(row.Path), row.Excerpt, row.Modified, row.Opened, row.Words, original);
+        return new DocCard(row.Id, row.Place, row.Path, row.Title ?? Paths.Stem(row.Path), row.Excerpt, row.Modified, row.Opened, row.Words, original,
+            row.Order, row.IsPinned, row.Color, row.Props);
     }
 
     /// <summary>找链接用的名单：文档、附件和别名都在里面。给出去的那一份不会再变。</summary>

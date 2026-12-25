@@ -349,6 +349,18 @@ public interface ILibrary : IAsyncDisposable
     Task<IReadOnlyList<DocCard>> Docs(string tag);
     Task<IReadOnlyList<Todo>> Todos();
 
+    /// <summary>盘点一处来源里的全部附件（连同正打开编辑的草稿 <paramref name="openDrafts"/> 一起算）。</summary>
+    Task<IReadOnlyList<AttachmentUsage>> Attachments(PlaceId place, IReadOnlyDictionary<DocId, string>? openDrafts = null) =>
+        Task.FromResult<IReadOnlyList<AttachmentUsage>>([]);
+
+    /// <summary>跨来源挪动一篇文档：先在目标来源写好正文与引用的本地附件、核对落盘内容一致，再把原来源里的放进回收站。</summary>
+    Task<DocCard> MoveAcrossPlaces(DocId id, PlaceId targetPlace, string targetFolder = "") =>
+        Task.FromException<DocCard>(new Trouble(TroubleCode.Other, "不支持跨来源挪动"));
+
+    /// <summary>按月份统计整个资料库每月写了多少字和多少篇。</summary>
+    Task<IReadOnlyList<MonthlyWriting>> MonthlyWritingStats() =>
+        Task.FromResult<IReadOnlyList<MonthlyWriting>>([]);
+
     /// <summary>开始看着文件夹、定时同步。</summary>
     void Start();
 

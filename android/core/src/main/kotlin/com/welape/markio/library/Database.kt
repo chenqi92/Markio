@@ -12,7 +12,11 @@ import kotlin.concurrent.withLock
 
 /** 一个 SQLite 文件。一条一条地用，几个线程同时来就排队。 */
 internal class Database private constructor(
-    private val file: File, private val layout: Int, private val schema: List<String>, private val isPrecious: Boolean,
+    private val file: File,
+    private val layout: Int,
+    private val schema: List<String>,
+    private val isPrecious: Boolean,
+    private val migrate: ((Database, Int) -> Unit)? = null,
 ) : AutoCloseable {
     class Failure(val code: Int, override val message: String) : Exception(message) {
         /** 文件坏了，只能扔掉重来。 */
@@ -66,9 +70,25 @@ internal class Database private constructor(
                     throw error
                 }
             }
+            in 1 until layout -> {
+                val migrator = migrate ?: throw Failure(WRONG, "结构是第 $found 版，这里只认第 $layout 版")
+                for (step in (found + 1)..layout) {
+                    script("BEGIN IMMEDIATE")
+                    try {
+                        migrator(this, step)
+                        script("PRAGMA user_version = $step", "COMMIT")
+                    } catch (error: Throwable) {
+                        rollback()
+                        throw error
+                    }
+                }
+            }
             else -> throw Failure(WRONG, "结构是第 $found 版，这里只认第 $layout 版")
         }
     }
+
+    /** 某张表现在有哪些列，供可重入的结构升级检查用。 */
+    fun tableColumns(table: String): Set<String> = rows("PRAGMA table_info($table)") { it.text(1) }.toSet()
 
     /** 用着用着才发现坏了的，这一次算失败，换上新的给下一次用。 */
     private fun <T> healing(work: () -> T): T = lock.withLock {
@@ -205,12 +225,12 @@ internal class Database private constructor(
         }
 
         /** 里面的东西别处没有：坏了先挪到一边留着，再开一个新的。 */
-        fun precious(file: File, layout: Int, schema: List<String>): Database = try {
-            Database(file, layout, schema, true)
+        fun precious(file: File, layout: Int, schema: List<String>, migrate: ((Database, Int) -> Unit)? = null): Database = try {
+            Database(file, layout, schema, true, migrate)
         } catch (failure: Failure) {
             if (!failure.isBroken) throw failure
             setAside(file)
-            Database(file, layout, schema, true)
+            Database(file, layout, schema, true, migrate)
         }
 
         private fun setAside(file: File) {

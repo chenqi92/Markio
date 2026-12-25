@@ -1,0 +1,135 @@
+{
+ "about": "从网页、Word、表格软件拷来的 HTML 换成 Markdown。没有的样子就只留字；脚本、样式、看不见的不要。",
+ "cases": [
+  {
+   "name": "段落",
+   "html": "<p>一</p><p>二</p>",
+   "out": "一\n\n二"
+  },
+  {
+   "name": "标题",
+   "html": "<h2>春茶</h2><p>好</p>",
+   "out": "## 春茶\n\n好"
+  },
+  {
+   "name": "加粗、斜体、删掉、代码",
+   "html": "<p><b>粗</b><i>斜</i><s>删</s><code>x</code></p>",
+   "out": "**粗***斜*~~删~~`x`"
+  },
+  {
+   "name": "加粗里外的空格挪出来",
+   "html": "<p>一<b> 粗 </b>二</p>",
+   "out": "一 **粗** 二"
+  },
+  {
+   "name": "套着的加粗只留一层",
+   "html": "<b><strong>粗</strong></b>",
+   "out": "**粗**"
+  },
+  {
+   "name": "链接",
+   "html": "<a href=\"https://a.example/x\">看这里</a>",
+   "out": "[看这里](https://a.example/x)"
+  },
+  {
+   "name": "脚本链接只留字",
+   "html": "<a href=\"javascript:alert(1)\">点</a>",
+   "out": "点"
+  },
+  {
+   "name": "字和地址一样",
+   "html": "<a href=\"https://a.example/\">https://a.example/</a>",
+   "out": "<https://a.example/>"
+  },
+  {
+   "name": "列表",
+   "html": "<ul><li>一<ul><li>里</li></ul></li><li>二</li></ul>",
+   "out": "- 一\n  - 里\n- 二"
+  },
+  {
+   "name": "编号的",
+   "html": "<ol start=\"3\"><li>三</li><li>四</li></ol>",
+   "out": "3. 三\n4. 四"
+  },
+  {
+   "name": "勾选框",
+   "html": "<ul><li><input type=\"checkbox\" checked> 做了</li><li><input type=\"checkbox\"> 没做</li></ul>",
+   "out": "- [x] 做了\n- [ ] 没做"
+  },
+  {
+   "name": "引用",
+   "html": "<blockquote><p>一</p><p>二</p></blockquote>",
+   "out": "> 一\n>\n> 二"
+  },
+  {
+   "name": "代码块带语言",
+   "html": "<pre><code class=\"language-go\">a\n b</code></pre>",
+   "out": "```go\na\n b\n```"
+  },
+  {
+   "name": "代码里有反引号",
+   "html": "<code>a`b</code>",
+   "out": "``a`b``"
+  },
+  {
+   "name": "表",
+   "html": "<table><tr><th>茶</th><th>价</th></tr><tr><td>春|茶</td><td>1<br>2</td></tr></table>",
+   "out": "| 茶 | 价 |\n| --- | --- |\n| 春\\|茶 | 1 2 |"
+  },
+  {
+   "name": "没有表头的表，第一行当表头",
+   "html": "<table><tr><td>a</td><td>b</td></tr></table>",
+   "out": "| a | b |\n| --- | --- |"
+  },
+  {
+   "name": "图",
+   "html": "<img src=\"https://a.example/1.png\" alt=\"图\">",
+   "out": "![图](https://a.example/1.png)"
+  },
+  {
+   "name": "横线",
+   "html": "<p>一</p><hr><p>二</p>",
+   "out": "一\n\n---\n\n二"
+  },
+  {
+   "name": "换行",
+   "html": "<p>一<br>二</p>",
+   "out": "一  \n二"
+  },
+  {
+   "name": "脚本和样式不要",
+   "html": "<style>p{}</style><script>x</script><p>好</p>",
+   "out": "好"
+  },
+  {
+   "name": "看不见的不要",
+   "html": "<p>好<span style=\"display:none\">藏</span></p>",
+   "out": "好"
+  },
+  {
+   "name": "特别的字要挡住",
+   "html": "<p>1. 不是列表 *星* [x] # 井</p>",
+   "out": "1\\. 不是列表 \\*星\\* \\[x\\] # 井"
+  },
+  {
+   "name": "多余的空白收成一个",
+   "html": "<p>  一\n   二  </p>",
+   "out": "一 二"
+  },
+  {
+   "name": "Word 的加粗写在样式里",
+   "html": "<p><span style=\"font-weight:700\">粗</span></p>",
+   "out": "**粗**"
+  },
+  {
+   "name": "Word 的列表标记不要",
+   "html": "<p class=\"MsoListParagraph\"><![if !supportLists]>·<![endif]>一</p>",
+   "out": "- 一"
+  },
+  {
+   "name": "实体",
+   "html": "<p>&lt;a&gt;&nbsp;&amp;</p>",
+   "out": "\\<a> &"
+  }
+ ]
+}

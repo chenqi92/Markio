@@ -31,6 +31,10 @@ internal sealed class Reading
     public string Excerpt { get; } = "";
     public int Words { get; }
     public IReadOnlyList<string> Aliases { get; } = [];
+    public int? Order { get; }
+    public bool IsPinned { get; }
+    public DocColor? Color { get; }
+    public IReadOnlyDictionary<string, FrontValue> Props { get; } = new Dictionary<string, FrontValue>();
     public List<Block> Blocks { get; } = [];
 
     /// <summary>有密钥的那几块洗过以后的样子，照 <see cref="Blocks"/> 里的第几块记。</summary>
@@ -49,6 +53,23 @@ internal sealed class Reading
         Title = about.Title is { } title && !Text.Words.IsWhite(title) ? title : null;
         Words = Count(text);
         Aliases = about.Front?.Aliases() ?? [];
+        if (about.Front is { } front)
+        {
+            var dict = new Dictionary<string, FrontValue>(StringComparer.Ordinal);
+            foreach (var field in front.Fields)
+            {
+                dict.TryAdd(field.Key, field.Value);
+            }
+            Props = dict;
+            Order = ExtractInt(dict.GetValueOrDefault("order"));
+            IsPinned = ExtractBool(dict.GetValueOrDefault("pinned"));
+            Color = dict.GetValueOrDefault("color") switch
+            {
+                FrontValue.Text(var c) => DocColorExtensions.ParseTag(c),
+                FrontValue.Raw(var c) => DocColorExtensions.ParseTag(c),
+                _ => null,
+            };
+        }
         foreach (var block in about.Blocks)
         {
             if (block.Kind != BlockKind.Credential && block.Text.Length > 0) Blocks.Add(block);
@@ -168,4 +189,20 @@ internal sealed class Reading
         }
         return output.ToString();
     }
+
+    private static int? ExtractInt(FrontValue? value) => value switch
+    {
+        FrontValue.Number(var n) => (int)Math.Round(n),
+        FrontValue.Text(var s) when int.TryParse(s.Trim(), out var parsed) => parsed,
+        FrontValue.Raw(var s) when int.TryParse(s.Trim(), out var parsed) => parsed,
+        _ => null,
+    };
+
+    private static bool ExtractBool(FrontValue? value) => value switch
+    {
+        FrontValue.Bool(var b) => b,
+        FrontValue.Text(var s) => s.Trim().ToLowerInvariant() is "true" or "是" or "yes" or "1",
+        FrontValue.Raw(var s) => s.Trim().ToLowerInvariant() is "true" or "是" or "yes" or "1",
+        _ => false,
+    };
 }

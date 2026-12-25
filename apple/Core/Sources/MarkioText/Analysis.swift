@@ -32,7 +32,7 @@ public struct FrontMatter: Equatable, Sendable {
         public init(key: String, value: Value, range: Range<Int>) { (self.key, self.value, self.range) = (key, value, range) }
     }
 
-    public enum Value: Equatable, Sendable {
+    public enum Value: Hashable, Sendable {
         case bool(Bool), number(Double), text(String), list([String])
         /// 看不懂的写法原样留着，既不丢也不改。
         case raw(String)

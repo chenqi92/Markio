@@ -194,6 +194,9 @@ class DialectTest {
             "find.json" to "FinderTest", "lines.json" to "LineTest", "quick.json" to "GuessTest", "rename.json" to "DialectTest", "resolve.json" to "DialectTest",
             "skipped.json" to "SkippedTest", "history.json" to "HistoryTest", "retag.json" to "ReplaceTest", "tree.json" to "FileTreeTest",
             "heading.json" to "DialectTest", "handoff.json" to "DialectTest",
+            "dates.json" to "Node4DialectTest", "mention.json" to "Node4DialectTest", "paste.json" to "Node4DialectTest",
+            "spacing.json" to "Node4DialectTest", "table.json" to "Node4DialectTest", "template.json" to "Node4DialectTest",
+            "typing.json" to "Node4DialectTest", "view.json" to "Node4DialectTest",
         )
 
         /** 欠着的，做完一份挪一份。 */

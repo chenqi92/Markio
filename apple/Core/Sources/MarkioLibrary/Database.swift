@@ -30,6 +30,7 @@ final class Database: @unchecked Sendable {
     private let layout: Int
     private let schema: String
     private let isPrecious: Bool
+    private let migrate: ((Database, Int) throws -> Void)?
     private let lock = NSRecursiveLock()
     private var handle: OpaquePointer?
     private var statements: [String: OpaquePointer] = [:]
@@ -48,13 +49,15 @@ final class Database: @unchecked Sendable {
         return try Database(url, layout: layout, schema: schema)
     }
 
-    /// 里面的东西别处没有：坏了先挪到一边留着，再开一个新的。
-    static func precious(_ url: URL, layout: Int, schema: String) throws -> Database {
+    /// 里面的东西别处没有：坏了先挪到一边留着，再开一个新的。`migrate` 把旧版结构一步步升上来。
+    static func precious(
+        _ url: URL, layout: Int, schema: String, migrate: ((Database, Int) throws -> Void)? = nil
+    ) throws -> Database {
         do {
-            return try Database(url, layout: layout, schema: schema, isPrecious: true)
+            return try Database(url, layout: layout, schema: schema, isPrecious: true, migrate: migrate)
         } catch let failure as Failure where failure.isBroken {
             try setAside(url)
-            return try Database(url, layout: layout, schema: schema, isPrecious: true)
+            return try Database(url, layout: layout, schema: schema, isPrecious: true, migrate: migrate)
         }
     }
 
@@ -65,8 +68,10 @@ final class Database: @unchecked Sendable {
         }
     }
 
-    init(_ url: URL, layout: Int, schema: String, isPrecious: Bool = false) throws {
-        (self.url, self.layout, self.schema, self.isPrecious) = (url, layout, schema, isPrecious)
+    init(
+        _ url: URL, layout: Int, schema: String, isPrecious: Bool = false, migrate: ((Database, Int) throws -> Void)? = nil
+    ) throws {
+        (self.url, self.layout, self.schema, self.isPrecious, self.migrate) = (url, layout, schema, isPrecious, migrate)
         do { try open() } catch {
             close()
             throw error
@@ -88,8 +93,24 @@ final class Database: @unchecked Sendable {
                 try? script("ROLLBACK")
                 throw error
             }
+        case let other? where other > 0 && other < layout && migrate != nil:
+            for step in (other + 1)...layout {
+                try script("BEGIN IMMEDIATE")
+                do {
+                    try migrate!(self, step)
+                    try script("PRAGMA user_version = \(step); COMMIT")
+                } catch {
+                    try? script("ROLLBACK")
+                    throw error
+                }
+            }
         case let other: throw Failure(code: SQLITE_ERROR, message: "结构是第 \(other ?? -1) 版，这里只认第 \(layout) 版")
         }
+    }
+
+    /// 某张表现在有哪些列，供可重入的结构升级检查用。
+    func tableColumns(_ table: String) throws -> Set<String> {
+        Set(try all("PRAGMA table_info(\(table))", []) { $0.text(1) })
     }
 
     /// 用着用着才发现坏了的，这一次算失败，换上新的给下一次用。

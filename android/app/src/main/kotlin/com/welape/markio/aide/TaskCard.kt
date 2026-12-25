@@ -62,6 +62,7 @@ import com.welape.markio.design.look
 import com.welape.markio.design.style
 import com.welape.markio.editor.Goal
 import com.welape.markio.find.Press
+import com.welape.markio.find.PressTier
 import com.welape.markio.find.Tool
 import com.welape.markio.platform.browse
 import com.welape.markio.shell.Choice
@@ -87,7 +88,7 @@ internal fun TaskCard(doing: Doing, most: Dp, modifier: Modifier = Modifier) {
                     Words(doing.task.name, style(Voice.Ui, 15f, 650), Modifier.weight(1f, fill = false))
                     if (doing.task.needsLanguage) Languages(doing)
                 }
-                if (live != null) Press("停") { doing.halt() }
+                if (live != null) Press("停", tier = PressTier.Chip) { doing.halt() }
                 Tool(Glyph.Close, "收起") { doing.drop() }
             }
             val missed = doing.missed?.let { "没重来成：$it" }
@@ -125,16 +126,24 @@ internal fun TaskCard(doing: Doing, most: Dp, modifier: Modifier = Modifier) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Buttons(doing: Doing, made: Doing.Made) = FlowRow(Modifier.padding(horizontal = EDGE).padding(top = 6.dp, bottom = 4.dp), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp)) {
+private fun Buttons(doing: Doing, made: Doing.Made) = FlowRow(
+    Modifier.padding(horizontal = EDGE).padding(top = 6.dp, bottom = 4.dp),
+    Arrangement.spacedBy(7.dp),
+    Arrangement.spacedBy(7.dp, Alignment.CenterVertically),
+) {
     @Suppress("DEPRECATION") val board = LocalClipboardManager.current
     if (doing.canPut) {
-        if (doing.canReplace) Press("换上") { doing.replace() }
-        Press("放在后面") { doing.after() }
+        if (doing.canReplace) {
+            Press("换上", tier = PressTier.Lead) { doing.replace() }
+            Press("放在后面", use = Use.Ink, tier = PressTier.Normal) { doing.after() }
+        } else {
+            Press("放在后面", tier = PressTier.Lead) { doing.after() }
+        }
     }
-    if (made.words.isNotEmpty() && !doing.isNothing && (!doing.canPut || doing.task.put == Task.Put.SHOW)) Press("拷贝") { board.setText(AnnotatedString(made.words)) }
-    Press(if (made.answer.how == How.FAILED || made.answer.how == How.CUT) "再试" else "重来", use = Use.Ink2) { doing.run() }
-    if (doing.canGoBack) Press("用原来那份", use = Use.Ink2) { doing.goBack() }
-    Press("不要", use = Use.Ink2) { doing.drop() }
+    if (made.words.isNotEmpty() && !doing.isNothing && (!doing.canPut || doing.task.put == Task.Put.SHOW)) Press("拷贝", tier = PressTier.Chip) { board.setText(AnnotatedString(made.words)) }
+    if (doing.canGoBack) Press("用原来那份", tier = PressTier.Chip) { doing.goBack() }
+    Press(if (made.answer.how == How.FAILED || made.answer.how == How.CUT) "再试" else "重来", tier = PressTier.Quiet) { doing.run() }
+    Press("不要", tier = PressTier.Quiet) { doing.drop() }
 }
 
 /** 翻译成什么，挑过的记着。 */
@@ -162,7 +171,7 @@ private fun Wanted(doing: Doing) = Row(Modifier.padding(horizontal = EDGE).paddi
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send), keyboardActions = KeyboardActions { doing.run() },
         )
     }
-    Press("改", doing.words.isNotBlank()) { doing.run() }
+    Press("改", doing.words.isNotBlank(), tier = PressTier.Lead) { doing.run() }
 }
 
 private val EDGE = 16.dp

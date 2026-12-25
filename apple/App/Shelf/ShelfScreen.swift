@@ -24,12 +24,25 @@ struct ShelfScreen: View {
         .screenTitle("书架")
         .refreshable { for place in model.places { await model.attempt { try await model.library.refresh(place.id) } } }
         .toolbar {
-            ToolbarItemGroup(placement: .primaryAction) {
+            ToolbarItemGroup(placement: .automatic) {
                 Button("今天", systemImage: "calendar") { showsCalendar.toggle() }
+                    .controlSize(.small)
                 Button(showsTimeline ? "书架" : "时间线", systemImage: showsTimeline ? "books.vertical" : "calendar.day.timeline.left") {
                     Motion.run(Motion.list) { showsTimeline.toggle() }
                 }
-                Button("新建", systemImage: "plus") { Task { await model.newDoc() } }
+                .controlSize(.small)
+            }
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    Task { await model.newDoc() }
+                } label: {
+                    Label("新建", systemImage: "plus")
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(skin.color(.accent))
+                .accessibilityLabel("新建")
+            }
+            ToolbarItem(placement: .primaryAction) {
                 Menu("更多", systemImage: "ellipsis") {
                     Button("今日笔记", systemImage: "calendar") { Task { await model.today() } }
                     Button("从剪贴板新建", systemImage: "doc.on.clipboard") { Task { await model.newDocFromClipboard() } }
@@ -150,9 +163,15 @@ struct ShelfScreen: View {
                 }
             }
             if isLong {
-                Button(showsAll ? "收起" : "全部 \(model.books.count) 本", systemImage: showsAll ? "chevron.up" : "chevron.down") { Motion.run(Motion.list) { showsAll.toggle() } }
-                    .labelStyle(Trailing()).themed(.ui, 14, weight: 500, .ink2).buttonStyle(.plain)
-                    .frame(maxWidth: .infinity, alignment: .trailing).padding(.horizontal, 16).padding(.vertical, -12)
+                ChipButton(
+                    showsAll ? "收起" : "全部 \(model.books.count) 本",
+                    trailingSymbol: showsAll ? "chevron.up" : "chevron.down"
+                ) {
+                    Motion.run(Motion.list) { showsAll.toggle() }
+                }
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .padding(.horizontal, 16)
+                .padding(.top, -8)
             }
         }
         .padding(.horizontal, margin - 16)
@@ -200,13 +219,6 @@ struct ShelfScreen: View {
                     .contextMenu { PlaceMenu(place: place) }
             }
         }
-    }
-}
-
-/// 小箭头放在字后面。
-private struct Trailing: LabelStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        HStack(spacing: 5) { configuration.title; configuration.icon.imageScale(.small) }.frame(minHeight: 44).contentShape(.rect)
     }
 }
 

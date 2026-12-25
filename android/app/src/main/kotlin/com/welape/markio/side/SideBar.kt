@@ -71,27 +71,31 @@ fun SideBar(model: AppModel, modifier: Modifier = Modifier) {
     val showingFeeds = side.isShowingFeeds && model.hasFeedSubscriptions
     Column(modifier.fillMaxHeight().background(look[Use.Side]).padding(top = safe.calculateTopPadding())) {
         Switcher(model)
-        Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp).padding(bottom = 6.dp).selectableGroup(), Arrangement.spacedBy(4.dp)) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 10.dp).padding(bottom = 6.dp)
+                .background(look[Use.SideLine].copy(alpha = 0.42f), RoundedCornerShape(10.dp)).padding(2.dp).selectableGroup(),
+            Arrangement.spacedBy(2.dp),
+        ) {
             for (view in View.entries) {
                 val isOn = !showingFeeds && side.view == view
                 Box(
-                    Modifier.weight(1f).height(40.dp).clip(SHAPE)
-                        .background(if (isOn) look[Use.SideWash] else look[Use.Side])
+                    Modifier.weight(1f).height(34.dp).clip(SHAPE)
+                        .background(if (isOn) look[Use.SideWash] else look[Use.Side].copy(alpha = 0f))
                         .then(if (isOn) Modifier else Modifier.pointerHover(look[Use.SideWash].copy(alpha = 0.45f), SHAPE))
                         .selectable(isOn, role = Role.Tab) { side.isShowingFeeds = false; side.view = view }
                         .semantics { contentDescription = view.title },
                     Alignment.Center,
-                ) { Icon(view.glyph, use = if (isOn) Use.SideWashInk else Use.SideInk2, size = 20.dp) }
+                ) { Icon(view.glyph, use = if (isOn) Use.SideWashInk else Use.SideInk2, size = 18.dp) }
             }
             if (model.hasFeedSubscriptions) {
                 Box(
-                    Modifier.weight(1f).height(40.dp).clip(SHAPE)
-                        .background(if (showingFeeds) look[Use.SideWash] else look[Use.Side])
+                    Modifier.weight(1f).height(34.dp).clip(SHAPE)
+                        .background(if (showingFeeds) look[Use.SideWash] else look[Use.Side].copy(alpha = 0f))
                         .then(if (showingFeeds) Modifier else Modifier.pointerHover(look[Use.SideWash].copy(alpha = 0.45f), SHAPE))
                         .selectable(showingFeeds, role = Role.Tab) { side.isShowingFeeds = true }
                         .semantics { contentDescription = "订阅" },
                     Alignment.Center,
-                ) { Icon(Glyph.Globe, use = if (showingFeeds) Use.SideWashInk else Use.SideInk2, size = 20.dp) }
+                ) { Icon(Glyph.Globe, use = if (showingFeeds) Use.SideWashInk else Use.SideInk2, size = 18.dp) }
             }
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -107,12 +111,26 @@ fun SideBar(model: AppModel, modifier: Modifier = Modifier) {
             }
         }
         Hairline(use = Use.SideLine)
-        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp).padding(bottom = safe.calculateBottomPadding()), verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp).padding(bottom = safe.calculateBottomPadding()),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Foot(Glyph.Bin, "回收站") { model.go(AppModel.Section.Bin) }
             Foot(Glyph.Settings, "设置") { isSetting = true }
             Spacer(Modifier.weight(1f))
-            Foot(Glyph.NewFolder, "新建文件夹") { model.newFolder() }
-            Foot(Glyph.NewDoc, "新建文档") { model.newDoc() }
+            Foot(Glyph.NewFolder, "新建文件夹", size = 18.5.dp, use = Use.SideInk) { model.newFolder() }
+            Row(
+                Modifier.padding(start = 4.dp).height(34.dp).clip(RoundedCornerShape(999.dp))
+                    .background(look[Use.SideWash], RoundedCornerShape(999.dp))
+                    .clickable(role = Role.Button, onClick = { model.newDoc() })
+                    .semantics(mergeDescendants = true) { contentDescription = "新建文档" }
+                    .padding(horizontal = 12.dp),
+                Arrangement.spacedBy(5.dp),
+                Alignment.CenterVertically,
+            ) {
+                Icon(Glyph.Add, use = Use.SideWashInk, size = 15.dp)
+                Words("新建", style(Voice.Ui, 13f, 650, Use.SideWashInk))
+            }
         }
     }
     if (isSetting) SettingsSheet(model, LocalWardrobe.current) { isSetting = false }
@@ -121,8 +139,8 @@ fun SideBar(model: AppModel, modifier: Modifier = Modifier) {
 internal val SHAPE = RoundedCornerShape(8.dp)
 
 @Composable
-private fun Foot(glyph: Glyph, name: String, act: () -> Unit) =
-    Box(Modifier.size(46.dp).clip(SHAPE).pointerHover(look[Use.SideWash].copy(alpha = 0.45f), SHAPE).clickable(role = Role.Button, onClick = act).semantics { contentDescription = name }, Alignment.Center) { Icon(glyph, use = Use.SideInk2, size = 20.dp) }
+private fun Foot(glyph: Glyph, name: String, size: androidx.compose.ui.unit.Dp = 17.5.dp, use: Use = Use.SideInk2, act: () -> Unit) =
+    Box(Modifier.size(38.dp).clip(SHAPE).pointerHover(look[Use.SideWash].copy(alpha = 0.45f), SHAPE).clickable(role = Role.Button, onClick = act).semantics { contentDescription = name }, Alignment.Center) { Icon(glyph, use = use, size = size) }
 
 /** 看哪一处来源，或者全部一起看。 */
 @Composable

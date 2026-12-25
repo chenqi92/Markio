@@ -58,9 +58,10 @@ fun Over(content: @Composable () -> Unit) {
     }
 }
 
-class Action(val glyph: Glyph, val name: String, val isOn: Boolean, val use: Use, val act: () -> Unit) {
-    constructor(glyph: Glyph, name: String, isOn: Boolean, act: () -> Unit) : this(glyph, name, isOn, Use.BarInk, act)
+class Action(val glyph: Glyph, val name: String, val isOn: Boolean, val use: Use, val isPrimary: Boolean = false, val label: String? = null, val act: () -> Unit) {
+    constructor(glyph: Glyph, name: String, isOn: Boolean, act: () -> Unit) : this(glyph, name, isOn, Use.BarInk, false, null, act)
     constructor(glyph: Glyph, name: String, act: () -> Unit) : this(glyph, name, true, act)
+    constructor(glyph: Glyph, name: String, isPrimary: Boolean, label: String? = null, act: () -> Unit) : this(glyph, name, true, Use.BarInk, isPrimary, label, act)
 }
 
 /** 平板上键盘上来时，状态栏收掉了，要让开的是键盘；平常下面什么都没盖着。 */

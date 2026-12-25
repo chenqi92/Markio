@@ -90,7 +90,7 @@ fun ShelfScreen(model: AppModel) {
         actions = listOfNotNull(
             if (model.aide.isReady) Action(Glyph.Chat, "问") { model.aide.put(!model.aide.isOpen) } else null,
             Action(if (showsTimeline) Glyph.Shelf else Glyph.History, if (showsTimeline) "回书架" else "时间线") { showsTimeline = !showsTimeline },
-            Action(Glyph.Add, "新建", model::newDoc),
+            Action(Glyph.Add, "新建", isPrimary = true, label = "新建", act = model::newDoc),
             Action(Glyph.More, "更多") { isMore = true },
         ),
         menu = { ShelfMenu(model, isMore) { isMore = false } },

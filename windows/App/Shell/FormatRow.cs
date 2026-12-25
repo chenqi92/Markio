@@ -21,7 +21,15 @@ internal sealed partial class FormatRow : StackPanel
     public FormatRow(Hands hands, Action back)
     {
         (this.hands, this.back, Orientation, HorizontalAlignment, VerticalAlignment) = (hands, back, Orientation.Horizontal, HorizontalAlignment.Right, VerticalAlignment.Center);
-        var headings = Button(Glyph.Heading, "标题", () => { });
+        var headingCapsule = new Border
+        {
+            Child = Make.Line("Auto,Auto", 2, Make.Icon(Glyph.Heading, 15.5, Use.Ink), SideRow.Arrow(true, Use.Ink2, 11)),
+            Padding = new Thickness(8, 0, 6, 0),
+            Height = 25,
+            CornerRadius = new CornerRadius(999),
+            Background = Worn.Brush(Use.Sunk),
+        };
+        var headings = new Flat(headingCapsule, "标题", () => { }, hasTip: true) { Width = 44, Height = 28, Margin = new Thickness(0, 0, 4, 0), CornerRadius = new CornerRadius(999), AllowFocusOnInteraction = false };
         headings.Click += (_, _) => Menus.Of([.. Acts.Headings.Select(Item)]).ShowAt(headings, new FlyoutShowOptions { Placement = FlyoutPlacementMode.BottomEdgeAlignedLeft });
         all.Add((Acts.Headings[0], headings));
         foreach (var act in Acts.Inks.Concat(Acts.Blocks).Concat(Acts.Extras).Concat(Acts.Inserts))
@@ -55,7 +63,7 @@ internal sealed partial class FormatRow : StackPanel
         back();
     }
 
-    private static Flat Button(Glyph glyph, string name, Action act) => Flat.Icon(glyph, name, act, 19).With(it => it.Width = Each);
+    private static Flat Button(Glyph glyph, string name, Action act) => Flat.SmallIcon(glyph, name, act, 17).With(it => it.Width = Each);
 
     /// <summary>有多宽就摆几个，左边留一块空的好拖窗口。</summary>
     public void Fit(double room)

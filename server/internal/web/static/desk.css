@@ -10,8 +10,10 @@
 .side a[aria-current]{--focus:var(--sideWashInk);background:var(--sideWash);color:var(--sideWashInk);font-weight:600}
 .bar{display:flex;align-items:center;gap:10px;min-height:58px;padding:0 20px;flex:none}
 .bar h1{font:650 17px/1.4 var(--f-ui);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.bar .ib{margin-left:-10px}
-.bar .acts{margin-left:auto;display:flex;gap:8px;flex:none}
+.bar .ib{margin-left:-8px}
+.bar .acts{margin-left:auto;display:flex;align-items:center;gap:10px;flex:none}
+.bar .acts .btn:not(.ghost){min-height:34px;padding:0 18px;border-radius:999px;font-size:14px}
+.bar .acts .btn.ghost{min-height:28px;padding:0 11px;border-radius:999px;font-size:12.5px}
 .list{background:var(--list);border-right:var(--lw) solid var(--line);display:flex;flex-direction:column;overflow:auto}
 .list ul{padding:0 10px 12px}
 .list li a{display:block;padding:10px 12px;border-radius:min(var(--r),10px)}
@@ -34,7 +36,7 @@ i{font-style:normal}
 .pane>.msgs{padding:10px 32px 20px}
 .reply{padding:0 32px 24px;display:grid;gap:10px;position:sticky;bottom:0;background:linear-gradient(transparent,var(--page) 18px);margin-top:auto}
 .reply .field{min-height:76px}
-.reply .btn{justify-self:end}
+.reply .btn{justify-self:end;min-height:36px;padding:0 20px;border-radius:999px}
 .know{background:var(--list);border-left:var(--lw) solid var(--line);padding:18px 18px 40px;overflow:auto;display:flex;flex-direction:column;gap:12px}
 .know>.cover{max-width:148px;margin:6px auto 12px}
 .know h2{font:600 14.5px/1.5 var(--f-ui)}
@@ -108,10 +110,13 @@ span.row{color:var(--ink3);cursor:default!important}
 .fresh h2{font:var(--hw) 19px/1.5 var(--f-heading)}
 .fresh dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 18px;align-items:center;margin-top:8px}
 .fresh dt{color:var(--ink2)}
-.fresh dd{display:flex;align-items:center;gap:4px;min-height:40px}
+.fresh dd{display:flex;align-items:center;gap:6px;min-height:36px}
+.fresh dd .ib{width:28px;height:28px;border-radius:6px;color:var(--ink2)}
 .fresh code{font:16px/1.5 var(--f-mono);overflow-wrap:anywhere;user-select:all}
-.add{display:flex;gap:10px}
+.add{display:flex;align-items:center;gap:10px}
+.add .btn{min-height:44px;padding:0 18px}
 .pass form{display:grid;gap:10px;max-width:340px;justify-items:start}
+.pass>summary.btn.ghost{min-height:27px;padding:0 11px;font-size:12.5px;border-radius:999px;background:var(--sunk);box-shadow:inset 0 0 0 var(--lw) var(--line)}
 .pass[open] summary{display:none}
 
 /* 设置 */
@@ -125,10 +130,15 @@ span.row{color:var(--ink3);cursor:default!important}
 .sheet{display:grid;gap:16px}
 .sheet label>span:first-child:not(:last-child){display:block;margin-bottom:6px;color:var(--ink2)}
 .sheet .pick select{max-width:100%;min-width:180px}
-.sheet .acts{display:flex;flex-wrap:wrap;gap:8px}
+.sheet .acts{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
 .sheet p{line-height:1.7}
 .with{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:end}
-.with .btn,.sheet .with select{min-height:44px}
+.with .btn:not(.ghost),.sheet .with select{min-height:44px}
+.with .btn.ghost{min-height:32px;margin-bottom:6px;padding:0 13px;font-size:12.5px;border-radius:999px;background:var(--sunk);box-shadow:inset 0 0 0 var(--lw) var(--line)}
+:is(.card,.write,.know>p,.picks,.rows) .btn.ghost{min-height:26px;padding:0 11px;font-size:12.5px;border-radius:999px;background:var(--sunk);box-shadow:inset 0 0 0 var(--lw) var(--line)}
+:is(.card,.write,.know>p,.picks,.rows,.with,.pass) .btn.ghost:hover{background:color-mix(in srgb,var(--ink) 10%,var(--sunk))}
+.junk .btn.ghost,.rows button[value=drop],.sheet button[value=forget],.sheet button[value^=drop-],form[action="/desk/out"] .btn.ghost{min-height:26px;padding:0 8px;font-size:12.5px;font-weight:450;color:var(--ink2);background:none;box-shadow:none;border-radius:min(var(--r),6px)}
+:is(.junk .btn.ghost,.rows button[value=drop],.sheet button[value=forget],.sheet button[value^=drop-],form[action="/desk/out"] .btn.ghost):hover{color:var(--ink);background:color-mix(in srgb,currentColor 7%,transparent)}
 .with .short{width:96px}
 .link{color:var(--link);display:inline-flex;gap:6px;align-items:center}
 .way{border-top:var(--lw) solid var(--line)}
@@ -190,5 +200,6 @@ span.row{color:var(--ink3);cursor:default!important}
   .mini .p{padding-left:11px}
   .add{flex-wrap:wrap}
   .tabs{padding:0 12px;position:sticky;top:54px;background:var(--page);z-index:2}
-  .btn{min-height:42px}
+  .btn:not(.ghost){min-height:42px}
+  .btn.ghost{min-height:34px}
 }

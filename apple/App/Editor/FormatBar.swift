@@ -111,10 +111,24 @@ struct FormatBar: View {
                 HStack(spacing: 2) {
                     Menu {
                         ForEach(FormatItem.heading) { item in button(item) }
-                    } label: { icon("textformat.size", "标题") }
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: "textformat.size").font(.system(size: 15, weight: .semibold))
+                            Image(systemName: "chevron.up.chevron.down").font(.system(size: 9, weight: .bold)).foregroundStyle(skin.color(.ink2))
+                        }
+                        .padding(.horizontal, 11)
+                        .frame(height: 34)
+                        .background(skin.color(.sunk), in: .capsule)
+                        .accessibilityLabel("标题")
+                    }
+                    .padding(.leading, 2)
+                    .padding(.trailing, 4)
+
                     ForEach(FormatItem.words.prefix(3)) { button($0) }
                     button(FormatItem.words[6])
+                    Divider().frame(height: 18).padding(.horizontal, 3)
                     ForEach(FormatItem.blocks) { button($0) }
+                    Divider().frame(height: 18).padding(.horizontal, 3)
                     Button(action: addPicture) { icon("photo", "图片") }
                     Button(action: addInk) { icon("pencil.and.scribble", "手写") }
                     button(FormatItem.words[5])
@@ -133,8 +147,9 @@ struct FormatBar: View {
                             button(item)
                         }
                     }
-                    Button { editor.undoManager.undo() } label: { icon("arrow.uturn.backward", "撤销") }.disabled(!editor.canUndo)
-                    Button { editor.undoManager.redo() } label: { icon("arrow.uturn.forward", "重做") }.disabled(!editor.canRedo)
+                    Divider().frame(height: 18).padding(.horizontal, 3)
+                    Button { editor.undoManager.undo() } label: { smallIcon("arrow.uturn.backward", "撤销") }.disabled(!editor.canUndo)
+                    Button { editor.undoManager.redo() } label: { smallIcon("arrow.uturn.forward", "重做") }.disabled(!editor.canRedo)
                 }
                 .padding(.horizontal, 6)
             }
@@ -152,7 +167,11 @@ struct FormatBar: View {
     }
 
     private func icon(_ symbol: String, _ name: String) -> some View {
-        Image(systemName: symbol).font(.system(size: 17, weight: .medium)).frame(width: 44, height: 44).contentShape(.rect).accessibilityLabel(name)
+        Image(systemName: symbol).font(.system(size: 16.5, weight: .medium)).frame(width: 40, height: 44).contentShape(.rect).accessibilityLabel(name)
+    }
+
+    private func smallIcon(_ symbol: String, _ name: String) -> some View {
+        Image(systemName: symbol).font(.system(size: 14, weight: .regular)).foregroundStyle(skin.color(.ink2)).frame(width: 34, height: 44).contentShape(.rect).accessibilityLabel(name)
     }
 }
 #endif

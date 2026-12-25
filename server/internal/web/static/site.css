@@ -10,7 +10,8 @@
 .box input{width:100%;height:42px;border:0;border-radius:max(min(var(--r),18px),2px);padding:0 46px 0 15px;background:var(--sunk);color:var(--ink);font-size:16px;box-shadow:inset 0 0 0 calc(var(--lw) - 1px) var(--edge);appearance:none}
 .box input::placeholder{color:var(--ink2);opacity:1}
 .box input::-webkit-search-cancel-button{display:none}
-.box .go{position:absolute;right:1px;top:50%;translate:0 -50%;color:var(--ink)}
+.box .go{position:absolute;right:4px;top:50%;translate:0 -50%;width:32px;height:32px;color:var(--ink2)}
+.box .go:hover{color:var(--ink)}
 .top .box{flex:0 1 340px;margin-left:auto}
 .top .box+nav{margin-left:0}
 .hits{position:absolute;z-index:5;inset:calc(100% + 6px) 0 auto;padding:6px;border-radius:min(var(--R),14px);background:var(--raised);color:var(--ink);box-shadow:0 0 0 var(--lw) color-mix(in srgb,var(--ink) 24%,transparent),0 14px 34px rgb(0 0 0/.18)}
@@ -30,7 +31,8 @@
 .hero .box{max-width:620px;margin-top:22px}
 .hero .box:first-child{margin-top:0}
 .hero .box input{height:54px;font-size:17px;padding:0 58px 0 19px;background:var(--raised);box-shadow:0 0 0 var(--lw) var(--edge)}
-.hero .box .go{right:6px}
+.hero .box .go{width:40px;height:40px;right:7px;border-radius:min(var(--r),11px);background:var(--btn,var(--accent));color:var(--btnInk,var(--onAccent));box-shadow:0 1px 2px rgb(0 0 0/.12)}
+.hero .box .go:hover{background:var(--btn,var(--accent));color:var(--btnInk,var(--onAccent));filter:brightness(1.08)}
 .hero .doc{margin-top:22px}
 .hero .doc>:last-child{margin-bottom:0}
 .main{padding-block:40px 80px}
@@ -112,6 +114,8 @@
 .ask{margin-top:32px;max-width:620px}
 .ask form,form.ask{display:grid;gap:12px}
 .ask form .btn,form.ask .btn{justify-self:start}
+.ask form .btn:not(.ghost),form.ask .btn:not(.ghost){min-height:40px;padding:0 22px;font-size:15px;border-radius:999px}
+details.ask>summary.btn.ghost,.answer .btn.ghost,.talk .state .btn.ghost{min-height:28px;padding:0 12px;font-size:12.5px;border-radius:999px;background:var(--raised)}
 .ask summary{display:inline-flex}
 .ask[open] summary{display:none}
 .more h2{font:var(--hw) 18px/1.7 var(--f-heading);color:var(--heading)}
@@ -122,6 +126,7 @@
 .recent span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .recent time{font:var(--ui2)/1.6 var(--f-ui);color:var(--ink3);flex:none}
 .empty{font:17px/1.8 var(--f-text);color:var(--ink2)}
+.empty:has(.btn){display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-top:18px}
 .say{color:var(--bad);font-weight:550}
 
 /* 填访问码 */
@@ -130,7 +135,8 @@
 .door img{border-radius:17px}
 .door h1{font:var(--hw) 24px/1.4 var(--f-heading);color:var(--heading);margin:16px 0 22px;overflow-wrap:anywhere}
 .door form{display:grid;gap:12px;text-align:left;margin-top:14px}
-.door .btn{min-height:44px;font-size:16px}
+.door .btn:not(.ghost){min-height:44px;width:100%;padding:0 24px;font-size:15.5px;border-radius:min(var(--R),12px)}
+.door .btn.ghost{min-height:28px;justify-self:center;padding:0 10px;font-size:13px;color:var(--ink2);box-shadow:none}
 
 /* 一来一回 */
 .main.talk{max-width:728px;margin-inline:auto;padding-inline:24px}
@@ -191,6 +197,7 @@
   .hero h1{font-size:min(var(--title),29px)}
   .hero>div{grid-template-columns:minmax(0,1fr) 84px;gap:22px}
   .hero .box input{height:50px}
+  .hero .box .go{width:36px;height:36px;right:7px}
   .main{padding-block:28px 64px}
   .toc section{grid-template-columns:minmax(0,1fr);padding:18px 0}
   .toc ul,.recent ul{columns:1}

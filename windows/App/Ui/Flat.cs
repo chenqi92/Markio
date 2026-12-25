@@ -50,7 +50,12 @@ internal sealed partial class Flat : Button
     }
 
     /// <summary>一个图标的按钮。</summary>
-    public static Flat Icon(Glyph glyph, string name, Action act, double size = 19, Use use = Use.Ink2) => new(
+    public static Flat Icon(Glyph glyph, string name, Action act, double size = 18.5, Use use = Use.Ink2) => new(
         Make.Icon(glyph, size, use).With(it => it.HorizontalAlignment = HorizontalAlignment.Center), name, act, hasTip: true)
-    { Width = 36, Height = 32, AllowFocusOnInteraction = false };
+    { Width = 34, Height = 30, AllowFocusOnInteraction = false };
+
+    /// <summary>辅助工具小图标钮：比主操作轻一圈，形成主次错落。</summary>
+    public static Flat SmallIcon(Glyph glyph, string name, Action act, double size = 16, Use use = Use.Ink2) => new(
+        Make.Icon(glyph, size, use).With(it => it.HorizontalAlignment = HorizontalAlignment.Center), name, act, hasTip: true)
+    { Width = 29, Height = 27, AllowFocusOnInteraction = false };
 }

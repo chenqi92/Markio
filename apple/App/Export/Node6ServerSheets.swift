@@ -55,11 +55,11 @@ struct ServerNotePublishSheet: View {
                                 ))
                             }
                             if let urlStr = detail.url, let url = URL(string: urlStr) {
-                                HStack {
+                                HStack(spacing: 6) {
                                     Text(urlStr).font(.footnote).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                                     Spacer()
-                                    Button("复制网址") { copyTextToSystemPasteboard(urlStr); notice = "已复制公开网址" }
-                                    Button("打开") { openURL(url) }
+                                    ChipButton("复制网址", symbol: "doc.on.doc") { copyTextToSystemPasteboard(urlStr); notice = "已复制公开网址" }
+                                    ChipButton("打开", trailingSymbol: "arrow.up.right") { openURL(url) }
                                 }
                             }
                         } else if isLoading {
@@ -80,17 +80,26 @@ struct ServerNotePublishSheet: View {
                                     .font(.footnote)
                                     .foregroundStyle(.secondary)
                             } else {
-                                Button(detail.isPublic ? (detail.state == "changed" ? "同步并更新公开内容" : "重新同步并更新") : "同步并公开这一篇") {
-                                    Task { await publishNow(card: card) }
-                                }
-                                .disabled(isWorking)
-
-                                if detail.isPublic {
-                                    Button("收回公开", role: .destructive) {
-                                        Task { await withdrawNow(card: card) }
+                                HStack(spacing: 12) {
+                                    StrongButton(
+                                        detail.isPublic ? (detail.state == "changed" ? "同步并更新公开内容" : "重新同步并更新") : "同步并公开这一篇",
+                                        symbol: "globe",
+                                        scale: .hero,
+                                        fillsWidth: !detail.isPublic
+                                    ) {
+                                        Task { await publishNow(card: card) }
                                     }
                                     .disabled(isWorking)
+
+                                    if detail.isPublic {
+                                        Spacer()
+                                        QuietButton("收回公开", isRisk: true) {
+                                            Task { await withdrawNow(card: card) }
+                                        }
+                                        .disabled(isWorking)
+                                    }
                                 }
+                                .padding(.vertical, 2)
                             }
                         }
                     }
@@ -245,11 +254,11 @@ struct ServerBookPublishSheet: View {
                         Toggle("改过的和新写的自动公开", isOn: $autoPublish)
                         Toggle("只给请来的人看", isOn: $fewOnly)
                         if let urlStr = detail.summary.url, let url = URL(string: urlStr) {
-                            HStack {
+                            HStack(spacing: 6) {
                                 Text(urlStr).font(.footnote).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                                 Spacer()
-                                Button("复制网址") { copyTextToSystemPasteboard(urlStr); notice = "已复制文集网址" }
-                                Button("打开") { openURL(url) }
+                                ChipButton("复制网址", symbol: "doc.on.doc") { copyTextToSystemPasteboard(urlStr); notice = "已复制文集网址" }
+                                ChipButton("打开", trailingSymbol: "arrow.up.right") { openURL(url) }
                             }
                         }
                         if detail.pictures > 0 || !detail.files.isEmpty {
@@ -266,7 +275,7 @@ struct ServerBookPublishSheet: View {
 
                     Section("篇目（勾选要公开的文章）") {
                         HStack {
-                            Button("全选可公开篇目") {
+                            ChipButton("全选可公开篇目", symbol: "checkmark.circle") {
                                 chosenPaths = Set(detail.notes.filter(\.canSelectForPublish).map(\.path))
                             }
                             Spacer()
@@ -303,17 +312,26 @@ struct ServerBookPublishSheet: View {
                     }
 
                     Section {
-                        Button(detail.summary.isPublic ? "保存并更新公开文集" : "公开所选篇目") {
-                            Task { await applyBookPublish() }
-                        }
-                        .disabled(isWorking || (!detail.summary.isPublic && chosenPaths.isEmpty))
-
-                        if detail.summary.isPublic {
-                            Button("取消公开整本", role: .destructive) {
-                                Task { await withdrawBook() }
+                        HStack(spacing: 12) {
+                            StrongButton(
+                                detail.summary.isPublic ? "保存并更新公开文集" : "公开所选篇目",
+                                symbol: "globe",
+                                scale: .hero,
+                                fillsWidth: !detail.summary.isPublic
+                            ) {
+                                Task { await applyBookPublish() }
                             }
-                            .disabled(isWorking)
+                            .disabled(isWorking || (!detail.summary.isPublic && chosenPaths.isEmpty))
+
+                            if detail.summary.isPublic {
+                                Spacer()
+                                QuietButton("取消公开整本", isRisk: true) {
+                                    Task { await withdrawBook() }
+                                }
+                                .disabled(isWorking)
+                            }
                         }
+                        .padding(.vertical, 2)
                     }
                 } else if notice != nil {
                     Section { Text(notice ?? "").foregroundStyle(.secondary) }
@@ -554,11 +572,11 @@ struct ServerQuestionsSheet: View {
                     }
                     Spacer()
                     if model.isWritable(activePlace) {
-                        Button("写一篇") {
+                        SecondaryButton("写一篇", symbol: "square.and.pencil") {
                             Task { await createNoteFromGap(gap) }
                         }
                     }
-                    Button("不用管了", role: .destructive) {
+                    QuietButton("不用管了", isRisk: true) {
                         Task { await dismissGap(gap) }
                     }
                 }
@@ -644,7 +662,7 @@ struct ServerQuestionsSheet: View {
                         TextField("用 Markdown 回复访客…", text: $replyDraft, axis: .vertical)
                             .lineLimit(2...5)
                             .textFieldStyle(.roundedBorder)
-                        Button("发送") {
+                        StrongButton("发送", symbol: "paperplane.fill") {
                             Task { await sendReply(id: thread.id) }
                         }
                         .disabled(isSending || replyDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)

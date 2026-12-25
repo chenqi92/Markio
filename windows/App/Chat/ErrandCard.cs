@@ -239,22 +239,30 @@ internal sealed partial class ErrandCard : Grid
         foot.Show((one.IsRunning, isBare, canReplace, canPut, text, next, isSame, one.CanGoBack), () =>
         {
             if (one.IsRunning || isBare) return null;
-            var row = new Flow { Gap = 8, Margin = new Thickness(PageMargin - 4, 2, PageMargin - 4, 12) };
-            void Put(bool isOn, string name, Action act, bool isFirst = false)
+            var row = new Flow { Gap = 7, Margin = new Thickness(PageMargin - 4, 2, PageMargin - 4, 12) };
+            void PutMainOrSecondary(bool isOn, string name, Action act, bool isFirst = false)
             {
                 if (isOn) row.Children.Add(Press.Of(name, act, isFirst));
             }
-            Put(canReplace && !isSame, "换上", () => Did(one.Replace()), true);
-            Put(canPut && !isSame, "放在后面", () => Did(one.PutAfter()), one.Job.Put == TaskPut.After);
-            Put(next == Ending.Next.GoOn, "接着说", () => Again(one.GoOn));
-            Put(true, next == Ending.Next.Again ? "再试" : "重来", () => Again(() => one.Start(this.words?.Text.Trim() is { Length: > 0 } now ? now : null)));
-            Put(one.CanGoBack, "用原来那份", () =>
+            void PutChip(bool isOn, string name, Action act)
+            {
+                if (isOn) row.Children.Add(Press.Chip(name, act));
+            }
+            void PutQuiet(bool isOn, string name, Action act)
+            {
+                if (isOn) row.Children.Add(Press.Quiet(name, act));
+            }
+            PutMainOrSecondary(canReplace && !isSame, "换上", () => Did(one.Replace()), true);
+            PutMainOrSecondary(canPut && !isSame, "放在后面", () => Did(one.PutAfter()), one.Job.Put == TaskPut.After);
+            PutMainOrSecondary(next == Ending.Next.GoOn, "接着说", () => Again(one.GoOn));
+            PutChip(one.CanGoBack, "用原来那份", () =>
             {
                 Rest();
                 one.GoBack();
             });
-            Put(text, "拷贝", () => copy(one.Text));
-            Put(true, "不要", close);
+            PutChip(text, "拷贝", () => copy(one.Text));
+            PutQuiet(true, next == Ending.Next.Again ? "再试" : "重来", () => Again(() => one.Start(this.words?.Text.Trim() is { Length: > 0 } now ? now : null)));
+            PutQuiet(true, "不要", close);
             return row;
         });
     }

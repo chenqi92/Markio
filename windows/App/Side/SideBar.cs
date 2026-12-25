@@ -30,12 +30,12 @@ internal sealed partial class SideBar : Grid
         (this.model, this.hands) = (model, hands);
         Background = Worn.Brush(Use.Side);
         foreach (var high in (GridLength[])[new GridLength(Bar.Tall), GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto]) RowDefinitions.Add(new RowDefinition { Height = high });
-        var fold = Flat.Icon(Glyph.Menu, Acts.One(Does.Side).Tip, () => hands.Run(Does.Side), use: Use.SideInk2);
+        var fold = Flat.SmallIcon(Glyph.Menu, Acts.One(Does.Side).Tip, () => hands.Run(Does.Side), 16.5, Use.SideInk2);
         var top = Make.Line("*,Auto", 2, switcher, fold);
         top.Padding = new Thickness(10, 0, 8, 0);
-        var calendarBtn = Flat.Icon(Glyph.Filter, "日记月历", () => { }, use: Use.SideInk2);
+        var calendarBtn = Flat.SmallIcon(Glyph.Filter, "日记月历", () => { }, 15.5, Use.SideInk2);
         calendarBtn.Click += (_, _) => DailyCalendarFlyout.Show(calendarBtn, model);
-        var newBtn = Foot(Does.NewDoc);
+        var newBtn = Press.Pill(Glyph.Add, "新建", Acts.One(Does.NewDoc).Tip, () => hands.Run(Does.NewDoc), isSide: true).With(it => it.Margin = new Thickness(3, 0, 0, 0));
         Menus.Context(newBtn, () => Menus.Of(
             Menus.Item("新建文档", Glyph.Add, () => hands.Run(Does.NewDoc), keys: Acts.One(Does.NewDoc).Label),
             Menus.Item("从模板新建…", Glyph.Doc, () => hands.Run(Does.FromTemplate)),
@@ -44,10 +44,10 @@ internal sealed partial class SideBar : Grid
             Menus.Split(),
             Menus.Item("剪藏网页…", Glyph.Globe, () => hands.Run(Does.ClipWeb)),
             Menus.Item("导入别的笔记…", Glyph.PutDown, () => hands.Run(Does.ImportNotes))));
-        var foot = Make.Line("Auto,Auto,Auto,Auto,*,Auto,Auto", 2,
+        var foot = Make.Line("Auto,Auto,Auto,Auto,*,Auto,Auto", 1,
             Foot(Does.Bin), Foot(Does.Settings), Foot(Does.Today), calendarBtn, null,
-            Flat.Icon(Glyph.NewFolder, "新建文件夹", () => hands.Run(Does.NewFolder), use: Use.SideInk2), newBtn);
-        foot.Padding = new Thickness(8, 3, 8, 3);
+            Flat.SmallIcon(Glyph.NewFolder, "新建文件夹", () => hands.Run(Does.NewFolder), 16, Use.SideInk), newBtn);
+        foot.Padding = new Thickness(8, 5, 8, 5);
         foreach (var (one, row) in (IEnumerable<(FrameworkElement, int)>)[(top, 0), (views, 1), (body, 2), (Make.Column(0, Make.Hairline(Use.SideLine), foot), 3)])
         {
             SetRow(one, row);
@@ -77,7 +77,7 @@ internal sealed partial class SideBar : Grid
     public SearchPane? Search => part as SearchPane;
 
     /// <summary>点它不拿走焦点：正写着的，做完了接着写。</summary>
-    private Flat Foot(Does does) => Flat.Icon(Acts.One(does).Glyph!, Acts.One(does).Tip, () => hands.Run(does), use: Use.SideInk2);
+    private Flat Foot(Does does) => Flat.SmallIcon(Acts.One(does).Glyph!, Acts.One(does).Tip, () => hands.Run(does), 15.5, Use.SideInk2);
 
     private void Build()
     {
@@ -101,8 +101,15 @@ internal sealed partial class SideBar : Grid
             tabs.Add(("订阅", Glyph.Bell, isFeeds, () => model.Side.ShowFeeds()));
         }
         var cols = string.Join(',', tabs.Select(_ => "*"));
-        views.Child = Make.Line(cols, 4, [.. tabs.Select(it => SideRow.Switch(it.Glyph, it.Name, it.IsOn, it.Pick, double.NaN, 17)
-            .With(one => (one.HorizontalAlignment, one.Height, one.CornerRadius) = (HorizontalAlignment.Stretch, 26, new CornerRadius(Math.Min(Worn.Skin.Radius, 7)))))]);
+        var strip = Make.Line(cols, 2, [.. tabs.Select(it => SideRow.Switch(it.Glyph, it.Name, it.IsOn, it.Pick, double.NaN, 15.5)
+            .With(one => (one.HorizontalAlignment, one.Height, one.CornerRadius) = (HorizontalAlignment.Stretch, 24, new CornerRadius(Math.Min(Worn.Skin.Radius, 6)))))]);
+        views.Child = new Border
+        {
+            Child = strip,
+            Padding = new Thickness(2),
+            CornerRadius = new CornerRadius(Math.Min(Worn.Skin.Radius + 1, 8)),
+            Background = Worn.Brush(Worn.Look[Use.SideLine].Faded(0.42)),
+        };
         part?.Leave();
         part = isFeeds
             ? new FeedsPane(hands.Window, model)

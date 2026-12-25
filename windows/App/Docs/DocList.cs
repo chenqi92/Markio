@@ -29,7 +29,7 @@ internal sealed partial class DocList : IPane
     {
         (this.model, this.section) = (model, section);
         syncSettings = adder is not null && section is Section.OfPlace
-            ? Flat.Icon(Glyph.Filter, "同步设置", () =>
+            ? Flat.SmallIcon(Glyph.Filter, "同步设置", () =>
             {
                 if (section is Section.OfPlace p && model.PlaceOf(p.Id) is { Origin.IsRemote: true } place && pane.XamlRoot is { } root)
                 {
@@ -38,7 +38,7 @@ internal sealed partial class DocList : IPane
             })
             : null;
         attachmentsBtn = section is Section.OfPlace
-            ? Flat.Icon(Glyph.Paperclip, "附件", () =>
+            ? Flat.SmallIcon(Glyph.Paperclip, "附件", () =>
             {
                 if (section is Section.OfPlace p && model.PlaceOf(p.Id) is { } place && pane.XamlRoot is { } root)
                 {
@@ -50,7 +50,7 @@ internal sealed partial class DocList : IPane
         {
             if (window is not null)
             {
-                bookExportBtn = Flat.Icon(Glyph.Share, "导出文集", () => { });
+                bookExportBtn = Flat.SmallIcon(Glyph.Share, "导出文集", () => { });
                 bookExportBtn.Click += (_, _) =>
                 {
                     if (model.BookOf(bookSec.Id) is not { } book || pane.XamlRoot is not { } root) return;
@@ -63,7 +63,7 @@ internal sealed partial class DocList : IPane
                         .ShowAt(bookExportBtn);
                 };
             }
-            sortBtn = Flat.Icon(Glyph.Sort, "排序", () => { });
+            sortBtn = Flat.SmallIcon(Glyph.Sort, "排序", () => { });
             sortBtn.Click += (_, _) =>
             {
                 var cur = model.GetBookSortMode(bookSec.Id);
@@ -73,7 +73,7 @@ internal sealed partial class DocList : IPane
                     Menus.Toggle("自己排", cur == BookSortMode.Custom, () => model.SetBookSortMode(bookSec.Id, BookSortMode.Custom))).ShowAt(sortBtn);
             };
         }
-        add = Flat.Icon(Glyph.Add, Acts.One(Does.NewDoc).Tip, () => _ = model.Attempt(model.NewDoc));
+        add = Press.Pill(Glyph.Add, "新建", Acts.One(Does.NewDoc).Tip, () => _ = model.Attempt(model.NewDoc)).With(it => it.Margin = new Thickness(5, 0, 0, 0));
         var barButtons = new UIElement?[] { attachmentsBtn, syncSettings, bookExportBtn, sortBtn, add }.OfType<UIElement>().ToArray();
         pane = new ListPane(new Bar("", barButtons));
         model.Changed += Build;

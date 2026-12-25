@@ -29,12 +29,12 @@ internal sealed partial class ShelfView : IPane
     public ShelfView(AppModel model, AddPlace adder, MainWindow? window = null)
     {
         (this.model, this.adder, this.window) = (model, adder, window);
-        timelineBtn = Flat.Icon(Glyph.History, "时间线", () => model.ShelfTimeline = !model.ShelfTimeline);
-        statsBtn = Flat.Icon(Glyph.Chart, "资料库统计", () =>
+        timelineBtn = Flat.SmallIcon(Glyph.History, "时间线", () => model.ShelfTimeline = !model.ShelfTimeline);
+        statsBtn = Flat.SmallIcon(Glyph.Chart, "资料库统计", () =>
         {
             if (body.XamlRoot is { } root) _ = model.Attempt(() => StatsViews.ShowLibraryStats(root, model));
         });
-        intakeBtn = Flat.Icon(Glyph.Globe, "剪藏、导入与关系图", () => { });
+        intakeBtn = Flat.SmallIcon(Glyph.Globe, "剪藏、导入与关系图", () => { });
         intakeBtn.Click += (_, _) =>
         {
             if (body.XamlRoot is not { } root) return;
@@ -52,7 +52,7 @@ internal sealed partial class ShelfView : IPane
                 window is not null && serverPlace is { } sp2 ? Menus.Item(waiting > 0 ? $"访客问题（{waiting}）…" : "访客问题…", Glyph.Chat, () => _ = model.Attempt(() => ServerQuestionsDialog.Show(window, root, model, sp2))) : null)
                 .ShowAt(intakeBtn);
         };
-        add = Flat.Icon(Glyph.Add, Acts.One(Does.NewDoc).Tip, () => _ = model.Attempt(model.NewDoc));
+        add = Press.Pill(Glyph.Add, "新建", Acts.One(Does.NewDoc).Tip, () => _ = model.Attempt(model.NewDoc)).With(it => it.Margin = new Thickness(5, 0, 0, 0));
         Bar = new Bar("书架", timelineBtn, statsBtn, intakeBtn, add);
         body.Children.Add(Rows.Scroll(column));
         body.SizeChanged += (_, args) =>

@@ -111,9 +111,9 @@ struct AssistPanel: View {
 
     @ViewBuilder private var turns: some View {
         if !mind.isReady {
-            VStack(spacing: 14) {
+            VStack(spacing: 16) {
                 Text("先选一个模型").themed(.ui, Assist.size + 1, .ink2)
-                StrongButton("去选") {
+                StrongButton("去选", symbol: "sparkles", scale: .hero) {
                     #if os(macOS)
                     openSettings()
                     #else
@@ -380,8 +380,8 @@ private struct ProposalCard: View {
             HStack(spacing: 8) {
                 switch one.state {
                 case .waiting:
-                    StrongButton("写进去") { Task { await talk.write([one.id], in: showing) } }
-                    Button("不要") { Task { await talk.drop(one.id, in: showing) } }.buttonStyle(.bordered)
+                    StrongButton("写进去", symbol: "checkmark") { Task { await talk.write([one.id], in: showing) } }
+                    QuietButton("不要") { Task { await talk.drop(one.id, in: showing) } }
                 case .writing: Text("正在写").themed(.ui, Assist.size - 1, .ink2)
                 case .written: Label("写进去了", systemImage: "checkmark").themed(.ui, Assist.size - 1, .ok)
                 case .dropped: Text("没要").themed(.ui, Assist.size - 1, .ink2)

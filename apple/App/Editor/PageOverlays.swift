@@ -138,39 +138,56 @@ struct SelectionBubbleOverlay: View {
 
     private var bubbleContent: some View {
         HStack(spacing: 2) {
-            bubbleButton("bold", "加粗") { editor.press(.strong) }
-            bubbleButton("italic", "斜体") { editor.press(.emphasis) }
-            bubbleButton("underline", "下划线") { editor.toggleUnderlineTag() }
-            bubbleButton("strikethrough", "删除线") { editor.press(.strike) }
-            bubbleButton("highlighter", "标记") { editor.press(.highlight) }
-            bubbleButton("chevron.left.forwardslash.chevron.right", "代码") { editor.press(.code) }
-            bubbleButton("link", "链接") { editor.press(.link) }
             Menu {
                 ForEach(1...6, id: \.self) { lv in
                     Button("\(lv) 级标题") { editor.press(.heading(level: lv)) }
                 }
                 Button("正文") { editor.press(.body) }
             } label: {
-                Image(systemName: "textformat.size").font(.system(size: 13, weight: .medium)).frame(width: 28, height: 28)
+                HStack(spacing: 2) {
+                    Image(systemName: "textformat.size").font(.system(size: 12.5, weight: .semibold))
+                    Image(systemName: "chevron.down").font(.system(size: 8.5, weight: .bold)).foregroundStyle(skin.color(.ink2))
+                }
+                .padding(.horizontal, 7)
+                .frame(height: 24)
+                .background(skin.color(.sunk), in: .capsule)
             }
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
-            .frame(width: 28, height: 28)
+            .fixedSize()
+            .padding(.trailing, 3)
 
+            bubbleButton("bold", "加粗") { editor.press(.strong) }
+            bubbleButton("italic", "斜体") { editor.press(.emphasis) }
+            bubbleButton("highlighter", "标记") { editor.press(.highlight) }
+            bubbleButton("underline", "下划线") { editor.toggleUnderlineTag() }
+            bubbleButton("strikethrough", "删除线") { editor.press(.strike) }
+
+            Divider().frame(height: 14).padding(.horizontal, 3)
+
+            bubbleButton("chevron.left.forwardslash.chevron.right", "代码") { editor.press(.code) }
+            bubbleButton("link", "链接") { editor.press(.link) }
             bubbleButton("textformat.abc.dottedunderline", "中英文加空格") { editor.applyCjkSpacing() }
 
             if editor.model.store.mind.isReady, let rewriteJob = Mind.catalogue.jobs.first {
-                Divider().frame(height: 16).padding(.horizontal, 2)
+                Divider().frame(height: 14).padding(.horizontal, 3)
                 Menu {
                     ForEach(Mind.catalogue.jobs.filter { $0.on == .selection }) { job in
                         Button(job.name) { editor.start(job) }
                     }
                 } label: {
-                    Image(systemName: "sparkles").font(.system(size: 13, weight: .medium)).frame(width: 28, height: 28)
+                    HStack(spacing: 3) {
+                        Image(systemName: "sparkles").font(.system(size: 11.5, weight: .semibold))
+                        Text("润色").font(skin.font(.ui, 11.5, weight: 600))
+                    }
+                    .foregroundStyle(skin.color(.accent))
+                    .padding(.horizontal, 8)
+                    .frame(height: 24)
+                    .background(skin.color(.wash), in: .capsule)
                 }
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
-                .frame(width: 28, height: 28)
+                .fixedSize()
                 .help(rewriteJob.name)
             }
         }

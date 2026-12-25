@@ -154,10 +154,55 @@ internal fun Tool(glyph: Glyph, name: String, isOn: Boolean = true, isPicked: Bo
     Alignment.Center,
 ) { Icon(glyph, use = if (isPicked) inks.second else inks.third, size = 20.dp) }
 
-/** 写着字的小钮。 */
+internal enum PressTier { Lead, Normal, Chip, Quiet }
+
+/** 按主次四阶区分体量的文字钮：主动作高一档实色突出，次动作细框，辅助用小胶囊，取消重来无框退让。 */
 @Composable
-internal fun Press(name: String, isOn: Boolean = true, use: Use = Use.Accent, act: () -> Unit) = Box(
-    Modifier.height(36.dp).clip(RoundedCornerShape(minOf(look.skin.shape.radius, 9.dp))).border(1.dp, look[Use.Line], RoundedCornerShape(minOf(look.skin.shape.radius, 9.dp)))
-        .clickable(enabled = isOn, role = Role.Button, onClick = act).alpha(if (isOn) 1f else 0.4f).padding(horizontal = 12.dp),
-    Alignment.Center,
-) { Words(name, style(Voice.Ui, 14f, 550, use)) }
+internal fun Press(name: String, isOn: Boolean = true, use: Use = Use.Accent, tier: PressTier = PressTier.Normal, act: () -> Unit) {
+    val now = look
+    val height = when (tier) {
+        PressTier.Lead -> 38.dp
+        PressTier.Normal -> 32.dp
+        PressTier.Chip -> 27.dp
+        PressTier.Quiet -> 27.dp
+    }
+    val radius = when (tier) {
+        PressTier.Lead -> minOf(now.skin.shape.radius + 2.dp, 11.dp)
+        PressTier.Normal -> minOf(now.skin.shape.radius, 8.dp)
+        PressTier.Chip -> 999.dp
+        PressTier.Quiet -> 6.dp
+    }
+    val hPad = when (tier) {
+        PressTier.Lead -> 16.dp
+        PressTier.Normal -> 12.dp
+        PressTier.Chip -> 10.dp
+        PressTier.Quiet -> 8.dp
+    }
+    val shape = RoundedCornerShape(radius)
+    val mod = when (tier) {
+        PressTier.Lead -> Modifier.height(height).clip(shape).background(now[Use.Accent], shape)
+        PressTier.Normal -> Modifier.height(height).clip(shape).background(now[Use.Raised], shape).border(1.dp, now[Use.Edge], shape)
+        PressTier.Chip -> Modifier.height(height).clip(shape).background(now[Use.Sunk], shape).border(0.75.dp, now[Use.Line], shape)
+        PressTier.Quiet -> Modifier.height(height).clip(shape)
+    }
+    val fontSize = when (tier) {
+        PressTier.Lead -> 14.5f
+        PressTier.Normal -> 13.5f
+        PressTier.Chip, PressTier.Quiet -> 12.5f
+    }
+    val weight = when (tier) {
+        PressTier.Lead -> 650
+        PressTier.Normal, PressTier.Chip -> 550
+        PressTier.Quiet -> 500
+    }
+    val ink = when (tier) {
+        PressTier.Lead -> Use.OnAccent
+        PressTier.Quiet -> Use.Ink2
+        PressTier.Chip -> Use.Ink2
+        PressTier.Normal -> use
+    }
+    Box(
+        mod.clickable(enabled = isOn, role = Role.Button, onClick = act).alpha(if (isOn) 1f else 0.4f).padding(horizontal = hPad),
+        Alignment.Center,
+    ) { Words(name, style(Voice.Ui, fontSize, weight, ink)) }
+}

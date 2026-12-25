@@ -69,11 +69,11 @@ struct Composer: View {
     }
 
     private func consent(_ words: String) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 10) {
             Text(words).themed(.ui, Assist.size).fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: 8) {
-                StrongButton("发") { talk.answer(true) }
-                Button("不发") { talk.answer(false) }.buttonStyle(.bordered)
+            HStack(spacing: 10) {
+                StrongButton("发", symbol: "paperplane.fill") { talk.answer(true) }
+                QuietButton("不发") { talk.answer(false) }
             }
         }
         .padding(12).frame(maxWidth: .infinity, alignment: .leading)

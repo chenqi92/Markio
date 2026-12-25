@@ -249,11 +249,11 @@ struct DocList: View {
         }
         #if os(iOS)
         if !displayedCards.isEmpty {
-            ToolbarItem(placement: .primaryAction) {
+            ToolbarItem(placement: .automatic) {
                 if isSelecting {
-                    HStack(spacing: 10) {
-                        Button("加标签") { askingBatchTag = true }.disabled(selectedDocs.isEmpty)
-                        Button("完成") {
+                    HStack(spacing: 8) {
+                        ChipButton("加标签", symbol: "tag") { askingBatchTag = true }.disabled(selectedDocs.isEmpty)
+                        StrongButton("完成", scale: .compact) {
                             isSelecting = false
                             selectedDocs.removeAll()
                         }
@@ -263,12 +263,22 @@ struct DocList: View {
                         isSelecting = true
                         selectedDocs.removeAll()
                     }
+                    .controlSize(.small)
                 }
             }
         }
         #endif
         if model.room(in: section) != nil {
-            ToolbarItem(placement: .primaryAction) { Button("新建", systemImage: "plus") { Task { await model.newDoc() } } }
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    Task { await model.newDoc() }
+                } label: {
+                    Label("新建", systemImage: "plus")
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(skin.color(.accent))
+                .accessibilityLabel("新建")
+            }
         }
     }
 

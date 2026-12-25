@@ -31,20 +31,22 @@ struct SideBar: View {
         .background(skin.color(.side).ignoresSafeArea())
     }
 
-    /// 四种看法（订过源时多出一栏“订阅”，没订过任何源绝不出现）。
+    /// 四种看法（订过源时多出一栏“订阅”，没订过任何源绝不出现），整体沉入紧凑槽内，比上方来源主标题轻一阶。
     private var panes: some View {
         let showingFeeds = model.side.isShowingFeeds && model.store.hasFeedSubscriptions
-        return HStack(spacing: 4) {
+        let trackRadius = min(skin.shape.radius + 1, 9)
+        let pillRadius = min(skin.shape.radius, 7)
+        return HStack(spacing: 2) {
             ForEach(Session.Side.View.all, id: \.self) { view in
                 let isOn = !showingFeeds && model.side.view == view
                 Button {
                     model.side.isShowingFeeds = false
                     model.side.view = view
                 } label: {
-                    Image(systemName: view.symbol).font(.system(size: 13, weight: isOn ? .semibold : .regular))
+                    Image(systemName: view.symbol).font(.system(size: 12, weight: isOn ? .semibold : .regular))
                         .foregroundStyle(skin.color(isOn ? .sideWashInk : .sideInk2))
-                        .frame(maxWidth: .infinity, minHeight: SideFoot.height - 6)
-                        .background(isOn ? skin.color(.sideWash) : .clear, in: .rect(cornerRadius: min(skin.shape.radius, 7)))
+                        .frame(maxWidth: .infinity, minHeight: SideFoot.compactHeight - 2)
+                        .background(isOn ? skin.color(.sideWash) : .clear, in: .rect(cornerRadius: pillRadius))
                         .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
@@ -57,10 +59,10 @@ struct SideBar: View {
                     model.side.isShowingFeeds = true
                 } label: {
                     Image(systemName: "dot.radiowaves.up.forward")
-                        .font(.system(size: 13, weight: showingFeeds ? .semibold : .regular))
+                        .font(.system(size: 12, weight: showingFeeds ? .semibold : .regular))
                         .foregroundStyle(skin.color(showingFeeds ? .sideWashInk : .sideInk2))
-                        .frame(maxWidth: .infinity, minHeight: SideFoot.height - 6)
-                        .background(showingFeeds ? skin.color(.sideWash) : .clear, in: .rect(cornerRadius: min(skin.shape.radius, 7)))
+                        .frame(maxWidth: .infinity, minHeight: SideFoot.compactHeight - 2)
+                        .background(showingFeeds ? skin.color(.sideWash) : .clear, in: .rect(cornerRadius: pillRadius))
                         .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
@@ -69,10 +71,12 @@ struct SideBar: View {
                 .accessibilityAddTraits(showingFeeds ? .isSelected : [])
             }
         }
+        .padding(2)
+        .background(skin.color(.sideLine).opacity(0.42), in: .rect(cornerRadius: trackRadius))
     }
 
     private var foot: some View {
-        HStack(spacing: 2) {
+        HStack(spacing: 1) {
             SideFoot(name: "回收站", symbol: "trash") { model.go(to: .bin) }
             #if os(macOS)
             SettingsLink { SideFoot.icon("gearshape", skin) }.buttonStyle(.plain).help("设置").accessibilityLabel("设置")
@@ -92,30 +96,62 @@ struct SideBar: View {
                     model.serverQuestionsPlace = serverPlace
                 }
             }
-            Spacer()
-            SideFoot(name: "新建文件夹", symbol: "folder.badge.plus") { model.startNaming(in: nil, isFolder: true) }
-            SideFoot(name: "新建文档", symbol: "square.and.pencil") { Task { await model.newDoc() } }
+            Spacer(minLength: 6)
+            SideFoot(name: "新建文件夹", symbol: "folder.badge.plus", isMedium: true) { model.startNaming(in: nil, isFolder: true) }
+            Button {
+                Task { await model.newDoc() }
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "plus").font(.system(size: 11, weight: .bold))
+                    Text("新建").font(skin.font(.ui, 12, weight: 620))
+                }
+                .foregroundStyle(skin.color(.sideWashInk))
+                .padding(.horizontal, 9.5)
+                .frame(height: SideFoot.pillHeight)
+                .background(skin.color(.sideWash), in: .capsule)
+                .contentShape(.capsule)
+            }
+            .buttonStyle(.plain)
+            .help("新建文档")
+            .accessibilityLabel("新建文档")
+            .padding(.leading, 3)
         }
-        .padding(.horizontal, 8).padding(.vertical, 3)
+        .padding(.horizontal, 8).padding(.vertical, 5)
     }
 }
 
 private struct SideFoot: View {
     let name: String
     let symbol: String
+    var isMedium = false
     let act: () -> Void
     @Environment(\.skin) private var skin
 
     #if os(macOS)
-    static let height: CGFloat = 30
+    static let height: CGFloat = 34
+    static let compactHeight: CGFloat = 26
+    static let pillHeight: CGFloat = 26
     #else
     static let height: CGFloat = 44
+    static let compactHeight: CGFloat = 36
+    static let pillHeight: CGFloat = 34
     #endif
 
-    var body: some View { Button(action: act) { Self.icon(symbol, skin) }.buttonStyle(.plain).help(name).accessibilityLabel(name) }
+    var body: some View {
+        Button(action: act) { Self.icon(symbol, skin, isMedium: isMedium) }
+            .buttonStyle(.plain)
+            .help(name)
+            .accessibilityLabel(name)
+    }
 
-    static func icon(_ symbol: String, _ skin: Skin) -> some View {
-        Image(systemName: symbol).font(.system(size: 14)).foregroundStyle(skin.color(.sideInk2)).frame(width: height, height: height).contentShape(.rect)
+    static func icon(_ symbol: String, _ skin: Skin, isMedium: Bool = false) -> some View {
+        let box: CGFloat = isMedium ? (compactHeight + 2) : compactHeight
+        let pt: CGFloat = isMedium ? 13.5 : 12.5
+        return Image(systemName: symbol)
+            .font(.system(size: pt, weight: isMedium ? .medium : .regular))
+            .foregroundStyle(skin.color(isMedium ? .sideInk : .sideInk2))
+            .frame(width: box, height: box)
+            .contentShape(.rect)
     }
 }
 

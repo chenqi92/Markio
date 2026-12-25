@@ -120,32 +120,30 @@ struct JobCard: View {
     }
 
     @ViewBuilder private var foot: some View {
-        // 放不下就换一行，几个字都得看得全。
-        Wrapped(spacing: 8) {
+        // 主动作（实色大一档） -> 次动作（细框） -> 回退胶囊 -> 无框退让轻钮，一眼分清轻重。
+        Wrapped(spacing: 7) {
             switch run.stage {
             case .asking: EmptyView()
             case .allowing:
                 strong("发", run.allow)
-                Button("不发", action: run.decline)
-            case .running: Button("停", systemImage: "stop.fill", action: run.stop)
+                QuietButton("不发", action: run.decline)
+            case .running:
+                ChipButton("停", symbol: "stop.fill", action: run.stop)
             case .done, .partial, .failed:
                 if run.isSwapFirst {
                     if run.canSwap { strong("换上", run.swap) }
-                    if run.canPlace { Button("放在后面", action: run.put) }
+                    if run.canPlace { SecondaryButton("放在后面", action: run.put) }
                 } else {
                     if run.canPlace { strong("放在后面", run.put) }
-                    if run.canSwap { Button("换上", action: run.swap) }
+                    if run.canSwap { SecondaryButton("换上", action: run.swap) }
                 }
-                if run.hasSpare { Button("用原来那份", action: run.takeBack) }
-                Button("重来", action: run.go)
-                Button("不要", action: run.dismiss)
+                if run.hasSpare { ChipButton("用原来那份", symbol: "arrow.uturn.backward", action: run.takeBack) }
+                QuietButton("重来", symbol: "arrow.clockwise", action: run.go)
+                QuietButton("不要", action: run.dismiss)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading).buttonStyle(.bordered).lineLimit(1)
-        #if os(macOS)
-        .controlSize(.regular)
-        #endif
-        .padding(.horizontal, 12).padding(.top, 2).padding(.bottom, run.stage == .asking ? 0 : 12)
+        .frame(maxWidth: .infinity, alignment: .leading).lineLimit(1)
+        .padding(.horizontal, 12).padding(.top, 3).padding(.bottom, run.stage == .asking ? 0 : 12)
     }
 
     private func strong(_ name: String, _ action: @escaping () -> Void) -> some View {

@@ -110,14 +110,14 @@ struct ImportWizardSheet: View {
                 .listRowBackground(skin.color(.page))
 
                 Section("来源包或文件夹") {
-                    HStack {
+                    HStack(spacing: 8) {
                         Text(pickedURL?.lastPathComponent ?? "未选择")
                             .themed(.ui, 14, pickedURL == nil ? .ink3 : .ink)
                             .lineLimit(1)
                         Spacer()
-                        Button("选择文件…") { pickSource(folder: false) }
+                        SecondaryButton("选择文件…", symbol: "doc") { pickSource(folder: false) }
                         #if os(macOS)
-                        Button("选择文件夹…") { pickSource(folder: true) }
+                        ChipButton("文件夹…", symbol: "folder") { pickSource(folder: true) }
                         #endif
                     }
                     if pickedURL?.pathExtension.lowercased() == "enex" {
@@ -188,13 +188,12 @@ struct ImportWizardSheet: View {
                             Text(stopped).foregroundStyle(skin.color(.bad))
                         }
                         if let reportPath = outcome.reportPath, let pid = selectedPlace {
-                            Button("打开《导入记录》") {
+                            ChipButton("打开《导入记录》", trailingSymbol: "arrow.up.right") {
                                 Task {
                                     await model.open(Where(place: pid, path: reportPath))
                                     dismiss()
                                 }
                             }
-                            .foregroundStyle(skin.color(.accent))
                         }
                     }
                     .listRowBackground(skin.color(.page))
@@ -451,11 +450,11 @@ struct WebClipSheet: View {
                         if model.store.mind.isReady {
                             Toggle("配一句话摘要", isOn: $withOneLineSummary)
                         }
-                        HStack {
-                            Button("抓取正文") { Task { await fetchAndExtract() } }
+                        HStack(spacing: 10) {
+                            StrongButton("抓取正文", symbol: "arrow.down.doc", scale: .compact) { Task { await fetchAndExtract() } }
                                 .disabled(isFetching || trimmedUrl.isEmpty)
                             Spacer()
-                            Button("打开网页，看见了再剪") { showLiveWeb = true }
+                            ChipButton("打开网页，看见了再剪", symbol: "safari") { showLiveWeb = true }
                                 .disabled(trimmedUrl.isEmpty)
                         }
                     }
@@ -487,11 +486,13 @@ struct WebClipSheet: View {
                             EmptyView()
                         case let .canReplace(existingPath):
                             Section("已经剪过同一网址（\(existingPath)）") {
-                                Button("换掉原来那篇的正文") {
-                                    Task { await commitClip(clip, replaceExistingPath: existingPath) }
-                                }
-                                Button("另存一篇") {
-                                    Task { await commitClip(clip, replaceExistingPath: nil) }
+                                HStack(spacing: 10) {
+                                    StrongButton("另存一篇", symbol: "doc.on.doc", scale: .lead) {
+                                        Task { await commitClip(clip, replaceExistingPath: nil) }
+                                    }
+                                    SecondaryButton("换掉原来那篇的正文") {
+                                        Task { await commitClip(clip, replaceExistingPath: existingPath) }
+                                    }
                                 }
                             }
                             .listRowBackground(skin.color(.page))
@@ -1027,10 +1028,9 @@ struct ClipLoopbackSettingsSection: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("“\(pending.extensionName)”请求配对，核对六位码：\(pending.code)")
                         .themed(.ui, 13.5, weight: 600, .ink)
-                    HStack {
-                        Button("允许") { store.approvePendingClipPair(pairId: pending.pairId) }
-                            .buttonStyle(.borderedProminent)
-                        Button("忽略") { store.dismissPendingClipPair() }
+                    HStack(spacing: 10) {
+                        StrongButton("允许", scale: .compact) { store.approvePendingClipPair(pairId: pending.pairId) }
+                        QuietButton("忽略") { store.dismissPendingClipPair() }
                     }
                 }
                 .padding(.vertical, 4)
@@ -1041,10 +1041,9 @@ struct ClipLoopbackSettingsSection: View {
                     HStack {
                         Text(ext.extensionName).themed(.ui, 13.5, .ink)
                         Spacer()
-                        Button("撤回", role: .destructive) {
+                        QuietButton("撤回", isRisk: true) {
                             store.revokeClipExtension(id: ext.id)
                         }
-                        .font(.caption)
                     }
                 }
             }
@@ -1185,24 +1184,23 @@ struct PublishSheet: View {
                     }
 
                     HStack(spacing: 10) {
-                        Button("图床…") { showsImageBedConfig = true }
+                        ChipButton("图床…", symbol: "photo.on.rectangle") { showsImageBedConfig = true }
                         if imageBedKind != "none" && !localImages.isEmpty {
-                            Button(isUploadingImages ? "上传中…" : "上传本地图到图床（\(localImages.count)）") {
+                            ChipButton(isUploadingImages ? "上传中…" : "上传本地图到图床（\(localImages.count)）", symbol: "icloud.and.arrow.up") {
                                 Task { await uploadImagesToBed() }
                             }
                             .disabled(isUploadingImages)
                         }
                         Spacer()
                         if channel == .wechat, !wechatServerPlaces.isEmpty {
-                            Button(isSavingDraft ? "保存中…" : "存到公众号草稿箱") {
+                            SecondaryButton(isSavingDraft ? "保存中…" : "存到公众号草稿箱", symbol: "tray.and.arrow.down") {
                                 Task { await saveWeChatDraft(wechatArticle) }
                             }
                             .disabled(isSavingDraft)
                         }
-                        Button(primaryCopyButtonTitle) {
+                        StrongButton(primaryCopyButtonTitle, symbol: "doc.on.doc", scale: .lead) {
                             copyCurrentChannel(wechatArticle: wechatArticle, xhsPost: xhsPost)
                         }
-                        .buttonStyle(.borderedProminent)
                     }
                 }
                 .padding(.horizontal, 16)

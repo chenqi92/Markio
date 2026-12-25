@@ -21,13 +21,15 @@ summary::-webkit-details-marker{display:none}
 .skip{position:absolute;left:12px;top:-60px;z-index:9;padding:10px 16px;background:var(--accent);color:var(--onAccent);border-radius:var(--r)}
 .skip:focus{top:10px}
 
-.btn{min-height:max(36px,2.6em);padding:0 16px;border-radius:min(var(--r),10px);background:var(--btn,var(--accent));color:var(--btnInk,var(--onAccent));font-weight:600;display:inline-flex;align-items:center;justify-content:center;gap:7px;white-space:nowrap;flex:none}
-.btn:hover{filter:brightness(1.1)}
-.btn.ghost{background:none;color:inherit;font-weight:500;box-shadow:inset 0 0 0 var(--lw) var(--edge)}
+.btn{min-height:max(36px,2.5em);padding:0 18px;border-radius:min(var(--r),10px);background:var(--btn,var(--accent));color:var(--btnInk,var(--onAccent));font-size:14.5px;font-weight:600;box-shadow:0 1px 2px rgb(0 0 0/.10);display:inline-flex;align-items:center;justify-content:center;gap:7px;white-space:nowrap;flex:none;transition:transform .1s,filter .15s,background .15s}
+.btn:hover{filter:brightness(1.08)}
+.btn:active{transform:scale(.98)}
+.btn.ghost{min-height:max(30px,2.15em);padding:0 12px;border-radius:min(var(--r),8px);font-size:13px;background:none;color:inherit;font-weight:500;box-shadow:inset 0 0 0 var(--lw) var(--edge)}
 .btn.ghost:hover{background:color-mix(in srgb,currentColor 8%,transparent);filter:none}
-.btn.risk{background:var(--bad);color:var(--page)}
-.ib{width:40px;height:40px;display:inline-grid;place-items:center;border-radius:min(var(--r),10px);flex:none}
+.btn.risk{min-height:max(31px,2.2em);padding:0 14px;font-size:13px;background:var(--bad);color:var(--page);box-shadow:none}
+.ib{width:34px;height:34px;position:relative;display:inline-grid;place-items:center;border-radius:min(var(--r),8px);flex:none}
 .ib:hover{background:color-mix(in srgb,currentColor 9%,transparent)}
+@media(pointer:coarse){.ib::after{content:"";position:absolute;inset:-5px}}
 .field{display:block;width:100%;min-height:44px;border:0;border-radius:min(var(--r),12px);padding:0 14px;background:var(--raised);color:var(--ink);font-size:16px;box-shadow:inset 0 0 0 var(--lw) var(--edge)}
 textarea.field{padding:11px 14px;line-height:1.7;font-family:var(--f-text);resize:vertical;min-height:108px;field-sizing:content;max-height:60vh}
 .field:focus-visible{outline-offset:-1px}

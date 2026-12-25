@@ -56,12 +56,20 @@ struct PlaceSettingsSheet: View {
                     }
 
                     Section {
-                        Picker("方向", selection: $direction) {
-                            Text("两边都同步").tag(Direction.both)
-                            Text("只收").tag(Direction.receive)
-                            Text("只发").tag(Direction.send)
+                        if place?.origin.isAlwaysReadOnly == true {
+                            HStack {
+                                Text("方向")
+                                Spacer()
+                                Text("只收").themed(.ui, 14, .ink2)
+                            }
+                        } else {
+                            Picker("方向", selection: $direction) {
+                                Text("两边都同步").tag(Direction.both)
+                                Text("只收").tag(Direction.receive)
+                                Text("只发").tag(Direction.send)
+                            }
+                            .onChange(of: direction) { applyHabits() }
                         }
-                        .onChange(of: direction) { applyHabits() }
 
                         NavigationLink {
                             FolderTicksView(placeID: placeID, ticks: $folders) { applyHabits() }

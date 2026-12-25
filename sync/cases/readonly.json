@@ -1,0 +1,208 @@
+{
+  "about": "百度网盘和阿里云盘的只读接入用例：两家都没有可靠的条件覆盖接口，一律只收不发。覆盖简化模式（#access_token 片段返回）、分层挑文件夹、分页列目录、下载跳转时不把令牌泄露给第三方存储节点、令牌过期与限流。",
+  "implicit": [
+    {
+      "name": "百度简化模式在井号后面带回令牌",
+      "url": "com.welape.markio://baidu#expires_in=2592000&access_token=BD_TOK_1&state=S1&scope=basic+netdisk",
+      "redirect": "com.welape.markio://baidu",
+      "state": "S1",
+      "at": 1000,
+      "out": {
+        "access": "BD_TOK_1",
+        "until": 2593000
+      }
+    },
+    {
+      "name": "本机回环页把井号转成问号再交回来也认",
+      "url": "http://127.0.0.1:47213/?access_token=BD_TOK_2&expires_in=86400&state=S2",
+      "redirect": "http://127.0.0.1:47213/",
+      "state": "S2",
+      "at": 2000,
+      "out": {
+        "access": "BD_TOK_2",
+        "until": 88400
+      }
+    },
+    {
+      "name": "state 对不上的一律不认",
+      "url": "com.welape.markio://baidu#access_token=BD_TOK_1&expires_in=2592000&state=WRONG",
+      "redirect": "com.welape.markio://baidu",
+      "state": "S1",
+      "at": 1000,
+      "error": "stranger"
+    },
+    {
+      "name": "拒绝授权",
+      "url": "com.welape.markio://baidu#error=access_denied&state=S1",
+      "redirect": "com.welape.markio://baidu",
+      "state": "S1",
+      "at": 1000,
+      "error": "cancelled"
+    }
+  ],
+  "baidu": [
+    {
+      "name": "分页列全目录并下载，302 跳到存储节点时不重复带令牌",
+      "path": "/笔记",
+      "exchanges": [
+        {
+          "method": "GET",
+          "url": "https://pan.baidu.com/rest/2.0/xpan/multimedia?method=listall&path=%2F%E7%AC%94%E8%AE%B0&recursion=1&start=0&limit=1000&access_token=T1",
+          "status": 200,
+          "body": "{\"errno\":0,\"has_more\":1,\"cursor\":2,\"list\":[{\"fs_id\":101,\"path\":\"/笔记/工作\",\"isdir\":1,\"size\":0,\"server_mtime\":1700000000},{\"fs_id\":102,\"path\":\"/笔记/工作/周报.md\",\"isdir\":0,\"size\":6,\"md5\":\"cloudetag1\",\"server_mtime\":1700000100}]}"
+        },
+        {
+          "method": "GET",
+          "url": "https://pan.baidu.com/rest/2.0/xpan/multimedia?method=listall&path=%2F%E7%AC%94%E8%AE%B0&recursion=1&start=2&limit=1000&access_token=T1",
+          "status": 200,
+          "body": "{\"errno\":0,\"has_more\":0,\"cursor\":3,\"list\":[{\"fs_id\":103,\"path\":\"/笔记/随笔.md\",\"isdir\":0,\"size\":5,\"md5\":\"cloudetag2\",\"server_mtime\":1700000200}]}"
+        }
+      ],
+      "files": [
+        { "path": "工作/周报.md", "size": 6, "tag": "102:cloudetag1:1700000100" },
+        { "path": "随笔.md", "size": 5, "tag": "103:cloudetag2:1700000200" }
+      ],
+      "read": {
+        "path": "工作/周报.md",
+        "tag": "102:cloudetag1:1700000100",
+        "exchanges": [
+          {
+            "method": "GET",
+            "url": "https://pan.baidu.com/rest/2.0/xpan/multimedia?method=filemetas&fsids=%5B102%5D&dlink=1&access_token=T1",
+            "status": 200,
+            "body": "{\"errno\":0,\"list\":[{\"fs_id\":102,\"dlink\":\"https://d.pcs.baidu.com/file/102?fid=abc\",\"size\":6,\"md5\":\"cloudetag1\",\"server_mtime\":1700000100}]}"
+          },
+          {
+            "method": "GET",
+            "url": "https://d.pcs.baidu.com/file/102?fid=abc&access_token=T1",
+            "userAgent": "pan.baidu.com",
+            "status": 302,
+            "headers": { "Location": "https://cdn-node.baidupcs.com/data/102?sign=xyz" },
+            "body": ""
+          },
+          {
+            "method": "GET",
+            "url": "https://cdn-node.baidupcs.com/data/102?sign=xyz",
+            "noAuth": true,
+            "status": 200,
+            "body": "周报"
+          }
+        ],
+        "text": "周报"
+      }
+    },
+    {
+      "name": "30 天令牌过期回 errno 111 报重新登录",
+      "path": "/笔记",
+      "exchanges": [
+        {
+          "method": "GET",
+          "url": "https://pan.baidu.com/rest/2.0/xpan/multimedia?method=listall&path=%2F%E7%AC%94%E8%AE%B0&recursion=1&start=0&limit=1000&access_token=T1",
+          "status": 200,
+          "body": "{\"errno\":111,\"errmsg\":\"Access token expired\"}"
+        }
+      ],
+      "error": "BadCredentials"
+    },
+    {
+      "name": "listall 问得太勤回 31034 按限流歇一会儿",
+      "path": "/笔记",
+      "exchanges": [
+        {
+          "method": "GET",
+          "url": "https://pan.baidu.com/rest/2.0/xpan/multimedia?method=listall&path=%2F%E7%AC%94%E8%AE%B0&recursion=1&start=0&limit=1000&access_token=T1",
+          "status": 200,
+          "body": "{\"errno\":31034,\"errmsg\":\"hit interface frequency limit\"}"
+        }
+      ],
+      "error": "Busy"
+    }
+  ],
+  "alipan": [
+    {
+      "name": "按文件夹分页递归列出并走无令牌签名地址下载",
+      "drive": "D1",
+      "folderId": "F_ROOT",
+      "exchanges": [
+        {
+          "method": "POST",
+          "url": "https://openapi.alipan.com/adrive/v1.0/openFile/list",
+          "auth": "Bearer T1",
+          "status": 200,
+          "body": "{\"items\":[{\"file_id\":\"F_SUB\",\"name\":\"读书\",\"type\":\"folder\"},{\"file_id\":\"M_1\",\"name\":\"首页.md\",\"type\":\"file\",\"size\":6,\"updated_at\":\"2026-12-24T03:04:05.000Z\",\"content_hash\":\"AABBCC\"}],\"next_marker\":\"MK1\"}"
+        },
+        {
+          "method": "POST",
+          "url": "https://openapi.alipan.com/adrive/v1.0/openFile/list",
+          "auth": "Bearer T1",
+          "status": 200,
+          "body": "{\"items\":[{\"file_id\":\"M_2\",\"name\":\"目录.md\",\"type\":\"file\",\"size\":6,\"updated_at\":\"2026-12-24T04:00:00.000Z\",\"content_hash\":\"DDEEFF\"}],\"next_marker\":\"\"}"
+        },
+        {
+          "method": "POST",
+          "url": "https://openapi.alipan.com/adrive/v1.0/openFile/list",
+          "auth": "Bearer T1",
+          "status": 200,
+          "body": "{\"items\":[{\"file_id\":\"M_3\",\"name\":\"摘录.md\",\"type\":\"file\",\"size\":6,\"updated_at\":\"2026-12-24T05:00:00.000Z\",\"content_hash\":\"112233\"}],\"next_marker\":\"\"}"
+        }
+      ],
+      "files": [
+        { "path": "目录.md", "size": 6, "tag": "M_2:DDEEFF" },
+        { "path": "读书/摘录.md", "size": 6, "tag": "M_3:112233" },
+        { "path": "首页.md", "size": 6, "tag": "M_1:AABBCC" }
+      ],
+      "read": {
+        "path": "读书/摘录.md",
+        "tag": "M_3:112233",
+        "exchanges": [
+          {
+            "method": "POST",
+            "url": "https://openapi.alipan.com/adrive/v1.0/openFile/getDownloadUrl",
+            "auth": "Bearer T1",
+            "status": 200,
+            "body": "{\"url\":\"https://oss-cn.aliyuncs.com/obj/M_3?OSSAccessKeyId=k&Signature=s\",\"size\":6}"
+          },
+          {
+            "method": "GET",
+            "url": "https://oss-cn.aliyuncs.com/obj/M_3?OSSAccessKeyId=k&Signature=s",
+            "noAuth": true,
+            "status": 200,
+            "body": "摘录"
+          }
+        ],
+        "text": "摘录"
+      }
+    },
+    {
+      "name": "30 天令牌过期回 401 AccessTokenInvalid 报重新登录",
+      "drive": "D1",
+      "folderId": "F_ROOT",
+      "exchanges": [
+        {
+          "method": "POST",
+          "url": "https://openapi.alipan.com/adrive/v1.0/openFile/list",
+          "auth": "Bearer T1",
+          "status": 401,
+          "body": "{\"code\":\"AccessTokenInvalid\",\"message\":\"access token is invalid\"}"
+        }
+      ],
+      "error": "BadCredentials"
+    },
+    {
+      "name": "10 秒 40 次限流回 429 按限流歇一会儿",
+      "drive": "D1",
+      "folderId": "F_ROOT",
+      "exchanges": [
+        {
+          "method": "POST",
+          "url": "https://openapi.alipan.com/adrive/v1.0/openFile/list",
+          "auth": "Bearer T1",
+          "status": 429,
+          "headers": { "Retry-After": "12" },
+          "body": "{\"code\":\"TooManyRequests\",\"message\":\"rate limit exceeded\"}"
+        }
+      ],
+      "error": "Busy"
+    }
+  ]
+}

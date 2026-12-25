@@ -273,7 +273,7 @@ package final class Vouched: @unchecked Sendable {
             } else {
                 false
             }
-        case .folder, .onedrive, .dropbox: false
+        case .folder, .onedrive, .dropbox, .baidu, .alipan, .peer: false
         }
     }
 
@@ -283,7 +283,7 @@ package final class Vouched: @unchecked Sendable {
         case let .webdav(address, _): address
         case let .s3(endpoint, _, _, _, _): endpoint
         case let .git(git): GitAddress(git.address).flatMap { URL(string: $0.address) }
-        case .folder, .onedrive, .dropbox: nil
+        case .folder, .onedrive, .dropbox, .baidu, .alipan, .peer: nil
         }
         guard let url, url.scheme?.lowercased() == "https", let host = url.host, !host.isEmpty else { return nil }
         return (host, url.port ?? 443)

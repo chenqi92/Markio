@@ -367,7 +367,13 @@ extension Library {
     private func engine(_ place: Place.ID) throws -> Engine {
         if let ready = sites[place]?.engine { return ready }
         guard let about = places.first(where: { $0.id == place }), let ledger = try ledger(place) else { throw Self.unknown }
-        guard let key = try key(of: place) else { throw Trouble(.badCredentials, "这台设备上没有“\(about.name)”的密码") }
+        let key: Key
+        if case .peer = about.origin {
+            key = try self.key(of: place) ?? self.key(for: "")
+        } else {
+            guard let stored = try self.key(of: place) else { throw Trouble(.badCredentials, "这台设备上没有“\(about.name)”的密码") }
+            key = stored
+        }
         let wire = wires.wire(for: place, origin: about.origin)
         guard let remote = try about.origin.remote(secret: key.secret, transport: wire, key: key) else { throw Self.unknown }
         let journal = journal(of: place, about, ledger, key)
@@ -498,6 +504,7 @@ extension Library {
         switch origin {
         case .dropbox: isDropbox = true
         case let .webdav(address, _) where WebDAV.mayListen(address): isDropbox = false
+        case let .peer(peer) where WebDAV.mayListen(peer.address): isDropbox = false
         default: return
         }
         let longest = isDropbox ? pace.sync * 5 : pace.sync

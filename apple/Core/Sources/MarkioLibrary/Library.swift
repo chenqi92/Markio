@@ -115,6 +115,9 @@ public actor Library {
     var moving: Set<Place.ID> = []
     /// 登录换来的，照拿来时的样子找正用着的那一个。
     var keys: [String: Key] = [:]
+    #if canImport(Network) && canImport(Security)
+    var peerServers: [Place.ID: PeerServer] = [:]
+    #endif
 
     /// `home` 放目录、索引、历史、同步记录和远端来源在本机的那一份。
     /// `files` 是用户看得见的地方，应用自己建的来源各占一个文件夹；不给就放在 `home` 里。
@@ -131,7 +134,7 @@ public actor Library {
         let vouched = Vouched(home)
         let net = network ?? PlainNetwork()
         (self.home, self.device, self.secrets, self.vouched, self.wires, self.network, self.pace) =
-            (home, device, secrets, vouched, Wires(only: transport, vouched: vouched), net, pace)
+            (home, device, secrets, vouched, Wires(only: transport, vouched: vouched, home: home), net, pace)
         self.files = files ?? Roster.copies(home)
         roster = try Roster.load(home, self.files)
         records = Records(
@@ -228,14 +231,17 @@ public actor Library {
         defer { if !wires.holds(wire) { wires.close(wire) } }
         let remote = try self.remote(origin, key, over: wire)
         share(key, secret)
+        let resolvedOrigin = remote.settled ?? origin
+        let alwaysRO = resolvedOrigin.isAlwaysReadOnly
         let traits: RemoteTraits
-        do { traits = try await remote.probe(writing: habits?.direction != .receive) } catch let refused as Refused { throw refused.trouble }
+        do { traits = try await remote.probe(writing: !alwaysRO && habits?.direction != .receive) } catch let refused as Refused { throw refused.trouble }
         // 试的这会儿也可能又点了一次。
         try checkFree(remote)
         let old = roster.left.first { identity($0.place.origin) == remote.identity }
         // 以前说过不同步的，断开再连上也不能一下子都传出去。
-        let kept = habits ?? old?.place.habits ?? Habits()
-        let place = Place(id: old?.place.id ?? UUID(), name: name, origin: remote.settled ?? origin, habits: kept)
+        var kept = habits ?? old?.place.habits ?? Habits()
+        if alwaysRO { kept.direction = .receive }
+        let place = Place(id: old?.place.id ?? UUID(), name: name, origin: resolvedOrigin, isReadOnly: alwaysRO, habits: kept)
         // 看的时候也许换过令牌了，存的是现在这一份。
         try key.keep(in: secrets, Self.secretName(place.id))
         let ledger = try Ledger(ledgerURL(place.id))
@@ -270,7 +276,8 @@ public actor Library {
         guard let about = places.first(where: { $0.id == place }), about.origin != .folder else { throw Self.unknown }
         if (secret ?? "").isEmpty, !origin.isLike(about.origin) { throw Tokens.elsewhere }
         let trimmedSecret = (secret ?? "").isEmpty ? nil : secret
-        guard let key = try trimmedSecret.map(key) ?? key(of: place) else { throw Trouble(.badCredentials, "要填密码") }
+        let fallbackKey: Key? = if case .peer = origin { key(for: "") } else { nil }
+        guard let key = try trimmedSecret.map(key) ?? key(of: place) ?? fallbackKey else { throw Trouble(.badCredentials, "要填密码") }
         guard let ledger = try ledger(place) else { throw Self.unknown }
         return try await briefly(origin, key) { remote in
             do { _ = try await remote.probe(writing: false) } catch let refused as Refused { throw refused.trouble }
@@ -374,6 +381,9 @@ public actor Library {
 
     public func setReadOnly(_ readOnly: Bool, place: Place.ID) async throws {
         guard let about = places.first(where: { $0.id == place }) else { throw Self.unknown }
+        if !readOnly, about.origin.isAlwaysReadOnly {
+            throw Trouble(.readOnly, "这种网盘没有防覆盖的接口，只收不发")
+        }
         if about.isReadOnly == readOnly { return }
         if isRemote(place) {
             try await rearrange(place, keeps: true) { _ in
@@ -393,6 +403,9 @@ public actor Library {
     public func setHabits(_ habits: Habits, for place: Place.ID) async throws {
         guard let about = places.first(where: { $0.id == place }) else { throw Self.unknown }
         guard isRemote(place) else { throw Trouble(.other, "“\(about.name)”不是连着服务器的") }
+        if about.origin.isAlwaysReadOnly, habits.direction != .receive {
+            throw Trouble(.readOnly, "这种网盘没有防覆盖的接口，只收不发")
+        }
         if habits == about.habits, !moving.contains(place) { return }
         let isBlind = isCaseBlind(place)
         try await rearrange(place, keeps: true) { site in
@@ -489,6 +502,9 @@ public actor Library {
     /// 只断开，原件和本地文件都不删。
     public func remove(place: Place.ID) async throws {
         guard let at = roster.entries.firstIndex(where: { $0.place.id == place }) else { return }
+        #if canImport(Network) && canImport(Security)
+        peerServers.removeValue(forKey: place)?.stop()
+        #endif
         let oldDoor = Vouched.door(of: roster.entries[at].place.origin)
         var next = roster
         next.left.append(next.entries.remove(at: at))
@@ -535,6 +551,11 @@ public actor Library {
             sites[id]?.watch = nil
             #endif
         }
+        #if canImport(Network) && canImport(Security)
+        let runningPeers = Array(peerServers.values)
+        peerServers.removeAll()
+        for server in runningPeers { server.stop() }
+        #endif
         for site in all.values { await rest(site) }
     }
 

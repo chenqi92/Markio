@@ -11,6 +11,9 @@ extension Place {
         case .git: "arrow.triangle.branch"
         case .onedrive: "icloud"
         case .dropbox: "shippingbox"
+        case .baidu: "externaldrive.badge.icloud"
+        case .alipan: "icloud.and.arrow.down"
+        case .peer: "laptopcomputer.and.iphone"
         }
     }
 
@@ -22,6 +25,9 @@ extension Place {
         case .git: "Git"
         case let .onedrive(one): one.isChina ? "OneDrive（世纪互联）" : "OneDrive"
         case .dropbox: "Dropbox"
+        case .baidu: "百度网盘"
+        case .alipan: "阿里云盘"
+        case .peer: "另一台设备"
         }
     }
 }
@@ -72,13 +78,17 @@ struct PlaceMenu: View {
             Button("现在同步", systemImage: "arrow.triangle.2.circlepath") { Task { await sync() } }
             if place.origin.isRemote {
                 Button("同步设置与记录…", systemImage: "slider.horizontal.3") { model.placing = .settings(place) }
+            } else {
+                Button("让别的设备连这处…", systemImage: "laptopcomputer.and.iphone") { model.placing = .peerHost(place) }
             }
             Button(
                 place.origin == .folder ? "重新选文件夹…" : (place.origin.takesGrant ? "改文件夹或重新登录…" : "改地址和密码…"),
                 systemImage: place.origin == .folder ? "folder.badge.gearshape" : "key"
             ) { model.placing = .mend(place) }
             Button("改名", systemImage: "pencil") { model.placing = .rename(place) }
-            Toggle("只看不改", systemImage: "lock", isOn: .init { place.isReadOnly } set: { only in Task { await model.setReadOnly(only, place.id) } })
+            if !place.origin.isAlwaysReadOnly {
+                Toggle("只看不改", systemImage: "lock", isOn: .init { place.isReadOnly } set: { only in Task { await model.setReadOnly(only, place.id) } })
+            }
         } header: {
             if let line = status.flatMap(line) { Text(line) }
         }
@@ -104,6 +114,9 @@ struct PlaceMenu: View {
 enum PlaceTask: Equatable {
     case folder
     case connect(RemoteKind)
+    case connectLink(ConnectLink)
+    /// 把这一处本机文件夹当成正本，让别的设备直连。
+    case peerHost(Place)
     /// 重新选文件夹，或者改地址和密码、重新登录、核对新证书。
     case mend(Place)
     /// 每处来源自己的同步设置与记录。
@@ -148,8 +161,9 @@ private struct Placing: ViewModifier {
 
     private struct FormItem: Identifiable {
         var kind: RemoteKind
+        var link: ConnectLink?
         var place: Place?
-        var id: String { "\(kind.rawValue) \(place?.id.uuidString ?? "")" }
+        var id: String { "\(kind.rawValue) \(link?.urlString ?? "") \(place?.id.uuidString ?? "")" }
     }
 
     private struct CertMendItem: Identifiable {
@@ -169,6 +183,11 @@ private struct Placing: ViewModifier {
         switch task {
         case let .connect(kind):
             FormItem(kind: kind)
+        case let .connectLink(link):
+            switch link {
+            case .peer: FormItem(kind: .peer, link: link)
+            case .webdav: FormItem(kind: .webdav, link: link)
+            }
         case let .mend(place):
             if place.origin == .folder || model.status[place.id]?.certificate != nil {
                 nil
@@ -185,6 +204,11 @@ private struct Placing: ViewModifier {
         return nil
     }
 
+    private var peerHostPlace: Place? {
+        if case let .peerHost(place) = task { return place }
+        return nil
+    }
+
     func body(content: Content) -> some View {
         content
             .background {
@@ -194,13 +218,16 @@ private struct Placing: ViewModifier {
                 }
             }
             .sheet(item: .init { form } set: { if $0 == nil { model.placing = nil } }) {
-                ConnectSheet(initialKind: $0.kind, mending: $0.place)
+                ConnectSheet(initialKind: $0.kind, initialLink: $0.link, mending: $0.place)
             }
             .sheet(item: .init { certMend } set: { if $0 == nil { model.placing = nil } }) {
                 CertificateSheet(question: $0.question, place: $0.place.id)
             }
             .sheet(item: .init { settingsPlace } set: { if $0 == nil { model.placing = nil } }) {
                 PlaceSettingsSheet(placeID: $0.id)
+            }
+            .sheet(item: .init { peerHostPlace } set: { if $0 == nil { model.placing = nil } }) {
+                PeerHostSheet(placeID: $0.id)
             }
             .alert("改名", isPresented: shows { if case .rename = $0 { true } else { false } }, presenting: task) { task in
                 if case let .rename(place) = task {

@@ -43,6 +43,9 @@ extension Library {
 
     private func keyFor(_ place: Place.ID) throws -> Key {
         guard let about = places.first(where: { $0.id == place }) else { throw Self.unknown }
+        if case .peer = about.origin {
+            return (try? key(of: place)) ?? key(for: "")
+        }
         guard let ready = try key(of: place) else { throw Trouble(.badCredentials, "这台设备上没有“\(about.name)”的密码") }
         return ready
     }

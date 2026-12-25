@@ -12,6 +12,9 @@ public struct Place: Identifiable, Hashable, Codable, Sendable {
         case git(Git)
         case onedrive(OneDrive)
         case dropbox(Dropbox)
+        case baidu(Baidu)
+        case alipan(Alipan)
+        case peer(Peer)
 
         /// 和别处同步着的，不只是这台设备上的一个文件夹。
         public var isRemote: Bool { self != .folder }
@@ -19,12 +22,53 @@ public struct Place: Identifiable, Hashable, Codable, Sendable {
         /// 写的先攒着，停笔一会儿再一起推的。
         public var isBatched: Bool { if case .git = self { true } else { false } }
 
+        /// 没有防覆盖写接口，只能收不能发。
+        public var isAlwaysReadOnly: Bool {
+            switch self {
+            case .baidu, .alipan: true
+            default: false
+            }
+        }
+
         /// 用不用得上登录换来的令牌。别的只会把它当成密码送出去。
         public var takesGrant: Bool {
             switch self {
-            case .git, .onedrive, .dropbox: true
-            case .folder, .webdav, .s3: false
+            case .git, .onedrive, .dropbox, .baidu, .alipan: true
+            case .folder, .webdav, .s3, .peer: false
             }
+        }
+    }
+
+    /// 百度网盘里的一个文件夹（只读）。
+    public struct Baidu: Hashable, Codable, Sendable {
+        public var path: String
+        public var account: String
+
+        public init(path: String = "", account: String = "") {
+            (self.path, self.account) = (path, account)
+        }
+    }
+
+    /// 阿里云盘里的一个文件夹（只读）。
+    public struct Alipan: Hashable, Codable, Sendable {
+        public var id: String
+        public var path: String
+        public var drive: String
+
+        public init(id: String = "", path: String = "", drive: String = "") {
+            (self.id, self.path, self.drive) = (id, path, drive)
+        }
+    }
+
+    /// 自己的另一台设备（双向 TLS + 六位码配对过的正本 WebDAV）。
+    public struct Peer: Hashable, Codable, Sendable {
+        public var address: URL
+        /// 正本端设备公钥 SPKI 的 SHA-256（64 位小写十六进制）。换了局域网 IP 也还是同一处。
+        public var spki: String
+        public var device: String
+
+        public init(address: URL, spki: String, device: String = "") {
+            (self.address, self.spki, self.device) = (address, spki.lowercased(), device)
         }
     }
 

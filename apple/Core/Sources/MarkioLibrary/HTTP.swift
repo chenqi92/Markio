@@ -201,6 +201,9 @@ package final class Web: NSObject, Transport, StreamTransport, URLSessionDataDel
     /// 还没登记上就已经取消了的。
     private var dropped: Set<Int> = []
     private var session: URLSession!
+    #if !canImport(FoundationNetworking)
+    private var pourSession: URLSession!
+    #endif
     private var isClosed = false
     /// 再大的不收，免得把内存撑满。
     private let most: Int
@@ -208,6 +211,11 @@ package final class Web: NSObject, Transport, StreamTransport, URLSessionDataDel
     #if canImport(Security)
     /// 系统信哪些根证书。只有测试才换。
     package var anchors: [SecCertificate]?
+    /// 双向 TLS 直连时递给对面的本机证书，以及锁定对面的公钥 SPKI 指纹。
+    package var peerClient: DeviceIdentity?
+    package var pinnedServerSpki: String?
+    /// 配对握手期间记录对面发来的原始 91 字节 SPKI，接着纳入承诺哈希。
+    package var serverSpkiRecorder: (@Sendable (Data) -> Void)?
     #endif
 
     package init(timeout: TimeInterval = 30, most: Int = 512 << 20, vouched: Vouched? = nil) {
@@ -222,12 +230,18 @@ package final class Web: NSObject, Transport, StreamTransport, URLSessionDataDel
         settings.urlCache = nil
         settings.requestCachePolicy = .reloadIgnoringLocalCacheData
         session = URLSession(configuration: settings, delegate: self, delegateQueue: nil)
+        #if !canImport(FoundationNetworking)
+        pourSession = URLSession(configuration: settings, delegate: PourSessionDelegate(self), delegateQueue: nil)
+        #endif
     }
 
     /// 不关的话，会话会一直拿着自己不放。
     package func close() {
         lock.withLock { isClosed = true }
         session.finishTasksAndInvalidate()
+        #if !canImport(FoundationNetworking)
+        pourSession.finishTasksAndInvalidate()
+        #endif
     }
 
     private func task(_ request: HTTPRequest) throws -> URLSessionDataTask {
@@ -273,7 +287,134 @@ package final class Web: NSObject, Transport, StreamTransport, URLSessionDataDel
 
     package func send(_ request: HTTPRequest) async throws -> HTTPReply { try await send(request, nil) }
 
+    #if canImport(FoundationNetworking)
     package func pour(_ request: HTTPRequest, _ take: @escaping @Sendable (Data) throws -> Void) async throws -> HTTPReply { try await send(request, take) }
+    #else
+    private final class PourSessionDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+        weak var owner: Web?
+        init(_ owner: Web) { self.owner = owner }
+    }
+
+    private final class PourDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+        unowned let owner: Web
+        private let idLock = NSLock()
+        private var storedId: Int?
+        var taskId: Int? { idLock.withLock { storedId } }
+
+        init(_ owner: Web) { self.owner = owner }
+
+        private func note(_ task: URLSessionTask) {
+            idLock.withLock { storedId = task.taskIdentifier }
+        }
+
+        func urlSession(
+            _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
+            completionHandler: @escaping @Sendable (URLRequest?) -> Void
+        ) {
+            note(task)
+            owner.urlSession(session, task: task, willPerformHTTPRedirection: response, newRequest: request, completionHandler: completionHandler)
+        }
+
+        func urlSession(
+            _ session: URLSession, task: URLSessionTask, didReceive challenge: URLAuthenticationChallenge,
+            completionHandler: @escaping @Sendable (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
+        ) {
+            note(task)
+            owner.urlSession(session, task: task, didReceive: challenge, completionHandler: completionHandler)
+        }
+    }
+
+    package func pour(_ request: HTTPRequest, _ take: @escaping @Sendable (Data) throws -> Void) async throws -> HTTPReply {
+        var out = URLRequest(url: request.url)
+        out.httpMethod = request.method
+        out.httpBody = request.body
+        if let patience = request.patience { out.timeoutInterval = patience }
+        request.headers.forEach { out.setValue($1, forHTTPHeaderField: $0) }
+        let active = try lock.withLock { () -> URLSession in
+            if isClosed { throw CancellationError() }
+            return pourSession
+        }
+        let helper = PourDelegate(self)
+        let bytes: URLSession.AsyncBytes
+        let response: URLResponse
+        do {
+            (bytes, response) = try await active.bytes(for: out, delegate: helper)
+        } catch {
+            let doubt = helper.taskId.flatMap { id in lock.withLock { doubts.removeValue(forKey: id) } }
+            if error is CancellationError, doubt == nil { throw error }
+            throw Self.explain(error, doubt: doubt)
+        }
+        defer {
+            if let id = helper.taskId { _ = lock.withLock { doubts.removeValue(forKey: id) } }
+        }
+        guard let answer = response as? HTTPURLResponse else {
+            bytes.task.cancel()
+            throw Trouble(.badServer, "对面回的不是网页协议")
+        }
+        let limit = min(request.most ?? most, most)
+        let expected = response.expectedContentLength >= 0 ? Int(response.expectedContentLength) : nil
+        guard 200..<300 ~= answer.statusCode else {
+            if response.expectedContentLength > limit {
+                bytes.task.cancel()
+                throw Trouble(.tooLarge, "对面的文件太大，这台设备放不下")
+            }
+            var body = Data()
+            do {
+                var iterator = bytes.makeAsyncIterator()
+                while let byte = try await iterator.next() {
+                    body.append(byte)
+                    if body.count > limit {
+                        bytes.task.cancel()
+                        throw Trouble(.tooLarge, "对面的文件太大，这台设备放不下")
+                    }
+                }
+            } catch let trouble as Trouble {
+                throw trouble
+            } catch is CancellationError {
+                bytes.task.cancel()
+                throw CancellationError()
+            } catch {
+                bytes.task.cancel()
+                let doubt = helper.taskId.flatMap { id in lock.withLock { doubts.removeValue(forKey: id) } }
+                throw Self.explain(error, doubt: doubt)
+            }
+            return HTTPReply(status: answer.statusCode, headers: Self.headers(answer), body: body)
+        }
+
+        var chunk = [UInt8]()
+        chunk.reserveCapacity(65_536)
+        var total = 0
+        do {
+            var iterator = bytes.makeAsyncIterator()
+            while let byte = try await iterator.next() {
+                chunk.append(byte)
+                if chunk.count == 65_536 {
+                    total += chunk.count
+                    try take(Data(chunk))
+                    chunk.removeAll(keepingCapacity: true)
+                    Arriving.tell(total, expected)
+                }
+            }
+            if !chunk.isEmpty {
+                total += chunk.count
+                try take(Data(chunk))
+                chunk.removeAll(keepingCapacity: true)
+                Arriving.tell(total, expected)
+            }
+        } catch is CancellationError {
+            bytes.task.cancel()
+            throw CancellationError()
+        } catch let urlErr as URLError {
+            bytes.task.cancel()
+            let doubt = helper.taskId.flatMap { id in lock.withLock { doubts.removeValue(forKey: id) } }
+            throw Self.explain(urlErr, doubt: doubt)
+        } catch {
+            bytes.task.cancel()
+            throw error
+        }
+        return HTTPReply(status: answer.statusCode, headers: Self.headers(answer), body: Data())
+    }
+    #endif
 
     private func send(_ request: HTTPRequest, _ take: (@Sendable (Data) throws -> Void)?) async throws -> HTTPReply {
         let task = try task(request), id = task.taskIdentifier
@@ -355,10 +496,39 @@ package final class Web: NSObject, Transport, StreamTransport, URLSessionDataDel
         _: URLSession, task: URLSessionTask, didReceive challenge: URLAuthenticationChallenge,
         completionHandler: @escaping @Sendable (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
     ) {
-        guard challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
-              let trust = challenge.protectionSpace.serverTrust,
-              let vouched
+        let method = challenge.protectionSpace.authenticationMethod
+        if method == NSURLAuthenticationMethodClientCertificate, let peerClient {
+            return completionHandler(
+                .useCredential,
+                URLCredential(identity: peerClient.identity, certificates: [peerClient.certificate], persistence: .forSession)
+            )
+        }
+        guard method == NSURLAuthenticationMethodServerTrust,
+              let trust = challenge.protectionSpace.serverTrust
         else {
+            return completionHandler(.performDefaultHandling, nil)
+        }
+        if let pinned = pinnedServerSpki {
+            guard let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate],
+                  let leaf = chain.first,
+                  let spki = DeviceIdentity.spkiFromCertificate(leaf),
+                  PeerSAS.constantTimeEquals(PeerSAS.spkiFingerprint(spki), pinned)
+            else {
+                return completionHandler(.cancelAuthenticationChallenge, nil)
+            }
+            return completionHandler(.useCredential, URLCredential(trust: trust))
+        }
+        if let recorder = serverSpkiRecorder {
+            guard let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate],
+                  let leaf = chain.first,
+                  let spki = DeviceIdentity.spkiFromCertificate(leaf)
+            else {
+                return completionHandler(.cancelAuthenticationChallenge, nil)
+            }
+            recorder(spki)
+            return completionHandler(.useCredential, URLCredential(trust: trust))
+        }
+        guard let vouched else {
             return completionHandler(.performDefaultHandling, nil)
         }
         let host = challenge.protectionSpace.host
@@ -411,6 +581,8 @@ package final class Web: NSObject, Transport, StreamTransport, URLSessionDataDel
         case .notConnectedToInternet, .dataNotAllowed: return Trouble(.offline, "没有连上网络")
         case .cannotFindHost, .dnsLookupFailed: return Trouble(.offline, "找不到这台服务器，看看地址对不对")
         case .cannotConnectToHost: return Trouble(.offline, "连不上这台服务器")
+        case .clientCertificateRejected, .clientCertificateRequired:
+            return Trouble(.noPermission, "对面不认这台设备的证书")
         case .secureConnectionFailed, .serverCertificateUntrusted, .serverCertificateHasBadDate, .serverCertificateNotYetValid,
              .serverCertificateHasUnknownRoot:
             return Trouble(.badServer, "服务器的证书有问题，不敢连")

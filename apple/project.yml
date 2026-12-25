@@ -53,6 +53,11 @@ targets:
         # 家里的 NAS 常常只有 http。填这种地址时，界面会说清楚密码没有加密。
         NSAppTransportSecurity: { NSAllowsArbitraryLoads: true }
         NSLocalNetworkUsageDescription: 连接你家里或公司网络里的存储和模型：读写放在那里的文档，把你问的话和带上的笔记发给你填的那台机器。
+        NSBonjourServices: [_markio._tcp]
+        NSCameraUsageDescription: 扫描另一台设备或服务端显示的连接二维码。
+        CFBundleURLTypes:
+          - CFBundleURLName: com.welape.markio
+            CFBundleURLSchemes: [com.welape.markio, msauth.com.welape.markio]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.welape.markio

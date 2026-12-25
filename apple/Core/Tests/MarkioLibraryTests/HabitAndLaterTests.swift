@@ -25,11 +25,11 @@ private func only(_ folders: String...) -> Habits {
     return Habits(folders: ticks)
 }
 
-private func makeFakeServer(_ kind: Int) -> any FakeServer {
+private func makeFakeServer(_ kind: Int) -> (any FakeServer)? {
     switch kind {
     case 0: return FakeDAV()
     case 1: return FakeS3()
-    default: return FakeGit()
+    default: return FakeHost.isHere ? FakeGit() : nil
     }
 }
 
@@ -63,7 +63,7 @@ struct HabitAndLaterTests {
             Habits(direction: .send, folders: only("工作").folders, ignored: "旧/\n", attachments: .asked),
         ]
         for change in changes {
-            let server = makeFakeServer(kind)
+            guard let server = makeFakeServer(kind) else { return }
             let one = Rig(server), two = Rig(server, name: "手机")
             try two.put(step3Notes)
             try await settle(two)
@@ -87,7 +87,7 @@ struct HabitAndLaterTests {
 
     @Test(arguments: [0, 1, 2])
     func 本地挪到不管的地方对面也跟着过去(_ kind: Int) async throws {
-        let server = makeFakeServer(kind)
+        guard let server = makeFakeServer(kind) else { return }
         let one = Rig(server), two = Rig(server, name: "手机")
         try two.put(step3Notes)
         try await settle(two)
@@ -114,7 +114,7 @@ struct HabitAndLaterTests {
 
     @Test(arguments: [0, 1, 2])
     func 勾上与去掉的文件夹改名自动跟着走(_ kind: Int) async throws {
-        let server = makeFakeServer(kind)
+        guard let server = makeFakeServer(kind) else { return }
         let one = Rig(server), two = Rig(server, name: "手机")
         try two.put(step3Notes)
         try await settle(two)
@@ -131,7 +131,7 @@ struct HabitAndLaterTests {
         #expect(one.disk.text("茶/一.md") == nil)
 
         // 本地把去掉的文件夹改名，也继续不同步，不会误传
-        let s2 = makeFakeServer(kind)
+        guard let s2 = makeFakeServer(kind) else { return }
         let a = Rig(s2), b = Rig(s2, name: "手机")
         try a.put(step3Notes)
         a.habits.change { $0 = without("草稿") }
@@ -146,7 +146,7 @@ struct HabitAndLaterTests {
 
     @Test(arguments: [0, 1, 2])
     func 只发模式不拿不盖且可专门取回(_ kind: Int) async throws {
-        let server = makeFakeServer(kind)
+        guard let server = makeFakeServer(kind) else { return }
         let one = Rig(server), two = Rig(server, name: "手机")
         try two.put(["一.md": "初版\n", "二.md": "二版\n"])
         try await settle(two)
@@ -172,7 +172,7 @@ struct HabitAndLaterTests {
         let bigPath = "图/大.mp4", smallPath = "图/小.png"
         let film = String(repeating: "影", count: (Habits.big / 3) + 4)
 
-        let server = makeFakeServer(kind)
+        guard let server = makeFakeServer(kind) else { return }
         let one = Rig(server), two = Rig(server, name: "手机")
         try two.put(["茶.md": "![](图/大.mp4)\n![](图/小.png)\n", bigPath: film, smallPath: "小"])
         try await settle(two)

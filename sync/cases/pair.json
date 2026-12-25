@@ -1,0 +1,89 @@
+{
+  "about": "自己设备之间直连的双向 TLS 六位短码承诺核对、扫码连接地址与二维码矩阵。spkiA 是正本端公钥，spkiB 是连上来那一端公钥，C = SHA256(\"pair-v1\" || spkiB || spkiA || Nb)，码 = uint64_be(SHA256(\"pair-v1-code\" || spkiA || spkiB || Na || Nb)[0..8]) mod 1000000（补足六位）。",
+  "sas": [
+    {
+      "name": "平常的一对设备",
+      "spkiA": "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b",
+      "spkiB": "65666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf",
+      "na": "00070e151c232a31383f464d545b626970777e858c939aa1a8afb6bdc4cbd2d9",
+      "nb": "05121f2c394653606d7a8794a1aebbc8d5e2effc091623303d4a5764717e8b98",
+      "commit": "f811577871d608f13dbb0559799dbdb3f5af168b285899e54a34b18a541a4429",
+      "code": "796360"
+    },
+    {
+      "name": "前导零不能丢，满六位",
+      "spkiA": "0b0e1114171a1d202326292c2f3235383b3e4144474a4d505356595c5f6265686b6e7174777a7d808386898c8f9295989b9ea1a4a7aaadb0b3b6b9bcbfc2c5c8cbced1d4d7dadde0e3e6e9eceff2f5f8fbfe0104070a0d10131619",
+      "spkiB": "11161b20252a2f34393e43484d52575c61666b70757a7f84898e93989da2a7acb1b6bbc0c5cacfd4d9dee3e8edf2f7fc01060b10151a1f24292e33383d42474c51565b60656a6f74797e83888d92979ca1a6abb0b5babfc4c9ced3",
+      "na": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "nb": "720727786c7783c012e7d3e013265353cb772432b87760f3d61db63fbdebe444",
+      "commit": "4b8d08cbc3dbe4d9e7521e7403f7d6c85bb249d9a9e19b7865b0ec6a277ebb91",
+      "code": "006361"
+    }
+  ],
+  "links": [
+    {
+      "name": "直连配对二维码地址",
+      "url": "com.welape.markio://connect?kind=peer&host=192.168.1.18%3A48721&spki=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef&ticket=tok123",
+      "kind": "peer",
+      "host": "192.168.1.18:48721",
+      "spki": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "ticket": "tok123"
+    },
+    {
+      "name": "IPv6 直连地址",
+      "url": "com.welape.markio://connect?kind=peer&host=%5Bfd00%3A%3A12%5D%3A48721&spki=fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+      "kind": "peer",
+      "host": "[fd00::12]:48721",
+      "spki": "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+      "ticket": ""
+    },
+    {
+      "name": "WebDAV 扫码快捷连接",
+      "url": "com.welape.markio://connect?kind=webdav&url=https%3A%2F%2Fnas.local%3A5006%2Fdav%2F%E7%AC%94%E8%AE%B0&user=chen",
+      "kind": "webdav",
+      "address": "https://nas.local:5006/dav/笔记",
+      "user": "chen"
+    },
+    {
+      "name": "不是我们的协议头不认",
+      "url": "https://evil.example/connect?kind=peer&host=192.168.1.18:48721&spki=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "invalid": true
+    },
+    {
+      "name": "指纹位数不对不认",
+      "url": "com.welape.markio://connect?kind=peer&host=192.168.1.18:48721&spki=1234",
+      "invalid": true
+    },
+    {
+      "name": "WebDAV 里带账号密码的不收",
+      "url": "com.welape.markio://connect?kind=webdav&url=https%3A%2F%2Fuser%3Apass%40nas.local%2Fdav",
+      "invalid": true
+    }
+  ],
+  "qr": [
+    {
+      "text": "markio",
+      "version": 1,
+      "size": 21,
+      "sha256": "b382550f52767e093a5066f8d5b456e490caea5eb2466fe5e409c87267841393",
+      "first": "#######....##.#######",
+      "last": "#######.#..#.#.##..#."
+    },
+    {
+      "text": "com.welape.markio://connect?kind=webdav&url=https%3A%2F%2Fnas.local%3A5006%2Fdav%2F%E7%AC%94%E8%AE%B0&user=chen",
+      "version": 7,
+      "size": 45,
+      "sha256": "eb784e2cff08bc94b3add9e7abd920d28ea065a6e8a21b9f517bfdef7f449397",
+      "first": "#######.......###..#.........##.##..#.#######",
+      "last": "#######.#.#..#.###.#..#.##....##.#######...#."
+    },
+    {
+      "text": "com.welape.markio://connect?kind=peer&host=192.168.1.18%3A48721&spki=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef&ticket=t1",
+      "version": 8,
+      "size": 49,
+      "sha256": "29c62c715333e0eafa752603eb18a15abb6e4fb9b9ead8916591f61b6e586fb0",
+      "first": "#######.#.#.#.#.#.##.########.#.#.#..#..#.#######",
+      "last": "#######.####.###.#...###.##.#.####..#.#.##......#"
+    }
+  ]
+}

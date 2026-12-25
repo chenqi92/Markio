@@ -175,8 +175,9 @@ extension Place.Origin {
     /// 本机的、“文件”里的没有另一头。
     var server: URL? {
         switch self {
-        case .folder, .onedrive, .dropbox: nil
+        case .folder, .onedrive, .dropbox, .baidu, .alipan: nil
         case let .webdav(address, _): address
+        case let .peer(peer): peer.address
         case let .s3(endpoint, _, _, _, _): endpoint
         case let .git(repo): URL(string: repo.address)
         }
@@ -185,7 +186,9 @@ extension Place.Origin {
     /// 是不是同一种来源。不是的，原来的密码不能跟过去。
     func isLike(_ other: Place.Origin) -> Bool {
         switch (self, other) {
-        case (.folder, .folder), (.webdav, .webdav), (.s3, .s3), (.git, .git), (.onedrive, .onedrive), (.dropbox, .dropbox): true
+        case (.folder, .folder), (.webdav, .webdav), (.s3, .s3), (.git, .git),
+             (.onedrive, .onedrive), (.dropbox, .dropbox), (.baidu, .baidu), (.alipan, .alipan), (.peer, .peer):
+            true
         default: false
         }
     }
@@ -197,6 +200,15 @@ extension Place.Origin {
         case let .git(repo): return GitRemote(repo, key ?? Key(secret, SignIn(transport: transport)), transport)
         case let .onedrive(one): return OneDrive(one, key ?? Key(secret, SignIn(transport: transport)), transport)
         case let .dropbox(box): return Dropbox(box, key ?? Key(secret, SignIn(transport: transport)), transport)
+        case let .baidu(bd): return BaiduRemote(bd, key ?? Key(secret, SignIn(transport: transport)), transport)
+        case let .alipan(ali): return AlipanRemote(ali, key ?? Key(secret, SignIn(transport: transport)), transport)
+        case let .peer(peer):
+            if Grant(secret: secret) != nil { throw Tokens.elsewhere }
+            return WebDAV(
+                address: peer.address, user: "", password: "", transport: transport,
+                customIdentity: "peer://\(peer.spki.lowercased())",
+                peerTemplate: peer
+            )
         case let .webdav(address, user):
             if Grant(secret: secret) != nil { throw Tokens.elsewhere }
             return WebDAV(address: address, user: user, password: secret, transport: transport)

@@ -156,6 +156,9 @@ extension WebDAV: Listening, Browsing {
 
     private func inside(_ name: String) -> Place.Origin {
         let next = URL(string: home.absoluteString + encoded(name) + "/") ?? home.appending(path: name, directoryHint: .isDirectory)
+        if let peer = peerTemplate {
+            return .peer(Place.Peer(address: next, spki: peer.spki, device: peer.device))
+        }
         return .webdav(address: next, user: user)
     }
 }

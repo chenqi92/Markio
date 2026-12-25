@@ -28,13 +28,24 @@ final class WebDAV: Remote, @unchecked Sendable {
     private let folders = Known()
     /// 列目录时同时问几个文件夹。
     private let width: Int
+    let peerTemplate: Place.Peer?
 
-    init(address: URL, user: String, password: String, transport: any Transport, width: Int = 4) {
+    init(
+        address: URL, user: String, password: String, transport: any Transport, width: Int = 4,
+        customIdentity: String? = nil, peerTemplate: Place.Peer? = nil
+    ) {
         self.width = width
         self.user = user
+        self.peerTemplate = peerTemplate
         let text = address.absoluteString
-        home = text.hasSuffix("/") ? address : URL(string: text + "/") ?? address
-        identity = "webdav|\(home.absoluteString)|\(user)"
+        let homeURL = text.hasSuffix("/") ? address : URL(string: text + "/") ?? address
+        home = homeURL
+        let subPath = peerTemplate != nil ? homeURL.path.trimmingCharacters(in: CharacterSet(charactersIn: "/")) : ""
+        identity = if let customIdentity {
+            subPath.isEmpty || subPath == "dav" ? customIdentity : "\(customIdentity)/\(subPath)"
+        } else {
+            "webdav|\(homeURL.absoluteString)|\(user)"
+        }
         let login = Login(user: user, password: password, isEncrypted: address.scheme == "https")
         self.login = login
         server = Server(home: home, transport: transport) { login.sign(&$0) }

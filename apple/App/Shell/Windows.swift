@@ -200,7 +200,13 @@ private struct Windowed: ViewModifier {
                 return !files.isEmpty
             }
             #if os(iOS)
-            .onOpenURL { url in if url.isFileURL { Task { await take([url]) } } }
+            .onOpenURL { url in
+                if let link = ConnectLink.parse(url.absoluteString) {
+                    model.placing = .connectLink(link)
+                } else if url.isFileURL {
+                    Task { await take([url]) }
+                }
+            }
             .sheet(isPresented: $model.isSetting) { NavigationStack { SettingsScreen() }.environment(model) }
             .fileExporter(isPresented: .init { model.copying != nil } set: { if !$0 { model.copying = nil } }, document: model.copying, contentType: .data, defaultFilename: model.copying?.name) { done in
                 Task { if let url = await model.attempt({ try done.get() }) { await take([url]) } }
@@ -328,7 +334,7 @@ final class Opener: NSObject, NSApplicationDelegate {
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
-        waiting += urls.filter(\.isFileURL)
+        waiting += urls
         flush()
     }
 
@@ -375,7 +381,13 @@ final class Opener: NSObject, NSApplicationDelegate {
         waiting = []
         let isTaken = store.hand { model in
             await store.begin()
-            for url in urls { if let doc = await model.open(url) { model.show(doc) } }
+            for url in urls {
+                if let link = ConnectLink.parse(url.absoluteString) {
+                    model.placing = .connectLink(link)
+                } else if url.isFileURL, let doc = await model.open(url) {
+                    model.show(doc)
+                }
+            }
         }
         if isTaken { NSApp.activate() } else { open() }
     }

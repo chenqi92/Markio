@@ -27,6 +27,12 @@ struct SignIn: Sendable {
               let page = Tokens.page(service, id, back: back, verifier: verifier, state: state)
         else { throw Trouble(.other, "\(service.name) 不能在网页上登录") }
         let url = try await door.open(page, backTo: String(scheme))
+        if Tokens.isImplicit(service) {
+            guard let grant = try Tokens.implicit(url.absoluteString, back: back, state: state, at: time, service.id, id) else {
+                throw Trouble(.other, "网页带回来的不是这一次登录，重新来一次")
+            }
+            return grant
+        }
         guard let code = try Tokens.code(url.absoluteString, back: back, state: state) else { throw Trouble(.other, "网页带回来的不是这一次登录，重新来一次") }
         // 授权码只认一次。人这时候走开了，换令牌也要换完。
         let body = try await ask(service.token, Tokens.exchange(id, code: code, back: back, verifier: verifier))

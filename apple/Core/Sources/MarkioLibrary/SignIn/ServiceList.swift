@@ -56,6 +56,38 @@ let serviceList = #"""
             "windows": "http://localhost:47213/"
           },
           "register": "https://gitlab.com/-/user_settings/applications"
+        },
+        {
+          "id": "baidu",
+          "name": "百度网盘",
+          "app": "",
+          "authorize": "https://openapi.baidu.com/oauth/2.0/authorize",
+          "token": "https://openapi.baidu.com/oauth/2.0/token",
+          "scope": "basic,netdisk",
+          "extra": {
+            "display": "page",
+            "response_type": "token"
+          },
+          "redirects": {
+            "apple": "com.welape.markio://baidu",
+            "android": "com.welape.markio://baidu",
+            "windows": "http://localhost:47213/"
+          },
+          "register": "https://pan.baidu.com/union/console/applist"
+        },
+        {
+          "id": "alipan",
+          "name": "阿里云盘",
+          "app": "",
+          "authorize": "https://openapi.alipan.com/oauth/authorize",
+          "token": "https://openapi.alipan.com/oauth/access_token",
+          "scope": "user:base,file:all:read",
+          "redirects": {
+            "apple": "com.welape.markio://alipan",
+            "android": "com.welape.markio://alipan",
+            "windows": "http://localhost:47213/"
+          },
+          "register": "https://www.alipan.com/developer"
         }
       ]
     }

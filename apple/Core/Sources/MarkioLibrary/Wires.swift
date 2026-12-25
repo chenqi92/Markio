@@ -56,20 +56,49 @@ final class Wires: @unchecked Sendable {
     private let lock = NSLock()
     private let only: (any Transport)?
     private let vouched: Vouched
+    private let home: URL?
     private var all: [Place.ID: any Transport] = [:]
+    #if canImport(Security)
+    private var cachedDeviceIdentity: DeviceIdentity?
+    #endif
 
     /// 登录走的这一根。几家的地址都是固定的，证书不对绝不放行。
     let plain: any Transport
 
-    init(only: (any Transport)?, vouched: Vouched) {
+    init(only: (any Transport)?, vouched: Vouched, home: URL? = nil) {
         self.only = only
         self.vouched = vouched
+        self.home = home
         self.plain = only ?? Web()
     }
 
+    #if canImport(Security)
+    func deviceIdentity() throws -> DeviceIdentity {
+        try lock.withLock {
+            if let ready = cachedDeviceIdentity { return ready }
+            let loaded = if let home {
+                try DeviceIdentity.loadOrCreate(in: home)
+            } else {
+                try DeviceIdentity.generate()
+            }
+            cachedDeviceIdentity = loaded
+            return loaded
+        }
+    }
+    #endif
+
     /// 还没定下是哪一处的时候先用的。用完关掉，或者交给 `adopt`。
     func make(_ origin: Place.Origin) -> any Transport {
-        only ?? Web(vouched: Vouched.mayAsk(origin) ? vouched : nil)
+        if let only { return only }
+        #if canImport(Security)
+        if case let .peer(peer) = origin {
+            let web = Web()
+            web.peerClient = try? deviceIdentity()
+            web.pinnedServerSpki = peer.spki
+            return web
+        }
+        #endif
+        return Web(vouched: Vouched.mayAsk(origin) ? vouched : nil)
     }
 
     func wire(for place: Place.ID, origin: Place.Origin) -> any Transport {

@@ -13,8 +13,10 @@ import Testing
         "login.json": login,
         "names.json": DriveCases.names,
         "onedrive.json": { try DriveCases.run($0, isOne: true) },
+        "pair.json": PairAndReadOnlyCases.pair,
         "pause.json": DriveCases.pause,
         "push.json": push,
+        "readonly.json": PairAndReadOnlyCases.readonly,
         "scenes.json": SceneTests.check,
         "sharepoint.json": { try DriveCases.run($0, isOne: true) },
     ]
@@ -42,7 +44,7 @@ import Testing
             #expect(one.authorize != nil && one.back("编号") != nil || one.device != nil)
             #expect([one.authorize, one.device, one.token].compactMap(\.self).allSatisfy { $0.hasPrefix("https://") })
         }
-        #expect(Services.all.map(\.id) == ["onedrive", "dropbox", "github", "gitlab"])
+        #expect(Services.all.map(\.id) == ["onedrive", "dropbox", "github", "gitlab", "baidu", "alipan"])
         #expect(Services.find("dropbox")?.back("abc") == "db-abc://oauth")
         #expect(Services.of(Place.Git("https://github.com/chen/notes.git"))?.id == "github" && Services.of(Place.Git("https://git.example.com/chen/notes.git")) == nil)
         // 少了的字段要报错。

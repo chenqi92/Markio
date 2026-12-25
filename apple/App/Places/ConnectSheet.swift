@@ -12,9 +12,12 @@ import UIKit
 
 /// 连哪种远端来源。
 enum RemoteKind: String, CaseIterable, Identifiable, Equatable {
+    case peer
     case git
     case onedrive
     case dropbox
+    case baidu
+    case alipan
     case webdav
     case s3
 
@@ -22,9 +25,12 @@ enum RemoteKind: String, CaseIterable, Identifiable, Equatable {
 
     var title: String {
         switch self {
+        case .peer: "另一台设备"
         case .git: "Git"
         case .onedrive: "OneDrive"
         case .dropbox: "Dropbox"
+        case .baidu: "百度网盘"
+        case .alipan: "阿里云盘"
         case .webdav: "WebDAV"
         case .s3: "S3"
         }
@@ -32,9 +38,12 @@ enum RemoteKind: String, CaseIterable, Identifiable, Equatable {
 
     var symbol: String {
         switch self {
+        case .peer: "laptopcomputer.and.iphone"
         case .git: "arrow.triangle.branch"
         case .onedrive: "icloud"
         case .dropbox: "shippingbox"
+        case .baidu: "externaldrive.badge.icloud"
+        case .alipan: "icloud.and.arrow.down"
         case .webdav: "externaldrive.connected.to.line.below"
         case .s3: "cylinder.split.1x2"
         }
@@ -42,9 +51,12 @@ enum RemoteKind: String, CaseIterable, Identifiable, Equatable {
 
     static func of(_ origin: Place.Origin) -> RemoteKind {
         switch origin {
+        case .peer: .peer
         case .git: .git
         case .onedrive: .onedrive
         case .dropbox: .dropbox
+        case .baidu: .baidu
+        case .alipan: .alipan
         case .s3: .s3
         case .webdav, .folder: .webdav
         }
@@ -54,6 +66,7 @@ enum RemoteKind: String, CaseIterable, Identifiable, Equatable {
 /// 统一的连接页与改地址/重新登录页：一排图标加名字，粘地址自动认，连好可一层一层点着挑文件夹。
 struct ConnectSheet: View {
     var initialKind: RemoteKind = .webdav
+    var initialLink: ConnectLink?
     var mending: Place?
 
     @Environment(AppModel.self) private var model
@@ -81,7 +94,7 @@ struct ConnectSheet: View {
     @State private var cloudOrigin: Place.Origin?
     @State private var cloudFolderLabel = ""
 
-    // WebDAV / S3
+    // WebDAV / S3 / 设备直连
     @State private var davKind: DavKind = DavKind.all[0]
     @State private var address = ""
     @State private var user = ""
@@ -89,6 +102,15 @@ struct ConnectSheet: View {
     @State private var region = "us-east-1"
     @State private var bucket = ""
     @State private var prefix = ""
+    @State private var peerHost = ""
+    @State private var peerExpectedSpki = ""
+    @State private var peerTicket = ""
+    @State private var pairingSession: PeerPairingSession?
+    @State private var isWaitingPeerConfirm = false
+    @State private var usesReadOnlyToken = false
+    #if os(iOS)
+    @State private var isScanningQR = false
+    #endif
 
     // 挑文件夹、自签证书、换地址确认
     @State private var browsingRoot: Place.Origin?
@@ -108,13 +130,26 @@ struct ConnectSheet: View {
                             providerRow
                         }
                         Section {
-                            TextField("名字（可不填）", text: $name)
+                            HStack {
+                                TextField("名字（可不填）", text: $name)
+                                #if os(iOS)
+                                Button {
+                                    isScanningQR = true
+                                } label: {
+                                    Label("扫码", systemImage: "qrcode.viewfinder")
+                                }
+                                .buttonStyle(.borderless)
+                                #endif
+                                Button("粘贴连接码") { pasteConnectLink() }
+                                    .buttonStyle(.borderless)
+                            }
                         }
                     }
 
                     switch kind {
+                    case .peer: peerSections
                     case .git: gitSections
-                    case .onedrive, .dropbox: driveSections
+                    case .onedrive, .dropbox, .baidu, .alipan: driveSections
                     case .webdav: webdavSections
                     case .s3: s3Sections
                     }
@@ -147,12 +182,17 @@ struct ConnectSheet: View {
                 ToolbarItem(placement: .confirmationAction) {
                     if working != nil, deviceCode == nil {
                         ProgressView()
-                    } else {
+                    } else if kind != .peer || mending != nil {
                         Button(mending == nil ? "连接" : "保存") { connect() }
                             .disabled(!canConnect || working != nil)
                     }
                 }
             }
+            #if os(iOS)
+            .sheet(isPresented: $isScanningQR) {
+                QrScannerSheet { scanned in applyConnectText(scanned) }
+            }
+            #endif
             .sheet(item: .init(
                 get: { browsingRoot.map { BrowsingTarget(origin: $0) } },
                 set: { if $0 == nil { browsingRoot = nil } }
@@ -195,7 +235,7 @@ struct ConnectSheet: View {
     // MARK: - 选哪一家（一排图标加名字，不写副标题）
 
     private var providerRow: some View {
-        HStack(spacing: 8) {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 84), spacing: 8)], spacing: 8) {
             ForEach(RemoteKind.allCases) { item in
                 let isSelected = kind == item
                 Button {
@@ -203,14 +243,15 @@ struct ConnectSheet: View {
                         kind = item
                         trouble = nil
                         deviceCode = nil
+                        pairingSession = nil
                     }
                 } label: {
                     VStack(spacing: 6) {
                         Image(systemName: item.symbol)
-                            .font(.system(size: 18, weight: .medium))
-                            .frame(height: 22)
+                            .font(.system(size: 17, weight: .medium))
+                            .frame(height: 21)
                         Text(item.title)
-                            .themed(.ui, 12, weight: isSelected ? 600 : 450, isSelected ? .accent : .ink2)
+                            .themed(.ui, 11.5, weight: isSelected ? 600 : 450, isSelected ? .accent : .ink2)
                             .lineLimit(1)
                     }
                     .frame(maxWidth: .infinity)
@@ -227,6 +268,49 @@ struct ConnectSheet: View {
             }
         }
         .padding(.vertical, 2)
+    }
+
+    // MARK: - 另一台设备（双向 TLS + 六位数字核对）
+
+    @ViewBuilder private var peerSections: some View {
+        Section {
+            TextField("地址与端口，如 192.168.1.18:48721", text: $peerHost)
+                .plainSheetInput(isAddress: true)
+                .onChange(of: peerHost) {
+                    if let parsed = ConnectLink.parse(peerHost) {
+                        applyConnectLink(parsed)
+                    }
+                }
+        }
+
+        if mending == nil {
+            Section {
+                if let session = pairingSession {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text(PeerSAS.grouped(session.code))
+                            .themed(.mono, 26, weight: 700, .accent)
+                            .textSelection(.enabled)
+                        if isWaitingPeerConfirm {
+                            HStack(spacing: 8) {
+                                ProgressView().controlSize(.small)
+                                Text("等对面点“两边数字一样”…").themed(.ui, 13.5, .ink2)
+                            }
+                        } else {
+                            HStack(spacing: 12) {
+                                Button("两边数字一样") { confirmPeer(session, matched: true) }
+                                    .buttonStyle(.borderedProminent)
+                                Button("不一样", role: .destructive) { confirmPeer(session, matched: false) }
+                                    .buttonStyle(.bordered)
+                            }
+                        }
+                    }
+                    .padding(.vertical, 4)
+                } else {
+                    Button("发起配对") { startPeerPairing() }
+                        .disabled(!ConnectLink.isValidHostPort(peerHost.trimmingCharacters(in: .whitespacesAndNewlines)) || working != nil)
+                }
+            }
+        }
     }
 
     // MARK: - Git
@@ -329,6 +413,8 @@ struct ConnectSheet: View {
         switch kind {
         case .onedrive: isChina ? Services.china : Services.find("onedrive")
         case .dropbox: Services.find("dropbox")
+        case .baidu: Services.find("baidu")
+        case .alipan: Services.find("alipan")
         default: nil
         }
     }
@@ -343,12 +429,19 @@ struct ConnectSheet: View {
                         cloudFolderLabel = ""
                     }
             }
-            if let service = driveService {
+            if kind == .baidu || kind == .alipan {
+                Label("只收不发", systemImage: "arrow.down.doc")
+                    .foregroundStyle(skin.color(.ink2))
+                Toggle("直接填访问令牌", isOn: $usesReadOnlyToken)
+            }
+            if (kind == .baidu || kind == .alipan) && usesReadOnlyToken {
+                SecureField("访问令牌" + (keepsSecret ? "（空着就不改）" : ""), text: $secret)
+            } else if let service = driveService {
                 oauthControls(service: service)
             }
         }
 
-        if !grantSecret.isEmpty || keepsSecret {
+        if activeSecret != nil || keepsSecret {
             Section {
                 folderRow(
                     label: cloudFolderLabel.isEmpty ? "整个网盘" : cloudFolderLabel,
@@ -493,8 +586,16 @@ struct ConnectSheet: View {
 
     private var activeSecret: String? {
         switch kind {
+        case .peer:
+            ""
         case .onedrive, .dropbox:
             grantSecret.isEmpty ? nil : grantSecret
+        case .baidu, .alipan:
+            if usesReadOnlyToken {
+                secret.isEmpty ? nil : secret
+            } else {
+                grantSecret.isEmpty ? nil : grantSecret
+            }
         case .git:
             if gitService != nil {
                 grantSecret.isEmpty ? nil : grantSecret
@@ -507,7 +608,12 @@ struct ConnectSheet: View {
     }
 
     private var defaultDriveRoot: Place.Origin {
-        kind == .onedrive ? .onedrive(Place.OneDrive(isChina: isChina)) : .dropbox(Place.Dropbox())
+        switch kind {
+        case .onedrive: .onedrive(Place.OneDrive(isChina: isChina))
+        case .baidu: .baidu(Place.Baidu())
+        case .alipan: .alipan(Place.Alipan())
+        default: .dropbox(Place.Dropbox())
+        }
     }
 
     private var resolvedWebDAVURL: URL? {
@@ -537,6 +643,14 @@ struct ConnectSheet: View {
 
     private var currentOrigin: Place.Origin? {
         switch kind {
+        case .peer:
+            let clean = peerHost.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard ConnectLink.isValidHostPort(clean),
+                  let existing = mending,
+                  case let .peer(oldPeer) = existing.origin,
+                  let davURL = URL(string: "https://\(clean)/dav/")
+            else { return nil }
+            return .peer(Place.Peer(address: davURL, spki: oldPeer.spki, device: oldPeer.device))
         case .git:
             guard detectedGitHost != nil else { return nil }
             let addr = surveyedRepo?.origin.address ?? gitAddress.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -548,7 +662,7 @@ struct ConnectSheet: View {
                 author: gitAuthor.trimmingCharacters(in: .whitespacesAndNewlines),
                 mail: gitMail.trimmingCharacters(in: .whitespacesAndNewlines)
             ))
-        case .onedrive, .dropbox:
+        case .onedrive, .dropbox, .baidu, .alipan:
             return cloudOrigin ?? defaultDriveRoot
         case .webdav:
             return resolvedWebDAVOrigin
@@ -584,7 +698,7 @@ struct ConnectSheet: View {
         case .webdav: resolvedWebDAVURL?.scheme?.lowercased() == "http"
         case .s3: s3URL?.scheme?.lowercased() == "http"
         case .git: gitAddress.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().hasPrefix("http://")
-        case .onedrive, .dropbox: false
+        case .peer, .onedrive, .dropbox, .baidu, .alipan: false
         }
     }
 
@@ -592,6 +706,9 @@ struct ConnectSheet: View {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmed.isEmpty { return trimmed }
         switch kind {
+        case .peer:
+            if let s = pairingSession, !s.remotePlace.isEmpty { return s.remotePlace }
+            return pairingSession?.remoteDevice ?? "另一台设备"
         case .git:
             if !gitFolder.isEmpty { return gitFolder.split(separator: "/").last.map(String.init) ?? "Git" }
             let clean = gitAddress.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -601,6 +718,10 @@ struct ConnectSheet: View {
             return cloudFolderLabel.isEmpty ? (isChina ? "OneDrive（世纪互联）" : "OneDrive") : cloudFolderLabel.split(separator: "/").last.map(String.init) ?? "OneDrive"
         case .dropbox:
             return cloudFolderLabel.isEmpty ? "Dropbox" : cloudFolderLabel.split(separator: "/").last.map(String.init) ?? "Dropbox"
+        case .baidu:
+            return cloudFolderLabel.isEmpty ? "百度网盘" : cloudFolderLabel.split(separator: "/").last.map(String.init) ?? "百度网盘"
+        case .alipan:
+            return cloudFolderLabel.isEmpty ? "阿里云盘" : cloudFolderLabel.split(separator: "/").last.map(String.init) ?? "阿里云盘"
         case .webdav:
             if davKind.id != "other" { return davKind.name }
             return resolvedWebDAVURL?.host() ?? "WebDAV"
@@ -617,12 +738,23 @@ struct ConnectSheet: View {
     private func fillOnce() {
         guard !filled else { return }
         filled = true
+        if let initialLink {
+            applyConnectLink(initialLink)
+            return
+        }
         guard let mending else {
             kind = initialKind
             return
         }
         kind = RemoteKind.of(mending.origin)
         switch mending.origin {
+        case let .peer(peer):
+            if let host = peer.address.host(percentEncoded: false) {
+                let formatted = host.contains(":") && !host.hasPrefix("[") ? "[\(host)]" : host
+                let port = peer.address.port ?? 443
+                peerHost = "\(formatted):\(port)"
+            }
+            peerExpectedSpki = peer.spki
         case let .webdav(url, u):
             let decoded = url.absoluteString.removingPercentEncoding ?? url.absoluteString
             davKind = DavKind.of(url.absoluteString)
@@ -640,6 +772,12 @@ struct ConnectSheet: View {
         case let .dropbox(box):
             cloudOrigin = .dropbox(box)
             cloudFolderLabel = box.path
+        case let .baidu(bd):
+            cloudOrigin = .baidu(bd)
+            cloudFolderLabel = bd.path
+        case let .alipan(ali):
+            cloudOrigin = .alipan(ali)
+            cloudFolderLabel = ali.path
         case .folder:
             break
         }
@@ -660,8 +798,107 @@ struct ConnectSheet: View {
         case let .dropbox(box):
             cloudOrigin = .dropbox(box)
             cloudFolderLabel = box.path
-        case .folder:
+        case let .baidu(bd):
+            cloudOrigin = .baidu(bd)
+            cloudFolderLabel = bd.path
+        case let .alipan(ali):
+            cloudOrigin = .alipan(ali)
+            cloudFolderLabel = ali.path
+        case .peer, .folder:
             break
+        }
+    }
+
+    private func pasteConnectLink() {
+        #if os(macOS)
+        let raw = NSPasteboard.general.string(forType: .string) ?? ""
+        #else
+        let raw = UIPasteboard.general.string ?? ""
+        #endif
+        applyConnectText(raw)
+    }
+
+    private func applyConnectText(_ raw: String) {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            trouble = "剪贴板里没有连接码"
+            return
+        }
+        if let link = ConnectLink.parse(trimmed) {
+            trouble = nil
+            applyConnectLink(link)
+        } else if ConnectLink.isValidHostPort(trimmed) {
+            trouble = nil
+            kind = .peer
+            peerHost = trimmed
+        } else {
+            trouble = "看不懂这段连接码"
+        }
+    }
+
+    private func applyConnectLink(_ link: ConnectLink) {
+        switch link {
+        case let .peer(host, spki, ticket):
+            kind = .peer
+            peerHost = host
+            peerExpectedSpki = spki
+            peerTicket = ticket
+            startPeerPairing()
+        case let .webdav(addr, usr):
+            kind = .webdav
+            davKind = DavKind.of(addr)
+            address = davKind.fixed != nil ? "" : addr
+            if !usr.isEmpty { user = usr }
+        }
+    }
+
+    private func startPeerPairing() {
+        let cleanHost = peerHost.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard ConnectLink.isValidHostPort(cleanHost) else {
+            trouble = "要填对面的地址和端口，如 192.168.1.18:48721"
+            return
+        }
+        trouble = nil
+        let spki = peerExpectedSpki
+        let ticket = peerTicket
+        peerTicket = ""
+        working = Task {
+            do {
+                pairingSession = try await model.library.beginPeerPairing(
+                    host: cleanHost,
+                    expectedSpki: spki.isEmpty ? nil : spki,
+                    ticket: ticket
+                )
+            } catch is CancellationError {
+            } catch {
+                trouble = error.localizedDescription
+            }
+            working = nil
+        }
+    }
+
+    private func confirmPeer(_ session: PeerPairingSession, matched: Bool) {
+        trouble = nil
+        isWaitingPeerConfirm = matched
+        working = Task {
+            do {
+                guard let peer = try await model.library.confirmPeerPairing(session, matched: matched) else {
+                    pairingSession = nil
+                    isWaitingPeerConfirm = false
+                    working = nil
+                    return
+                }
+                let label = defaultPlaceName
+                _ = try await model.library.addRemote(name: label, origin: .peer(peer), secret: "")
+                await model.attempt { try await model.refresh() }
+                dismiss()
+            } catch is CancellationError {
+            } catch {
+                trouble = error.localizedDescription
+                pairingSession = nil
+            }
+            isWaitingPeerConfirm = false
+            working = nil
         }
     }
 
@@ -690,7 +927,7 @@ struct ConnectSheet: View {
                     surveyGit()
                     return
                 }
-                if kind == .onedrive || kind == .dropbox {
+                if kind == .onedrive || kind == .dropbox || kind == .baidu || kind == .alipan {
                     browsingRoot = defaultDriveRoot
                 }
             } catch is CancellationError {
@@ -934,12 +1171,14 @@ struct CloudFolderSheet: View {
                         }
                     }
                 }
-                ToolbarItem(placement: .primaryAction) {
-                    Button("新建文件夹", systemImage: "folder.badge.plus") {
-                        newFolderName = ""
-                        isCreating = true
+                if !root.isAlwaysReadOnly {
+                    ToolbarItem(placement: .primaryAction) {
+                        Button("新建文件夹", systemImage: "folder.badge.plus") {
+                            newFolderName = ""
+                            isCreating = true
+                        }
+                        .disabled(isLoading)
                     }
-                    .disabled(isLoading)
                 }
             }
             .alert("新建文件夹", isPresented: $isCreating) {

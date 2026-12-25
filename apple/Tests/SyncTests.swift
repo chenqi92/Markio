@@ -164,7 +164,7 @@ final class SyncTests: XCTestCase {
 
     /// 名单放在应用里面，几家都有办法回来。
     func test登录的几家在苹果上都回得来() {
-        XCTAssertEqual(Services.all.count, 4)
+        XCTAssertEqual(Services.all.count, 6)
         for service in Services.all { XCTAssertTrue(service.usesCode || service.back("abc")?.contains("://") == true, service.name) }
     }
 }

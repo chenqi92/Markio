@@ -85,13 +85,42 @@ enum Tokens {
         fields.map { "\(encoded($0).replacing("/", with: "%2F"))=\(encoded($1).replacing("/", with: "%2F"))" }.joined(separator: "&")
     }
 
+    /// 简化模式（如百度网盘公开客户端）直接在回调片段里返回访问令牌，不走 PKCE 授权码交换。
+    static func isImplicit(_ service: Service) -> Bool { service.extra?["response_type"] == "token" }
+
     /// 要在网页里打开的地址。
     static func page(_ service: Service, _ app: String, back: String, verifier: String, state: String) -> URL? {
-        let fields = [
-            ("client_id", app), ("response_type", "code"), ("redirect_uri", back), ("code_challenge", challenge(verifier)), ("code_challenge_method", "S256"),
-            ("state", state), ("scope", service.scope),
-        ] + (service.extra ?? [:]).sorted { $0.key < $1.key }.map { ($0.key, $0.value) }
+        let extra = (service.extra ?? [:]).filter { $0.key != "response_type" }.sorted { $0.key < $1.key }.map { ($0.key, $0.value) }
+        let fields: [(String, String)] = if isImplicit(service) {
+            [("client_id", app), ("response_type", "token"), ("redirect_uri", back), ("state", state), ("scope", service.scope)] + extra
+        } else {
+            [
+                ("client_id", app), ("response_type", "code"), ("redirect_uri", back),
+                ("code_challenge", challenge(verifier)), ("code_challenge_method", "S256"),
+                ("state", state), ("scope", service.scope),
+            ] + extra
+        }
         return service.authorize.flatMap { URL(string: "\($0)?\(form(fields))") }
+    }
+
+    /// 简化模式回调地址（`#access_token=…` 或本机回环转成的 `?access_token=…`）里的令牌。地址或 `state` 对不上返回空。
+    static func implicit(_ url: String, back: String, state: String, at now: Int, _ service: String, _ app: String) throws(Trouble) -> Grant? {
+        let (at, query) = split(url)
+        let fragment: [String: String] = if let hash = url.firstIndex(of: "#") {
+            parsePairs(url[url.index(after: hash)...])
+        } else {
+            [:]
+        }
+        let params = fragment.isEmpty ? query : fragment
+        guard at == split(back).at, params["state"] == state else { return nil }
+        if let access = params["access_token"], !access.isEmpty {
+            return Grant(.init(
+                service: service, app: app, access: access, refresh: nil,
+                until: number(params["expires_in"]).map { now + $0 },
+                account: nil, site: nil
+            ))
+        }
+        throw ["access_denied", "consent_required"].contains(params["error"]) ? cancelled : expired(params["error"])
     }
 
     /// 登录好以后回来的那个地址里的授权码。地址、记号有一样对不上就是空的：不是我们发起的。
@@ -105,14 +134,20 @@ enum Tokens {
     /// 不带问号后面那一段的地址，和那一段里写的。
     private static func split(_ url: String) -> (at: String, query: [String: String]) {
         let parts = url.split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false)[0].split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false)
-        var at = String(parts[0]), query: [String: String] = [:]
-        for part in parts.dropFirst().first?.split(separator: "&") ?? [] {
-            let pair = part.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false).map { $0.replacing("+", with: " ").removingPercentEncoding }
-            if pair.count == 2, let name = pair[0], let value = pair[1] { query[name] = value }
-        }
+        var at = String(parts[0])
+        let query = parts.dropFirst().first.map(parsePairs) ?? [:]
         // 只有主机的，末尾有没有斜杠都一样。
         if at.hasSuffix("/"), at.count(where: { $0 == "/" }) == 3 { at.removeLast() }
         return (at, query)
+    }
+
+    private static func parsePairs(_ text: Substring) -> [String: String] {
+        var out: [String: String] = [:]
+        for part in text.split(separator: "&") {
+            let pair = part.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false).map { $0.replacing("+", with: " ").removingPercentEncoding }
+            if pair.count == 2, let name = pair[0], let value = pair[1] { out[name] = value }
+        }
+        return out
     }
 
     static func exchange(_ app: String, code: String, back: String, verifier: String) -> String {

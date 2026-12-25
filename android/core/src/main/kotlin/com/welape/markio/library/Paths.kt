@@ -1,6 +1,7 @@
 package com.welape.markio.library
 
 import com.welape.markio.text.Graphemes
+import com.welape.markio.text.canon
 import com.welape.markio.text.isNumeric
 import java.time.Instant
 import java.time.ZoneId
@@ -30,6 +31,15 @@ internal object Paths {
         val ext = ext(path)
         return if (ext.isEmpty()) name(path) else name(path).dropLast(ext.length + 1)
     }
+
+    /** `path` 是不是就是 `folder`，或者在它里面。 */
+    fun isInside(path: String, folder: String): Boolean {
+        val inner = path.canon()
+        val outer = folder.canon()
+        return inner == outer || (outer.isNotEmpty() && inner.startsWith("$outer/"))
+    }
+
+    fun same(a: String, b: String): Boolean = a.canon() == b.canon()
 
     /** 是不是正经的相对路径。点开头的归系统和同步用，不许碰；NAS 自己留着用的名字，放进去就看不见了。 */
     fun check(path: String): String {

@@ -317,6 +317,23 @@ internal class Catalog(file: File) : AutoCloseable {
 
     fun putFolder(path: String, place: PlaceID) = use { put(FileNode(path, FileNode.Kind.FOLDER), place) }
 
+    /** 盘上还没有文件的条目（按需没取下来的附件）在应用里改了名或挪了夹：树上的位置当场跟着搬。 */
+    fun shift(old: String, now: String, isFolder: Boolean, place: PlaceID): Unit = use {
+        val shelf = shelf(place)
+        if (!isFolder) {
+            val existing = shelf.node(old) ?: return
+            drop(old, place)
+            put(existing.copy(path = now), place)
+            return
+        }
+        val all = shelf.all(old)
+        put(FileNode(now, FileNode.Kind.FOLDER), place)
+        for (node in all.sortedBy { !it.isFolder }) {
+            put(node.copy(path = Links.moved(node.path, old, now)), place)
+        }
+        drop(old, place)
+    }
+
     /** 拿走一个文件，或者整个文件夹。文档另外用 [lose]。 */
     fun drop(path: String, place: PlaceID): Unit = use {
         val shelf = shelf(place)

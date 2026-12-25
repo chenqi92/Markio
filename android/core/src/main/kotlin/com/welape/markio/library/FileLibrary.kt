@@ -23,12 +23,29 @@ import kotlinx.coroutines.withContext
  *
  * 两处都可以整个挪走再打开：里面只记相对的位置。
  */
-class FileLibrary internal constructor(home: File, files: File, device: String, secrets: SecretStore, trees: Trees, transport: Transport, pace: Pace) : Library {
+class FileLibrary internal constructor(
+    home: File,
+    files: File,
+    device: String,
+    secrets: SecretStore,
+    trees: Trees,
+    transport: Transport?,
+    pace: Pace,
+    network: NetworkMeter = PlainNetwork,
+    mayReachLocal: () -> Boolean = { true },
+) : Library {
     /** `mayReachLocal` 是系统让不让连本地网络里的机器，每次要连之前都会问。 */
-    constructor(home: File, files: File, device: String, secrets: SecretStore, trees: Trees, mayReachLocal: () -> Boolean = { true }) :
-        this(home, files, device, secrets, trees, Web(mayReachLocal = mayReachLocal), Pace())
+    constructor(
+        home: File,
+        files: File,
+        device: String,
+        secrets: SecretStore,
+        trees: Trees,
+        mayReachLocal: () -> Boolean = { true },
+        network: NetworkMeter = PlainNetwork,
+    ) : this(home, files, device, secrets, trees, null, Pace(), network, mayReachLocal)
 
-    internal val sites = Sites(home, files, device, secrets, trees, transport, pace)
+    internal val sites = Sites(home, files, device, secrets, trees, transport, pace, network, mayReachLocal)
     private val docs = Docs(sites)
     private val moving = Moving(sites)
     private val folders = Folders(sites, docs)
@@ -64,7 +81,22 @@ class FileLibrary internal constructor(home: File, files: File, device: String, 
     override suspend fun addOwn(name: String) = writing { joining.own(name) }
     override suspend fun addFolder(tree: String, name: String) = writing { joining.folder(tree, name) }
     override suspend fun addRemote(name: String, origin: Place.Origin, secret: String) = seeing { joining.remote(name, origin, secret) }
-    override suspend fun reconnect(place: PlaceID, origin: Place.Origin, secret: String) = seeing { joining.reconnect(place, origin, secret) }
+    override suspend fun reconnect(place: PlaceID, origin: Place.Origin, secret: String, isSamePlace: Boolean) = seeing { joining.reconnect(place, origin, secret, isSamePlace) }
+    override suspend fun likeness(place: PlaceID, origin: Place.Origin, secret: String) = seeing { joining.likeness(place, origin, secret) }
+    override suspend fun setHabits(place: PlaceID, habits: Habits) = writing { joining.setHabits(place, habits) }
+    override suspend fun knownFolders(place: PlaceID) = seeing { joining.knownFolders(place) }
+    override suspend fun fetch(paths: List<String>, place: PlaceID, progress: (Fetched) -> Unit) = seeing { sites.keeper.fetch(paths, place, progress) }
+    override suspend fun reclaim(prefix: String, place: PlaceID) = seeing { sites.keeper.reclaim(prefix, place) }
+    override suspend fun trust(certificate: ServerCertificate, host: String, port: Int) = writing { joining.trust(certificate, host, port) }
+    override suspend fun trustedCertificate(place: PlaceID) = seeing { joining.trustedCertificate(place) }
+    override suspend fun untrustCertificate(place: PlaceID) = writing { joining.untrustCertificate(place) }
+    override suspend fun syncLog(place: PlaceID, most: Int, before: Long?) = seeing { sites.ledger(place)?.passes(most, before).orEmpty() }
+    override suspend fun syncSteps(place: PlaceID, pass: SyncPass) = seeing { sites.ledger(place)?.steps(pass.id).orEmpty() }
+    override suspend fun syncLogText(place: PlaceID) = seeing {
+        val about = sites.place(place)
+        val ledger = sites.ledger(place) ?: return@seeing ""
+        SyncText.of(about.name, ledger)
+    }
     override suspend fun overlap(place: PlaceID, tree: String) = seeing { joining.overlap(place, tree) }
     override suspend fun relocate(place: PlaceID, tree: String) = seeing { joining.relocate(place, tree) }
     override suspend fun rehome(place: PlaceID, tree: String) = seeing { rehoming.run(place, tree) }
@@ -88,9 +120,13 @@ class FileLibrary internal constructor(home: File, files: File, device: String, 
     override suspend fun forgetSignIn() = writing { sites.entrance.forget() }
 
     override suspend fun survey(origin: Place.Origin.Git, secret: String): GitRepo = seeing {
-        val remote = sites.remote(origin, sites.keyFor(secret)) as? GitRemote ?: throw Trouble(Trouble.Code.BadServer, "这个地址不是 Git 仓库")
-        // 大仓库光是把目录读一遍也要一会儿，别的不能跟着等。
-        withContext(Dispatchers.Default) { remote.survey() }
+        val key = sites.keyFor(secret)
+        sites.share(key, secret)
+        sites.briefly(origin, key) { remote ->
+            val git = remote as? GitRemote ?: throw Trouble(Trouble.Code.BadServer, "这个地址不是 Git 仓库")
+            // 大仓库光是把目录读一遍也要一会儿，别的不能跟着等。
+            withContext(Dispatchers.Default) { git.survey() }
+        }
     }
 
     override suspend fun folders(origin: Place.Origin, secret: String): List<CloudFolder> = seeing {
@@ -118,14 +154,11 @@ class FileLibrary internal constructor(home: File, files: File, device: String, 
         return sites.key(place) ?: throw Trouble(Trouble.Code.BadCredentials, "这台设备上没有“${about.name}”的密码")
     }
 
-    private suspend fun <T> browse(origin: Place.Origin, key: Key, work: suspend (Browsing) -> T): T {
-        val browser = sites.remote(origin, key) as? Browsing ?: throw Trouble(Trouble.Code.Other, "这种来源不能点着挑文件夹")
-        return try {
+    private suspend fun <T> browse(origin: Place.Origin, key: Key, work: suspend (Browsing) -> T): T =
+        sites.briefly(origin, key) { remote ->
+            val browser = remote as? Browsing ?: throw Trouble(Trouble.Code.Other, "这种来源不能点着挑文件夹")
             withContext(Dispatchers.Default) { work(browser) }
-        } catch (refused: Refused) {
-            throw refused.trouble
         }
-    }
 
     override suspend fun answerHeld(place: PlaceID, isGone: Boolean) = writing { sites.keeper.answerHeld(place, isGone) }
 

@@ -9,9 +9,12 @@ import android.graphics.RectF
 import com.welape.markio.ink.InkDrawing
 import com.welape.markio.ink.InkFile
 import com.welape.markio.library.DocCard
+import com.welape.markio.library.Fetched
 import com.welape.markio.library.Library
+import com.welape.markio.library.Trouble
 import java.io.ByteArrayInputStream
 import java.io.IOException
+import java.util.UUID
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.max
 import kotlin.math.min
@@ -47,10 +50,14 @@ class Pictures(private val library: Library, private val card: DocCard, private 
     private sealed interface Slot {
         data object Loading : Slot
         data object Missing : Slot
+        data class Later(val path: String) : Slot
         class Ready(val sight: Sight) : Slot
     }
 
+    private class Fetching(var got: Fetched, val id: UUID, val job: Job)
+
     private val slots = HashMap<String, Slot>()
+    private val fetching = HashMap<String, Fetching>()
     private val jobs = ArrayList<Job>()
 
     /** 要了的图都取来了，或者知道取不到。 */
@@ -61,11 +68,31 @@ class Pictures(private val library: Library, private val card: DocCard, private 
 
     fun sight(target: String): Sight? = (slots[target] as? Slot.Ready)?.sight
 
+    fun later(target: String): String? = (slots[target] as? Slot.Later)?.path
+
+    private fun percent(target: String): Int? {
+        val got = fetching[target]?.got ?: return null
+        val all = got.all?.takeIf { it > 0L } ?: return 0
+        return ((got.done * 100L) / all).toInt().coerceIn(0, 99)
+    }
+
+    /** 别处取来了一个附件，用到它的重新看。 */
+    fun came(path: String) {
+        val matched = slots.entries.mapNotNull { (key, slot) ->
+            if (slot is Slot.Later && slot.path == path && key !in fetching) key else null
+        }
+        for (target in matched) load(target)
+    }
+
     /** 一行里放得下多大就多大。原图比一行窄的不放大。 */
     fun picture(target: String, width: Float): LineLook.Picture = when (val slot = slots[target]) {
         is Slot.Ready -> {
             val scale = min(density(), width / max(1f, slot.sight.width))
             LineLook.Picture(target, width = round(slot.sight.width * scale), height = round(slot.sight.height * scale), isInk = slot.sight is Sight.Ink)
+        }
+        is Slot.Later -> {
+            val name = slot.path.substringAfterLast('/')
+            LineLook.Picture(target, width = width, height = round(LOW * density()), isLater = true, laterName = name, percent = percent(target))
         }
         Slot.Missing -> LineLook.Picture(target)
         Slot.Loading, null -> {
@@ -76,7 +103,41 @@ class Pictures(private val library: Library, private val card: DocCard, private 
 
     /** 文件在别处换过了，下次用到时重新取。 */
     fun forget() {
-        slots.values.removeAll { it != Slot.Loading }
+        slots.entries.removeAll { (key, value) -> value != Slot.Loading && key !in fetching }
+    }
+
+    /** 点开了才取的，现在就取，再点一次就不取了。 */
+    fun toggleFetch(target: String, onTrouble: (String) -> Unit) {
+        fetching[target]?.let { running ->
+            running.job.cancel()
+            return
+        }
+        val path = later(target) ?: return
+        val id = UUID.randomUUID()
+        val job = scope.launch(Dispatchers.Main) {
+            try {
+                library.fetch(path, card.place) { got ->
+                    scope.launch(Dispatchers.Main) {
+                        if (fetching[target]?.id == id) {
+                            fetching[target]?.got = got
+                            onArrive(target)
+                        }
+                    }
+                }
+            } catch (_: CancellationException) {
+            } catch (trouble: Trouble) {
+                if (trouble.code != Trouble.Code.Cancelled) onTrouble(trouble.message)
+            } catch (err: Exception) {
+                onTrouble(err.message ?: "没取下来")
+            }
+            if (fetching[target]?.id == id) {
+                fetching.remove(target)
+            }
+            slots[target] = findSlot(target)
+            onArrive(target)
+        }
+        fetching[target] = Fetching(Fetched(0L, null), id, job)
+        onArrive(target)
     }
 
     private fun load(target: String) {
@@ -84,27 +145,36 @@ class Pictures(private val library: Library, private val card: DocCard, private 
         jobs.removeAll { it.isCompleted }
         // 正在排版时来要的，就算当场取得到，也等这一遍排完再说。
         jobs += scope.launch(Dispatchers.Main) {
-            slots[target] = find(target)?.let(Slot::Ready) ?: Slot.Missing
+            slots[target] = findSlot(target)
             onArrive(target)
         }
     }
 
-    private suspend fun find(target: String): Sight? {
+    private suspend fun findSlot(target: String): Slot {
         // 站外的图不去取：打开一篇文档不该让别人的网站知道。
-        if ("://" in target) return null
-        return try {
-            val path = library.locate(target, card.id) ?: return null
-            val bytes = library.read(path, card.place)
-            read(path, bytes)
+        if ("://" in target) return Slot.Missing
+        val path = try {
+            library.locate(target, card.id)
         } catch (stop: CancellationException) {
             throw stop
         } catch (_: Exception) {
             null
+        } ?: return Slot.Missing
+        return try {
+            val bytes = library.read(path, card.place)
+            read(path, bytes)?.let(Slot::Ready) ?: Slot.Missing
+        } catch (stop: CancellationException) {
+            throw stop
+        } catch (trouble: Trouble) {
+            if (trouble.code == Trouble.Code.Away) Slot.Later(path) else Slot.Missing
+        } catch (_: Exception) {
+            Slot.Missing
         }
     }
 
     companion object {
         private const val MOST = 2400
+        private const val LOW = 64f
 
         /** 照片一 dp 占原图几个像素。 */
         const val PIXELS = 2f

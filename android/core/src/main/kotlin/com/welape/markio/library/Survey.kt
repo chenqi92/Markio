@@ -12,6 +12,7 @@ internal class Survey(
     private val place: PlaceID, private val folder: Folder, private val records: Records,
     /** 有新的可以看了。第一次文件很多时，边看边出来。 */
     private val changed: () -> Unit,
+    private val ledger: Ledger? = null,
 ) {
     private val catalog = records.catalog
     private var known: Map<String, Catalog.Row> = emptyMap()
@@ -24,7 +25,10 @@ internal class Survey(
             // 先记下目录的样子再去看磁盘。这中间应用自己写过的会和它对不上，就不拿看到的去盖。
             known = catalog.rows(place)
             catalog.look(place)
-            it.list().also { states = states() }
+            it.list().also { list ->
+                addLaters(list)
+                states = states()
+            }
         }
 
         // 一看完名字就说一声，树先出来，内容慢慢读。
@@ -103,7 +107,7 @@ internal class Survey(
     }
 
     private fun look(item: Folder.Item, folder: Folder): Catalog.Seen? {
-        if (item.isAway) return Catalog.Seen(item)
+        if (item.isAway || item.isLater) return Catalog.Seen(item)
         val reading = try {
             Reading(folder.read(item.path))
         } catch (_: Trouble) {
@@ -121,6 +125,30 @@ internal class Survey(
         passing { records.index.put(taken.mapNotNull { one -> one.reading?.let { Index.Entry(one.row, it) } }) }
         if (taken.isNotEmpty()) changed()
         taken.filter { it.isIncoming }.mapTo(incoming) { it.row.id }
+    }
+
+    private fun addLaters(listing: Folder.Listing) {
+        val laters = runCatching { ledger?.laters() }.getOrNull().orEmpty()
+        if (laters.isEmpty()) return
+        val here = listing.items.mapTo(HashSet()) { it.path.canon() }
+        val folders = listing.folders.mapTo(HashSet()) { it.canon() }
+        for (one in laters) {
+            if (one.path.canon() in here) continue
+            var f = Paths.folder(one.path)
+            while (f.isNotEmpty() && folders.add(f.canon())) {
+                listing.folders.add(f)
+                f = Paths.folder(f)
+            }
+            listing.items.add(
+                Folder.Item(
+                    path = one.path,
+                    size = maxOf(0L, one.version.size),
+                    stamp = "",
+                    modified = one.version.modified ?: java.time.Instant.EPOCH,
+                    isLater = true,
+                ),
+            )
+        }
     }
 
     private companion object {

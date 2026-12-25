@@ -18,9 +18,9 @@ internal class Renames(private val engine: Engine, private val pass: Engine.Pass
     suspend fun follow(items: MutableList<Engine.Item>): Set<String> {
         val again = HashSet<String>()
         val settled = HashSet<String>()
-        suspend fun there(old: Engine.Item, new: Engine.Item, isSame: Boolean = true): Boolean {
+        suspend fun there(old: Engine.Item, new: Engine.Item, isSame: Boolean = true, work: (suspend () -> Boolean)? = null): Boolean {
             pass.renamed.add(old.path)
-            if (!engine.writes) return false
+            if (!engine.isSending) return false
             val both = listOf(old.path, new.path)
             if (pass.isHolding || engine.isFresh(new, pass)) {
                 report.isWaiting = true
@@ -28,7 +28,8 @@ internal class Renames(private val engine: Engine, private val pass: Engine.Pass
             }
             val staged = pass.basket.size
             try {
-                if (!renameThere(old, new, isSame)) return false
+                val ok = if (work != null) work() else renameThere(old, new, isSame)
+                if (!ok) return false
             } catch (refused: Refused) {
                 settled.addAll(both)
                 if (refused is Refused.Changed) {
@@ -38,7 +39,7 @@ internal class Renames(private val engine: Engine, private val pass: Engine.Pass
                 }
                 return true
             } catch (trouble: Trouble) {
-                if (trouble.code == Trouble.Code.BadCredentials) throw trouble
+                if (trouble.code == Trouble.Code.BadCredentials || trouble.code == Trouble.Code.Untrusted) throw trouble
                 settled.addAll(both)
                 report.troubles[new.path] = trouble.message
                 if (trouble.code == Trouble.Code.Busy) report.stopped = trouble
@@ -55,16 +56,34 @@ internal class Renames(private val engine: Engine, private val pass: Engine.Pass
             there(old, new)
         }
         if (report.stopped == null) {
-            straying?.follow(goneHere.filter { it.path !in pass.renamed }, items.filter { it.base != null && it.local != null && it.remote != null }, found) { old, new ->
-                there(old, new, isSame = true)
-            }
+            straying?.follow(
+                gone = goneHere.filter { it.path !in pass.renamed },
+                there = items.filter { it.base != null && it.local != null && it.remote != null },
+                found = found,
+                rename = { old, new -> there(old, new, isSame = true) },
+                carry = { old, now ->
+                    var carried = false
+                    there(old, now, isSame = false) {
+                        carried = straying.carry(old, now)
+                        carried
+                    }
+                    carried
+                },
+            )
         }
         for ((old, new) in twins(goneHere, found)) {
             if (report.stopped != null) break
             there(old, new, isSame = false)
         }
+        if (report.stopped == null) {
+            engine.moveLaters(items, pass, report, again)
+        }
         if (pass.basket.isNotEmpty()) report.didWork = true
         if (report.stopped != null) {
+            items.removeAll { it.path in again || it.path in settled }
+            return again
+        }
+        if (!engine.isTaking) {
             items.removeAll { it.path in again || it.path in settled }
             return again
         }
@@ -126,6 +145,7 @@ internal class Renames(private val engine: Engine, private val pass: Engine.Pass
                 }
                 continue
             }
+            if (!engine.mayFetch(file.path, file.version.size)) continue
             hashes[item.path] = try {
                 Digest.version(remote.read(file.path, file.version).data)
             } catch (_: Trouble) {
@@ -170,7 +190,7 @@ internal class Renames(private val engine: Engine, private val pass: Engine.Pass
                 moveThere(old, new, base, file, local, isSame)
             }
         } catch (trouble: Trouble) {
-            if (twin || trouble.code == Trouble.Code.BadCredentials || trouble.code == Trouble.Code.Busy) throw trouble
+            if (twin || trouble.code == Trouble.Code.BadCredentials || trouble.code == Trouble.Code.Untrusted || trouble.code == Trouble.Code.Busy) throw trouble
             false
         } catch (refused: Refused) {
             if (twin) throw refused
@@ -206,8 +226,9 @@ internal class Renames(private val engine: Engine, private val pass: Engine.Pass
             val plan = Ledger.Sent(new.path, null, base.hash, engine.now())
             val next = Ledger.Base(new.path, there, base.hash, file.version.copy(hash = null))
             pass.basket += Engine.Staged(Ledger.Pushed(new.path, there, base.hash, next.version, old = base.path), { ledger.intend(plan, null) }, {
-                ledger.agree(next, null)
+                if (pass.holds(new.path)) ledger.agree(next, null) else ledger.forget(new.path)
                 ledger.forget(base.path)
+                engine.journal?.add(StepKind.Moved, base.path, there)
             }, engine.withdrawing(plan, pass))
             return true
         }
@@ -229,9 +250,13 @@ internal class Renames(private val engine: Engine, private val pass: Engine.Pass
             pass.sent[old.path].orEmpty().map { it.copy(path = new.path) }
         }
         ledger.together {
-            ledger.agree(next, null, keptSent)
+            if (pass.holds(new.path)) ledger.agree(next, null, keptSent) else {
+                undo()
+                ledger.forget(new.path)
+            }
             ledger.forget(old.path)
         }
+        engine.journal?.add(StepKind.Moved, old.path, there)
         return true
     }
 
@@ -257,6 +282,7 @@ internal class Renames(private val engine: Engine, private val pass: Engine.Pass
             ledger.forget(old.path)
         }
         if (old.hash == base.hash) engine.note(pass, record) else ledger.together(record)
+        engine.journal?.add(StepKind.Moved, local, file.path)
         return true
     }
 

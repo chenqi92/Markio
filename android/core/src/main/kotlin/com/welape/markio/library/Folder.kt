@@ -21,7 +21,10 @@ import kotlinx.coroutines.Dispatchers
  * 这里的方法都会等磁盘，从协程里来的走 [run]。
  */
 internal class Folder(
-    private val tree: Tree, private val spare: Spare? = null,
+    private val tree: Tree,
+    private val spare: Spare? = null,
+    val isCaseBlind: Boolean = false,
+    private val reserved: (String) -> Boolean = { false },
     /** 上次写到一半断了、别处又改过的，那一份放到哪里。不给就是回收站。 */
     private val aside: ((data: ByteArray, path: String) -> Unit)? = null,
 ) {
@@ -35,6 +38,7 @@ internal class Folder(
         val stamp: String,
         val modified: Instant,
         val isAway: Boolean = false,
+        val isLater: Boolean = false,
     )
 
     class Listing {
@@ -201,6 +205,7 @@ internal class Folder(
 
     /** 名字撞了就往后编号，返回最后用的那个。 */
     fun add(data: ByteArray, path: String): String = Paths.numbered(path).first { name ->
+        if (reserved(name)) return@first false
         try {
             write(data, name, null)
             true
@@ -257,7 +262,7 @@ internal class Folder(
 
     /** 建一个文件夹，上面几层没有的一起建。那里已经有东西就不动。 */
     fun makeFolder(path: String): Unit = alone {
-        if (isTaken(path)) throw Changed(null)
+        if (isTaken(path) || reserved(path)) throw Changed(null)
         taking(null) { tree.makeFolder(path) }
     }
 
@@ -373,7 +378,7 @@ internal class Folder(
     /** 同一个位置扔过几次的，没说哪一次就还最近的。原来的位置有别的了就编号。返回放回了哪里。 */
     fun restore(path: String, date: Instant? = null): String = alone {
         val found = trashed().firstOrNull { it.path == path && (date == null || it.date == date) } ?: throw Trouble(Trouble.Code.NotFound, "回收站里没有“$path”")
-        val name = Paths.numbered(path).first { tree.look(it) == null }
+        val name = Paths.numbered(path).first { !reserved(it) && tree.look(it) == null }
         taking(name) { tree.move("$TRASH/${time.format(found.date)}/$path", name) }
         name
     }

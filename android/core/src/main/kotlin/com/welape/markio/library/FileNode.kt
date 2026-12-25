@@ -15,10 +15,12 @@ data class FileNode(
     val doc: DocID? = null,
     /** 云盘里的，还没下载到这台设备上。 */
     val isAway: Boolean = false,
+    /** 按需同步先没取下来的附件，点开就去对面取。 */
+    val isLater: Boolean = false,
     /** 代码工程里的依赖和产物：在树里，不进书架和搜索。 */
     internal val isAside: Boolean = false,
 ) {
-    internal constructor(item: Folder.Item) : this(item.path, size = item.size, modified = item.modified, isAway = item.isAway)
+    internal constructor(item: Folder.Item) : this(item.path, size = item.size, modified = item.modified, isAway = item.isAway, isLater = item.isLater)
 
     /** 显示的名字。`.md` 不带扩展名，别的带。 */
     val name: String = Paths.name(path).let { if (kind == Kind.DOC && Paths.ext(it).length == 2) Paths.stem(it) else it }

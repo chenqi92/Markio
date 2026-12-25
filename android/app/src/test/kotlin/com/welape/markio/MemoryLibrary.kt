@@ -68,7 +68,18 @@ open class MemoryLibrary : Library {
     override suspend fun addOwn(name: String) = place
     override suspend fun addFolder(tree: String, name: String) = Place(UUID(0, places.size + 1L), name, Place.Origin.Folder(tree)).also(places::add)
     override suspend fun addRemote(name: String, origin: Place.Origin, secret: String) = Place(UUID(0, places.size + 1L), name, origin).also(places::add)
-    override suspend fun reconnect(place: PlaceID, origin: Place.Origin, secret: String) { calls += "重连 $secret"; change(place) { it.copy(origin = origin) }; statuses.remove(place) }
+    override suspend fun reconnect(place: PlaceID, origin: Place.Origin, secret: String, isSamePlace: Boolean) { calls += "重连 $secret"; change(place) { it.copy(origin = origin) }; statuses.remove(place) }
+    override suspend fun likeness(place: PlaceID, origin: Place.Origin, secret: String) = Likeness(true, 1, 1, 1)
+    override suspend fun setHabits(place: PlaceID, habits: Habits) = change(place) { it.copy(habits = habits) }
+    override suspend fun knownFolders(place: PlaceID) = emptyList<FolderChoice>()
+    override suspend fun fetch(paths: List<String>, place: PlaceID, progress: (Fetched) -> Unit) = Unit
+    override suspend fun reclaim(prefix: String, place: PlaceID) = 0
+    override suspend fun trust(certificate: ServerCertificate, host: String, port: Int) = Unit
+    override suspend fun trustedCertificate(place: PlaceID): ServerCertificate? = null
+    override suspend fun untrustCertificate(place: PlaceID) = Unit
+    override suspend fun syncLog(place: PlaceID, most: Int, before: Long?) = emptyList<SyncPass>()
+    override suspend fun syncSteps(place: PlaceID, pass: SyncPass) = emptyList<SyncStep>()
+    override suspend fun syncLogText(place: PlaceID) = ""
     override suspend fun overlap(place: PlaceID, tree: String) = overlap
     override suspend fun relocate(place: PlaceID, tree: String) { calls += "换到 $tree"; change(place) { it.copy(origin = Place.Origin.Folder(tree)) } }
     override suspend fun rehome(place: PlaceID, tree: String) { calls += "搬到 $tree"; change(place) { it.copy(origin = Place.Origin.Folder(tree)) } }

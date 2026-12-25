@@ -42,6 +42,22 @@ internal class Moving(private val sites: Sites) {
         val folder = sites.writable(place)
         if (new == old) return 0
         sites.keeper.surveyed(place)
+        val ledger = sites.ledger(place)
+        if (ledger?.laterAt(new) != null || (isFolder && ledger?.latersIn(new).orEmpty().isNotEmpty() && !Paths.isInside(new, old))) {
+            val isDoc = !isFolder && Paths.isDoc(new)
+            throw Trouble(Trouble.Code.Exists, "已经有一${if (isDoc) "篇" else "个"}叫“${if (isDoc) Paths.stem(new) else Paths.name(new)}”的了")
+        }
+        val laters = if (ledger == null) emptyList() else if (isFolder) ledger.latersIn(old).filter { it.path != old } else listOfNotNull(ledger.laterAt(old))
+        val isVirtual = laters.isNotEmpty() && folder.run { if (isFolder) !it.isFolder(old) else it.item(old) == null }
+        if (isVirtual) {
+            val clash = folder.run {
+                it.item(new) != null || (!isFolder && it.isFolder(new)) || (isFolder && it.isFolder(new) && it.names(new).isNotEmpty())
+            }
+            if (clash) {
+                val isDoc = !isFolder && Paths.isDoc(new)
+                throw Trouble(Trouble.Code.Exists, "已经有一${if (isDoc) "篇" else "个"}叫“${if (isDoc) Paths.stem(new) else Paths.name(new)}”的了")
+            }
+        }
         val catalog = records.catalog
         val names = catalog.links(place)
         val files = if (isFolder) catalog.files(old, place) else listOf(old)
@@ -52,8 +68,17 @@ internal class Moving(private val sites: Sites) {
         val mentions = Lookup(sites).ask(isWaiting = true) { it.mentions(tails, place) }.mapTo(HashSet()) { it.doc }
         // 应用里改的名，旧名字不见了不用再问。
         sites.allow(files, place)
+        if (isFolder) {
+            moveFolderMarks(old, new, place, laters, ledger)
+        } else if (laters.isNotEmpty()) {
+            ledger?.moveLaters(listOf(old to new))
+        }
         val moves = sites.moves(place)
         folder.run {
+            if (isVirtual) {
+                catalog.shift(old, new, isFolder, place)
+                return@run
+            }
             try {
                 if (isFolder) it.moveFolder(old, new) else it.move(old, new)
             } catch (_: Folder.Changed) {
@@ -96,6 +121,19 @@ internal class Moving(private val sites: Sites) {
             throw Trouble(Trouble.Code.Other, "名字改好了，但“${failed[0]}”${more}里的链接没改成，还指着旧名字")
         }
         return count
+    }
+
+    private fun moveFolderMarks(old: String, new: String, place: PlaceID, laters: List<LaterFile>, ledger: Ledger?) {
+        if (laters.isNotEmpty()) {
+            ledger?.moveLaters(laters.map { it.path to Links.moved(it.path, old, new) })
+        }
+        val about = sites.find(place)?.let { sites.place(place) } ?: return
+        val nextTicks = about.habits.folders.moved(old, new)
+        if (nextTicks != about.habits.folders) {
+            val nextHabits = about.habits.copy(folders = nextTicks)
+            sites.change(about.copy(habits = nextHabits))
+            sites.find(place)?.engine?.setHabits(nextHabits)
+        }
     }
 
     /** `old`、`new` 是挪走的那一个的旧位置和新位置。 */
@@ -167,6 +205,8 @@ internal class Folders(private val sites: Sites, private val docs: Docs) {
     suspend fun trash(path: String, place: PlaceID) {
         Paths.check(path)
         val folder = sites.writable(place)
+        val laters = sites.ledger(place)?.latersIn(path).orEmpty()
+        if (laters.isNotEmpty()) sites.keeper.fetch(laters.map { it.path }, place) {}
         sites.keeper.surveyed(place)
         val inside = records.catalog.files(path, place)
         val known = inside.mapNotNull { records.catalog.id(it, place) }

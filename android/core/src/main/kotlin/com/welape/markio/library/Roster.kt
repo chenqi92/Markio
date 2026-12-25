@@ -23,7 +23,10 @@ internal class Roster(private val home: File, private val files: File, private v
     private val copies = File(home, "Files")
 
     init {
-        val all = db.rows("SELECT id, name, kind, address, account, region, bucket, prefix, readonly, folder, isleft FROM places ORDER BY at") { row ->
+        if (db.rows("PRAGMA table_info(places)") { it.text(1) }.none { it == "habits" }) {
+            db.run("ALTER TABLE places ADD COLUMN habits TEXT")
+        }
+        val all = db.rows("SELECT id, name, kind, address, account, region, bucket, prefix, readonly, folder, isleft, habits FROM places ORDER BY at") { row ->
             val origin = when (row.text(2)) {
                 "folder" -> Place.Origin.Folder(row.text(3))
                 "webdav" -> Place.Origin.WebDAV(row.text(3), row.text(4))
@@ -33,7 +36,8 @@ internal class Roster(private val home: File, private val files: File, private v
                 "dropbox" -> Place.Origin.Dropbox(row.text(7), row.text(4))
                 else -> Place.Origin.Own
             }
-            row.id(0)?.let { Entry(Place(it, row.text(1), origin, row.int(8) == 1), row.maybe(9)) to (row.int(10) == 1) }
+            val habits = Habits.fromJson(row.maybe(11))
+            row.id(0)?.let { Entry(Place(it, row.text(1), origin, row.int(8) == 1, habits), row.maybe(9)) to (row.int(10) == 1) }
         }.filterNotNull()
         entries = all.filter { !it.second }.map { it.first }
         left = all.filter { it.second }.map { it.first }
@@ -72,7 +76,8 @@ internal class Roster(private val home: File, private val files: File, private v
                     is Place.Origin.OneDrive -> listOf("onedrive", origin.id, null, if (origin.isChina) "cn" else "", null, origin.path)
                     is Place.Origin.Dropbox -> listOf("dropbox", null, origin.account, null, null, origin.path)
                 }
-                db.run("INSERT INTO places VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", at, place.id, place.name, *cells.toTypedArray(), place.isReadOnly, entry.name, isLeft)
+                val habitsJson = place.habits.toJson().ifEmpty { null }
+                db.run("INSERT INTO places VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", at, place.id, place.name, *cells.toTypedArray(), place.isReadOnly, entry.name, isLeft, habitsJson)
             }
         }
         this.entries = entries
@@ -82,13 +87,13 @@ internal class Roster(private val home: File, private val files: File, private v
     // 文件夹在哪里
 
     /** 应用自己建的那个文件夹被改过名的，记下新名字。 */
-    fun folder(entry: Entry): Folder {
+    fun folder(entry: Entry, reserved: (String) -> Boolean = { false }): Folder {
         val id = entry.place.id
-        if (entry.place.origin is Place.Origin.Folder) return Folder(trees.open(entry.place.origin.tree), Spare(DiskTree(File(home, "写到一半/$id").toPath())))
-        if (entry.name == null) return Folder(DiskTree(File(copies, "$id").also { it.mkdirs() }.toPath()))
+        if (entry.place.origin is Place.Origin.Folder) return Folder(trees.open(entry.place.origin.tree), Spare(DiskTree(File(home, "写到一半/$id").toPath())), reserved = reserved)
+        if (entry.name == null) return Folder(DiskTree(File(copies, "$id").also { it.mkdirs() }.toPath()), reserved = reserved)
         val now = settle(entry.name, id)
         if (now != entry.name) change(entry.copy(name = now))
-        return Folder(DiskTree(File(files, now).toPath()))
+        return Folder(DiskTree(File(files, now).toPath()), reserved = reserved)
     }
 
     /** 自己建的那个文件夹现在叫什么，没有就建一个。 */
@@ -118,6 +123,6 @@ internal class Roster(private val home: File, private val files: File, private v
         const val MARK = ".markio/编号"
         private const val MOST = 1000
         private const val SCHEMA = "CREATE TABLE places (at INTEGER, id TEXT PRIMARY KEY, name TEXT, kind TEXT, address TEXT, account TEXT, region TEXT, bucket TEXT, " +
-            "prefix TEXT, readonly INTEGER, folder TEXT, isleft INTEGER)"
+            "prefix TEXT, readonly INTEGER, folder TEXT, isleft INTEGER, habits TEXT)"
     }
 }

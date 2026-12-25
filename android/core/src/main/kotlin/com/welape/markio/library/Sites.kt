@@ -37,8 +37,10 @@ internal class Pace(
 internal class Site(scope: CoroutineScope) {
     var folder: Folder? = null
     var ledger: Ledger? = null
+    var journal: Journal? = null
     var engine: Engine? = null
     var status = PlaceStatus()
+    val bringing = HashMap<String, Bringing>()
 
     /** 打开应用以后看过一遍了，名单是全的。 */
     var isSurveyed = false
@@ -76,8 +78,8 @@ internal class Site(scope: CoroutineScope) {
     /** 正往用户选的文件夹里搬。照样能写。 */
     var isMoving = false
 
-    /** 密码不对，在等人来填。 */
-    val isLockedOut: Boolean get() = status.kind == Trouble.Code.BadCredentials
+    /** 密码不对或证书没认，在等人来管。 */
+    val isLockedOut: Boolean get() = status.kind == Trouble.Code.BadCredentials || status.kind == Trouble.Code.Untrusted
 
     /** 大得放不下，等多久都一样，人点了才再试。 */
     var isOverfull = false
@@ -101,6 +103,8 @@ internal class Site(scope: CoroutineScope) {
     /** 全停下来，等手上的收好尾。 */
     suspend fun rest() {
         val jobs = minding + listOfNotNull(waiting, recheck, resume, listening, ticking)
+        val activeBringing = bringing.values.toList()
+        bringing.clear()
         minding.clear()
         waiting = null
         recheck = null
@@ -109,6 +113,7 @@ internal class Site(scope: CoroutineScope) {
         ticking = null
         isHearing = false
         jobs.forEach { it.cancel() }
+        activeBringing.forEach { it.stop() }
         syncs.stop()
         surveys.stop()
         jobs.forEach { it.join() }
@@ -123,17 +128,27 @@ internal class Site(scope: CoroutineScope) {
  * 除了 [records] 和 [hub]，别的只在 [lane] 上动，一次一个，不用锁。
  */
 internal class Sites(
-    private val home: File, private val files: File, val device: String, private val secrets: SecretStore, trees: Trees, private val transport: Transport, val pace: Pace,
+    private val home: File,
+    private val files: File,
+    val device: String,
+    private val secrets: SecretStore,
+    trees: Trees,
+    transport: Transport?,
+    val pace: Pace,
+    val network: NetworkMeter = PlainNetwork,
+    mayReachLocal: () -> Boolean = { true },
 ) {
     val lane = Dispatchers.Default.limitedParallelism(1)
     val scope = CoroutineScope(SupervisorJob() + lane)
+    val vouched = Vouched(home)
+    val wires = Wires(transport, vouched, mayReachLocal)
     val hub = Hub(scope)
     val keeper = Keeper(this)
     val rescues = Rescues(File(home, "drafts"))
     val marks by lazy { Marks(home, scope) }
     val lones = Lones(this, home, trees)
     val seats = Seats(this, home)
-    private val signIn = SignIn(transport)
+    private val signIn = SignIn(wires.plain)
     val entrance = Entrance(secrets, signIn)
 
     /** 登录换来的，照拿来时的样子找正用着的那一个。 */
@@ -153,7 +168,7 @@ internal class Sites(
         all.values.forEach { it.ledger?.close() }
         if (rosterHolder.isInitialized()) roster.close()
         if (recordsHolder.isInitialized()) records.close()
-        (transport as? AutoCloseable)?.close()
+        wires.close()
     }
 
     // 来源
@@ -185,12 +200,18 @@ internal class Sites(
 
     fun drop(place: PlaceID): Site? {
         roster.drop(place)
+        wires.drop(place)
         return all.remove(place)?.also { it.key?.leave(it) }
     }
 
     suspend fun rest() = all.values.toList().forEach { it.rest() }
 
-    fun folder(place: PlaceID): Folder = site(place).let { site -> site.folder ?: roster.folder(entry(place)).also { site.folder = it } }
+    fun folder(place: PlaceID): Folder = site(place).let { site ->
+        site.folder ?: roster.folder(entry(place)) { candidate ->
+            val l = all[place]?.ledger
+            l != null && (l.laterAt(candidate) != null || l.latersIn(candidate).isNotEmpty())
+        }.also { site.folder = it }
+    }
 
     /** 加进来之前先看看。 */
     fun probe(entry: Roster.Entry): Folder = roster.folder(entry)
@@ -254,16 +275,57 @@ internal class Sites(
     /** 这几个扔掉了。以前是从哪里挪来的，不再算数。 */
     fun dropped(paths: List<String>, place: PlaceID) = passing { moves(place)?.unmove(paths) }
 
-    fun remote(origin: Place.Origin, key: Key): Remote? {
+    fun remote(origin: Place.Origin, key: Key, over: Transport? = null): Remote? {
         if (key.isGrant && !origin.takesGrant) throw com.welape.markio.library.signin.Tokens.elsewhere()
-        return origin.remote(key, transport)
+        return origin.remote(key, over ?: wires.plain)
+    }
+
+    suspend fun <T> briefly(origin: Place.Origin, key: Key, work: suspend (Remote) -> T): T {
+        if (key.isGrant && !origin.takesGrant) throw com.welape.markio.library.signin.Tokens.elsewhere()
+        val wire = wires.make(origin)
+        return try {
+            val remote = origin.remote(key, wire) ?: throw Trouble(Trouble.Code.BadServer, "服务器的地址不对")
+            work(remote)
+        } catch (refused: Refused) {
+            throw refused.trouble
+        } finally {
+            wires.closeOne(wire)
+        }
     }
 
     /** 只拿来认是不是同一处，不会真的去连。 */
     fun identity(origin: Place.Origin): String? = try {
-        remote(origin, Key("", signIn, scope))?.identity
+        remote(origin, Key("", signIn, scope), wires.plain)?.identity
     } catch (_: Trouble) {
         null
+    }
+
+    fun journal(place: PlaceID): Journal {
+        val site = site(place)
+        site.journal?.let { return it }
+        val about = place(place)
+        val ledger = ledger(place) ?: throw unknown()
+        val key = key(place)
+        val origin = about.origin
+        return Journal(ledger) {
+            val secrets = ArrayList<String>()
+            when (origin) {
+                is Place.Origin.WebDAV -> if (origin.user.isNotEmpty()) secrets += origin.user
+                is Place.Origin.S3 -> if (origin.keyID.isNotEmpty()) secrets += origin.keyID
+                is Place.Origin.Git -> if (origin.user.isNotEmpty()) secrets += origin.user
+                else -> Unit
+            }
+            val raw = key?.secret.orEmpty()
+            if (raw.isNotEmpty()) {
+                secrets += raw
+                Grant.of(raw)?.inside?.let { shape ->
+                    secrets += shape.access
+                    shape.refresh?.let(secrets::add)
+                    shape.site?.access?.let(secrets::add)
+                }
+            }
+            secrets
+        }.also { site.journal = it }
     }
 
     fun engine(place: PlaceID): Engine {
@@ -272,10 +334,23 @@ internal class Sites(
         val about = place(place)
         val ledger = ledger(place) ?: throw unknown()
         val key = key(place) ?: throw Trouble(Trouble.Code.BadCredentials, "这台设备上没有“${about.name}”的密码")
-        val remote = remote(about.origin, key) ?: throw Trouble(Trouble.Code.BadServer, "“${about.name}”的地址不对")
+        val wire = wires.wire(place, about.origin)
+        val remote = remote(about.origin, key, wire) ?: throw Trouble(Trouble.Code.BadServer, "“${about.name}”的地址不对")
+        remote.setListenTransport(wires.listenWire(place, about.origin))
+        val journal = journal(place)
         return Engine(
-            folder(place), remote, ledger, device, writes = !about.isReadOnly, keep = { path, old -> records.keep(old, path, place) },
-            progress = { done, all -> scope.launch { keeper.told(done, all, place) } }, gap = pace.gap, patience = pace.sync,
+            folder(place), remote, ledger, device, writes = !about.isReadOnly,
+            keep = { path, old -> records.keep(old, path, place) },
+            progress = { done, all -> scope.launch { keeper.told(done, all, place) } },
+            gap = pace.gap, patience = pace.sync,
+            habits = about.habits,
+            rechoose = { next ->
+                kotlinx.coroutines.withContext(lane) {
+                    if (find(place) != null) change(place(place).copy(habits = next))
+                }
+            },
+            isMetered = { network.isMetered },
+            journal = journal,
         ).also { site.engine = it }
     }
 

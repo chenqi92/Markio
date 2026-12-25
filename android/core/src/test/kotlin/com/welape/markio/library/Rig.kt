@@ -16,7 +16,9 @@ internal class Rig(bench: Bench, val server: FakeServer, private val name: Strin
 
     /** 歇过几次、各歇多少毫秒，不真的等。 */
     val rests: MutableList<Long> = Collections.synchronizedList(ArrayList())
-    val folder = Folder(if (isBlind) BlindTree(disk.root) else DiskTree(disk.root.toPath()))
+    var habits: Habits = Habits()
+    var isMetered: Boolean = false
+    val folder = Folder(if (isBlind) BlindTree(disk.root) else DiskTree(disk.root.toPath()), isCaseBlind = isBlind)
 
     suspend fun sync(remote: Remote? = null, over: Transport = server, isApproving: Boolean = false, isHolding: Boolean = false, pause: Long = 0): Engine.Report {
         val engine = engine(remote ?: server.remote(over))
@@ -36,15 +38,29 @@ internal class Rig(bench: Bench, val server: FakeServer, private val name: Strin
         null
     }
 
-    private fun engine(remote: Remote) =
-        Engine(
-            folder, remote, Ledger(books.file("同步.sqlite")), name, width = width, now = { clock.now }, keep = { _, old -> kept.add(String(old)) },
+    private fun engine(remote: Remote): Engine {
+        val ledger = Ledger(books.file("同步.sqlite"))
+        val journal = Journal(ledger, now = { clock.now })
+        return Engine(
+            folder, remote, ledger, name, width = width, now = { clock.now }, keep = { _, old -> kept.add(String(old)) },
             progress = { done, all -> steps.add(done to all) }, gap = gap,
             rest = { time ->
                 rests += time
                 clock.skip(time / 1_000.0)
             },
+            habits = habits,
+            rechoose = { habits = it },
+            isMetered = { isMetered },
+            journal = journal,
         )
+    }
+
+    fun laters(): List<String> = Ledger(books.file("同步.sqlite")).use { l -> l.laters().map { it.path } }
+
+    suspend fun bring(path: String, over: Transport = server): String {
+        val engine = engine(server.remote(over))
+        return engine.ledger.use { engine.bring(path) }
+    }
 
     /** 账本这会儿在磁盘上的样子。进程这时候没了，剩下的就是它。 */
     fun snapshot(): Map<String, ByteArray> = books.root.listFiles()!!.filter { !it.name.endsWith("-shm") }.associate { it.name to it.readBytes() }

@@ -107,7 +107,11 @@ class Files(private val model: AppModel, private val memory: Memory) {
     fun open(own: Where, at: AppModel.Spot? = null, isPassing: Boolean = false) = model.act { visit(own, at, isPassing) }
 
     suspend fun visit(own: Where, at: AppModel.Spot? = null, isPassing: Boolean = false) {
-        when (kind(own)) {
+        val kind = kind(own)
+        if (kind == FileNode.Kind.FOLDER) return
+        // 附件还没取到这台设备上的，点开就是要取。
+        library.fetch(own.path, own.place)
+        when (kind) {
             FileNode.Kind.FOLDER -> return
             FileNode.Kind.DOC, FileNode.Kind.TEXT -> Unit
             FileNode.Kind.PICTURE -> model.note(DocCard(library.id(own.path, own.place), own.place, own.path, own.name, "", node(own)?.modified ?: Instant.now()))

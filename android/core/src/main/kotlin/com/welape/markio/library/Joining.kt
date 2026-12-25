@@ -1,7 +1,10 @@
 package com.welape.markio.library
 
 import com.welape.markio.library.signin.Key
+import com.welape.markio.text.canon
+import java.util.Locale
 import java.util.UUID
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -72,6 +75,7 @@ internal class Joining(private val sites: Sites) {
         } finally {
             site.folder = null
             site.engine = null
+            site.journal = null
             site.isOverfull = false
             site.isSurveyed = false
             site.isSwapping = false
@@ -87,11 +91,8 @@ internal class Joining(private val sites: Sites) {
         val address = ((origin as? Place.Origin.WebDAV)?.address ?: (origin as? Place.Origin.S3)?.endpoint)?.trim()?.toHttpUrlOrNull()
         // 地址会记在名单里，密码不能跟着进去。
         if (address != null && address.username + address.password != "") throw Trouble(Trouble.Code.BadServer, "账号和密码不要写在地址里，请单独填")
-        val remote = sites.remote(origin, key) ?: throw Trouble(Trouble.Code.BadServer, "服务器的地址不对")
-        return remote to try {
-            remote.probe(isWriting)
-        } catch (refused: Refused) {
-            throw refused.trouble
+        return sites.briefly(origin, key) { remote ->
+            remote to withContext(Dispatchers.Default) { remote.probe(isWriting) }
         }
     }
 
@@ -120,27 +121,113 @@ internal class Joining(private val sites: Sites) {
         return sites.join(Roster.Entry(Place(id, label, remote.settled ?: origin))).also { sites.adopt(key, id, saved) }
     }
 
-    /** 改地址、换密码。`secret` 空着就用原来的。不成就还是老样子。 */
-    suspend fun reconnect(place: PlaceID, origin: Place.Origin, secret: String) {
+    /** 改地址、换密码。`secret` 空着就用原来的。`isSamePlace` 为真时保留原账本基线，不从头全量重对齐。 */
+    suspend fun reconnect(place: PlaceID, origin: Place.Origin, secret: String, isSamePlace: Boolean = false) {
         val about = sites.place(place)
         if (!sites.isRemote(place)) throw Trouble(Trouble.Code.Other, "“${about.name}”不是连着服务器的")
-        // 没换密码的接着用正用着的那一个：令牌同时只能有一个人在换。
         val key = (if (secret.isEmpty()) sites.key(place) else sites.keyFor(secret).also { sites.share(it, secret) }) ?: throw Trouble(Trouble.Code.BadCredentials, "要填密码")
-        val (remote, traits) = probed(origin, key, isWriting = !about.isReadOnly)
+        val isWriting = !about.isReadOnly && about.habits.direction != Direction.Receive
+        val (remote, traits) = probed(origin, key, isWriting = isWriting)
         checkFree(remote, own = place)
+        val oldIdentity = sites.identity(about.origin)
         swap(place) {
+            sites.wires.drop(place)
             val saved = key.secret
             sites.setSecret(saved, place)
             sites.adopt(key, place, saved)
             sites.change(sites.place(place).copy(origin = remote.settled ?: origin))
-            sites.ledger(place)?.let {
-                // 换到了别处，以前说好的就都不算数，两边重新对一遍。
-                it.belong(remote.identity)
-                if (!about.isReadOnly) it.setTraits(traits)
-                Engine.forgive(it)
+            sites.ledger(place)?.let { ledger ->
+                if (isSamePlace && oldIdentity != null && ledger.fact("identity") == oldIdentity) {
+                    ledger.setFact("identity", remote.identity)
+                } else {
+                    ledger.belong(remote.identity)
+                }
+                if (isWriting) ledger.setTraits(traits) else ledger.setTraits(null)
+                Engine.forgive(ledger)
             }
             sites.site(place).written += 1
         }
+    }
+
+    /** 换了地址以后，先看一眼新地址是不是还是原来那一处（90% 以上文件版本都对得上就算同一处）。 */
+    suspend fun likeness(place: PlaceID, origin: Place.Origin, secret: String): Likeness {
+        val about = sites.place(place)
+        if (!sites.isRemote(place)) throw Trouble(Trouble.Code.Other, "“${about.name}”不是连着服务器的")
+        val key = (if (secret.isEmpty()) sites.key(place) else sites.keyFor(secret)) ?: throw Trouble(Trouble.Code.BadCredentials, "要填密码")
+        val bases = sites.ledger(place)?.bases().orEmpty()
+        return sites.briefly(origin, key) { remote ->
+            if (remote.identity == sites.identity(about.origin)) {
+                return@briefly Likeness(isSame = true, found = bases.size, known = bases.size, equal = bases.size)
+            }
+            val listing = withContext(Dispatchers.Default) { remote.list() }
+            if (bases.isEmpty()) {
+                return@briefly Likeness(isSame = false, found = 0, known = 0, equal = 0)
+            }
+            val remoteMap = listing.files.associateBy { it.path.canon() }
+            var found = 0
+            var equal = 0
+            for ((path, base) in bases) {
+                val rf = remoteMap[path] ?: continue
+                found += 1
+                val sameVer = base.version.isSame(rf.version) || (base.version.size >= 0 && base.version.size == rf.version.size)
+                if (sameVer) equal += 1
+            }
+            Likeness(isSame = equal * 10 >= bases.size * 9, found = found, known = bases.size, equal = equal)
+        }
+    }
+
+    suspend fun setHabits(place: PlaceID, habits: Habits) {
+        val about = sites.place(place)
+        if (about.habits == habits) return
+        val site = sites.site(place)
+        sites.change(about.copy(habits = habits))
+        site.engine?.setHabits(habits)
+        site.doze()
+        sites.keeper.mind(place, isEager = false)
+        if (sites.isRemote(place) && habits.rhythm == SyncRhythm.Steady) {
+            sites.keeper.triggerHabitsSync(place)
+        }
+        sites.hub.docsChanged(place)
+    }
+
+    suspend fun knownFolders(place: PlaceID): List<FolderChoice> {
+        val about = sites.place(place)
+        val folder = sites.folder(place)
+        val localFolders = folder.run { it.list().folders }
+        val ledger = sites.ledger(place)
+        val fromBases = ledger?.bases()?.keys.orEmpty().map { Paths.folder(it) }
+        val fromLaters = ledger?.laters().orEmpty().map { Paths.folder(it.path) }
+        val fromLines = ledger?.lines().orEmpty()
+        return FolderChoices.of(localFolders + fromBases + fromLaters + fromLines, about.habits, isBlind = folder.isCaseBlind)
+    }
+
+    fun trust(certificate: ServerCertificate, host: String, port: Int) {
+        val cleanHost = host.trim('[', ']').lowercase(Locale.ROOT)
+        sites.vouched.trust(certificate, cleanHost, port)
+        for (p in sites.places) {
+            val door = Vouched.door(p.origin)
+            if (door != null && door.first == cleanHost && door.second == port) {
+                sites.wires.drop(p.id)
+                val site = sites.find(p.id) ?: continue
+                site.engine = null
+                if (site.status.kind == Trouble.Code.Untrusted) {
+                    sites.update(p.id) { it.copy(trouble = null, kind = null, certificate = null) }
+                }
+                sites.keeper.triggerHabitsSync(p.id)
+            }
+        }
+    }
+
+    fun trustedCertificate(place: PlaceID): ServerCertificate? {
+        val door = Vouched.door(sites.place(place).origin) ?: return null
+        return sites.vouched.trusted(door.first, door.second)
+    }
+
+    fun untrustCertificate(place: PlaceID) {
+        val door = Vouched.door(sites.place(place).origin) ?: return
+        sites.vouched.forget(door.first, door.second)
+        sites.wires.drop(place)
+        sites.find(place)?.engine = null
     }
 
     /** 对面说过不让写、改成只收了的，再试一次。 */

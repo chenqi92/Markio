@@ -606,6 +606,7 @@ class PageView(context: Context, val editor: Editor) : EditText(context), Surfac
             is PageTarget.Box -> editor.check(target.place)
             is PageTarget.To -> editor.follow(target.goal)
             is PageTarget.Ink -> editor.write(target.path)
+            is PageTarget.Later -> editor.pictures.toggleFetch(target.target) { editor.model.trouble = it }
             is PageTarget.Show -> editor.enlarge(target.exhibit, target.place)
             PageTarget.Done -> Unit
         }
@@ -625,6 +626,10 @@ class PageView(context: Context, val editor: Editor) : EditText(context), Surfac
             if (box.contains(left, top)) return PageTarget.Box(start)
         }
         look.picture?.let { if (it.isInk && !isLocked && top < layout.getLineTop(first) + it.height && left < look.indent + it.width) return PageTarget.Ink(it.target) }
+        // 还没取下来的附件，点一下就去取，再点一下停下。
+        if (look.isFolded && look.picture?.isLater == true && art?.box(look, layout.getLineTop(first).toFloat(), layout.getLineBottom(first).toFloat())?.contains(left, top) == true) {
+            return PageTarget.Later(look.picture.target)
+        }
         // 露着原文的是在写它，点了还是放光标。
         if (look.isFolded && art?.box(look, layout.getLineTop(first).toFloat(), layout.getLineBottom(first).toFloat())?.contains(left, top) == true) editor.exhibit(look)?.let { return PageTarget.Show(it, start) }
         if (look.isFolded || left < layout.getLineLeft(line) || left > layout.getLineRight(line)) return null
@@ -707,6 +712,7 @@ private sealed interface PageTarget {
     data class Box(val place: Int) : PageTarget
     data class To(val goal: Goal) : PageTarget
     data class Ink(val path: String) : PageTarget
+    data class Later(val target: String) : PageTarget
 
     /** 画出来的图、图表、缩小了的公式，原文从第几个字开始。 */
     data class Show(val exhibit: Exhibit, val place: Int) : PageTarget

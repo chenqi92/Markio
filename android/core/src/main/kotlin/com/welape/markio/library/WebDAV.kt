@@ -1,5 +1,8 @@
 package com.welape.markio.library
 
+import com.welape.markio.library.drives.Browsing
+import com.welape.markio.library.drives.Listening
+import com.welape.markio.text.canon
 import java.time.Duration
 import java.time.Instant
 import java.util.Collections
@@ -13,26 +16,75 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
  * 这类服务器说的和做的常常不一样，所以只信实测（见 [DavProbe]）和写完以后的核对。
  */
 internal class WebDAV(
-    address: HttpUrl, user: String, password: String, transport: Transport,
+    address: HttpUrl, user: String, password: String, private val baseTransport: Transport,
     /** 列目录时同时问几个文件夹。 */
     private val width: Int = 4,
-) : Remote {
-    private val home = "$address".let { if (it.endsWith("/")) it else "$it/" }
+    private val wholeEveryMs: Long = 300_000L,
+) : Remote, Listening, Browsing {
+    internal val homeUrl: HttpUrl = address
+    internal val homeString = "$address".let { if (it.endsWith("/")) it else "$it/" }
+    private val home = homeString
+    internal val userName = user
     override val identity = "webdav|$home|$user"
     private val login = Login(user, password, sendsBasic = address.isHttps)
-    private val server = Server(address, transport, login::sign)
+    private val server = Server(address, baseTransport, login::sign)
+    private val clientId = UUID.randomUUID().toString()
+    internal val news = WebDavNews(this, clientId)
+    @Volatile private var ledger: Ledger? = null
+    @Volatile private var realm: Realm = Realm(Habits())
+    @Volatile private var listenTransport: Transport? = null
+    @Volatile private var hasListedOnce = false
 
     /** 确定有的文件夹，写新文件时不用再建。 */
     private val folders: MutableSet<String> = Collections.synchronizedSet(HashSet())
+
+    override val isReady: Boolean get() = news.mayListen
+
+    override fun use(ledger: Ledger) {
+        this.ledger = ledger
+        news.useLedger(ledger)
+    }
+
+    override fun setRealm(realm: Realm) {
+        this.realm = realm
+    }
+
+    override fun setListenTransport(transport: Transport?) {
+        this.listenTransport = transport
+    }
+
+    override suspend fun listen(): Pair<Boolean, Double> =
+        news.listen(listenTransport).also { news.saveMarker(ledger) }
+
+    override suspend fun folders(): List<CloudFolder> = browseFolders()
+
+    override suspend fun makeFolder(name: String): CloudFolder = createBrowsedFolder(name)
+
+    fun lookWhole() = news.lookWhole()
 
     // 请求
 
     fun url(path: String, isFolder: Boolean = false): HttpUrl = (home + encoded(path) + if (isFolder && path.isNotEmpty()) "/" else "").toHttpUrl()
 
     suspend fun send(method: String, url: HttpUrl, headers: Map<String, String> = emptyMap(), body: ByteArray? = null): HttpReply {
-        val request = HttpRequest(method, url, headers, body)
+        val withClient = headers + ("Markio-Client" to clientId)
+        val request = HttpRequest(method, url, withClient, body)
         val reply = server.send(request)
         return if (login.learn(reply)) server.send(request) else reply
+    }
+
+    internal suspend fun sendRaw(
+        method: String,
+        url: HttpUrl,
+        headers: Map<String, String> = emptyMap(),
+        body: ByteArray? = null,
+        transportOverride: Transport? = null,
+    ): HttpReply {
+        val targetServer = if (transportOverride != null) Server(homeUrl, transportOverride, login::sign) else server
+        val withClient = headers + ("Markio-Client" to clientId)
+        val request = HttpRequest(method, url, withClient, body)
+        val reply = targetServer.send(request)
+        return if (login.learn(reply)) targetServer.send(request) else reply
     }
 
     private suspend fun ask(url: HttpUrl, depth: Int): HttpReply =
@@ -40,11 +92,119 @@ internal class WebDAV(
 
     // 看
 
-    /** 一层一层地问，几个文件夹同时问。哪一个没问清楚就记下哪一个，其余照常。 */
-    override suspend fun list(): RemoteListing = DavList(this, width).run()
+    /** 一层一层地问，几个文件夹同时问。如果挂着实时通知且只收到几个路径变化，只重列变过的那几夹。 */
+    override suspend fun list(): RemoteListing {
+        val currentRealm = realm
+        val currentLedger = ledger
+        val knownFolders = currentLedger?.folders()
+        val hasNullSeen = knownFolders?.values?.any { it == null } == true
+        val (dueWhole, stirred) = news.takeWholeDecision(wholeEveryMs)
+        if (dueWhole || currentLedger == null || knownFolders == null || hasNullSeen || !news.isHearing) {
+            val crawler = DavList(this, width)
+            val result = crawler.run()
+            currentLedger?.setFolders(crawler.seenFolders)
+            news.saveMarker(currentLedger)
+            hasListedOnce = true
+            return result
+        }
+        return try {
+            val out = incrementalList(currentLedger, knownFolders, stirred, currentRealm)
+            news.saveMarker(currentLedger)
+            hasListedOnce = true
+            out
+        } catch (err: Throwable) {
+            news.putBackStirred(stirred)
+            throw err
+        }
+    }
+
+    private suspend fun incrementalList(
+        ledger: Ledger,
+        knownFolders: Map<String, Long?>,
+        stirred: Set<String>,
+        currentRealm: Realm,
+    ): RemoteListing {
+        // 以账本已知的远端文件快照（bases + laters）作为未变文件夹的底本
+        val baseline = LinkedHashMap<String, RemoteFile>()
+        for (b in ledger.bases().values) baseline[b.path] = RemoteFile(b.there, b.version)
+        for (l in ledger.laters()) baseline[l.path] = RemoteFile(l.there, l.version)
+
+        if (stirred.isEmpty()) {
+            return RemoteListing(isWhole = true).also {
+                it.files += baseline.values.filter { f -> !currentRealm.shuts(Paths.folder(f.path)) }
+            }
+        }
+
+        // 只挑选需要实际 PROPFIND 的文件夹：如果某个路径不在已知文件夹里，它的父文件夹也在 stirred 里会被一起问到；
+        // 若父文件夹问出来发现出现了新子文件夹，顺着新子文件夹往下问完。
+        val nextFolders = LinkedHashMap(knownFolders)
+        val queue = ArrayDeque<String>()
+        val queued = HashSet<String>()
+        for (candidate in stirred) {
+            val norm = candidate.canon()
+            if (norm.isNotEmpty() && currentRealm.shuts(norm)) continue
+            if (norm in knownFolders && queued.add(norm)) queue.add(norm)
+        }
+        if (queue.isEmpty() && queued.add("")) queue.add("")
+
+        // 若子文件夹的祖先也在待问之列且新出现的子夹会递归展开，仍单列各已存文件夹保证只问真正变化的夹（例如只改了 "1/深/1.md"，stirred 是 {"1/深/1.md", "1/深"}，queue 只有 ["1/深"]，只发 1 次 PROPFIND！）
+        val out = RemoteListing(isWhole = true)
+        val refreshedFolders = HashSet<String>()
+        val deletedSubtrees = HashSet<String>()
+
+        while (queue.isNotEmpty()) {
+            val folder = queue.removeFirst()
+            if (folder.isNotEmpty() && currentRealm.shuts(folder)) continue
+            val level = try {
+                level(folder)
+            } catch (trouble: Trouble) {
+                if (trouble.code == Trouble.Code.NotFound && folder.isNotEmpty()) {
+                    // 这个文件夹整夹被删掉了！
+                    deletedSubtrees += folder
+                    nextFolders.keys.removeAll { Paths.isInside(it, folder) }
+                    continue
+                }
+                throw trouble
+            }
+            refreshedFolders += folder
+            nextFolders[folder] = level.seenEpochSec
+            out.files += level.files
+            out.unseen += level.unclear
+
+            // 检查这一层里：1) 新冒出来的子文件夹要继续往下问；2) 原来已知但现在这一层里不见了的直接子文件夹算整夹删掉！
+            val seenDirectChildren = level.folders.mapTo(HashSet()) { it.canon() }
+            for (sub in level.folders) {
+                val subNorm = sub.canon()
+                if (!currentRealm.shuts(subNorm) && subNorm !in knownFolders && queued.add(subNorm)) {
+                    queue.add(subNorm)
+                }
+            }
+            val vanishedChildren = nextFolders.keys.filter { existing ->
+                existing.isNotEmpty() && Paths.folder(existing) == folder && existing !in seenDirectChildren
+            }
+            for (vanished in vanishedChildren) {
+                deletedSubtrees += vanished
+                nextFolders.keys.removeAll { Paths.isInside(it, vanished) }
+            }
+        }
+
+        // 把没重列且没被整夹删掉的文件夹里的已知文件拼回来
+        for (rf in baseline.values) {
+            val parent = Paths.folder(rf.path.canon())
+            if (currentRealm.shuts(parent)) continue
+            if (parent in refreshedFolders) continue
+            if (deletedSubtrees.any { Paths.isInside(parent, it) }) continue
+            out.files += rf
+        }
+        ledger.setFolders(nextFolders)
+        return RemoteListing(isWhole = out.unseen.isEmpty()).also {
+            it.files += out.files
+            it.unseen += out.unseen
+        }
+    }
 
     /** 一个文件夹里看到的。 */
-    class Level {
+    class Level(val seenEpochSec: Long = Instant.now().epochSecond) {
         val files = ArrayList<RemoteFile>()
         val folders = ArrayList<String>()
 
@@ -64,7 +224,7 @@ internal class WebDAV(
             throw bad("$doing：服务器列出来的不是这个文件夹")
         }
         folders.add(folder)
-        val out = Level()
+        val out = Level(reply.date.epochSecond)
         for ((entry, parts) in all) {
             if (parts.size != own.size + 1 || parts.subList(0, own.size) != own) continue
             val name = parts.last()
@@ -126,7 +286,7 @@ internal class WebDAV(
         val doing = "存“$path”"
         val canSwap = traits.canSwap(old)
         val isGuarded = canSwap || traits.guards(old)
-        makeFolder(Paths.folder(path))
+        ensureFolder(Paths.folder(path))
         // 紧挨着写才看，中间隔得越久越可能有人插进来。
         if (!isGuarded) check(path, old)
         if (!canSwap && (isGuarded || !traits.canMove)) {
@@ -183,9 +343,9 @@ internal class WebDAV(
         return RemoteVersion.unknown
     }
 
-    private suspend fun makeFolder(path: String) {
+    private suspend fun ensureFolder(path: String) {
         if (path.isEmpty() || path in folders) return
-        makeFolder(Paths.folder(path))
+        ensureFolder(Paths.folder(path))
         val reply = send("MKCOL", url(path, isFolder = true))
         // 405 是已经有了。有的服务器对已经有的文件夹也说别的，问一眼才知道。
         val isThere = reply.isDone || reply.status == 405 || ask(url(path, isFolder = true), depth = 0).status == 207
@@ -205,7 +365,7 @@ internal class WebDAV(
     }
 
     override suspend fun move(from: String, to: String, version: RemoteVersion, traits: RemoteTraits): RemoteVersion {
-        makeFolder(Paths.folder(to))
+        ensureFolder(Paths.folder(to))
         check(from, version)
         if (!traits.guardsNewMove) check(to, null)
         val reply = moving(url(from), to, isOver = false)

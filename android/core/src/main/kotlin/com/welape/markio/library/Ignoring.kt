@@ -156,6 +156,17 @@ internal class Ignoring(text: String) {
 
     private val rules = text.removePrefix("\uFEFF").split('\n').mapNotNull(Rule::of)
 
+    val hasRules: Boolean get() = rules.isNotEmpty()
+
+    /** 这一个文件夹自己是不是整夹不要的。 */
+    fun isFolderIgnored(folder: String): Boolean {
+        if (rules.isEmpty() || folder.isEmpty()) return false
+        val levels = levels(folder)
+        return (1..levels.size).any { depth ->
+            rules.lastOrNull { it.holds(levels, depth) }?.isBack == false
+        }
+    }
+
     /** 这个文件是不是不要的。后写的说了算；上面的文件夹不要了，里面的挑不回来。 */
     fun holds(path: String): Boolean {
         if (rules.isEmpty()) return false

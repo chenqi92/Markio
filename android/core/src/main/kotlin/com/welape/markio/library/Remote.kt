@@ -110,6 +110,12 @@ internal interface Remote {
     fun use(ledger: Ledger) = Unit
     fun use(ledger: Ledger, isWriting: Boolean) = use(ledger)
 
+    /** 这一趟不管的文件夹，列目录时不用往里走。 */
+    fun setRealm(realm: Realm) = Unit
+
+    /** 长轮询挂着等变化用的通道。 */
+    fun setListenTransport(transport: Transport?) = Unit
+
     /** 文件要么整个在，要么不在，取来的也核对过：不会有只传了一半的。 */
     val isExact: Boolean get() = false
 

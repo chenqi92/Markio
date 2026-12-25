@@ -8,10 +8,14 @@ import java.net.UnknownHostException
 import java.net.UnknownServiceException
 import java.security.cert.CertificateException
 import java.util.concurrent.TimeUnit
+import javax.net.ssl.HostnameVerifier
 import javax.net.ssl.SSLHandshakeException
 import javax.net.ssl.SSLPeerUnverifiedException
+import javax.net.ssl.SSLSocketFactory
+import javax.net.ssl.X509TrustManager
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.suspendCancellableCoroutine
 import okhttp3.Call
 import okhttp3.Callback
@@ -28,13 +32,26 @@ import okio.Buffer
 import okio.BufferedSink
 
 /** 真的走网络。`patience` 是连上以后最多等多久没有动静，`mayReachLocal` 是系统让不让连本地网络里的机器。 */
-internal class Web(timeout: Long = 30, private val most: Long = roomy(), names: Dns = Dns.SYSTEM, patience: Long = timeout, private val mayReachLocal: () -> Boolean = { true }) : Streaming, AutoCloseable {
+internal class Web(
+    timeout: Long = 30,
+    private val most: Long = roomy(),
+    names: Dns = Dns.SYSTEM,
+    patience: Long = timeout,
+    private val mayReachLocal: () -> Boolean = { true },
+    vouched: Triple<SSLSocketFactory, X509TrustManager, HostnameVerifier>? = null,
+) : Streaming, AutoCloseable {
     private val client = OkHttpClient.Builder()
         .dns { host -> names.lookup(host).also { if (LocalNetwork.isBarred(it) && !mayReachLocal()) throw Barred() } }
         .connectTimeout(timeout, TimeUnit.SECONDS).readTimeout(patience, TimeUnit.SECONDS).writeTimeout(timeout, TimeUnit.SECONDS)
         // 整个要多久不限：大文件慢慢来，半天没有动静才算断了。
         .followRedirects(false).followSslRedirects(false)
         .dispatcher(Dispatcher().apply { maxRequestsPerHost = 16 })
+        .apply {
+            if (vouched != null) {
+                sslSocketFactory(vouched.first, vouched.second)
+                hostnameVerifier(vouched.third)
+            }
+        }
         .build()
 
     override fun close() {
@@ -42,21 +59,29 @@ internal class Web(timeout: Long = 30, private val most: Long = roomy(), names: 
         client.connectionPool.evictAll()
     }
 
-    override suspend fun send(request: HttpRequest): HttpReply = call(request, ::take)
+    override suspend fun send(request: HttpRequest): HttpReply {
+        val arriving = currentCoroutineContext()[ArrivingContext]?.tell
+        return call(request) { take(it, arriving) }
+    }
 
-    override suspend fun stream(request: HttpRequest, begin: () -> Unit, most: Long?, take: (ByteArray, Int) -> Boolean): HttpReply = call(request.with(headers = request.headers + ("Accept-Encoding" to "identity"))) { response ->
-        if (!response.isSuccessful) take(response) else {
-            begin()
-            val source = response.body.source()
-            val bytes = ByteArray(16_384)
-            var all = 0L
-            while (true) {
-                val count = source.read(bytes)
-                if (count < 0 || !take(bytes, count)) break
-                all += count
-                if (all > (most ?: this.most)) throw tooLarge("对面的回应")
+    override suspend fun stream(request: HttpRequest, begin: () -> Unit, most: Long?, take: (ByteArray, Int) -> Boolean): HttpReply {
+        val arriving = currentCoroutineContext()[ArrivingContext]?.tell
+        return call(request.with(headers = request.headers + ("Accept-Encoding" to "identity"))) { response ->
+            if (!response.isSuccessful) take(response, null) else {
+                begin()
+                val expected = response.body.contentLength().takeIf { it >= 0 }
+                val source = response.body.source()
+                val bytes = ByteArray(16_384)
+                var all = 0L
+                while (true) {
+                    val count = source.read(bytes)
+                    if (count < 0 || !take(bytes, count)) break
+                    all += count
+                    arriving?.invoke(all, expected)
+                    if (all > (most ?: this.most)) throw tooLarge("对面的回应")
+                }
+                HttpReply(response.code, headers(response))
             }
-            HttpReply(response.code, headers(response))
         }
     }
 
@@ -101,12 +126,16 @@ internal class Web(timeout: Long = 30, private val most: Long = roomy(), names: 
         }
     }
 
-    private fun take(response: Response): HttpReply {
+    private fun take(response: Response, arriving: ((Long, Long?) -> Unit)? = null): HttpReply {
+        val expected = response.body.contentLength().takeIf { it >= 0 }
         // 一开头就说了太大的，一个字节都不用收。
-        if (response.body.contentLength() > most) throw tooLarge("对面的文件")
+        if (expected != null && expected > most) throw tooLarge("对面的文件")
         val source = response.body.source()
         val body = Buffer()
-        while (source.read(body, 65_536) >= 0) if (body.size > most) throw tooLarge("对面的文件")
+        while (source.read(body, 65_536) >= 0) {
+            arriving?.invoke(body.size, expected)
+            if (body.size > most) throw tooLarge("对面的文件")
+        }
         return HttpReply(response.code, headers(response), body.readByteArray())
     }
 
@@ -148,6 +177,12 @@ internal class Web(timeout: Long = 30, private val most: Long = roomy(), names: 
 
         private fun explain(error: IOException, isMade: Boolean): Trouble {
             fun offline(text: String) = Trouble(Trouble.Code.Offline, text, error)
+            val untrusted = generateSequence<Throwable>(error) { it.cause }
+                .filterIsInstance<UntrustedCertificateException>()
+                .firstOrNull()
+            if (untrusted != null) {
+                return Trouble(Trouble.Code.Untrusted, "系统不信“${untrusted.question.host}”的证书", error, certificate = untrusted.question)
+            }
             return when {
                 error is Barred -> Trouble(Trouble.Code.NoPermission, LocalNetwork.BARRED, error)
                 error is UnknownHostException -> offline("找不到这台服务器，看看地址对不对")

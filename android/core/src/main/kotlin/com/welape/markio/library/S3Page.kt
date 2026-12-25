@@ -5,7 +5,11 @@ import java.time.OffsetDateTime
 import java.time.format.DateTimeParseException
 
 /** 列目录的一页。 */
-internal class S3Page private constructor(val items: List<Item>, private val fields: Map<String, String>, private val folders: Int) {
+internal class S3Page private constructor(
+    val items: List<Item>,
+    val prefixes: List<String>,
+    private val fields: Map<String, String>,
+) {
     data class Item(val key: String = "", val tag: String? = null, val size: Long = -1, val modified: Instant? = null)
 
     val next: String? get() = if (fields["IsTruncated"] == "true") fields["NextContinuationToken"] else null
@@ -15,7 +19,7 @@ internal class S3Page private constructor(val items: List<Item>, private val fie
         val there = fields["Prefix"].orEmpty().let { if (fields["EncodingType"] == "url") plain(it) else it }
         if ((fields["Name"] ?: bucket) != bucket || there != prefix || items.any { it.key.isEmpty() || it.size < 0 }) return false
         val count = fields["KeyCount"]?.toIntOrNull()
-        if (count != null && count != items.size + folders) return false
+        if (count != null && count != items.size + prefixes.size) return false
         return when (fields["IsTruncated"]) {
             "true" -> !fields["NextContinuationToken"].isNullOrEmpty()
             "false" -> true
@@ -26,9 +30,10 @@ internal class S3Page private constructor(val items: List<Item>, private val fie
     private class Reader : XmlReading() {
         var isAnswer = false
         val items = ArrayList<Item>()
+        val prefixes = ArrayList<String>()
         val fields = HashMap<String, String>()
-        var folders = 0
         private var item = Item()
+        private var commonPrefix = ""
 
         /** 照着做的那些，名字空间各写各的。 */
         override fun shown(space: String, name: String) = name
@@ -36,6 +41,7 @@ internal class S3Page private constructor(val items: List<Item>, private val fie
         override fun begin(space: String, name: String) {
             if (path.isEmpty()) isAnswer = name == "ListBucketResult"
             if (name == "Contents") item = Item()
+            if (name == "CommonPrefixes") commonPrefix = ""
         }
 
         override fun end(name: String, parent: String?, text: String) {
@@ -46,9 +52,10 @@ internal class S3Page private constructor(val items: List<Item>, private val fie
                     "Size" -> item = item.copy(size = text.toLongOrNull() ?: -1)
                     "LastModified" -> item = item.copy(modified = date(text))
                 }
+                "CommonPrefixes" -> if (name == "Prefix") commonPrefix = text
                 "ListBucketResult" -> when (name) {
                     "Contents" -> items.add(item)
-                    "CommonPrefixes" -> folders += 1
+                    "CommonPrefixes" -> prefixes.add(commonPrefix)
                     else -> fields[name] = text
                 }
             }
@@ -66,7 +73,9 @@ internal class S3Page private constructor(val items: List<Item>, private val fie
             val reader = Reader()
             if (!reader.read(body) || !reader.isAnswer) return null
             val isEncoded = reader.fields["EncodingType"] == "url"
-            return S3Page(if (isEncoded) reader.items.map { it.copy(key = plain(it.key)) } else reader.items, reader.fields, reader.folders)
+            val items = if (isEncoded) reader.items.map { it.copy(key = plain(it.key)) } else reader.items
+            val prefixes = if (isEncoded) reader.prefixes.map(::plain) else reader.prefixes
+            return S3Page(items, prefixes, reader.fields)
         }
 
         /** 这里的编码把空格写成加号。 */

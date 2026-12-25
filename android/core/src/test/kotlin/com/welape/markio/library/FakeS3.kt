@@ -131,23 +131,46 @@ internal class FakeS3(private val manner: Manner = Manner(), val prefix: String 
     }
 
     private fun list(url: HttpUrl): HttpReply {
-        val keys = stored.keys.filter { it.startsWith(url.queryParameter("prefix").orEmpty()) }.sortedWith(byCode)
+        val askedPrefix = url.queryParameter("prefix").orEmpty()
+        val delimiter = url.queryParameter("delimiter")
+        val allMatching = stored.keys.filter { it.startsWith(askedPrefix) }.sortedWith(byCode)
+        if (delimiter == "/") {
+            val directKeys = ArrayList<String>()
+            val commonPrefixes = LinkedHashSet<String>()
+            for (k in allMatching) {
+                val rest = k.drop(askedPrefix.length)
+                val slash = rest.indexOf('/')
+                if (slash < 0) directKeys += k
+                else commonPrefixes += askedPrefix + rest.substring(0, slash + 1)
+            }
+            val entries = (directKeys.map { it to false } + commonPrefixes.map { it to true }).sortedWith(compareBy(byCode) { it.first })
+            val from = url.queryParameter("continuation-token")?.drop(3)?.toInt() ?: 0
+            val some = entries.drop(from).take(manner.page)
+            val nextToken = if (from + some.size < entries.size) "页/=${from + some.size}" else null
+            return pageEntries(askedPrefix, some, nextToken)
+        }
         val from = url.queryParameter("continuation-token")?.drop(3)?.toInt() ?: 0
-        val some = keys.drop(from).take(manner.page)
-        return page(some, if (from + some.size < keys.size) "页/=${from + some.size}" else null)
+        val some = allMatching.drop(from).take(manner.page)
+        return page(some, if (from + some.size < allMatching.size) "页/=${from + some.size}" else null, askedPrefix)
     }
 
     /** 名字照要求编过码，空格写成加号。 */
-    private fun page(keys: List<String>, token: String?): HttpReply {
+    private fun page(keys: List<String>, token: String?, askedPrefix: String = "$prefix/"): HttpReply =
+        pageEntries(askedPrefix, keys.map { it to false }, token)
+
+    private fun pageEntries(askedPrefix: String, entries: List<Pair<String, Boolean>>, token: String?): HttpReply {
         fun plain(text: String) = encoded(text).replace("%20", "+")
-        val items = keys.joinToString("") { key ->
+        val items = entries.filter { !it.second }.joinToString("") { (key, _) ->
             val file = stored.getValue(key)
             "<Contents><Key>${plain(key)}</Key><LastModified>${file.modified.truncatedTo(ChronoUnit.MILLIS)}</LastModified>" +
                 "<ETag>${file.tag.replace("\"", "&quot;")}</ETag><Size>${file.data.size}</Size></Contents>"
         }
+        val prefixesXml = entries.filter { it.second }.joinToString("") { (p, _) ->
+            "<CommonPrefixes><Prefix>${plain(p)}</Prefix></CommonPrefixes>"
+        }
         val more = token?.let { "<NextContinuationToken>$it</NextContinuationToken>" }.orEmpty()
         val xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<ListBucketResult xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><Name>$BUCKET</Name>" +
-            "<Prefix>${plain("$prefix/")}</Prefix><KeyCount>${keys.size}</KeyCount><EncodingType>url</EncodingType><IsTruncated>${token != null}</IsTruncated>$more$items</ListBucketResult>"
+            "<Prefix>${plain(askedPrefix)}</Prefix><KeyCount>${entries.size}</KeyCount><EncodingType>url</EncodingType><IsTruncated>${token != null}</IsTruncated>$more$items$prefixesXml</ListBucketResult>"
         return reply(200, mapOf("content-type" to "application/xml"), xml.toByteArray())
     }
 

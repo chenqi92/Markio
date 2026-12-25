@@ -1,5 +1,7 @@
 package com.welape.markio.library
 
+import com.welape.markio.library.drives.Browsing
+import com.welape.markio.text.byCode
 import java.time.Duration
 import java.time.Instant
 import java.util.UUID
@@ -9,9 +11,10 @@ import okhttp3.HttpUrl
 
 /** S3 和照着它做的那些：MinIO、R2、阿里云、腾讯云。 */
 internal class S3(
-    endpoint: HttpUrl, region: String, private val bucket: String, prefix: String, keyID: String, secret: String, private val transport: Transport,
-) : Remote {
-    private val prefix = prefix.split('/').filter { it.isNotEmpty() }.joinToString("") { "$it/" }
+    private val endpoint: HttpUrl, private val region: String, private val bucket: String, rawPrefix: String, private val keyID: String, secret: String, private val transport: Transport,
+) : Remote, Browsing {
+    private val folderPrefix = rawPrefix.split('/').filter { it.isNotEmpty() }.joinToString("/")
+    private val prefix = if (folderPrefix.isEmpty()) "" else "$folderPrefix/"
     private val signer = S3Signer(endpoint, region.ifEmpty { "us-east-1" }, bucket, keyID, secret)
     override val identity = "s3|$endpoint|$bucket|${this.prefix}|$keyID"
 
@@ -52,7 +55,7 @@ internal class S3(
     // 看
 
     override suspend fun list(): RemoteListing {
-        val out = RemoteListing()
+        val out = RemoteListing(isWhole = true)
         val seen = HashSet<String>()
         var token: String? = null
         do {
@@ -144,6 +147,56 @@ internal class S3(
     override suspend fun move(from: String, to: String, version: RemoteVersion, traits: RemoteTraits) =
         throw Refused.No(Trouble(Trouble.Code.Other, "S3 不能直接换名字"))
 
+    // 连上之前挑文件夹
+
+    private suspend fun <T> styled(work: suspend () -> T): T = try {
+        work()
+    } catch (first: Trouble) {
+        if (first.isAway || first.code == Trouble.Code.BadCredentials || first.code == Trouble.Code.Untrusted || isHostStyle) throw first
+        isHostStyle = true
+        try {
+            work()
+        } catch (_: Trouble) {
+            isHostStyle = false
+            throw first
+        }
+    }
+
+    override suspend fun folders(): List<CloudFolder> = styled {
+        val all = HashSet<String>()
+        val seen = HashSet<String>()
+        var token: String? = null
+        do {
+            val query = listOf("list-type" to "2", "encoding-type" to "url", "max-keys" to "1000", "prefix" to prefix, "delimiter" to "/")
+            val reply = send("GET", "", query = token?.let { query + ("continuation-token" to it) } ?: query)
+            if (reply.status != 200) throw refusal(reply, "看有哪些文件夹").let { (it as? Refused)?.trouble ?: it }
+            val page = S3Page.read(reply.body)?.takeIf { it.isWhole(bucket, prefix) } ?: throw bad("服务器给的文件列表不完整")
+            for (one in page.prefixes) {
+                if (!one.startsWith(prefix)) continue
+                val tail = one.drop(prefix.length).trim('/')
+                if (tail.isNotEmpty() && !Skipped.hides(tail)) all += tail
+            }
+            token = page.next
+            if (token != null && !seen.add(token)) throw bad("服务器给的文件列表翻不完")
+        } while (token != null)
+        all.sortedWith(byCode).map { CloudFolder(it, inside(it)) }
+    }
+
+    override suspend fun makeFolder(name: String): CloudFolder {
+        if (name.isEmpty() || '/' in name || !Paths.isSound(name)) {
+            throw Trouble(Trouble.Code.InvalidName, if (name.isEmpty()) "要有个名字" else "“$name”不能当文件夹的名字")
+        }
+        if (folders().any { Paths.same(it.name, name) }) {
+            throw Trouble(Trouble.Code.Exists, "已经有“$name”了")
+        }
+        val reply = styled { send("PUT", "$prefix$name/", body = ByteArray(0)) }
+        if (!reply.isDone) throw refusal(reply, "新建文件夹“$name”").let { (it as? Refused)?.trouble ?: it }
+        return CloudFolder(name, inside(name))
+    }
+
+    private fun inside(name: String): Place.Origin =
+        Place.Origin.S3(endpoint.toString(), region, bucket, Paths.join(folderPrefix, name), keyID)
+
     // 试
 
     override fun recall(traits: RemoteTraits) {
@@ -151,19 +204,7 @@ internal class S3(
     }
 
     override suspend fun probe(isWriting: Boolean): RemoteTraits {
-        try {
-            list()
-        } catch (first: Trouble) {
-            // 不认路径写法的，说法五花八门，干脆换另一种写法再试一次。
-            if (first.isAway || first.code == Trouble.Code.BadCredentials || isHostStyle) throw first
-            isHostStyle = true
-            try {
-                list()
-            } catch (_: Trouble) {
-                isHostStyle = false
-                throw first
-            }
-        }
+        styled { list() }
         if (!isWriting) return RemoteTraits(isHostStyle = isHostStyle)
         return Answer.agreed({ it.guardsWrites && it.guardsRemoval && it.tellsTag }) {
             val key = prefix + Tree.DRAFT + UUID.randomUUID()

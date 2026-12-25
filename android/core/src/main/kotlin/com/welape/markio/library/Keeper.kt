@@ -62,11 +62,14 @@ internal class Keeper(private val sites: Sites) {
         }
     }
 
+    private fun isAsked(place: PlaceID): Boolean =
+        sites.find(place) != null && sites.place(place).habits.rhythm == SyncRhythm.Asked
+
     /** 写过还没传出去的，不等了，现在就传一趟。没传成的原因在状态里，下次接着来。 */
     suspend fun flush() = coroutineScope {
         for (place in sites.places) {
             val site = sites.find(place.id) ?: continue
-            if (site.isDirty && !site.isStuck) launch { isDone { hurry(place.id) } }
+            if (site.isDirty && !site.isStuck && !isAsked(place.id)) launch { isDone { hurry(place.id) } }
         }
     }
 
@@ -79,10 +82,16 @@ internal class Keeper(private val sites: Sites) {
         sync(place)
     }
 
+    fun triggerHabitsSync(place: PlaceID) {
+        val site = sites.find(place) ?: return
+        if (!isStarted || isAway || site.isStuck || isAsked(place) || !sites.isRemote(place)) return
+        sites.scope.launch { isDone { sync(place) } }
+    }
+
     /** 离开了这一处的一篇。写过就推的早就在传了，攒着的这时候推，不等它传完。 */
     fun depart(place: PlaceID) {
         val site = sites.find(place) ?: return
-        if (!isStarted || !site.isDirty || site.isStuck || !sites.isBatched(place)) return
+        if (!isStarted || !site.isDirty || site.isStuck || isAsked(place) || !sites.isBatched(place)) return
         site.waiting?.cancel()
         site.isUrgent = true
         // 也算“等着的”：这一下就关掉应用的，跟着停，下次打开再推。
@@ -161,15 +170,73 @@ internal class Keeper(private val sites: Sites) {
         }
     }
 
-    private suspend fun walk(place: PlaceID): List<DocID> = Survey(place, sites.folder(place), sites.records) { sites.hub.docsChanged(place) }.run()
+    private suspend fun walk(place: PlaceID): List<DocID> =
+        Survey(place, sites.folder(place), sites.records, { sites.hub.docsChanged(place) }, sites.ledger(place)).run()
 
     private fun noted(error: Exception, place: PlaceID): Exception {
         if (error is CancellationException) return error
         val trouble = Engine.trouble(error)
         // 别家网盘的文件夹一时没取完，它不同步，说不上多久没成了。等等就好，不用人管。
         val kind = if (trouble.isAway && sites.find(place) != null && !sites.isRemote(place)) Trouble.Code.Other else trouble.code
-        sites.update(place) { it.copy(trouble = trouble.message, kind = kind) }
+        sites.update(place) { it.copy(trouble = trouble.message, kind = kind, certificate = trouble.certificate) }
         return trouble
+    }
+
+    // 点开了才取
+
+    suspend fun fetch(paths: List<String>, place: PlaceID, progress: (Fetched) -> Unit) {
+        val site = sites.site(place)
+        val about = sites.place(place)
+        if (site.isSwapping) throw Trouble(Trouble.Code.Other, "“${about.name}”正在换，稍等一下")
+        val ledger = sites.ledger(place) ?: return
+        val wanted = paths.mapNotNull { ledger.laterAt(it) }
+        if (wanted.isEmpty()) return
+        val allBytes: Long? = if (wanted.any { it.version.size < 0 }) null else wanted.sumOf { it.version.size }
+        var doneBytes = 0L
+        for (one in wanted) {
+            currentCoroutineContext().ensureActive()
+            val bringing = site.bringing[one.path]?.takeIf { !it.isOver } ?: run {
+                val engine = sites.engine(place)
+                val targetPath = one.path
+                Bringing(sites.scope) { tell ->
+                    withContext(ArrivingContext(tell)) {
+                        engine.bring(targetPath)
+                    }
+                }.also { site.bringing[one.path] = it }
+            }
+            val before = doneBytes
+            val count = wanted.size
+            try {
+                withContext(Dispatchers.Default) {
+                    bringing.join { size, whole ->
+                        progress(Fetched(done = before + size, all = allBytes ?: if (count == 1) whole else null))
+                    }
+                }
+                doneBytes = before + maxOf(0L, one.version.size)
+            } catch (refused: Refused) {
+                if (bringing.isOver && site.bringing[one.path] === bringing) site.bringing.remove(one.path)
+                throw refused.trouble
+            } catch (err: Throwable) {
+                if (bringing.isOver && site.bringing[one.path] === bringing) site.bringing.remove(one.path)
+                throw err
+            }
+            if (bringing.isOver && site.bringing[one.path] === bringing) site.bringing.remove(one.path)
+            sites.hub.tell(LibraryEvent.Arrived(place, one.path))
+        }
+        if (allBytes != null) progress(Fetched(allBytes, allBytes))
+        val remaining = runCatching { ledger.laters().size }.getOrDefault(0)
+        sites.update(place) { it.copy(later = remaining) }
+        survey(place)
+    }
+
+    suspend fun reclaim(prefix: String, place: PlaceID): Int {
+        val site = sites.site(place)
+        if (site.isSwapping) throw Trouble(Trouble.Code.Other, "“${sites.place(place).name}”正在换，稍等一下")
+        if (!sites.isRemote(place)) return 0
+        val engine = sites.engine(place)
+        val count = engine.reclaim(prefix)
+        if (count > 0) survey(place)
+        return count
     }
 
     // 同步
@@ -199,8 +266,14 @@ internal class Keeper(private val sites: Sites) {
             val stopped = report.stopped
             sites.update(place) {
                 it.copy(
-                    held = report.held, trouble = words(report), kind = if (report.refused == null) null else Trouble.Code.NoPermission, refused = report.refused,
+                    held = report.held,
+                    trouble = words(report),
+                    kind = stopped?.code ?: if (report.refused == null) null else Trouble.Code.NoPermission,
+                    refused = report.refused,
                     untouched = report.untouched,
+                    unfollowed = report.left,
+                    later = report.later,
+                    certificate = stopped?.certificate,
                     lastSynced = if (stopped == null) Instant.now() else it.lastSynced,
                     until = if (stopped == null) null else it.until,
                     left = if (stopped == null) null else it.left,
@@ -241,8 +314,9 @@ internal class Keeper(private val sites: Sites) {
     /** 这台设备上写过、还没传出去的有几个。 */
     suspend fun unsent(place: PlaceID): Int {
         val ledger = sites.ledger(place)
-        if (ledger == null || sites.place(place).isReadOnly) return 0
-        return sites.folder(place).run { Engine.unsent(it, ledger) }
+        val about = sites.place(place)
+        if (ledger == null || about.isReadOnly) return 0
+        return sites.folder(place).run { Engine.unsent(it, ledger, about.habits) }
     }
 
     private fun words(report: Engine.Report): String? {
@@ -269,7 +343,7 @@ internal class Keeper(private val sites: Sites) {
                 delay(maxOf(sites.pace.look, (System.nanoTime() - began) / 1_000_000 * 10))
             }
         }
-        if (!sites.isRemote(place)) return
+        if (!sites.isRemote(place) || isAsked(place)) return
         site.minding += sites.scope.launch {
             var pause = sites.pace.sync
             if (!isEager) delay(pause)
@@ -322,8 +396,9 @@ internal class Keeper(private val sites: Sites) {
 
     private fun hark(place: PlaceID) {
         val site = sites.find(place) ?: return
-        if (!isStarted || !isFront || isAway || site.listening != null) return
-        if (sites.places.firstOrNull { it.id == place }?.origin !is Place.Origin.Dropbox) return
+        if (!isStarted || !isFront || isAway || isAsked(place) || site.listening != null) return
+        val origin = sites.places.firstOrNull { it.id == place }?.origin ?: return
+        if (origin !is Place.Origin.Dropbox && origin !is Place.Origin.WebDAV) return
         val longest = sites.pace.sync * 5
         val shortest = 500L
         site.listening = sites.scope.launch {
@@ -336,13 +411,25 @@ internal class Keeper(private val sites: Sites) {
                 val began = now()
                 try {
                     val current = sites.find(place) ?: return@launch
-                    val ear = if (!current.isStuck) current.engine?.ear?.takeIf { it.isReady } else null
-                    if (ear == null) {
+                    val engine = if (!current.isStuck) (current.engine ?: runCatching { sites.engine(place) }.getOrNull()) else null
+                    val ear = engine?.ear
+                    if ((ear as? WebDAV)?.news?.isDeaf == true) {
+                        current.isHearing = false
+                        current.listening = null
+                        return@launch
+                    }
+                    val readyEar = ear?.takeIf { it.isReady }
+                    if (readyEar == null) {
                         pause = maxOf(sites.pace.settle, shortest)
                         delay(pause)
                         continue
                     }
-                    val (hasChanged, restSec) = withContext(Dispatchers.Default) { ear.listen() }
+                    val (hasChanged, restSec) = withContext(Dispatchers.Default) { readyEar.listen() }
+                    if ((readyEar as? WebDAV)?.news?.isDeaf == true) {
+                        current.isHearing = false
+                        current.listening = null
+                        return@launch
+                    }
                     val restMs = (restSec * 1_000).toLong()
                     current.listenAgain = now() + restMs
                     current.isHearing = true
@@ -396,7 +483,7 @@ internal class Keeper(private val sites: Sites) {
         site.written += 1
         site.lastWrite = now()
         val isBatched = sites.isBatched(place)
-        if (!isStarted || site.isStuck) return
+        if (!isStarted || site.isStuck || isAsked(place)) return
         site.waiting?.cancel()
         site.waiting = sites.scope.launch {
             delay(if (isBatched) sites.pace.pause else sites.pace.settle)

@@ -70,11 +70,20 @@ internal class Docs(private val sites: Sites) {
         Paths.check(path)
         val folder = sites.folder(place)
         records.catalog.id(path, place)?.let { return it }
+        if (sites.lones.find(place) == null && sites.ledger(place)?.laterAt(path) != null) {
+            return records.catalog.paper(path, place).id
+        }
         return folder.run {
             val item = it.item(path) ?: throw Trouble(Trouble.Code.NotFound, "“${Paths.name(path)}”不在了")
             // 刚冒出来、还没读到的文档。代码工程里的依赖不进书架，当文字文件看。
             val isShelved = Paths.isDoc(path) && records.catalog.node(path, place)?.isAside != true
             if (isShelved) records.shelve(item, it.read(path), place, null).id else records.catalog.paper(path, place).id
+        }
+    }
+
+    private fun checkHere(path: String, place: PlaceID) {
+        if (sites.lones.find(place) == null && sites.find(place) != null && sites.ledger(place)?.laterAt(path) != null) {
+            throw Trouble(Trouble.Code.Away, "“${Paths.name(path)}”还没取到这台设备上")
         }
     }
 
@@ -189,17 +198,20 @@ internal class Docs(private val sites: Sites) {
         }
     }
 
-    private suspend fun open(known: Catalog.Known, folder: Folder, encoding: TextCodec.Encoding?): OpenedDoc = folder.run {
-        val data = readable(known.path, folder)
-        val version = Digest.version(data)
-        val read = read(data, known.path, known.id, encoding)
-        if (version != known.hash) {
-            records.note(known.path, data, known.place, known.id, folder)
-            if (Paths.isDoc(known.path)) sites.hub.docsChanged(known.place)
-            // 别的窗口也许正开着它。
-            if (known.hash.isNotEmpty()) sites.hub.tell(LibraryEvent.Incoming(known.id))
+    private suspend fun open(known: Catalog.Known, folder: Folder, encoding: TextCodec.Encoding?): OpenedDoc {
+        checkHere(known.path, known.place)
+        return folder.run {
+            val data = readable(known.path, folder)
+            val version = Digest.version(data)
+            val read = read(data, known.path, known.id, encoding)
+            if (version != known.hash) {
+                records.note(known.path, data, known.place, known.id, folder)
+                if (Paths.isDoc(known.path)) sites.hub.docsChanged(known.place)
+                // 别的窗口也许正开着它。
+                if (known.hash.isNotEmpty()) sites.hub.tell(LibraryEvent.Incoming(known.id))
+            }
+            OpenedDoc(shown(known.id), read.text, version, coding = read.coding)
         }
-        OpenedDoc(shown(known.id), read.text, version, coding = read.coding)
     }
 
     private fun readable(path: String, folder: Folder): ByteArray {
@@ -340,6 +352,8 @@ internal class Docs(private val sites: Sites) {
 
     private suspend fun trash(path: String, id: DocID?, place: PlaceID) {
         val folder = sites.writable(place)
+        // 没取下来的先取：回收站里要真的有它，才找得回来。取不来的就不删。
+        sites.keeper.fetch(listOf(path), place) {}
         sites.allow(path, place)
         id?.let(sites.binned::add)
         try {
@@ -433,6 +447,7 @@ internal class Docs(private val sites: Sites) {
 
     suspend fun write(data: ByteArray, path: String, place: PlaceID) {
         Paths.check(path)
+        checkHere(path, place)
         val isNew = sites.writable(place).run { files ->
             val old = files.overwrite(data, path)
             if (old != null) records.keep(old, path, place)
@@ -443,11 +458,16 @@ internal class Docs(private val sites: Sites) {
         if (isNew || Paths.isDoc(path)) wrote(place) else sites.keeper.syncSoon(place)
     }
 
-    suspend fun read(path: String, place: PlaceID): ByteArray = sites.folder(place).run { it.read(Paths.check(path)) }
+    suspend fun read(path: String, place: PlaceID): ByteArray {
+        val checked = Paths.check(path)
+        checkHere(checked, place)
+        return sites.folder(place).run { it.read(checked) }
+    }
 
     /** 再来一份，放在旁边，名字往后编号。返回放在了哪里。 */
     suspend fun duplicate(path: String, place: PlaceID): String {
         Paths.check(path)
+        sites.keeper.fetch(listOf(path), place) {}
         val copy = sites.writable(place).run { folder ->
             val data = folder.read(path)
             folder.add(data, path).also { records.note(it, data, place, null, folder) }

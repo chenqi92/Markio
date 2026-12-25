@@ -304,6 +304,12 @@ class AppModel(val library: Library, private val memory: Memory, private val sco
             is LibraryEvent.Status -> status = status + (event.place to library.status(event.place))
             is LibraryEvent.Incoming -> tell(event.doc)
             is LibraryEvent.Docs -> { attempt { refresh() }; aide.near.follow() }
+            is LibraryEvent.Arrived -> {
+                for (one in keeping.open.filterIsInstance<Editor>()) {
+                    if (one.card.place == event.place) one.pictures.came(event.path)
+                }
+                attempt { files.load() }
+            }
         }
     }
 

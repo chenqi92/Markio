@@ -53,6 +53,7 @@ class Keeping(private val library: Library, private val scope: CoroutineScope, p
             leaving()
             // 也许已经回来了。
             if (!isAway) return@launch
+            library.front(false)
             library.pause()
             library.flush()
         }
@@ -60,6 +61,7 @@ class Keeping(private val library: Library, private val scope: CoroutineScope, p
 
     fun comeBack() {
         isAway = false
+        library.front(true)
         wake()
         // 单独打开的文件，别的软件可能改过。
         scope.launch { try { library.lookAgain() } catch (_: Trouble) { } }

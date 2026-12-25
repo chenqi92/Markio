@@ -293,6 +293,18 @@ class LineArt(private val page: PageStyle, private val sight: (String) -> Pictur
             null -> {
                 fill.color = page.color(Use.Sunk)
                 canvas.drawPath(path, fill)
+                if (picture.isLater) {
+                    val iconSide = page.dp(18f)
+                    val glyph = if (picture.percent == null) Glyph.Get else Glyph.Close
+                    fill.color = page.color(Use.Ink2)
+                    canvas.drawPath(shape(glyph, box.left + page.dp(16f), box.centerY() - iconSide / 2, iconSide), fill)
+                    val rawText = picture.percent?.let { "$it%" } ?: picture.laterName
+                    write(page.ui(), round(size * 0.86f), Use.Ink2)
+                    val shown = TextUtils.ellipsize(rawText, words, max(0f, box.width() - page.dp(56f)), TextUtils.TruncateAt.END)
+                    val textY = box.centerY() - (words.ascent() + words.descent()) / 2f
+                    canvas.drawText(shown, 0, shown.length, box.left + page.dp(44f), textY, words)
+                    return
+                }
             }
         }
         if (picture.label.isEmpty() || picture.isInk) return

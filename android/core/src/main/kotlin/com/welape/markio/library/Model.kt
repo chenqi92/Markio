@@ -8,7 +8,14 @@ typealias DocID = UUID
 typealias PlaceID = UUID
 
 /** 一处来源：一个文件夹，也许还和别处同步着。 */
-data class Place(val id: PlaceID, val name: String, val origin: Origin, /** 只看，不往原件写。 */ val isReadOnly: Boolean = false) {
+data class Place(
+    val id: PlaceID,
+    val name: String,
+    val origin: Origin,
+    /** 只看，不往原件写。 */
+    val isReadOnly: Boolean = false,
+    val habits: Habits = Habits(),
+) {
     sealed interface Origin {
         /** 应用自己的文件夹，文件管理器里也看得见。 */
         data object Own : Origin
@@ -66,6 +73,12 @@ data class PlaceStatus(
     val until: Instant? = null,
     /** 还要歇几秒。 */
     val left: Int? = null,
+    /** 系统不信对面的证书，等人看一眼。认了用 [Library.trust]。 */
+    val certificate: CertificateQuestion? = null,
+    /** 说好了只发的时候，对面多出来、改过、删掉的都没有跟，和各自的原因。 */
+    val unfollowed: List<Untouched> = emptyList(),
+    /** 还有几个附件没取到这台设备上。 */
+    val later: Int = 0,
 ) {
     /** 还要歇几秒，不在歇着的是空的。到点了、还没开始试的那一下是零。 */
     fun seconds(now: Instant = Instant.now()): Int? {
@@ -87,7 +100,7 @@ data class PlaceStatus(
 
     /** 要不要人来管。密码不对、文件夹没了、空间满了，等多久都好不了；连不上的多半过一会儿自己就好，一整天都没好才说。 */
     fun needsYou(now: Instant = Instant.now()): Boolean = when (kind) {
-        Trouble.Code.BadCredentials, Trouble.Code.NotFound, Trouble.Code.NoPermission, Trouble.Code.Full -> true
+        Trouble.Code.BadCredentials, Trouble.Code.NotFound, Trouble.Code.NoPermission, Trouble.Code.Full, Trouble.Code.Untrusted -> true
         Trouble.Code.Offline, Trouble.Code.Slow, Trouble.Code.BadServer -> lastSynced == null || lastSynced < now.minusSeconds(86_400)
         Trouble.Code.Busy -> lastSynced != null && lastSynced < now.minusSeconds(86_400)
         else -> false
@@ -101,6 +114,16 @@ data class Untouched(val path: String, val why: String)
 data class Overlap(val found: Int, val known: Int) {
     /** 多半指错了地方，先问一句。 */
     val isDoubtful: Boolean get() = found * 2 < known
+}
+
+/** 换了地址以后，那里是不是还是原来那一处。 */
+data class Likeness(
+    val isSame: Boolean,
+    val found: Int,
+    val known: Int,
+    val equal: Int,
+) {
+    val isDoubtful: Boolean get() = !isSame && found * 2 < known
 }
 
 /** 挪到了哪里，改了几篇里的链接。 */
@@ -189,12 +212,21 @@ sealed interface LibraryEvent {
     data class Docs(val place: PlaceID) : LibraryEvent
     data class Status(val place: PlaceID) : LibraryEvent
 
+    /** 没取的附件取来了，用到它的地方可以重新画。 */
+    data class Arrived(val place: PlaceID, val path: String) : LibraryEvent
+
     /** 这一篇在别处被改过，正开着的要并进来。 */
     data class Incoming(val doc: DocID) : LibraryEvent
 }
 
 /** 说得清楚的错误，`message` 直接给人看。 */
-class Trouble(val code: Code, override val message: String, cause: Throwable? = null, val wait: Double? = null) : Exception(message, cause) {
+class Trouble(
+    val code: Code,
+    override val message: String,
+    cause: Throwable? = null,
+    val wait: Double? = null,
+    val certificate: CertificateQuestion? = null,
+) : Exception(message, cause) {
     /** `Offline` 是根本连不上，`Slow` 是连上了，等很久也没有回应。 */
     enum class Code { NotFound, Exists, InvalidName, NoPermission, ReadOnly, Offline, Slow, BadCredentials, BadServer, TooLarge, Unreadable, Other,
 
@@ -203,6 +235,12 @@ class Trouble(val code: Code, override val message: String, cause: Throwable? = 
 
         /** 对面没有空间了。 */
         Full,
+
+        /** 系统不信对面的证书。 */
+        Untrusted,
+
+        /** 附件还没取到这台设备上。 */
+        Away,
 
         /** 有字存不进这种编码。 */
         Unencodable,

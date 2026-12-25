@@ -26,7 +26,33 @@ interface Library {
     suspend fun addRemote(name: String, origin: Place.Origin, secret: String): Place
 
     /** 给连着服务器的改地址、换密码，编号不变。`secret` 空着就是不改。先连上试一遍，不成就抛，还是老样子。 */
-    suspend fun reconnect(place: PlaceID, origin: Place.Origin, secret: String)
+    suspend fun reconnect(place: PlaceID, origin: Place.Origin, secret: String, isSamePlace: Boolean = false)
+
+    /** 换了地址以后，先问是不是还是原来那一处。 */
+    suspend fun likeness(place: PlaceID, origin: Place.Origin, secret: String): Likeness
+
+    /** 改这一处在这台设备上的同步设置。两边的文件都不动。 */
+    suspend fun setHabits(place: PlaceID, habits: Habits)
+
+    /** 这一处里已知的文件夹，给设置页摆出来点着勾。 */
+    suspend fun knownFolders(place: PlaceID): List<FolderChoice>
+
+    /** 点开才取的附件，现在就取下来。 */
+    suspend fun fetch(path: String, place: PlaceID, progress: (Fetched) -> Unit = {}) = fetch(listOf(path), place, progress)
+    suspend fun fetch(paths: List<String>, place: PlaceID, progress: (Fetched) -> Unit = {})
+
+    /** 只发模式下，专门去对面把指定路径或文件夹取回来一次。 */
+    suspend fun reclaim(prefix: String, place: PlaceID): Int
+
+    /** 人核对过指纹，就认这一台主机的这张自签证书。 */
+    suspend fun trust(certificate: ServerCertificate, host: String, port: Int)
+    suspend fun trustedCertificate(place: PlaceID): ServerCertificate?
+    suspend fun untrustCertificate(place: PlaceID)
+
+    /** 同步记录：每趟一行、单趟明细，以及整份脱敏文本导出。 */
+    suspend fun syncLog(place: PlaceID, most: Int = 200, before: Long? = null): List<SyncPass>
+    suspend fun syncSteps(place: PlaceID, pass: SyncPass): List<SyncStep>
+    suspend fun syncLogText(place: PlaceID): String
 
     /** 用户选的文件夹换到 [tree] 的话，原来的文档有几篇在那里找得到。换之前先问，什么都不动。 */
     suspend fun overlap(place: PlaceID, tree: String): Overlap

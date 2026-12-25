@@ -1,6 +1,7 @@
 package com.welape.markio.library.git
 
 import com.welape.markio.library.Batching
+import com.welape.markio.library.CloudFolder
 import com.welape.markio.library.Ignoring
 import com.welape.markio.library.Ledger
 import com.welape.markio.library.Paths
@@ -16,6 +17,7 @@ import com.welape.markio.library.Transport
 import com.welape.markio.library.Trouble
 import com.welape.markio.library.Web
 import com.welape.markio.library.decodedPlace
+import com.welape.markio.library.drives.Browsing
 import com.welape.markio.library.signin.Key
 import com.welape.markio.text.byCode
 import java.time.ZonedDateTime
@@ -38,7 +40,7 @@ data class GitRepo(
  * 文件的版本就是它的编号，编号又是内容的散列：内容一样不用取就知道，改过没有也不用猜。写、删、改名先放进篮子，
  * 一趟做完再合成一个提交推过去（[submit]）。
  */
-internal class GitRemote(origin: Place.Origin.Git, read: GitAddress, private val key: Key, transport: Transport, private val now: () -> ZonedDateTime = ZonedDateTime::now) : Batching {
+internal class GitRemote(origin: Place.Origin.Git, read: GitAddress, private val key: Key, transport: Transport, private val now: () -> ZonedDateTime = ZonedDateTime::now) : Batching, Browsing {
     private val line = GitLine(read.address, origin.user.ifEmpty { read.user }, key, transport)
     private var origin = origin.copy(
         branch = origin.branch.ifEmpty { read.branch }, user = line.user,
@@ -120,6 +122,48 @@ internal class GitRemote(origin: Place.Origin.Git, read: GitAddress, private val
         }
         return GitRepo(settled, refs.branches.keys.map { it.substring(GitWire.BRANCHES.length) }.sortedWith(byCode), folders)
     }
+
+    override suspend fun folders(): List<CloudFolder> {
+        line.forgetHome()
+        val refs = line.refs(null)
+        settle(refs)
+        val tip = refs.branches[branch] ?: return emptyList()
+        if (!line.home!!.canFilter) {
+            throw Trouble(Trouble.Code.Other, "这台服务器不会只给目录，仓库里的文件夹要自己写")
+        }
+        return try {
+            sight = see(tip)
+            val start = if (origin.path.isEmpty()) {
+                sight.root
+            } else {
+                val found = sight.find(origin.path)
+                if (found != null && found.isFolder) found.id
+                else throw Trouble(Trouble.Code.NotFound, "仓库里没有“${origin.path}”这个文件夹")
+            }
+            sight.entries(start ?: return emptyList()).orEmpty()
+                .mapNotNull { entry ->
+                    val name = entry.text
+                    if (entry.isFolder && name != null && !Skipped.hides(name) && Paths.isSound(name)) name else null
+                }
+                .sortedWith(byCode)
+                .map(::cloudFolder)
+        } finally {
+            tidy()
+        }
+    }
+
+    override suspend fun makeFolder(name: String): CloudFolder {
+        if (name.isEmpty() || '/' in name || !Paths.isSound(name)) {
+            throw Trouble(Trouble.Code.InvalidName, if (name.isEmpty()) "要有个名字" else "“$name”不能当文件夹的名字")
+        }
+        if (folders().any { Paths.same(it.name, name) }) {
+            throw Trouble(Trouble.Code.Exists, "已经有“$name”了")
+        }
+        return cloudFolder(name)
+    }
+
+    private fun cloudFolder(name: String): CloudFolder =
+        CloudFolder(name, settled.copy(path = Paths.join(origin.path, name)))
 
     /** 说不上来的是空的：不会只给目录的，看一眼就要把整个仓库取下来；太大的列不完。都不耽误连上。 */
     private suspend fun folders(tip: String?): List<String>? {

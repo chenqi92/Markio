@@ -73,7 +73,16 @@ data class LineLook(
         val width: Float = 0f,
     )
 
-    data class Picture(val target: String, val label: String = "", val width: Float = 0f, val height: Float = 0f, val isInk: Boolean = false)
+    data class Picture(
+        val target: String,
+        val label: String = "",
+        val width: Float = 0f,
+        val height: Float = 0f,
+        val isInk: Boolean = false,
+        val isLater: Boolean = false,
+        val laterName: String = "",
+        val percent: Int? = null,
+    )
 }
 
 /** 单独一段的公式、图表画成的样子。`isPreview` 是正露着原文，这是底下的样子。 */

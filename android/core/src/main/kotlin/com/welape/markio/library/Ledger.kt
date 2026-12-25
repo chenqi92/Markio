@@ -39,9 +39,9 @@ internal class Ledger(file: File) : AutoCloseable {
 
     class Hash(val stamp: String, val hash: String)
 
-    private val db = Database.precious(file, layout = 1, schema = SCHEMA).also { db ->
-        // 后来才有的。不改结构的版本号：旧版本的应用照样打得开。
-        for (one in LATER) db.run(one)
+    internal val db = Database.precious(file, layout = 1, schema = SCHEMA).also { db ->
+        // 后来才有的。不改结构的版本号：旧版本的应用照样打得开。合在一个事务里，免得每张表单独落一次盘。
+        db.transaction { for (one in LATER) db.run(one) }
     }
 
     /** 落过几次盘。 */
@@ -64,7 +64,7 @@ internal class Ledger(file: File) : AutoCloseable {
     fun belong(identity: String) {
         if (fact("identity") == identity) return
         db.transaction {
-            for (table in listOf("bases", "sent", "texts", "allowed", "leaving", "facts", "trees", "strays", "moves", "heavy", "wanted", "pushes", "things")) db.run("DELETE FROM $table")
+            for (table in listOf("bases", "sent", "texts", "allowed", "leaving", "facts", "trees", "strays", "moves", "heavy", "wanted", "pushes", "things", "laters", "shadows", "passed", "folders")) db.run("DELETE FROM $table")
             setFact("identity", identity)
         }
     }
@@ -97,7 +97,7 @@ internal class Ledger(file: File) : AutoCloseable {
     }
 
     fun forget(path: String) = db.transaction {
-        for (table in listOf("bases", "sent", "allowed", "leaving", "moves", "wanted")) db.run("DELETE FROM $table WHERE path = ?", path.canon())
+        for (table in listOf("bases", "sent", "allowed", "leaving", "moves", "wanted", "passed")) db.run("DELETE FROM $table WHERE path = ?", path.canon())
     }
 
     /** 名字只改了大小写写法的，记录还是原来那一份。 */
@@ -105,7 +105,8 @@ internal class Ledger(file: File) : AutoCloseable {
         for ((old, now, there) in all) {
             val (oldKey, nowKey) = old.canon() to now.canon()
             db.run("UPDATE OR REPLACE bases SET path = ?, there = ? WHERE path = ?", nowKey, there, oldKey)
-            for (table in listOf("sent", "allowed", "leaving", "moves", "wanted")) {
+            db.run("UPDATE OR REPLACE laters SET path = ?, there = ? WHERE path = ?", nowKey, there, oldKey)
+            for (table in listOf("sent", "allowed", "leaving", "moves", "wanted", "shadows", "passed")) {
                 db.run("UPDATE OR REPLACE $table SET path = ? WHERE path = ?", nowKey, oldKey)
             }
         }
@@ -312,6 +313,13 @@ internal class Ledger(file: File) : AutoCloseable {
             "CREATE TABLE IF NOT EXISTS wanted (path TEXT PRIMARY KEY)",
             "CREATE TABLE IF NOT EXISTS pushes (id TEXT, since TEXT, at INTEGER, path TEXT, there TEXT, hash TEXT, tag TEXT, size INTEGER, old TEXT)",
             "CREATE TABLE IF NOT EXISTS things (id TEXT PRIMARY KEY, up TEXT, name TEXT, kind INTEGER, etag TEXT, ctag TEXT, hash TEXT, size INTEGER, modified INTEGER, why TEXT)",
+            "CREATE TABLE IF NOT EXISTS passes (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER, until INTEGER, taken INTEGER, sent INTEGER, removed INTEGER, moved INTEGER, failed INTEGER, why TEXT)",
+            "CREATE TABLE IF NOT EXISTS steps (pass INTEGER, kind INTEGER, path TEXT, why TEXT)",
+            "CREATE INDEX IF NOT EXISTS steps_pass ON steps (pass)",
+            "CREATE TABLE IF NOT EXISTS laters (path TEXT PRIMARY KEY, there TEXT, tag TEXT, weak INTEGER, size INTEGER, modified INTEGER, settled INTEGER)",
+            "CREATE TABLE IF NOT EXISTS shadows (path TEXT PRIMARY KEY)",
+            "CREATE TABLE IF NOT EXISTS passed (path TEXT PRIMARY KEY, tag TEXT, size INTEGER, modified INTEGER)",
+            "CREATE TABLE IF NOT EXISTS folders (path TEXT PRIMARY KEY, seen INTEGER)",
         )
         val SCHEMA = listOf(
             "CREATE TABLE bases (path TEXT PRIMARY KEY, there TEXT, hash TEXT, tag TEXT, weak INTEGER, size INTEGER, modified INTEGER, settled INTEGER)",

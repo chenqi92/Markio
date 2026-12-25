@@ -10,7 +10,7 @@ class FormatItem(
     /** 不是一段文字，要另外去挑、去画的。 */
     val extra: Extra? = null,
 ) {
-    enum class Extra { Picture, Ink }
+    enum class Extra { Picture, Ink, Underline, QueryBuilder }
 
     private fun words() = listOf(name) + aliases.split(' ')
     fun isLike(words: String) = words.isEmpty() || name.contains(words, ignoreCase = true) || words().any { it.startsWith(words, ignoreCase = true) }
@@ -24,9 +24,13 @@ class FormatItem(
             FormatItem("大标题", Glyph.Heading, TextKey.Heading(1), KeyEvent.KEYCODE_1, isAlt = true, aliases = "dabiaoti dbt h1 title"),
             FormatItem("标题", Glyph.Heading, TextKey.Heading(2), KeyEvent.KEYCODE_2, isAlt = true, aliases = "biaoti bt h2 heading"),
             FormatItem("小标题", Glyph.Heading, TextKey.Heading(3), KeyEvent.KEYCODE_3, isAlt = true, aliases = "xiaobiaoti xbt h3"),
+            FormatItem("四级标题", Glyph.Heading, TextKey.Heading(4), KeyEvent.KEYCODE_4, isAlt = true, aliases = "sijibiaoti h4"),
+            FormatItem("五级标题", Glyph.Heading, TextKey.Heading(5), KeyEvent.KEYCODE_5, isAlt = true, aliases = "wujibiaoti h5"),
+            FormatItem("六级标题", Glyph.Heading, TextKey.Heading(6), KeyEvent.KEYCODE_6, isAlt = true, aliases = "liujibiaoti h6"),
         )
         val strong = FormatItem("加粗", Glyph.Bold, TextKey.Strong, KeyEvent.KEYCODE_B)
         val emphasis = FormatItem("强调", Glyph.Italic, TextKey.Emphasis, KeyEvent.KEYCODE_I)
+        val underline = FormatItem("下划线", Glyph.Underline, TextKey.Body, KeyEvent.KEYCODE_U, aliases = "xiahuaxian xhx underline u", extra = Extra.Underline)
         val highlight = FormatItem("划重点", Glyph.Mark, TextKey.Highlight, KeyEvent.KEYCODE_H, isShift = true)
         val strike = FormatItem("删除线", Glyph.Strike, TextKey.Strike, KeyEvent.KEYCODE_X, isShift = true)
         val code = FormatItem("代码", Glyph.Code, TextKey.Code, KeyEvent.KEYCODE_E, isAlt = true)
@@ -37,6 +41,8 @@ class FormatItem(
             FormatItem("待办", Glyph.Todo, TextKey.Tasks, KeyEvent.KEYCODE_9, isShift = true, aliases = "daiban db todo task"),
             FormatItem("引用", Glyph.Quote, TextKey.Quote, KeyEvent.KEYCODE_APOSTROPHE, isShift = true, aliases = "yinyong yy quote"),
         )
+
+        val query = FormatItem("查询", Glyph.Filter, TextKey.Body, aliases = "chaxun cx query view", extra = Extra.QueryBuilder)
 
         /** 另起一段放进去的，光标停在里面接着写。 */
         val inserts = listOf(
@@ -50,8 +56,9 @@ class FormatItem(
         private val extras = listOf(
             FormatItem("图片", Glyph.Image, TextKey.Body, aliases = "tupian tp image picture", extra = Extra.Picture),
             FormatItem("手写", Glyph.Pen, TextKey.Body, aliases = "shouxie sx ink draw", extra = Extra.Ink),
+            query,
         )
-        val all = headings + listOf(strong, emphasis, highlight, strike, code, link) + blocks + inserts
+        val all = headings + listOf(strong, emphasis, underline, highlight, strike, code, link) + blocks + inserts
 
         /** 行首打 `/` 时列出来的。 */
         val commands = headings.drop(1) + blocks + extras + inserts

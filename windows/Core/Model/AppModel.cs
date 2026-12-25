@@ -316,20 +316,8 @@ public sealed partial class AppModel
         else Nowhere();
     }
 
-    /// <summary>今天的日记，有就打开，没有就新建。</summary>
-    public Task Today()
-    {
-        if (Writable.FirstOrDefault() is not { } place)
-        {
-            Nowhere();
-            return Task.CompletedTask;
-        }
-        var day = DateOnly.FromDateTime(DateTime.Now);
-        var name = day.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
-        if (Docs.FirstOrDefault(it => it.Place == place.Id && it.Path == $"日记/{name}.md") is not { } old) return Create(place.Id, "日记", name, $"# {day.Heading()}\n\n");
-        Show(old.Id, End);
-        return Task.CompletedTask;
-    }
+    /// <summary>今天的日记，有就打开，没有就新建（目录、格式与模板均照设置来）。</summary>
+    public Task Today() => OpenDaily(TodayCalendarDay());
 
     private async Task Create(PlaceId place, string folder, string name, string text)
     {

@@ -1,9 +1,17 @@
+using System.Globalization;
+using System.Net.Http;
+
 namespace Markio.Writing;
 
 /// <summary>一篇文档里用到的图。先占好地方，取来了再画上去。只在界面线程上用。</summary>
 /// <param name="room">一行有多宽。</param>
-public sealed class Pictures(ILibrary library, DocCard card, Func<double> room)
+public sealed class Pictures(ILibrary library, DocCard card, Func<double> room, Func<string, bool>? isDomainAllowed = null)
 {
+    private static readonly HttpClient RemoteHttp = new(new SocketsHttpHandler { UseCookies = false, AllowAutoRedirect = true })
+    {
+        Timeout = TimeSpan.FromSeconds(15),
+    };
+
     /// <param name="Path">在来源里的位置。</param>
     /// <param name="Ink">是手写的话，解开了的样子。</param>
     public sealed record Sight(string Path, byte[] Data, double Width, double Height, Handwriting.InkFile? Ink);
@@ -13,9 +21,10 @@ public sealed class Pictures(ILibrary library, DocCard card, Func<double> room)
 
     /// <param name="IsReady">假的是正在看。</param>
     /// <param name="Later">附件还没取下来，它在来源里的位置。</param>
-    private sealed record Slot(bool IsReady, Sight? Sight = null, string? Later = null);
+    private sealed record Slot(bool IsReady, Sight? Sight = null, string? Later = null, bool IsRemoteBlocked = false, string RemoteHost = "");
 
     private readonly Dictionary<string, Slot> slots = [];
+    private readonly HashSet<string> allowedOnce = new(StringComparer.Ordinal);
 
     /// <summary>正取着的，取到了多少，和怎么停。</summary>
     private readonly Dictionary<string, (Fetched Got, CancellationTokenSource Stop)> fetching = [];
@@ -33,6 +42,53 @@ public sealed class Pictures(ILibrary library, DocCard card, Func<double> room)
 
     private int? Percent(string target) => Got(target) is not { } got ? null : got.All is > 0 and var all ? (int)Math.Clamp(got.Done * 100 / all, 0, 99) : 0;
 
+    public static (string CleanLabel, int? Width) SplitWidthLabel(string rawLabel)
+    {
+        if (string.IsNullOrEmpty(rawLabel)) return ("", null);
+        var trimmed = rawLabel.Trim();
+        if (int.TryParse(trimmed, NumberStyles.None, CultureInfo.InvariantCulture, out var onlyNum) && onlyNum is >= 40 and <= 2400)
+        {
+            return ("", onlyNum);
+        }
+        var pipe = rawLabel.LastIndexOf('|');
+        if (pipe >= 0 && int.TryParse(rawLabel[(pipe + 1)..].Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var tailNum) && tailNum is >= 40 and <= 2400)
+        {
+            return (rawLabel[..pipe], tailNum);
+        }
+        return (rawLabel, null);
+    }
+
+    public static Picture ApplyRequestedWidth(Picture picture, int? requestedWidth, double maxWidth)
+    {
+        if (requestedWidth is not (> 0 and var req) || picture.Height <= 0 || picture.IsLater || picture.IsRemoteBlocked)
+        {
+            return picture with { RequestedWidth = requestedWidth };
+        }
+        var clampedW = Math.Min(maxWidth, req);
+        var ratio = picture.Height / Math.Max(1.0, picture.Width);
+        return picture with { Width = Math.Round(clampedW), Height = Math.Max(1, Math.Round(clampedW * ratio)), RequestedWidth = req };
+    }
+
+    /// <summary>只允许取这一张外链图。</summary>
+    public void AllowOnce(string target)
+    {
+        allowedOnce.Add(target);
+        slots.Remove(target);
+        slots[target] = new Slot(false);
+        Load(target);
+    }
+
+    /// <summary>外链域名白名单变化后，重新检查所有站外图片。</summary>
+    public void ReloadRemotes()
+    {
+        foreach (var target in slots.Keys.Where(k => AppModel.ExtractRemoteHost(k) is not null).ToList())
+        {
+            slots.Remove(target);
+            slots[target] = new Slot(false);
+            Load(target);
+        }
+    }
+
     /// <summary>别处取来了一个附件，用到它的重新看。</summary>
     public void Came(string path)
     {
@@ -45,15 +101,24 @@ public sealed class Pictures(ILibrary library, DocCard card, Func<double> room)
         var width = room();
         if (!slots.TryGetValue(target, out var slot))
         {
+            if (AppModel.ExtractRemoteHost(target) is { } blockedHost && !IsRemotePermitted(target))
+            {
+                slots[target] = slot = new Slot(true, IsRemoteBlocked: true, RemoteHost: blockedHost);
+                return new Picture(target, Width: width, Height: Low, IsRemoteBlocked: true, RemoteHost: blockedHost);
+            }
             slots[target] = slot = new Slot(false);
             Load(target);
         }
         if (!slot.IsReady) return new Picture(target, Width: width, Height: Math.Round(width / 2));
+        if (slot.IsRemoteBlocked) return new Picture(target, Width: width, Height: Low, IsRemoteBlocked: true, RemoteHost: slot.RemoteHost);
         if (slot.Later is not null) return new Picture(target, Width: width, Height: Low, IsLater: true, Percent: Percent(target));
         if (slot.Sight is not { } sight) return new Picture(target);
         var scale = Math.Min(1, width / Math.Max(1, sight.Width));
         return new Picture(target, Width: Math.Round(sight.Width * scale), Height: Math.Round(sight.Height * scale), IsInk: sight.Ink is not null);
     }
+
+    private bool IsRemotePermitted(string target) =>
+        allowedOnce.Contains(target) || isDomainAllowed?.Invoke(target) == true;
 
     /// <summary>文件在别处换过了，下次用到时重新取。</summary>
     public void Forget()
@@ -111,8 +176,20 @@ public sealed class Pictures(ILibrary library, DocCard card, Func<double> room)
 
     private async Task<Slot> Look(string target)
     {
-        // 站外的图不去取：打开一篇文档不该让别人的网站知道。
-        if (target.Contains("://", StringComparison.Ordinal)) return new Slot(true);
+        if (target.Contains("://", StringComparison.Ordinal))
+        {
+            if (AppModel.ExtractRemoteHost(target) is not { } host) return new Slot(true);
+            if (!IsRemotePermitted(target)) return new Slot(true, IsRemoteBlocked: true, RemoteHost: host);
+            try
+            {
+                var remoteBytes = await RemoteHttp.GetByteArrayAsync(target);
+                return new Slot(true, ImageSize.Of(remoteBytes) is { } size ? new Sight(target, remoteBytes, size.Width / 2.0, size.Height / 2.0, null) : null);
+            }
+            catch (Exception)
+            {
+                return new Slot(true);
+            }
+        }
         string? path = null;
         try
         {

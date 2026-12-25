@@ -54,6 +54,7 @@ import com.welape.markio.design.look
 import com.welape.markio.design.pointerHover
 import com.welape.markio.design.style
 import com.welape.markio.docs.DocRow
+import com.welape.markio.docs.shelfTimelineItems
 import com.welape.markio.editor.Editor
 import com.welape.markio.library.DocCard
 import com.welape.markio.model.AppModel
@@ -77,9 +78,15 @@ fun ShelfScreen(model: AppModel) {
     var isMore by remember { mutableStateOf(false) }
     var clash by remember { mutableStateOf<DocCard?>(null) }
     var showsAll by rememberSaveable { mutableStateOf(false) }
+    var showsTimeline by rememberSaveable { mutableStateOf(false) }
     Screen(
-        "书架", under = Use.Page,
-        actions = listOfNotNull(if (model.aide.isReady) Action(Glyph.Chat, "问") { model.aide.put(!model.aide.isOpen) } else null, Action(Glyph.Add, "新建", model::newDoc), Action(Glyph.More, "更多") { isMore = true }),
+        if (showsTimeline) "时间线" else "书架", under = Use.Page,
+        actions = listOfNotNull(
+            if (model.aide.isReady) Action(Glyph.Chat, "问") { model.aide.put(!model.aide.isOpen) } else null,
+            Action(if (showsTimeline) Glyph.Shelf else Glyph.History, if (showsTimeline) "回书架" else "时间线") { showsTimeline = !showsTimeline },
+            Action(Glyph.Add, "新建", model::newDoc),
+            Action(Glyph.More, "更多") { isMore = true },
+        ),
         menu = { ShelfMenu(model, isMore) { isMore = false } },
     ) { room ->
         if (model.isLoaded) BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -88,6 +95,10 @@ fun ShelfScreen(model: AppModel) {
             val count = ((maxWidth - margin * 2) / 150.dp).toInt().coerceIn(3, 6)
             if (model.books.isEmpty() && model.docs.isEmpty()) {
                 BlankVolume(model, Modifier.align(Alignment.Center).padding(room))
+            } else if (showsTimeline) {
+                LazyColumn(contentPadding = room) {
+                    shelfTimelineItems(model, margin)
+                }
             } else {
                 LazyColumn(contentPadding = room) {
                     if (model.books.isNotEmpty()) {

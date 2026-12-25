@@ -515,6 +515,7 @@ class PageView(context: Context, val editor: Editor) : EditText(context), Surfac
                 finishComposingText()
                 if (editor.choosing.choose(Choosing.Step.Accept) || editor.press(TextKey.Enter)) return true
             }
+            if (!isComposing && text.length == 1 && editor.typePaired(text.toString())) return true
             return super.commitText(text, position)
         }
 
@@ -545,7 +546,7 @@ class PageView(context: Context, val editor: Editor) : EditText(context), Surfac
             return super.deleteSurroundingText(if (editableText.isInBreak(start - before)) before + 1 else before, if (editableText.isInBreak(end + after)) after + 1 else after)
         }
 
-        private fun isBackspace(before: Int, after: Int) = before == 1 && after == 0 && !isComposing && selection.isEmpty && editor.press(TextKey.Backspace)
+        private fun isBackspace(before: Int, after: Int) = before == 1 && after == 0 && !isComposing && selection.isEmpty && (editor.backspacePair() || editor.press(TextKey.Backspace))
     }
 
     /** 刚拿来挑了一样的那个键。还按着没松开的，不能再当成打字。 */
@@ -567,11 +568,14 @@ class PageView(context: Context, val editor: Editor) : EditText(context), Surfac
             KeyEvent.KEYCODE_ESCAPE -> return editor.choosing.choose(Choosing.Step.Cancel)
         }
         if (key != null && !isLocked && !event.isCtrlPressed && !event.isAltPressed) {
+            if (key == TextKey.Backspace && selection.isEmpty && !isComposing && editor.backspacePair()) return true
             if (editor.press(key)) return true
             // Tab 不拿来换焦点。
             if (key == TextKey.Tab) editableText.replace(selection.start, selection.end, "\t")
             if (key == TextKey.Tab || key == TextKey.BackTab) return true
         }
+        val ch = if (!isLocked && !isComposing && !event.isCtrlPressed && !event.isAltPressed) event.unicodeChar else 0
+        if (ch > 0 && editor.typePaired(ch.toChar().toString())) return true
         return super.onKeyDown(code, event).also { if (event.isFromSource(InputDevice.SOURCE_KEYBOARD) && code in ARROWS) editor.hold() }
     }
 
@@ -583,8 +587,20 @@ class PageView(context: Context, val editor: Editor) : EditText(context), Surfac
     override fun onTextContextMenuItem(id: Int): Boolean = when (id) {
         android.R.id.undo -> true.also { editor.undo() }
         android.R.id.redo -> true.also { editor.redoStep() }
-        // 只要字，别处带来的字体颜色不要。图自己收：安卓 12 以前，系统不会把图交过来。
-        android.R.id.paste -> image()?.let(::take) != null || super.onTextContextMenuItem(android.R.id.pasteAsPlainText)
+        android.R.id.copy -> super.onTextContextMenuItem(id).also { editor.copyRawSelection(context) }
+        android.R.id.cut -> {
+            val sel = selection
+            val raw = if (!sel.isEmpty && sel.end <= editor.draft.text.length) editor.draft.text.substring(sel.start, sel.end) else null
+            super.onTextContextMenuItem(id).also {
+                if (raw != null) {
+                    context.getSystemService(android.content.ClipboardManager::class.java)
+                        ?.setPrimaryClip(ClipData.newPlainText(RAW_MD_CLIP_LABEL, raw))
+                }
+            }
+        }
+        // 只要字，别处带来的字体颜色不要；表里贴 TSV 自动铺开，带 HTML 自动转 Markdown，本应用拷来的保留原文。
+        android.R.id.paste -> image()?.let(::take) != null || editor.pasteSmart(context, plainOnly = false) || super.onTextContextMenuItem(android.R.id.pasteAsPlainText)
+        android.R.id.pasteAsPlainText -> editor.pasteSmart(context, plainOnly = true) || super.onTextContextMenuItem(id)
         else -> super.onTextContextMenuItem(id)
     }
 
@@ -643,12 +659,26 @@ class PageView(context: Context, val editor: Editor) : EditText(context), Surfac
 
     private var down = 0f to 0f
 
-    /** 按住一张图不放，是要改它的原文。 */
+    /** 按住一张图不放是要改它的原文；按住双链是预览卡片；按住左边留白是段落块操作。 */
     private val press = Runnable {
-        val now = target as? PageTarget.Show ?: return@Runnable
-        target = PageTarget.Done
-        performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-        editor.enter(now.place)
+        when (val now = target) {
+            is PageTarget.Show -> {
+                target = PageTarget.Done
+                performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                editor.enter(now.place)
+            }
+            is PageTarget.To -> if (!now.goal.isExternal) {
+                target = PageTarget.Done
+                performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                editor.previewGoal(now.goal)
+            }
+            is PageTarget.Margin -> {
+                target = PageTarget.Done
+                performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                editor.openBlockMenu(now.place)
+            }
+            else -> Unit
+        }
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -657,9 +687,20 @@ class PageView(context: Context, val editor: Editor) : EditText(context), Surfac
             MotionEvent.ACTION_DOWN -> {
                 target = target(event.x, event.y)
                 down = event.x to event.y
-                if (target is PageTarget.Show) postDelayed(press, ViewConfiguration.getLongPressTimeout().toLong())
+                if (target is PageTarget.Show && event.buttonState == MotionEvent.BUTTON_SECONDARY) {
+                    val show = target as PageTarget.Show
+                    val picTarget = editableText.row(show.place)?.look?.picture?.target
+                    target = null
+                    if (picTarget != null) {
+                        editor.openImageOptions(picTarget, show.place)
+                        return true
+                    }
+                }
+                if (target is PageTarget.Show || (target is PageTarget.To && !(target as PageTarget.To).goal.isExternal) || target is PageTarget.Margin) {
+                    postDelayed(press, ViewConfiguration.getLongPressTimeout().toLong())
+                }
                 // 点方框不是要把光标放过去，更不是要选字。
-                if (target != null) return true
+                if (target != null && target !is PageTarget.Margin) return true
             }
             MotionEvent.ACTION_MOVE, MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_UP -> {
                 val now = target ?: return super.onTouchEvent(event)
@@ -667,6 +708,10 @@ class PageView(context: Context, val editor: Editor) : EditText(context), Surfac
                 val isStill = abs(event.x - down.first) < slop && abs(event.y - down.second) < slop
                 if (event.actionMasked != MotionEvent.ACTION_MOVE || !isStill) removeCallbacks(press)
                 if (event.actionMasked == MotionEvent.ACTION_CANCEL || !isStill) target = null
+                if (now is PageTarget.Margin) {
+                    if (event.actionMasked == MotionEvent.ACTION_UP) target = null
+                    return super.onTouchEvent(event)
+                }
                 if (event.actionMasked == MotionEvent.ACTION_UP) {
                     target = null
                     if (isStill) hit(now)
@@ -685,7 +730,7 @@ class PageView(context: Context, val editor: Editor) : EditText(context), Surfac
             is PageTarget.Ink -> editor.write(target.path)
             is PageTarget.Later -> editor.pictures.toggleFetch(target.target) { editor.model.trouble = it }
             is PageTarget.Show -> editor.enlarge(target.exhibit, target.place)
-            PageTarget.Done -> Unit
+            is PageTarget.Margin, PageTarget.Done -> Unit
         }
     }
 
@@ -702,6 +747,7 @@ class PageView(context: Context, val editor: Editor) : EditText(context), Surfac
             box.inset(-editor.page.dp(10f), -(editor.page.dp(48f) - box.height()) / 2)
             if (box.contains(left, top)) return PageTarget.Box(start)
         }
+        if (!isLocked && left < -editor.page.dp(2f)) return PageTarget.Margin(start)
         look.picture?.let { if (it.isInk && !isLocked && top < layout.getLineTop(first) + it.height && left < look.indent + it.width) return PageTarget.Ink(it.target) }
         // 还没取下来的附件，点一下就去取，再点一下停下。
         if (look.isFolded && look.picture?.isLater == true && art?.box(look, layout.getLineTop(first).toFloat(), layout.getLineBottom(first).toFloat())?.contains(left, top) == true) {
@@ -717,7 +763,7 @@ class PageView(context: Context, val editor: Editor) : EditText(context), Surfac
 
     private fun goal(at: Int): Goal? = editableText.getSpans(at, at, Leads::class.java).firstOrNull()?.goal
 
-    /** 写着的时候想打开链接，从菜单里走。 */
+    /** 写着的时候想打开链接、排字样、改块，都直接合进系统自己的选字菜单，不另画第二条叠在一起。 */
     private inner class LinkMenu : ActionMode.Callback {
         override fun onCreateActionMode(mode: ActionMode, menu: Menu) = true
         override fun onPrepareActionMode(mode: ActionMode, menu: Menu): Boolean {
@@ -727,7 +773,21 @@ class PageView(context: Context, val editor: Editor) : EditText(context), Surfac
                 if (isOn) menu.add(Menu.NONE, id, 0, name) else menu.removeItem(id)
                 isNew = true
             }
-            put(OPEN, "打开链接", goal(selectionStart) != null)
+            val currentGoal = goal(selectionStart)
+            val hasPicked = !selection.isEmpty && !isLocked
+            put(OPEN, "打开链接", currentGoal != null)
+            put(PREVIEW_LINK, "预览双链", currentGoal != null && !currentGoal.isExternal)
+            put(EDIT_LINK, "编辑链接…", !isLocked && editor.linkAt(selectionStart) != null)
+            put(FMT_BOLD, "加粗", hasPicked)
+            put(FMT_ITALIC, "强调", hasPicked)
+            put(FMT_UNDERLINE, "下划线", hasPicked)
+            put(FMT_MARK, "划重点", hasPicked)
+            put(FMT_CODE, "代码", hasPicked)
+            put(FMT_LINK, "加链接", hasPicked && currentGoal == null)
+            put(FMT_STRIKE, "删除线", hasPicked)
+            put(BLOCK_MENU, "这一段…", !isLocked)
+            val picTarget = editableText.row(selectionStart)?.look?.picture?.target
+            put(IMG_OPTS, "图片大小…", picTarget != null)
             put(TITLE, "改标题，链接跟着改…", !isLocked && editor.heading >= 0)
             put(LARGE, "放大看", editor.exhibit(selectionStart) != null)
             for ((id, name, isOn) in editor.model.aide.offers(editor, selection)) put(id, name, isOn)
@@ -735,8 +795,26 @@ class PageView(context: Context, val editor: Editor) : EditText(context), Surfac
         }
 
         override fun onActionItemClicked(mode: ActionMode, item: MenuItem): Boolean {
-            if (item.itemId == TITLE) return true.also { mode.finish(); editor.model.ask = AppModel.Ask.Retitle }
-            if (item.itemId == LARGE) return true.also { mode.finish(); editor.exhibit(selectionStart)?.let { editor.enlarge(it, selectionStart) } }
+            when (item.itemId) {
+                TITLE -> return true.also { mode.finish(); editor.model.ask = AppModel.Ask.Retitle }
+                LARGE -> return true.also { mode.finish(); editor.exhibit(selectionStart)?.let { editor.enlarge(it, selectionStart) } }
+                PREVIEW_LINK -> return true.also { val g = goal(selectionStart); mode.finish(); if (g != null) editor.previewGoal(g) }
+                EDIT_LINK -> return true.also { val pos = selectionStart; mode.finish(); editor.editLink(pos) }
+                BLOCK_MENU -> return true.also { val pos = selectionStart; mode.finish(); editor.openBlockMenu(pos) }
+                IMG_OPTS -> return true.also {
+                    val pos = selectionStart
+                    val pic = editableText.row(pos)?.look?.picture?.target
+                    mode.finish()
+                    if (pic != null) editor.openImageOptions(pic, pos)
+                }
+                FMT_BOLD -> return true.also { mode.finish(); editor.press(TextKey.Strong) }
+                FMT_ITALIC -> return true.also { mode.finish(); editor.press(TextKey.Emphasis) }
+                FMT_UNDERLINE -> return true.also { mode.finish(); editor.toggleUnderline() }
+                FMT_MARK -> return true.also { mode.finish(); editor.press(TextKey.Highlight) }
+                FMT_CODE -> return true.also { mode.finish(); editor.press(TextKey.Code) }
+                FMT_LINK -> return true.also { mode.finish(); editor.press(TextKey.Link) }
+                FMT_STRIKE -> return true.also { mode.finish(); editor.press(TextKey.Strike) }
+            }
             // 收起菜单，选中的就没了，先拿走。
             if (editor.model.aide.pick(item.itemId, editor, selection)) return true.also { mode.finish() }
             if (item.itemId != OPEN) return false
@@ -757,6 +835,17 @@ class PageView(context: Context, val editor: Editor) : EditText(context), Surfac
         const val OPEN = 0x6d6b01
         const val TITLE = 0x6d6b03
         const val LARGE = 0x6d6b04
+        const val PREVIEW_LINK = 0x6d6b05
+        const val EDIT_LINK = 0x6d6b06
+        const val BLOCK_MENU = 0x6d6b07
+        const val IMG_OPTS = 0x6d6b08
+        const val FMT_BOLD = 0x6d6b10
+        const val FMT_ITALIC = 0x6d6b11
+        const val FMT_UNDERLINE = 0x6d6b12
+        const val FMT_MARK = 0x6d6b13
+        const val FMT_CODE = 0x6d6b14
+        const val FMT_LINK = 0x6d6b15
+        const val FMT_STRIKE = 0x6d6b16
     }
 }
 
@@ -793,6 +882,9 @@ private sealed interface PageTarget {
 
     /** 画出来的图、图表、缩小了的公式，原文从第几个字开始。 */
     data class Show(val exhibit: Exhibit, val place: Int) : PageTarget
+
+    /** 左边留白处长按调出段落块操作。 */
+    data class Margin(val place: Int) : PageTarget
 
     /** 按住的时候已经算数了，抬手不用再管。 */
     data object Done : PageTarget

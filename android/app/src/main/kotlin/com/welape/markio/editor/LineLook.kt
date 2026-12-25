@@ -78,6 +78,7 @@ data class LineLook(
         val label: String = "",
         val width: Float = 0f,
         val height: Float = 0f,
+        val requestedWidthDp: Int? = null,
         val isInk: Boolean = false,
         val isLater: Boolean = false,
         val laterName: String = "",

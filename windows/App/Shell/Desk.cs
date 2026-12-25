@@ -144,6 +144,8 @@ internal sealed partial class Desk : Grid
 
     public void Say(string words, string? act = null, Action? run = null) => window.Say(words, act, run);
 
+    public void ShowDocStats() => status.ShowStats();
+
     // 主区里是什么
 
     private void Moved()

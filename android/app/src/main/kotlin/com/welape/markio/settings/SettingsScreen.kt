@@ -21,11 +21,13 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -112,9 +114,45 @@ fun SettingsList(model: AppModel, wardrobe: Wardrobe) {
         }
         Switched("源码自动换行", sight.isWrapped) { sight.isWrapped = it }
         Switched("显示空格和制表符", sight.showsBlanks) { sight.showsBlanks = it }
+        Switched("打字时直引号转弯引号", sight.smartQuotes) { sight.smartQuotes = it }
         // 打开的时候，手上没存的马上存好。
         Switched("自动保存", sight.savesItself) { sight.savesItself = it; if (it) model.act { model.keeping.saveAll() } }
+        if (sight.allowedImageDomains.isNotEmpty()) {
+            Row(Modifier.fillMaxWidth().padding(top = 4.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                Words("已放行外链图片域名（${sight.allowedImageDomains.size}）", style(Voice.Ui, 14f, use = Use.Ink2))
+                TextButton({ sight.allowedImageDomains = emptySet() }) { Text("清空") }
+            }
+        }
         Spacer(Modifier.height(20.dp))
+    }
+    item("日记") {
+        val sight = model.sight
+        SectionTitle("日记", Modifier.padding(bottom = 10.dp))
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            OutlinedTextField(
+                value = sight.dailyFolder,
+                onValueChange = { sight.dailyFolder = it },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                label = { Text("日记文件夹") },
+            )
+            OutlinedTextField(
+                value = sight.dailyFormat,
+                onValueChange = { sight.dailyFormat = it },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                label = { Text("文件名日期格式（如 yyyy-MM-dd）") },
+            )
+            OutlinedTextField(
+                value = sight.dailyTemplate,
+                onValueChange = { sight.dailyTemplate = it },
+                modifier = Modifier.fillMaxWidth(),
+                minLines = 2,
+                maxLines = 4,
+                label = { Text("日记模板（可用 {{date}} {{weekday}} {{cursor}}）") },
+            )
+        }
+        Spacer(Modifier.height(22.dp))
     }
     item("模型") {
         ModelForm(model.aide)

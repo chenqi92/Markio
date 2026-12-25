@@ -374,6 +374,7 @@ public sealed partial class Editor
         }
         deafen();
         Model.Changed -= Look;
+        Model.RemoteImagesChanged -= ReloadRemotePictures;
         outlining?.Cancel();
         Titles.Stop();
         // 没存成的留着原样，下次打开还认得。

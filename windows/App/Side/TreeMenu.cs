@@ -29,10 +29,20 @@ internal sealed class TreeMenu(AppModel model, Hands hands)
         yield return Menus.Split();
         var isStarred = model.IsStarred(own);
         yield return Menus.Item(isStarred ? "不再收藏" : "收藏", Glyph.Star, () => _ = model.Star(own, !isStarred));
+        var docCard = kind == FileKind.Doc ? model.Docs.FirstOrDefault(c => c.Place == own.Place && c.Path == own.Path) : null;
+        if (isMine && docCard is not null)
+        {
+            yield return Menus.Item(docCard.IsPinned ? "取消置顶" : "钉在最前", Glyph.Pin, () => _ = model.ToggleDocPin(docCard));
+            yield return DocColorVisuals.ColorSubMenu(model, docCard);
+        }
         if (isMine)
         {
             yield return Menus.Item("改名", Glyph.Edit, () => model.StartRenaming(own), keys: "F2");
             yield return Menus.Item("移动到…", Glyph.Move, () => hands.Move([own]));
+            if (docCard is not null && model.Writable.Any(p => p.Id != own.Place))
+            {
+                yield return Menus.Item("挪到别的来源…", Glyph.Share, () => _ = model.Attempt(() => PlaceExtraDialogs.MoveDocAcrossPlaces(hands.Root, model, docCard)));
+            }
             if (kind != FileKind.Folder) yield return Menus.Item("再来一份", Glyph.Clash, () => _ = model.Duplicate(own));
         }
         yield return Menus.Split();
@@ -50,6 +60,17 @@ internal sealed class TreeMenu(AppModel model, Hands hands)
     {
         var isMine = files.All(own => model.CanWrite(own.Place));
         yield return Menus.Item($"打开这 {files.Count} 个", Glyph.Doc, () => _ = hands.Open(files));
+        if (isMine && files.Any(own => Paths.IsDoc(own.Path)))
+        {
+            yield return Menus.Item("加标签…", Glyph.Tag, () => _ = model.Attempt(async () =>
+            {
+                if (await Menus.AskName(hands.Root, "加标签", "") is { } rawTag)
+                {
+                    var count = await model.BatchAddTag(files, rawTag);
+                    if (count > 0) hands.Good($"已给 {count} 篇加上标签");
+                }
+            }));
+        }
         // 几个来源的混在一起选的，挪不到一处去。
         if (isMine && files.Select(own => own.Place).Distinct().Count() == 1) yield return Menus.Item("移动到…", Glyph.Move, () => hands.Move(files));
         yield return Menus.Item("复制路径", null, () => _ = hands.CopyPath(files));

@@ -27,8 +27,14 @@ import com.welape.markio.aide.Panel
 import com.welape.markio.design.Motion
 import com.welape.markio.design.Use
 import com.welape.markio.design.look
+import com.welape.markio.docs.AttachmentsSheet
+import com.welape.markio.docs.CrossPlaceMoveDialog
 import com.welape.markio.docs.Errands
+import com.welape.markio.docs.LibraryStatsSheet
+import com.welape.markio.docs.MonthlyCalendarSheet
 import com.welape.markio.docs.PictureScreen
+import com.welape.markio.docs.QuickNoteSheet
+import com.welape.markio.docs.TemplatePickerSheet
 import com.welape.markio.editor.EditorScreen
 import com.welape.markio.library.DocID
 import com.welape.markio.library.FileNode
@@ -82,6 +88,12 @@ fun Root(model: AppModel) {
     Picking(model)
     Placing(model)
     Errands(model)
+    if (model.showQuickNote) QuickNoteSheet(model) { model.showQuickNote = false }
+    if (model.showCalendar) MonthlyCalendarSheet(model) { model.showCalendar = false }
+    if (model.showTemplatePicker) TemplatePickerSheet(model) { model.showTemplatePicker = false }
+    if (model.showLibraryStats) LibraryStatsSheet(model) { model.showLibraryStats = false }
+    model.attachmentsPlace?.let { pid -> AttachmentsSheet(model, pid) { model.attachmentsPlace = null } }
+    if (model.movingAcross.isNotEmpty()) CrossPlaceMoveDialog(model, model.movingAcross) { model.movingAcross = emptyList() }
     val context = LocalContext.current
     val access = rememberLocalAccess()
     SideEffect { model.aide.reach = access; model.aide.openSettings = context::openAppSettings }

@@ -7,7 +7,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -63,6 +66,7 @@ internal fun TagsPane(model: AppModel) {
     var open by remember { mutableStateOf(emptySet<String>()) }
     val docs = remember { mutableStateMapOf<String, List<DocCard>>() }
     var renaming by remember { mutableStateOf<String?>(null) }
+    var mergingPair by remember { mutableStateOf<Pair<String, String>?>(null) }
     var menu by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(side.tag) {
         val tag = side.tag ?: return@LaunchedEffect
@@ -84,7 +88,9 @@ internal fun TagsPane(model: AppModel) {
                             act = { open = if (isOpen) open - line.name else open + line.name }, more = { menu = line.name }, icon = { Icon(Glyph.Next, Modifier.rotate(if (isOpen) 90f else 0f), it, 18.dp) },
                         ) { use -> line.count?.let { Words("$it", digits(12.5f, use)) } }
                         DropdownMenu(menu == line.name, { menu = null }) {
-                            if (model.writable.isNotEmpty()) Choice("改名", Glyph.Edit) { menu = null; renaming = line.name }
+                            if (model.writable.isNotEmpty()) {
+                                Choice("改名或并入…", Glyph.Edit) { menu = null; renaming = line.name }
+                            }
                             Choice("拷贝", Glyph.Copy) { menu = null; context.copy("#${line.name}") }
                         }
                     }
@@ -100,5 +106,32 @@ internal fun TagsPane(model: AppModel) {
             }
         }
     }
-    renaming?.let { old -> NameDialog("改名", old, { renaming = null }) { side.sweep.rename(old, it) } }
+    renaming?.let { old ->
+        NameDialog("改名", old, { renaming = null }) { rawNew ->
+            val target = rawNew.trim().trim('#')
+            if (target.isNotEmpty() && target != old) {
+                val exists = model.tags.any { it.name == target || it.name.startsWith("$target/") }
+                if (exists) {
+                    mergingPair = old to target
+                } else {
+                    side.sweep.rename(old, target)
+                }
+            }
+        }
+    }
+    mergingPair?.let { (old, target) ->
+        val affected = model.tags.filter { it.name == old || it.name.startsWith("$old/") }.sumOf { it.count }
+        AlertDialog(
+            onDismissRequest = { mergingPair = null },
+            confirmButton = {
+                TextButton({
+                    mergingPair = null
+                    side.sweep.rename(old, target)
+                }) { Text("合并标签") }
+            },
+            dismissButton = { TextButton({ mergingPair = null }) { Text("取消") } },
+            title = { Text("把 #$old 并入 #$target？") },
+            text = { Text("将修改约 $affected 篇笔记里的标签，合并后可一键撤销。") },
+        )
+    }
 }

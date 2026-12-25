@@ -3,6 +3,8 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- 用户头一次给待办设钟点提醒时才在界面里询问通知权限。 -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- 安卓 17 起连家里的 NAS 要用户点头。 -->
     <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
 
@@ -30,6 +32,9 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
             <!-- 文件管理器、别的应用里点开文字文件。只说自己开得了，用哪个应用由人挑。 -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
@@ -108,5 +113,28 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/share" />
         </provider>
+        <service
+            android:name=".platform.QuickNoteTileService"
+            android:exported="true"
+            android:icon="@mipmap/icon"
+            android:label="@string/tile_quick_note"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+        <receiver
+            android:name=".platform.MarkioAppWidgetProvider"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_info" />
+        </receiver>
+        <receiver
+            android:name=".platform.TodoReminderReceiver"
+            android:exported="false" />
     </application>
 </manifest>

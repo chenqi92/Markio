@@ -101,7 +101,9 @@ public sealed class WebPage
         if (look.Ink != within?.Ink) parts.Add($"color:{Paint(look.Ink)}");
         if (look.Spacing != within?.Spacing) parts.Add($"letter-spacing:{Px(look.Spacing)}");
         if (look.IsLeaning) parts.Add("font-style:italic");
-        if (look.IsStruck) parts.Add("text-decoration:line-through");
+        if (look.IsStruck && look.IsUnderlined) parts.Add("text-decoration:underline line-through");
+        else if (look.IsStruck) parts.Add("text-decoration:line-through");
+        else if (look.IsUnderlined) parts.Add("text-decoration:underline");
         return string.Join(';', parts);
     }
 

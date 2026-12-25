@@ -33,8 +33,17 @@ internal sealed partial class SideBar : Grid
         var fold = Flat.Icon(Glyph.Menu, Acts.One(Does.Side).Tip, () => hands.Run(Does.Side), use: Use.SideInk2);
         var top = Make.Line("*,Auto", 2, switcher, fold);
         top.Padding = new Thickness(10, 0, 8, 0);
-        var foot = Make.Line("Auto,Auto,*,Auto,Auto", 2, Foot(Does.Bin), Foot(Does.Settings), null,
-            Flat.Icon(Glyph.NewFolder, "新建文件夹", () => hands.Run(Does.NewFolder), use: Use.SideInk2), Foot(Does.NewDoc));
+        var calendarBtn = Flat.Icon(Glyph.Filter, "日记月历", () => { }, use: Use.SideInk2);
+        calendarBtn.Click += (_, _) => DailyCalendarFlyout.Show(calendarBtn, model);
+        var newBtn = Foot(Does.NewDoc);
+        Menus.Context(newBtn, () => Menus.Of(
+            Menus.Item("新建文档", Glyph.Add, () => hands.Run(Does.NewDoc), keys: Acts.One(Does.NewDoc).Label),
+            Menus.Item("从模板新建…", Glyph.Doc, () => hands.Run(Does.FromTemplate)),
+            Menus.Item("从剪贴板新建", Glyph.Copy, () => hands.Run(Does.FromClipboard), keys: Acts.One(Does.FromClipboard).Label),
+            Menus.Item("随手记", Glyph.Flash, () => hands.Run(Does.QuickNote), keys: Acts.One(Does.QuickNote).Label)));
+        var foot = Make.Line("Auto,Auto,Auto,Auto,*,Auto,Auto", 2,
+            Foot(Does.Bin), Foot(Does.Settings), Foot(Does.Today), calendarBtn, null,
+            Flat.Icon(Glyph.NewFolder, "新建文件夹", () => hands.Run(Does.NewFolder), use: Use.SideInk2), newBtn);
         foot.Padding = new Thickness(8, 3, 8, 3);
         foreach (var (one, row) in (IEnumerable<(FrameworkElement, int)>)[(top, 0), (views, 1), (body, 2), (Make.Column(0, Make.Hairline(Use.SideLine), foot), 3)])
         {

@@ -62,7 +62,7 @@ public sealed class Styler(PageStyle page, IRuler ruler, Func<string, Picture> p
         for (var at = 0; at < sheet.Rows.Count; at++)
         {
             if (sheet.Rows[at].Look is not { Picture: { } old } look || old.Target != target) continue;
-            var now = picture(target) with { Label = old.Label };
+            var now = Pictures.ApplyRequestedWidth(picture(target), old.RequestedWidth, page.Width) with { Label = old.Label };
             Put(sheet, at, look with { Picture = now, Above = Room(now) }, changed);
         }
         return changed;
@@ -114,6 +114,7 @@ public sealed class Styler(PageStyle page, IRuler ruler, Func<string, Picture> p
         var text = ground.Text with { Ink = ink };
         var runs = new Runs(page, text, tail);
         foreach (var run in line.Runs) runs.Add(run.Kind, Inner(run.Range.Shifted(-from), hidden), words);
+        runs.UnderlineHtml(words);
         foreach (var mark in line.Shown) runs.Mixer.Add(mark.Shifted(-from), look => look with { Ink = page[Use.Syn] });
         foreach (var mark in hidden) runs.Mixer.Hide(mark);
         if (line.Bullet is { } bullet) runs.Mixer.Hide(bullet.Range.Shifted(-from));

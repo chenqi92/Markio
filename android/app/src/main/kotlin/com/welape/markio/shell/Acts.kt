@@ -10,6 +10,10 @@ import com.welape.markio.editor.FormatItem
 import com.welape.markio.editor.LINE_TOOLS
 import com.welape.markio.editor.PagePrinter
 import com.welape.markio.editor.ViewMode
+import com.welape.markio.editor.copyAsFormat
+import com.welape.markio.editor.formatCjkSpacing
+import com.welape.markio.editor.pasteSmart
+import com.welape.markio.library.CopyFormat
 import com.welape.markio.library.Session.Side.View
 import com.welape.markio.model.AppModel
 import com.welape.markio.model.AppModel.Section
@@ -19,6 +23,7 @@ import com.welape.markio.model.closeTabs
 import com.welape.markio.model.cycle
 import com.welape.markio.model.editor
 import com.welape.markio.model.look
+import com.welape.markio.model.newDocFromClipboard
 import com.welape.markio.model.nth
 import com.welape.markio.model.reopenTab
 import com.welape.markio.model.step
@@ -81,8 +86,13 @@ class Act(val name: String, val key: Chord? = null, val need: Need = Need.Always
             Act("快速打开", ctrl(KeyEvent.KEYCODE_K)) { it.model.quick = "" },
             Act("命令", ctrl(KeyEvent.KEYCODE_P, isShift = true)) { it.model.quick = ">" },
             Act("新建文档", ctrl(KeyEvent.KEYCODE_N)) { it.model.newDoc() },
+            Act("从模板新建…") { it.model.showTemplatePicker = true },
+            Act("从剪贴板新建", ctrl(KeyEvent.KEYCODE_N, isShift = true)) { hands -> hands.activity?.let(hands.model::newDocFromClipboard) },
+            Act("随手记", ctrl(KeyEvent.KEYCODE_U, isShift = true)) { it.model.showQuickNote = true },
             Act("新建文件夹") { it.model.newFolder() },
             Act("今日笔记", ctrl(KeyEvent.KEYCODE_D, isShift = true)) { it.model.today() },
+            Act("日记月历…") { it.model.showCalendar = true },
+            Act("写作统计…") { it.model.showLibraryStats = true },
             Act("打开文件…", ctrl(KeyEvent.KEYCODE_O)) { it.model.picking = "" },
             Act("打开文件夹…", ctrl(KeyEvent.KEYCODE_O, isShift = true)) { it.model.isPickingFolder = true },
             Act("关掉标签", ctrl(KeyEvent.KEYCODE_W), Need.Doc) { hands -> with(hands.model) { val now = doc; if (isDesk && now != null) closeTabs(setOf(now)) else back() } },
@@ -109,7 +119,15 @@ class Act(val name: String, val key: Chord? = null, val need: Need = Need.Always
             Act("存", ctrl(KeyEvent.KEYCODE_S), Need.Editor) { hands -> hands.editor?.let { hands.model.finish(it::save) } },
             Act("另存为…", ctrl(KeyEvent.KEYCODE_S, isShift = true), Need.Editor) { hands -> hands.model.savingAs = hands.editor?.card?.file },
             Act("打印或存成 PDF", ctrl(KeyEvent.KEYCODE_E), Need.Modes) { hands -> hands.activity?.let { PagePrinter(hands.editor!!).print(it) } },
+            Act("导出 PDF…", need = Need.Modes) { it.editor?.let { one -> it.model.exportingPdf = one.doc } },
             Act("导出网页…", need = Need.Modes) { it.editor?.let { one -> it.model.exporting = one.doc } },
+            Act("中英文之间加空格", need = Need.Writing) { it.editor?.formatCjkSpacing() },
+            Act("纯文字粘贴", ctrl(KeyEvent.KEYCODE_V, isShift = true), Need.Here) { hands ->
+                val act = hands.activity ?: return@Act
+                hands.editor?.pasteSmart(act, plainOnly = true)
+            },
+            Act("拷贝微信公众号样式", need = Need.Editor) { hands -> hands.activity?.let { act -> hands.editor?.copyAsFormat(act, CopyFormat.WeChat) } },
+            Act("字数与阅读时间…", need = Need.Editor) { it.model.ask = AppModel.Ask.Stats },
             Act("以前的版本", ctrl(KeyEvent.KEYCODE_Y, isShift = true), Need.Editor) { it.model.ask = AppModel.Ask.History },
             Act("查找", ctrl(KeyEvent.KEYCODE_F), Need.Editor) { it.editor?.finding?.open(isReplacing = false) },
             Act("查找和替换", ctrl(KeyEvent.KEYCODE_F, isAlt = true), Need.Writing) { it.editor?.finding?.open(isReplacing = true) },

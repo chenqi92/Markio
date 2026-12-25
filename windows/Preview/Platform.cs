@@ -129,6 +129,38 @@ internal static class Platform
 
     public static Task Print(Window window, string title, string page) => File.WriteAllTextAsync(Path.Combine(root, "print.html"), page);
 
+    public static Task ExportPdf(Window window, string page, string outputFile) => File.WriteAllTextAsync(outputFile, page);
+
+    public static Task ConfigureJumpList() => Task.CompletedTask;
+
+    public static void SetAlwaysOnTop(Window window, bool alwaysOnTop, int width, int height)
+    {
+    }
+
+    public static Task SendMail(string subject, string body) => Task.CompletedTask;
+
+    public static void SyncTodoNotifications(IReadOnlyList<Todo> todos, bool enabled)
+    {
+    }
+
+    public static bool RegisterGlobalHotkey(Window window, string hotkeySpec, Action onTriggered) => false;
+
+    public static void UnregisterGlobalHotkey(Window window)
+    {
+    }
+
+    public static void ConfigureTray(
+        Window window,
+        bool enabled,
+        Action onOpen,
+        Action onQuickNote,
+        Action onToday,
+        Func<IReadOnlyList<(string Name, Action Open)>> recentProvider,
+        Action onSync,
+        Action onQuit)
+    {
+    }
+
     private static string[] InstalledFonts()
     {
         using var list = Process.Start(new ProcessStartInfo("fc-list", ": family") { RedirectStandardOutput = true })!;

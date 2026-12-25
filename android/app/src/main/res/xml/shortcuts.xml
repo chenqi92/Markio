@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="today"
+        android:enabled="true"
+        android:icon="@mipmap/icon"
+        android:shortcutShortLabel="@string/shortcut_today"
+        android:shortcutLongLabel="@string/shortcut_today">
+        <intent
+            android:action="com.welape.markio.ACTION_TODAY"
+            android:targetPackage="com.welape.markio"
+            android:targetClass="com.welape.markio.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="quick_note"
+        android:enabled="true"
+        android:icon="@mipmap/icon"
+        android:shortcutShortLabel="@string/shortcut_quick_note"
+        android:shortcutLongLabel="@string/shortcut_quick_note">
+        <intent
+            android:action="com.welape.markio.ACTION_QUICK_NOTE"
+            android:targetPackage="com.welape.markio"
+            android:targetClass="com.welape.markio.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="new_doc"
+        android:enabled="true"
+        android:icon="@mipmap/icon"
+        android:shortcutShortLabel="@string/shortcut_new_doc"
+        android:shortcutLongLabel="@string/shortcut_new_doc">
+        <intent
+            android:action="com.welape.markio.ACTION_NEW_DOC"
+            android:targetPackage="com.welape.markio"
+            android:targetClass="com.welape.markio.MainActivity" />
+    </shortcut>
+</shortcuts>

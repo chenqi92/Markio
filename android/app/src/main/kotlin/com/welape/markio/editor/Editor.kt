@@ -197,7 +197,7 @@ class Editor(val model: AppModel, opened: OpenedDoc, page: PageStyle) : Unfinish
 
     /** 上次折着的几节，数好哪里能折了再照着折。 */
     private var folding: List<Int> = emptyList()
-    val pictures = Pictures(model.library, opened.card, scope) { this.page.density }
+    val pictures = Pictures(model.library, opened.card, scope, { model.sight.allowedImageDomains }) { this.page.density }
     var surface: Surface? = null
         set(value) {
             field = value
@@ -224,6 +224,18 @@ class Editor(val model: AppModel, opened: OpenedDoc, page: PageStyle) : Unfinish
 
     /** 点了链接。 */
     var follow: (Goal) -> Unit = {}
+
+    /** 长按站内双链预览小卡片，不离开当前篇。 */
+    var previewGoal: (Goal) -> Unit = {}
+
+    /** 调出某一段的块级操作弹层。 */
+    var openBlockMenu: (Int) -> Unit = {}
+
+    /** 调出链接编辑框。 */
+    var editLink: (Int) -> Unit = {}
+
+    /** 调出图片宽度与外链放行设置。 */
+    var openImageOptions: (String, Int) -> Unit = { _, _ -> }
 
     /** 点了一张手写，要接着写。 */
     var write: (String) -> Unit = {}
@@ -296,7 +308,7 @@ class Editor(val model: AppModel, opened: OpenedDoc, page: PageStyle) : Unfinish
         scope.cancel()
     }
 
-    private val styler get() = Styler(page, { source, isOpen -> model.diagrams.state(source, page.skin, page.size / page.density, isOpen, drawn) }) { pictures.picture(it, page.width) }
+    private val styler get() = Styler(page, { source, isOpen -> model.diagrams.state(source, page.skin, page.size / page.density, isOpen, drawn) }) { target, reqPx -> pictures.picture(target, page.width, reqPx) }
 
     // region 从头摆好
 

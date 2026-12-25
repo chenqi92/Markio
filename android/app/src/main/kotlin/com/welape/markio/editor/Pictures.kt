@@ -27,7 +27,13 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** 一篇文档里用到的图。先占好地方，取来了再画上去。只在主线程上用。 */
-class Pictures(private val library: Library, private val card: DocCard, private val scope: CoroutineScope, private val density: () -> Float) {
+class Pictures(
+    private val library: Library,
+    private val card: DocCard,
+    private val scope: CoroutineScope,
+    private val allowedDomains: () -> Set<String> = { emptySet() },
+    private val density: () -> Float,
+) {
     /** 取来了是什么样子。大小是 dp：折叠屏内外两块屏的像素密度可以不一样。 */
     sealed interface Sight {
         val width: Float
@@ -52,6 +58,7 @@ class Pictures(private val library: Library, private val card: DocCard, private 
         data class Sized(val widthDp: Float, val heightDp: Float) : Slot
         data object Missing : Slot
         data class Later(val path: String) : Slot
+        data class RemoteGate(val host: String) : Slot
         class Ready(val sight: Sight, val arrivedAtMs: Long) : Slot
     }
 
@@ -60,6 +67,7 @@ class Pictures(private val library: Library, private val card: DocCard, private 
     private val slots = HashMap<String, Slot>()
     private val fetching = HashMap<String, Fetching>()
     private val fading = HashMap<String, Job>()
+    private val approvedRemotes = HashSet<String>()
     private val jobs = ArrayList<Job>()
 
     /** 要了的图都取来了，或者知道取不到。 */
@@ -98,25 +106,46 @@ class Pictures(private val library: Library, private val card: DocCard, private 
         for (target in matched) load(target)
     }
 
-    /** 一行里放得下多大就多大。原图比一行窄的不放大。 */
-    fun picture(target: String, width: Float): LineLook.Picture = when (val slot = slots[target]) {
-        is Slot.Ready -> {
-            val scale = min(density(), width / max(1f, slot.sight.width))
-            LineLook.Picture(target, width = round(slot.sight.width * scale), height = round(slot.sight.height * scale), isInk = slot.sight is Sight.Ink)
+    /** 一行里放得下多大就多大（若写法里指定了 `|300` 宽度则按该上限缩放）。原图比上限窄的不放大。 */
+    fun picture(target: String, width: Float, requestedWidthPx: Float? = null): LineLook.Picture {
+        val cap = if (requestedWidthPx != null && requestedWidthPx > 0f) min(width, requestedWidthPx) else width
+        return when (val slot = slots[target]) {
+            is Slot.Ready -> {
+                val scale = if (requestedWidthPx != null && requestedWidthPx > 0f) {
+                    cap / max(1f, slot.sight.width)
+                } else {
+                    min(density(), cap / max(1f, slot.sight.width))
+                }
+                LineLook.Picture(target, width = round(slot.sight.width * scale), height = round(slot.sight.height * scale), isInk = slot.sight is Sight.Ink)
+            }
+            is Slot.Sized -> {
+                val scale = if (requestedWidthPx != null && requestedWidthPx > 0f) {
+                    cap / max(1f, slot.widthDp)
+                } else {
+                    min(density(), cap / max(1f, slot.widthDp))
+                }
+                LineLook.Picture(target, width = round(slot.widthDp * scale), height = round(slot.heightDp * scale))
+            }
+            is Slot.Later -> {
+                val name = slot.path.substringAfterLast('/')
+                LineLook.Picture(target, width = width, height = round(LOW * density()), isLater = true, laterName = name, percent = percent(target))
+            }
+            is Slot.RemoteGate -> {
+                val label = if (target in fetching) "正在加载 ${slot.host}…" else "点一下加载外链图片（${slot.host}）"
+                LineLook.Picture(target, width = width, height = round(LOW * density()), isLater = true, laterName = label, percent = percent(target))
+            }
+            Slot.Missing -> LineLook.Picture(target)
+            Slot.Loading, null -> {
+                if (slot == null) load(target)
+                LineLook.Picture(target, width = cap, height = round(cap / 2))
+            }
         }
-        is Slot.Sized -> {
-            val scale = min(density(), width / max(1f, slot.widthDp))
-            LineLook.Picture(target, width = round(slot.widthDp * scale), height = round(slot.heightDp * scale))
-        }
-        is Slot.Later -> {
-            val name = slot.path.substringAfterLast('/')
-            LineLook.Picture(target, width = width, height = round(LOW * density()), isLater = true, laterName = name, percent = percent(target))
-        }
-        Slot.Missing -> LineLook.Picture(target)
-        Slot.Loading, null -> {
-            if (slot == null) load(target)
-            LineLook.Picture(target, width = width, height = round(width / 2))
-        }
+    }
+
+    fun allowAndReloadDomain(host: String) {
+        val clean = host.lowercase()
+        val matching = slots.entries.mapNotNull { (k, v) -> if (v is Slot.RemoteGate && v.host == clean) k else null }
+        for (target in matching) load(target)
     }
 
     /** 文件在别处换过了，下次用到时重新取。 */
@@ -126,10 +155,29 @@ class Pictures(private val library: Library, private val card: DocCard, private 
         slots.entries.removeAll { (key, value) -> value != Slot.Loading && value !is Slot.Sized && key !in fetching }
     }
 
-    /** 点开了才取的，现在就取，再点一次就不取了。 */
+    /** 点开了才取的（未下载附件或外链图片门禁），现在就取，再点一次就不取了。 */
     fun toggleFetch(target: String, onTrouble: (String) -> Unit) {
         fetching[target]?.let { running ->
             running.job.cancel()
+            return
+        }
+        if (slots[target] is Slot.RemoteGate) {
+            approvedRemotes += target
+            val id = UUID.randomUUID()
+            val job = scope.launch(Dispatchers.Main) {
+                val next = try {
+                    fetchRemoteSlot(target)
+                } catch (_: CancellationException) {
+                    Slot.RemoteGate(remoteHost(target) ?: "外链")
+                } catch (err: Exception) {
+                    onTrouble(err.message ?: "外链图片没取下来")
+                    Slot.RemoteGate(remoteHost(target) ?: "外链")
+                }
+                if (fetching[target]?.id == id) fetching.remove(target)
+                install(next, target)
+            }
+            fetching[target] = Fetching(Fetched(0L, null), id, job)
+            onArrive(target)
             return
         }
         val path = later(target) ?: return
@@ -185,9 +233,42 @@ class Pictures(private val library: Library, private val card: DocCard, private 
         }
     }
 
+    private fun remoteHost(target: String): String? =
+        runCatching { java.net.URI(target).host?.lowercase() }.getOrNull()?.takeIf { it.isNotEmpty() }
+
+    private suspend fun fetchRemoteSlot(target: String): Slot {
+        val bytes = withContext(Dispatchers.IO) {
+            val conn = (java.net.URI(target).toURL().openConnection() as java.net.HttpURLConnection).apply {
+                connectTimeout = 10_000
+                readTimeout = 15_000
+                instanceFollowRedirects = true
+            }
+            try {
+                if (conn.responseCode !in 200..299) throw IOException("HTTP ${conn.responseCode}")
+                conn.inputStream.use { it.readBytes() }
+            } finally {
+                conn.disconnect()
+            }
+        }
+        val isSvg = target.substringBefore('?').endsWith(".svg", ignoreCase = true)
+        com.welape.markio.library.ImageSize.of(bytes)?.let { (pxW, pxH) ->
+            val (dpW, dpH) = naturalDpSize(pxW, pxH, isSvg)
+            slots[target] = Slot.Sized(dpW, dpH)
+            onArrive(target)
+        }
+        return read(target.substringBefore('?'), bytes)?.let { Slot.Ready(it, android.os.SystemClock.uptimeMillis()) } ?: Slot.Missing
+    }
+
     private suspend fun findSlot(target: String): Slot {
-        // 站外的图不去取：打开一篇文档不该让别人的网站知道。
-        if ("://" in target) return Slot.Missing
+        // 站外的图默认不去取（保护隐私）；点过一次或该域名已放行才去取。
+        if ("://" in target) {
+            if (!target.startsWith("https://", true) && !target.startsWith("http://", true)) return Slot.Missing
+            val host = remoteHost(target) ?: return Slot.Missing
+            if (target !in approvedRemotes && host !in allowedDomains()) {
+                return Slot.RemoteGate(host)
+            }
+            return runCatching { fetchRemoteSlot(target) }.getOrElse { Slot.Missing }
+        }
         val path = try {
             library.locate(target, card.id)
         } catch (stop: CancellationException) {

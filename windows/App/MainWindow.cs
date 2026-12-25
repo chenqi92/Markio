@@ -22,7 +22,7 @@ internal sealed partial class MainWindow : Window
     private readonly Grid root = new();
     private readonly Border grip = new() { Height = Bar.Tall, VerticalAlignment = VerticalAlignment.Top, Background = Worn.Brush(Tone.White.Faded(0)) };
     private Desk? desk;
-    private bool isAsking, isLeft;
+    private bool isAsking, isLeft, forceQuit;
 
     /// <summary>没有缩到任务栏里。</summary>
     private bool isSeen = true;
@@ -159,7 +159,51 @@ internal sealed partial class MainWindow : Window
             _ = model.Attempt(() => assistant.Serving.Begin(library));
             assistant.Sensing.Begin(library);
         }
+        _ = Platform.ConfigureJumpList();
+        RefreshSystemIntegrations();
+        model.Changed += SyncTodoReminders;
+        SyncTodoReminders();
         MarkioApp.Inbox.Listen(() => DispatcherQueue.TryEnqueue(() => _ = model.Attempt(Receive)));
+    }
+
+    public void RefreshSystemIntegrations()
+    {
+        if (first is not null) return;
+        _ = Platform.RegisterGlobalHotkey(this, memory.GlobalHotkey, () => DispatcherQueue.TryEnqueue(() => QuickNoteWindow.ToggleOrShow(model)));
+        Platform.ConfigureTray(
+            this,
+            memory.TrayEnabled,
+            onOpen: () => DispatcherQueue.TryEnqueue(Come),
+            onQuickNote: () => DispatcherQueue.TryEnqueue(() => QuickNoteWindow.ToggleOrShow(model)),
+            onToday: () => DispatcherQueue.TryEnqueue(() =>
+            {
+                Come();
+                _ = model.Attempt(model.Today);
+            }),
+            recentProvider: () => [.. model.Docs.Take(5).Select(card => (card.Name, (Action)(() => DispatcherQueue.TryEnqueue(() =>
+            {
+                Come();
+                model.Show(card.Id);
+            }))))],
+            onSync: () => DispatcherQueue.TryEnqueue(() =>
+            {
+                foreach (var p in model.Places.Where(p => p.Origin.IsRemote)) model.Run(() => model.Library.Refresh(p.Id));
+            }),
+            onQuit: () => DispatcherQueue.TryEnqueue(() =>
+            {
+                forceQuit = true;
+                Quit();
+            }));
+    }
+
+    private void SyncTodoReminders()
+    {
+        if (!memory.TodoNotificationsEnabled) return;
+        _ = model.Attempt(async () =>
+        {
+            var todos = await model.Library.Todos();
+            Platform.SyncTodoNotifications(todos, memory.TodoNotificationsEnabled);
+        });
     }
 
     private async Task Receive()
@@ -168,7 +212,25 @@ internal sealed partial class MainWindow : Window
         desk?.Rest();
         foreach (var file in MarkioApp.Inbox.Take())
         {
-            if (ConnectLink.Parse(file) is { } connect)
+            if (file.Equals("markio:jump-today", StringComparison.OrdinalIgnoreCase))
+            {
+                Come();
+                await model.Today();
+            }
+            else if (file.Equals("markio:jump-quick", StringComparison.OrdinalIgnoreCase))
+            {
+                QuickNoteWindow.ToggleOrShow(model);
+            }
+            else if (file.Equals("markio:jump-new", StringComparison.OrdinalIgnoreCase))
+            {
+                Come();
+                await model.NewDoc();
+            }
+            else if (file.StartsWith("markio:complete-todo:", StringComparison.OrdinalIgnoreCase))
+            {
+                await CompleteTodoFromNotification(file["markio:complete-todo:".Length..]);
+            }
+            else if (ConnectLink.Parse(file) is { } connect)
             {
                 if (root.XamlRoot is { } xamlRoot) await RemoteDialog.Show(xamlRoot, model, connect);
             }
@@ -176,6 +238,18 @@ internal sealed partial class MainWindow : Window
             {
                 await model.Open(file);
             }
+        }
+    }
+
+    private async Task CompleteTodoFromNotification(string payload)
+    {
+        var colon = payload.LastIndexOf(':');
+        if (colon <= 0 || !int.TryParse(payload[(colon + 1)..], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var mark)) return;
+        var rawId = payload[..colon];
+        var todos = await model.Library.Todos();
+        if (todos.FirstOrDefault(t => t.Mark == mark && t.Card.Id.ToString() == rawId) is { } matched)
+        {
+            await model.Complete(matched);
         }
     }
 
@@ -321,7 +395,8 @@ internal sealed partial class MainWindow : Window
     {
         // 在里面换了主题，关掉以后已经是另一张纸了，光标要自己放回去。
         var wasWriting = desk?.IsWriting == true;
-        await SettingsDialog.Show(root.XamlRoot, model, wardrobe, adder, isAboutModels);
+        await SettingsDialog.Show(root.XamlRoot, model, wardrobe, adder, isAboutModels, (first ?? this).RefreshSystemIntegrations);
+        (first ?? this).RefreshSystemIntegrations();
         if (wasWriting) desk?.Write();
     });
 
@@ -363,9 +438,9 @@ internal sealed partial class MainWindow : Window
         {
             isAsking = false;
         }
-        if (others.Count > 0)
+        if (others.Count > 0 || (memory.TrayEnabled && !forceQuit))
         {
-            // 别的窗口里还写着字，资料库不能关。
+            // 别的窗口里还写着字，或者开了托盘常驻：先收进后台，资料库还开着。默认关着托盘常驻时直接真退出。
             isHidden = true;
             Platform.Hide(this);
             return;
@@ -373,6 +448,9 @@ internal sealed partial class MainWindow : Window
         IsLeaving = true;
         MarkioApp.Leaving();
         NetworkChange.NetworkAddressChanged -= Connected;
+        model.Changed -= SyncTodoReminders;
+        Platform.UnregisterGlobalHotkey(this);
+        Platform.ConfigureTray(this, false, () => { }, () => { }, () => { }, () => [], () => { }, () => { });
         try
         {
             KeepPlace();

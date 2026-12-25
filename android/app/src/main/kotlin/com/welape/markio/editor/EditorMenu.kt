@@ -17,6 +17,7 @@ import com.welape.markio.design.Use
 import com.welape.markio.design.Voice
 import com.welape.markio.design.Words
 import com.welape.markio.design.style
+import com.welape.markio.library.CopyFormat
 import com.welape.markio.model.AppModel
 import com.welape.markio.model.Where
 import com.welape.markio.model.setReadOnly
@@ -39,10 +40,19 @@ internal fun EditorMenu(
         when (inside) {
             "行" -> return@DropdownMenu LineChoices(editor, close)
             "编码" -> { EncodingChoices(editor, close); Split(); NewlineChoices(editor, close); return@DropdownMenu }
+            "拷贝为" -> {
+                Choice("拷贝 Markdown", Glyph.Copy, act = then { editor.copyAsFormat(context, CopyFormat.Markdown) })
+                Choice("拷贝带样式文本", Glyph.Text, act = then { editor.copyAsFormat(context, CopyFormat.RichText) })
+                Choice("拷贝 HTML", Glyph.Code, act = then { editor.copyAsFormat(context, CopyFormat.Html) })
+                Choice("拷贝纯文字", Glyph.Menu, act = then { editor.copyAsFormat(context, CopyFormat.PlainText) })
+                Choice("拷贝微信公众号样式", Glyph.Share, act = then { editor.copyAsFormat(context, CopyFormat.WeChat) })
+                return@DropdownMenu
+            }
         }
         if (!editor.isLocked && !editor.card.isLoose && editor.card.isDoc) {
             Choice("手写", Glyph.Pen, act = then(ink))
             Choice("插入图片", Glyph.Image, act = then(pick))
+            Choice("插入属性查询…", Glyph.Filter, act = then { editor.model.ask = AppModel.Ask.QueryBuilder })
             Split()
         }
         if (isNarrow) for (mode in editor.modes) if (mode != ViewMode.Both && mode != editor.mode) Choice(if (mode == ViewMode.Code) "看源码" else "看排版", if (mode == ViewMode.Code) Glyph.Code else Glyph.Text, act = then { editor.turn(mode) })
@@ -50,6 +60,8 @@ internal fun EditorMenu(
         if (!editor.isLocked) Choice("查找和替换", Glyph.Replace, act = then { editor.finding.open(isReplacing = true) })
         Choice("跳到第几行…", Glyph.Forward, act = then(line))
         if (editor.heading >= 0 && !editor.isLocked) Choice("改标题，链接跟着改…", Glyph.Heading, act = then { editor.model.ask = AppModel.Ask.Retitle })
+        if (!editor.isLocked) Choice("中英文之间加空格", Glyph.Text, act = then(editor::formatCjkSpacing))
+        if (!editor.isLocked) Choice("这一段…", Glyph.Menu, act = then { editor.openBlockMenu(editor.selection.start) })
         if (!editor.isLocked) Choice("行…", Glyph.Text) { inside = "行" }
         if (editor.mode != ViewMode.Code) Choice("专注", Glyph.Focus, isOn = sight.isFocusing, act = then(editor.model::focus))
         if (editor.mode != ViewMode.Page) {
@@ -59,19 +71,27 @@ internal fun EditorMenu(
         }
         Choice("${editor.coding.encoding.title}，${editor.coding.newline.title}…", Glyph.Encoding) { inside = "编码" }
         Split()
+        Choice("拷贝为…", Glyph.Copy) { inside = "拷贝为" }
         Choice("分享原文", Glyph.Share, act = then {
             val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, Secrets.strip(editor.draft.text)).putExtra(Intent.EXTRA_SUBJECT, editor.card.name)
             context.startActivity(Intent.createChooser(send, null))
         })
+        Choice("发邮件…", Glyph.Mail, act = then { editor.sendByMail(context) })
+        Choice("加到日程或提醒…", Glyph.Bell, act = then { editor.addToSystemReminder(context) })
         val card = editor.card
         if (card.isDoc && !card.isLoose) Choice("带走一份…", Glyph.Pack, act = then { editor.model.handOff(listOf(Where(card.place, card.path))) })
         if (editor.modes.size > 1) Choice("导出网页…", Glyph.Out, act = then { editor.model.exporting = editor.doc })
+        if (editor.modes.size > 1) Choice("导出 PDF…", Glyph.Doc, act = then { editor.model.exportingPdf = editor.doc })
         if (editor.modes.size > 1) Choice("打印或存成 PDF", Glyph.Print, act = then { PagePrinter(editor).print(context) })
+        Choice("字数与阅读时间…", Glyph.Chart, act = then { editor.model.ask = AppModel.Ask.Stats })
         if (!sight.savesItself && !editor.isLocked) Choice("存", Glyph.Check, act = then { editor.model.finish(editor::save) })
         Choice("以前的版本", Glyph.History, act = then(history))
         Choice("另存为…", Glyph.OpenFile, act = then { editor.model.savingAs = editor.card.file })
         // 别处的一个文件，只管写，不管它叫什么、放在哪里。
         if (editor.isLocked || editor.card.isLoose) return@DropdownMenu
+        if (editor.model.writable.size > 1) {
+            Choice("移到别的来源…", Glyph.Move, act = then { editor.model.movingAcross = listOf(card.id) })
+        }
         Choice("改名", Glyph.Edit, act = then(rename))
         Split()
         Choice("删除", Glyph.Bin, Use.Bad, act = then { editor.model.trash(editor.card) })

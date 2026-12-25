@@ -96,6 +96,7 @@ fun PlaceChoices(model: AppModel, place: Place, close: () -> Unit) {
     ).joinToString("\n")
     if (now.isNotEmpty()) Line(now, Use.Ink2)
     Choice("现在同步", Glyph.Sync) { close(); model.run { model.library.refresh(place.id) } }
+    Choice("盘点附件…", Glyph.Paperclip) { close(); model.attachmentsPlace = place.id }
     if (place.origin.isRemote) {
         Choice("同步设置与记录…", Glyph.Filter) { close(); model.placing = PlaceTask.Settings(place) }
     } else {

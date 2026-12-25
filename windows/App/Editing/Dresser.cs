@@ -106,6 +106,7 @@ internal sealed class Dresser(RichEditTextDocument document)
         format.Spacing = (float)(look.Spacing * Point);
         format.Italic = look.IsLeaning ? FormatEffect.On : FormatEffect.Off;
         format.Strikethrough = look.IsStruck ? FormatEffect.On : FormatEffect.Off;
+        format.Underline = look.IsUnderlined ? UnderlineType.Single : UnderlineType.None;
         format.Hidden = look.IsHidden ? FormatEffect.On : FormatEffect.Off;
         // 同一个字，中文、日文的写法不一样，要说清楚。
         format.LanguageTag = "zh-CN";

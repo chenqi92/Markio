@@ -24,7 +24,23 @@ internal sealed partial class FormatRow : StackPanel
         var headings = Button(Glyph.Heading, "标题", () => { });
         headings.Click += (_, _) => Menus.Of([.. Acts.Headings.Select(Item)]).ShowAt(headings, new FlyoutShowOptions { Placement = FlyoutPlacementMode.BottomEdgeAlignedLeft });
         all.Add((Acts.Headings[0], headings));
-        foreach (var act in Acts.Inks.Concat(Acts.Blocks).Concat(Acts.Extras).Concat(Acts.Inserts)) all.Add((act, Button(act.Glyph!, act.Tip, () => Do(act))));
+        foreach (var act in Acts.Inks.Concat(Acts.Blocks).Concat(Acts.Extras).Concat(Acts.Inserts))
+        {
+            if (act.Name == "表格")
+            {
+                var tableBtn = Button(act.Glyph!, act.Tip, () => { });
+                tableBtn.Click += (_, _) => Editing.TableGridFlyout.Show(tableBtn, (r, c) =>
+                {
+                    hands.InsertTable(r, c);
+                    back();
+                });
+                all.Add((act, tableBtn));
+            }
+            else
+            {
+                all.Add((act, Button(act.Glyph!, act.Tip, () => Do(act))));
+            }
+        }
         more = Button(Glyph.More, "更多格式", () => { });
         more.Click += (_, _) => Menus.Of([.. all.Skip(shown).SelectMany(one => one.Act == Acts.Headings[0] ? Acts.Headings.Select(Item) : [Item(one.Act)])]).ShowAt(more, new FlyoutShowOptions { Placement = FlyoutPlacementMode.BottomEdgeAlignedRight });
         foreach (var (_, button) in all) Children.Add(button);

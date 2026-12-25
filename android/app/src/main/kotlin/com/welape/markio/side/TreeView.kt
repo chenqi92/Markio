@@ -77,6 +77,7 @@ import com.welape.markio.design.Voice
 import com.welape.markio.design.Words
 import com.welape.markio.design.look
 import com.welape.markio.design.style
+import com.welape.markio.docs.DocColorDot
 import com.welape.markio.docs.FileMenu
 import com.welape.markio.docs.FolderChoices
 import com.welape.markio.docs.NameRow
@@ -326,7 +327,12 @@ private fun TreeLine(model: AppModel, row: Line, drag: Dragging, focus: () -> Un
     ) { use ->
         when (row) {
             is Line.Source -> PlaceMark(model.status[row.place.id], use)
-            is Line.File -> if (row.node.isAway || row.node.isLater) Icon(Glyph.Get, Modifier.semantics { contentDescription = "还没下载" }, use, 16.dp)
+            is Line.File -> {
+                val docCard = if (row.node.kind == FileNode.Kind.DOC) model.docs.firstOrNull { it.place == row.own.place && it.path == row.own.path } else null
+                DocColorDot(docCard?.color)
+                if (docCard?.isPinned == true) Icon(Glyph.Pin, use = Use.Accent, size = 14.dp)
+                if (row.node.isAway || row.node.isLater) Icon(Glyph.Get, Modifier.semantics { contentDescription = "还没下载" }, use, 16.dp)
+            }
             is Line.Starred -> if (row.name in tree.twins) Whereabouts(row.star.path.substringBeforeLast('/', "").substringAfterLast('/'), use)
             is Line.Seen -> if (row.name in tree.twins && row.one.place != null) Whereabouts(row.one.path.substringBeforeLast('/', "").substringAfterLast('/'), use)
             else -> Unit

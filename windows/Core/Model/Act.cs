@@ -6,17 +6,17 @@ namespace Markio;
 /// <summary>能做的事，一件一个。</summary>
 public enum Does
 {
-    NewDoc, Today, NewFolder, OpenFile, OpenFolder,
-    Save, SaveAs, Export, HandOff, History, Print, RenameDoc, Retitle,
-    Undo, Redo, Find, Replace, FindNext, FindBefore, PickHits,
+    NewDoc, Today, FromTemplate, FromClipboard, QuickNote, NewFolder, OpenFile, OpenFolder,
+    Save, SaveAs, Export, ExportPdf, SendMail, DocStats, CopyRich, CopyHtml, CopyPlain, CopyWeChat, HandOff, History, Print, RenameDoc, Retitle,
+    Undo, Redo, PastePlain, CjkSpacing, Find, Replace, FindNext, FindBefore, PickHits,
     Quick, Commands, GoLine, GoSection, Back, Ahead,
     NewWindow, Apart, CloseTab, ReopenTab, CloseRest, CloseAll, NextUsed, LastUsed, LeftTab, RightTab, Tab,
-    Shelf, Files, FindAll, ReplaceAll, Tags, Todos, Bin, Settings,
+    Shelf, Calendar, PinTodoWindow, LibraryStats, Files, FindAll, ReplaceAll, Tags, Todos, Bin, Settings,
     Side, Outline, Focus, Wrap, Blanks, ZoomIn, ZoomOut, ZoomBack,
     Source, Both, Page,
     NextSame, AllSame, CaretAbove, CaretBelow, SplitCarets, Tool, DropMarked, KeepMarked,
     Fold, FoldAll, UnfoldAll, Bookmark, NextBookmark, LastBookmark, ForgetBookmarks,
-    Format, Picture, Ink,
+    Format, Underline, QueryBuilder, Picture, Ink,
     Chat, Task,
 }
 
@@ -92,20 +92,27 @@ public static class Acts
 
     public static readonly IReadOnlyList<Act> Make =
     [
-        Of("新建文档", Does.NewDoc, "Ctrl+N", glyph: Glyph.Add), Of("今日笔记", Does.Today, "Ctrl+Shift+D", glyph: Glyph.Today), Of("新建文件夹", Does.NewFolder, glyph: Glyph.Folder),
+        Of("新建文档", Does.NewDoc, "Ctrl+N", glyph: Glyph.Add), Of("今日笔记", Does.Today, "Ctrl+Shift+D", glyph: Glyph.Today),
+        Of("从模板新建…", Does.FromTemplate, glyph: Glyph.Doc), Of("从剪贴板新建", Does.FromClipboard, "Ctrl+Shift+B", glyph: Glyph.Copy),
+        Of("随手记", Does.QuickNote, "Ctrl+Shift+U", glyph: Glyph.Flash), Of("新建文件夹", Does.NewFolder, glyph: Glyph.Folder),
         Of("打开文件…", Does.OpenFile, "Ctrl+O"), Of("打开文件夹…", Does.OpenFolder, "Ctrl+Shift+O"),
     ];
 
     public static readonly IReadOnlyList<Act> Doc =
     [
         Of("存", Does.Save, "Ctrl+S", Need.Editor), Of("另存为…", Does.SaveAs, "Ctrl+Shift+S", Need.Editor), Of("导出网页…", Does.Export, "Ctrl+E", Need.Editor, glyph: Glyph.Share),
-        Of("打印或存成 PDF", Does.Print, need: Need.Editor, glyph: Glyph.Print), Of("带走一份…", Does.HandOff, need: Need.Tab, glyph: Glyph.Share), Of("以前的版本", Does.History, "Ctrl+Shift+Y", Need.Editor, glyph: Glyph.History),
+        Of("直接导出 PDF…", Does.ExportPdf, need: Need.Editor, glyph: Glyph.Print), Of("打印或存成 PDF", Does.Print, need: Need.Editor, glyph: Glyph.Print),
+        Of("发邮件", Does.SendMail, need: Need.Editor, glyph: Glyph.Mail), Of("字数统计", Does.DocStats, need: Need.Editor, glyph: Glyph.Chart),
+        Of("拷成带样式", Does.CopyRich, need: Need.Editor, glyph: Glyph.Copy), Of("拷成 HTML", Does.CopyHtml, need: Need.Editor, glyph: Glyph.Code),
+        Of("拷成纯文字", Does.CopyPlain, need: Need.Editor, glyph: Glyph.Lines), Of("拷成微信公众号", Does.CopyWeChat, need: Need.Editor, glyph: Glyph.Share),
+        Of("带走一份…", Does.HandOff, need: Need.Tab, glyph: Glyph.Share), Of("以前的版本", Does.History, "Ctrl+Shift+Y", Need.Editor, glyph: Glyph.History),
         Of("改名", Does.RenameDoc, need: Need.Writing, glyph: Glyph.Edit), Of("改这一节的标题…", Does.Retitle, need: Need.Page, glyph: Glyph.Heading),
     ];
 
     public static readonly IReadOnlyList<Act> Edit =
     [
         Of("撤销", Does.Undo, "Ctrl+Z", Need.Writing, Reaches.Text, glyph: Glyph.Undo), Of("重做", Does.Redo, "Ctrl+Y", Need.Writing, Reaches.Text, glyph: Glyph.Redo, also: "Ctrl+Shift+Z"),
+        Of("只贴纯文字", Does.PastePlain, "Ctrl+Shift+V", Need.Writing, Reaches.Text), Of("中英文之间加空格", Does.CjkSpacing, need: Need.Writing, glyph: Glyph.Lines),
         Of("在这一篇里查找", Does.Find, "Ctrl+F", Need.Editor, glyph: Glyph.Search), Of("在这一篇里替换", Does.Replace, "Ctrl+H", Need.Writing),
         Of("下一处", Does.FindNext, "F3", Need.Editor), Of("上一处", Does.FindBefore, "Shift+F3", Need.Editor), Of("找到的都选上", Does.PickHits, need: Need.Hits),
     ];
@@ -130,7 +137,9 @@ public static class Acts
 
     public static readonly IReadOnlyList<Act> Places =
     [
-        Of("书架", Does.Shelf, glyph: Glyph.Shelf), Of("文件树", Does.Files, "Ctrl+Shift+E", glyph: Glyph.Folder), Of("在全部文件里查找", Does.FindAll, "Ctrl+Shift+F", glyph: Glyph.Search), Of("在全部文件里替换", Does.ReplaceAll),
+        Of("书架", Does.Shelf, glyph: Glyph.Shelf), Of("日记月历", Does.Calendar, glyph: Glyph.Today),
+        Of("钉在角上的待办", Does.PinTodoWindow, glyph: Glyph.Pin), Of("资料库统计", Does.LibraryStats, glyph: Glyph.Chart),
+        Of("文件树", Does.Files, "Ctrl+Shift+E", glyph: Glyph.Folder), Of("在全部文件里查找", Does.FindAll, "Ctrl+Shift+F", glyph: Glyph.Search), Of("在全部文件里替换", Does.ReplaceAll),
         Of("全部标签", Does.Tags, glyph: Glyph.Tag), Of("全部待办", Does.Todos, glyph: Glyph.Todo), Of("回收站", Does.Bin, glyph: Glyph.Bin), Of("设置", Does.Settings, "Ctrl+,", glyph: Glyph.Settings),
     ];
 
@@ -184,12 +193,20 @@ public static class Acts
 
     public static readonly IReadOnlyList<Act> Headings =
     [
-        Shape("正文", Glyph.Menu, TextKey.Body, "Alt+Shift+0"), Shape("大标题", Glyph.Heading, TextKey.Heading(1), "Alt+Shift+1", "dabiaoti dbt h1 title"), Shape("标题", Glyph.Heading, TextKey.Heading(2), "Alt+Shift+2", "biaoti bt h2 heading"), Shape("小标题", Glyph.Heading, TextKey.Heading(3), "Alt+Shift+3", "xiaobiaoti xbt h3"),
+        Shape("正文", Glyph.Menu, TextKey.Body, "Alt+Shift+0"),
+        Shape("大标题", Glyph.Heading, TextKey.Heading(1), "Alt+Shift+1", "dabiaoti dbt h1 title"),
+        Shape("标题", Glyph.Heading, TextKey.Heading(2), "Alt+Shift+2", "biaoti bt h2 heading"),
+        Shape("小标题", Glyph.Heading, TextKey.Heading(3), "Alt+Shift+3", "xiaobiaoti xbt h3"),
+        Shape("四级标题", Glyph.Heading, TextKey.Heading(4), "Alt+Shift+4", "sijibiaoti h4"),
+        Shape("五级标题", Glyph.Heading, TextKey.Heading(5), "Alt+Shift+5", "wujibiaoti h5"),
+        Shape("六级标题", Glyph.Heading, TextKey.Heading(6), "Alt+Shift+6", "liujibiaoti h6"),
     ];
 
     public static readonly IReadOnlyList<Act> Inks =
     [
-        Shape("加粗", Glyph.Bold, TextKey.Strong, "Ctrl+B"), Shape("强调", Glyph.Italic, TextKey.Emphasis, "Ctrl+I"), Shape("划重点", Glyph.Mark, TextKey.Highlight, "Ctrl+Shift+H"),
+        Shape("加粗", Glyph.Bold, TextKey.Strong, "Ctrl+B"), Shape("强调", Glyph.Italic, TextKey.Emphasis, "Ctrl+I"),
+        Of("下划线", Does.Underline, "Ctrl+U", Need.Page, Reaches.Text, glyph: Glyph.Underline) with { Aliases = "xiahuaxian xhx u underline" },
+        Shape("划重点", Glyph.Mark, TextKey.Highlight, "Ctrl+Shift+H"),
         Shape("删除线", Glyph.Strike, TextKey.Strike, "Ctrl+Shift+X"), Shape("代码", Glyph.Code, TextKey.Code, "Ctrl+`"), Shape("链接", Glyph.Link, TextKey.Link, "Ctrl+L"),
     ];
 
@@ -212,7 +229,9 @@ public static class Acts
     /// <summary>不是一段文字，要另外去挑、去画的。</summary>
     public static readonly IReadOnlyList<Act> Extras =
     [
-        Of("图片", Does.Picture, need: Need.Page, glyph: Glyph.Image) with { Aliases = "tupian tp image picture" }, Of("手写", Does.Ink, need: Need.Page, glyph: Glyph.InkPen) with { Aliases = "shouxie sx ink draw" },
+        Of("图片", Does.Picture, need: Need.Page, glyph: Glyph.Image) with { Aliases = "tupian tp image picture" },
+        Of("手写", Does.Ink, need: Need.Page, glyph: Glyph.InkPen) with { Aliases = "shouxie sx ink draw" },
+        Of("查询", Does.QueryBuilder, need: Need.Page, glyph: Glyph.Filter) with { Aliases = "chaxun cx query view" },
     ];
 
     /// <summary>行首打 <c>/</c> 时列出来的。</summary>

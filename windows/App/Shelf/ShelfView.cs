@@ -12,12 +12,12 @@ internal sealed partial class ShelfView : IPane
 {
     private readonly AppModel model;
     private readonly AddPlace adder;
-    private readonly Flat add;
+    private readonly Flat timelineBtn, statsBtn, add;
     private readonly Grid body = new() { Background = Worn.Brush(Use.Page) };
     private readonly StackPanel column = new() { Margin = new Thickness(0, 12, 0, 48) };
     private readonly StackPanel side = new() { Spacing = 34 };
     private readonly Grid line = Make.Line("*,300", 56);
-    private readonly Part shelves = new(), needs = new(), recent = new(), sources = new();
+    private readonly Part shelves = new(), timeline = new(), needs = new(), recent = new(), sources = new();
     private bool? isWide;
     private double width;
     private bool showsAll;
@@ -28,8 +28,13 @@ internal sealed partial class ShelfView : IPane
     public ShelfView(AppModel model, AddPlace adder)
     {
         (this.model, this.adder) = (model, adder);
+        timelineBtn = Flat.Icon(Glyph.History, "时间线", () => model.ShelfTimeline = !model.ShelfTimeline);
+        statsBtn = Flat.Icon(Glyph.Chart, "资料库统计", () =>
+        {
+            if (body.XamlRoot is { } root) _ = model.Attempt(() => StatsViews.ShowLibraryStats(root, model));
+        });
         add = Flat.Icon(Glyph.Add, Acts.One(Does.NewDoc).Tip, () => _ = model.Attempt(model.NewDoc));
-        Bar = new Bar("书架", add);
+        Bar = new Bar("书架", timelineBtn, statsBtn, add);
         body.Children.Add(Rows.Scroll(column));
         body.SizeChanged += (_, args) =>
         {
@@ -50,8 +55,20 @@ internal sealed partial class ShelfView : IPane
     private void Build()
     {
         add.Visibility = model.CanCreate(Section.Shelf.It) ? Visibility.Visible : Visibility.Collapsed;
+        Bar.Title = model.ShelfTimeline ? "时间线" : "书架";
+        timelineBtn.Background = Worn.Brush(model.ShelfTimeline ? Use.Wash : Tone.White.Faded(0));
         if (width <= 0 || !model.IsLoaded) return;
         var margin = width < 520 ? 20.0 : 36;
+        if (model.ShelfTimeline)
+        {
+            isWide = null;
+            foreach (var panel in (Panel[])[column, line, side]) panel.Children.Clear();
+            timeline.Margin = new Thickness(margin, 8, margin, 0);
+            column.Children.Add(timeline);
+            Values<DocCard> allDocs = [.. model.Docs];
+            timeline.Show((width, allDocs), TimelineView);
+            return;
+        }
         Lay(width >= 760, margin);
         Values<Book> books = [.. model.Books];
         Values<Place> places = [.. model.Places];
@@ -253,5 +270,41 @@ internal sealed partial class ShelfView : IPane
             rows.Add(row);
         }
         return Make.Column(0, [Make.Section("来源").With(it => it.Margin = new Thickness(0, 0, 0, 6)), .. rows]);
+    }
+
+    /// <summary>时间线看法：按天排全部文档，左边一条日期。</summary>
+    private StackPanel TimelineView()
+    {
+        var stack = Make.Column(18);
+        if (model.Docs.Count == 0)
+        {
+            stack.Children.Add(Make.Empty(Glyph.Doc, "还没有文档").With(e => (FrameworkElement)e).With(e => e.Margin = new Thickness(0, 64, 0, 0)));
+            return stack;
+        }
+        var byDay = model.Docs
+            .OrderByDescending(d => d.Modified)
+            .GroupBy(d => d.Modified.ToLocalTime().ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture));
+
+        foreach (var group in byDay)
+        {
+            var dateLabel = Make.Digits(group.Key, 13, Use.Ink2).With(t => (t.VerticalAlignment, t.Margin) = (VerticalAlignment.Top, new Thickness(0, 12, 0, 0)));
+            var dayList = Make.Column(0);
+            var first = true;
+            foreach (var card in group)
+            {
+                if (!first) dayList.Children.Add(Make.Hairline());
+                first = false;
+                dayList.Children.Add(DocRows.Line(model, card, showsExcerpt: width >= 640));
+            }
+            var rail = new Border
+            {
+                Child = dayList,
+                BorderBrush = Worn.Brush(Use.Line),
+                BorderThickness = new Thickness(1.5, 0, 0, 0),
+                Padding = new Thickness(18, 0, 0, 0),
+            };
+            stack.Children.Add(Make.Line(width >= 560 ? "104,*" : "84,*", 12, dateLabel, rail));
+        }
+        return stack;
     }
 }

@@ -23,6 +23,20 @@ public sealed class SavedMemory : IMemory
         public bool ShowsOutline { get; init; }
         public double Split { get; init; } = 0.5;
         public Chat.Talking Talking { get; init; } = new();
+        public bool SmartQuotes { get; init; }
+        public bool ShowsSelectionBar { get; init; } = true;
+        public bool TrayEnabled { get; init; }
+        public string GlobalHotkey { get; init; } = "";
+        public string[] AllowedImageDomains { get; init; } = [];
+        public string DailyFolder { get; init; } = "日记";
+        public string DailyFormat { get; init; } = "YYYY-MM-DD";
+        public string DailyTemplate { get; init; } = "日记.md";
+        public string QuickNoteDraft { get; init; } = "";
+        public bool TodoNotificationsAsked { get; init; }
+        public bool TodoNotificationsEnabled { get; init; }
+        public string[] SavedSearches { get; init; } = [];
+        public Dictionary<string, string> BookSortModes { get; init; } = [];
+        public bool ShelfTimeline { get; init; }
     }
 
     private readonly string file;
@@ -65,6 +79,38 @@ public sealed class SavedMemory : IMemory
     }
 
     public IReadOnlyList<int>? Window { get => kept.Window; set => Keep(kept with { Window = value?.ToArray() }); }
+
+    public bool SmartQuotes { get => kept.SmartQuotes; set => Keep(kept with { SmartQuotes = value }); }
+    public bool ShowsSelectionBar { get => kept.ShowsSelectionBar; set => Keep(kept with { ShowsSelectionBar = value }); }
+    public bool TrayEnabled { get => kept.TrayEnabled; set => Keep(kept with { TrayEnabled = value }); }
+    public string GlobalHotkey { get => kept.GlobalHotkey ?? ""; set => Keep(kept with { GlobalHotkey = value }); }
+
+    public IReadOnlySet<string> AllowedImageDomains
+    {
+        get => new HashSet<string>(kept.AllowedImageDomains ?? [], StringComparer.OrdinalIgnoreCase);
+        set => Keep(kept with { AllowedImageDomains = [.. value.OrderBy(s => s, StringComparer.OrdinalIgnoreCase)] });
+    }
+
+    public string DailyFolder { get => string.IsNullOrWhiteSpace(kept.DailyFolder) ? "日记" : kept.DailyFolder; set => Keep(kept with { DailyFolder = value }); }
+    public string DailyFormat { get => string.IsNullOrWhiteSpace(kept.DailyFormat) ? "YYYY-MM-DD" : kept.DailyFormat; set => Keep(kept with { DailyFormat = value }); }
+    public string DailyTemplate { get => kept.DailyTemplate ?? "日记.md"; set => Keep(kept with { DailyTemplate = value }); }
+    public string QuickNoteDraft { get => kept.QuickNoteDraft ?? ""; set => Keep(kept with { QuickNoteDraft = value }); }
+    public bool TodoNotificationsAsked { get => kept.TodoNotificationsAsked; set => Keep(kept with { TodoNotificationsAsked = value }); }
+    public bool TodoNotificationsEnabled { get => kept.TodoNotificationsEnabled; set => Keep(kept with { TodoNotificationsEnabled = value }); }
+
+    public IReadOnlyList<string> SavedSearches
+    {
+        get => kept.SavedSearches ?? [];
+        set => Keep(kept with { SavedSearches = [.. value] });
+    }
+
+    public IReadOnlyDictionary<string, string> BookSortModes
+    {
+        get => kept.BookSortModes ?? [];
+        set => Keep(kept with { BookSortModes = new Dictionary<string, string>(value, StringComparer.Ordinal) });
+    }
+
+    public bool ShelfTimeline { get => kept.ShelfTimeline; set => Keep(kept with { ShelfTimeline = value }); }
 
     private void Keep(Kept next)
     {

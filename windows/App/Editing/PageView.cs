@@ -218,6 +218,31 @@ internal sealed partial class PageView : Grid, ISurface
     /// <summary>光标、鼠标那里的链接。</summary>
     public Goal? GoalAt(Windows.Foundation.Point point) => art.GoalAt(new Windows.Foundation.Point(point.X, point.Y + (scroll?.VerticalOffset ?? 0)));
 
+    /// <summary>视口坐标落在哪一行，以及它在视口里的上下位置。</summary>
+    public (int RowIndex, double Top, double Bottom)? HitRowAt(Windows.Foundation.Point viewPoint)
+    {
+        if (scroll is null || editor.Sheet.Rows.Count == 0) return null;
+        var docY = viewPoint.Y + scroll.VerticalOffset;
+        var idx = art.First(docY);
+        var (top, bottom) = art.Bounds(idx);
+        return (idx, top - scroll.VerticalOffset, bottom - scroll.VerticalOffset);
+    }
+
+    public (int RowIndex, double Top, double Bottom) RowBounds(int rowIndex)
+    {
+        var overY = scroll?.VerticalOffset ?? 0;
+        var (top, bottom) = art.Bounds(rowIndex);
+        return (rowIndex, top - overY, bottom - overY);
+    }
+
+    /// <summary>视口坐标落在一张独立图片上时返回该图片与所在行起点。</summary>
+    public (Picture Picture, int RowStart)? PictureAt(Windows.Foundation.Point viewPoint)
+    {
+        if (HitRowAt(viewPoint) is not var (idx, _, _)) return null;
+        var row = editor.Sheet.Rows[idx];
+        return row.Look.Picture is { Height: > 0 } pic ? (pic, row.Start) : null;
+    }
+
     /// <summary>东西拖到这里放下，光标先过来。</summary>
     public void Aim(DragEventArgs drop)
     {
@@ -667,6 +692,15 @@ internal sealed partial class PageView : Grid, ISurface
             Zoomed(Math.Sign(args.GetCurrentPoint(this).Properties.MouseWheelDelta));
         }), true);
         box.PreviewKeyDown += (_, args) => args.Handled = !isGone && Key(args.Key);
+        box.CharacterReceived += (_, args) =>
+        {
+            if (isGone || editor.IsComposing || editor.IsLocked || char.IsControl(args.Character)) return;
+            var ch = args.Character.ToString();
+            if ("([{\"''`$（《「『【〈）]｝》」』】〉“”‘’*_=~".Contains(args.Character) && editor.TypePairedChar(ch))
+            {
+                args.Handled = true;
+            }
+        };
         box.Paste += (_, args) =>
         {
             args.Handled = true;
@@ -708,8 +742,9 @@ internal sealed partial class PageView : Grid, ISurface
             case VirtualKey.Enter when with == 0:
                 return editor.Press(TextKey.Enter);
             case VirtualKey.Back when with == 0:
-                return editor.Press(TextKey.Backspace);
+                return editor.BackspacePaired() || editor.Press(TextKey.Backspace);
             case VirtualKey.Tab when with is 0 or VirtualKeyModifiers.Shift && !editor.IsLocked:
+                if (editor.StepTableCell(backwards: with == VirtualKeyModifiers.Shift)) return true;
                 if (!editor.Press(with == 0 ? TextKey.Tab : TextKey.BackTab) && with == 0) editor.Insert("\t");
                 return true;
             case VirtualKey.C when with == VirtualKeyModifiers.Control:
@@ -717,6 +752,9 @@ internal sealed partial class PageView : Grid, ISurface
                 return true;
             case VirtualKey.X when with == VirtualKeyModifiers.Control:
                 Cut();
+                return true;
+            case VirtualKey.V when with == (VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift):
+                PastePlain();
                 return true;
             case VirtualKey.V when with.HasFlag(VirtualKeyModifiers.Control) && !with.HasFlag(VirtualKeyModifiers.Menu):
                 Paste();
@@ -726,14 +764,12 @@ internal sealed partial class PageView : Grid, ISurface
         }
     }
 
-    // 剪贴板：给出去、拿进来的都是原文，字体颜色不要
+    // 剪贴板：本应用内拷的原样贴回；表格网格按格展开；带 HTML 的转成 Markdown；Ctrl+Shift+V 只贴纯文字
 
     public void Copy()
     {
         if (Chosen is not { Length: > 0 } words) return;
-        var parcel = new DataPackage();
-        parcel.SetText(Give(words).Replace("\n", "\r\n"));
-        Clipboard.SetContent(parcel);
+        Copier.PutIntraApp(Give(words));
     }
 
     public void Cut()
@@ -743,12 +779,41 @@ internal sealed partial class PageView : Grid, ISurface
         editor.Insert("");
     }
 
+    public void PastePlain() => _ = editor.Model.Attempt(async () =>
+    {
+        if (editor.IsLocked || isGone) return;
+        var found = Clipboard.GetContent();
+        if (found is not null && found.Contains(StandardDataFormats.Text))
+        {
+            editor.Insert(await found.GetTextAsync());
+        }
+    });
+
     public void Paste() => _ = editor.Model.Attempt(async () =>
     {
         if (editor.IsLocked || isGone) return;
         var found = Clipboard.GetContent();
-        if (found is null || await Take(found)) return;
-        if (found.Contains(StandardDataFormats.Text)) editor.Insert(await found.GetTextAsync());
+        if (found is null) return;
+        if (found.Contains(Editor.IntraAppRawFormat) && await found.GetDataAsync(Editor.IntraAppRawFormat) is string rawMd && rawMd.Length > 0)
+        {
+            editor.Insert(rawMd);
+            return;
+        }
+        if (await Take(found)) return;
+        string? plain = found.Contains(StandardDataFormats.Text) ? await found.GetTextAsync() : null;
+        if (plain is not null && editor.TryPasteTableGrid(plain)) return;
+        if (editor.Card.IsDoc && found.Contains(StandardDataFormats.Html))
+        {
+            var cfHtml = await found.GetHtmlFormatAsync();
+            var fragment = Copier.ExtractHtmlFragment(cfHtml);
+            var converted = HtmlPaste.ToMarkdown(fragment);
+            if (converted.Length > 0)
+            {
+                editor.Insert(converted);
+                return;
+            }
+        }
+        if (plain is not null) editor.Insert(plain);
     });
 
     public void ChooseAll() => box.Document.Selection.SetRange(0, editor.Draft.Text.Length);

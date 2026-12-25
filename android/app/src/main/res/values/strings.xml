@@ -1,0 +1,6 @@
+<resources>
+    <string name="shortcut_today">今天</string>
+    <string name="shortcut_quick_note">随手记</string>
+    <string name="shortcut_new_doc">新建</string>
+    <string name="tile_quick_note">随手记</string>
+</resources>

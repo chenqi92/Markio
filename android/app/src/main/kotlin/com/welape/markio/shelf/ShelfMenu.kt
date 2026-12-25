@@ -7,13 +7,16 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.platform.LocalContext
 import com.welape.markio.design.Glyph
 import com.welape.markio.model.AppModel
+import com.welape.markio.model.newDocFromClipboard
 import com.welape.markio.places.PlaceKinds
 import com.welape.markio.places.rememberPlaceAdder
 import com.welape.markio.settings.SettingsSheet
 import com.welape.markio.settings.Wardrobe
 import com.welape.markio.shell.Choice
+import com.welape.markio.shell.Split
 
 val LocalWardrobe = staticCompositionLocalOf<Wardrobe> { error("外面没有给主题") }
 
@@ -21,9 +24,16 @@ val LocalWardrobe = staticCompositionLocalOf<Wardrobe> { error("外面没有给�
 fun ShelfMenu(model: AppModel, isOpen: Boolean, close: () -> Unit) {
     var isAdding by remember { mutableStateOf(false) }
     var isSetting by remember { mutableStateOf(false) }
+    val context = LocalContext.current
     val adder = rememberPlaceAdder(model)
     DropdownMenu(isOpen, close) {
         Choice("今日笔记", Glyph.Today) { close(); model.today() }
+        Choice("日记月历…", Glyph.Today) { close(); model.showCalendar = true }
+        Choice("随手记…", Glyph.Flash) { close(); model.showQuickNote = true }
+        Choice("从模板新建…", Glyph.NewDoc) { close(); model.showTemplatePicker = true }
+        Choice("从剪贴板新建", Glyph.Copy) { close(); model.newDocFromClipboard(context) }
+        Split()
+        Choice("写作统计…", Glyph.Chart) { close(); model.showLibraryStats = true }
         Choice("添加来源", Glyph.Drive) { close(); isAdding = true }
         Choice("回收站", Glyph.Bin) { close(); model.section = AppModel.Section.Bin }
         Choice("设置", Glyph.Settings) { close(); isSetting = true }

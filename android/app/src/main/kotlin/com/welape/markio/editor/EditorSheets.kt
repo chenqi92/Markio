@@ -95,9 +95,22 @@ private fun SideList(editor: Editor, room: PaddingValues, isNarrow: Boolean, ret
         }
         if (links.isNotEmpty()) item { SectionTitle("谁链接到这里", Modifier.padding(top = 20.dp, bottom = 6.dp)) }
         items(links) { link -> FoundRow(link, side = 0.dp) { close(); model.show(link) } }
+        item("提及与嵌入") {
+            UnlinkedMentionsSection(editor, close)
+            if (hasRichBlocks(editor.draft.text)) {
+                Column(Modifier.padding(top = 16.dp), Arrangement.spacedBy(10.dp)) {
+                    DocRichBlocksDeck(editor, onNavigate = close)
+                }
+            }
+        }
         item {
             Hairline(Modifier.padding(top = 14.dp))
-            Row(Modifier.fillMaxWidth().padding(vertical = 14.dp), Arrangement.SpaceBetween) {
+            Row(
+                Modifier.fillMaxWidth()
+                    .clickable { close(); model.ask = com.welape.markio.model.AppModel.Ask.Stats }
+                    .padding(vertical = 14.dp),
+                Arrangement.SpaceBetween,
+            ) {
                 Words("字数", style(Voice.Ui, size, use = Use.Ink2))
                 Words("%,d".format(editor.count), digits(size, Use.Ink))
             }

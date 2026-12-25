@@ -141,10 +141,11 @@ public sealed partial class Editor
         Restore(last?.View ?? (model.IsDesk || Draft.IsPlain ? model.OpensIn : ViewMode.Page), last);
         IsKept = hasRescue = rescue is not null;
         wasLocked = IsLocked;
-        Pictures = new Pictures(model.Library, opened.Card, () => Page.Width);
+        Pictures = new Pictures(model.Library, opened.Card, () => Page.Width, model.IsImageDomainAllowed);
         Pictures.Arrived += FitPicture;
         deafen = model.Listen(Doc, () => _ = model.Attempt(CatchUp));
         model.Changed += Look;
+        model.RemoteImagesChanged += ReloadRemotePictures;
         model.Hold(this);
         if (!Draft.IsPlain && size <= Long) Headings = Analysis.Analyze(text).Headings;
         Outline();

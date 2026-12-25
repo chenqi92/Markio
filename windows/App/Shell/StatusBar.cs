@@ -20,6 +20,7 @@ internal sealed partial class StatusBar : Grid
     private readonly Border left = new() { HorizontalAlignment = HorizontalAlignment.Left };
     private readonly StackPanel right = new() { Orientation = Orientation.Horizontal };
     private Editor? editor;
+    private Flat? wordCountButton;
     private object? shownLeft, shownRight;
 
     /// <summary>在忙的那一下过了零点三秒才说。</summary>
@@ -91,11 +92,20 @@ internal sealed partial class StatusBar : Grid
             right.Children.Add(Button($"{at.Line}:{at.Column}", $"第 {at.Line} 行，第 {at.Column} 个字", () => hands.Run(Does.GoLine)));
             if (at.Count > 1) right.Children.Add(Word($"{at.Count} 个光标"));
             if (at.Picked > 0) right.Children.Add(Word($"选中 {Number(at.Picked)} 字"));
-            right.Children.Add(Word($"{Number(own.Count)} 字"));
+            wordCountButton = Button($"{Number(own.Count)} 字", "字数统计", ShowStats);
+            right.Children.Add(wordCountButton);
             right.Children.Add(Menu(Coding.Name(own.Coding.Encoding), $"编码 {Coding.Name(own.Coding.Encoding)}", () => Encodings(own)));
             right.Children.Add(Menu(Coding.Name(own.Coding.Newline), $"换行 {Coding.Name(own.Coding.Newline)}", () => Newlines(own)));
         }
         right.Children.Add(Menu(Zoom.Name(hands.Memory.Zoom), $"字的大小 {Zoom.Name(hands.Memory.Zoom)}", Sizes));
+    }
+
+    public void ShowStats()
+    {
+        if (editor is { } own && (wordCountButton ?? (FrameworkElement)this) is { } anchor)
+        {
+            StatsViews.ShowDocStats(anchor, own);
+        }
     }
 
     private static string Number(int count) => count.ToString("N0", CultureInfo.InvariantCulture);

@@ -38,4 +38,40 @@ public interface IMemory
 
     /// <summary>窗口上次多大、放在哪里：左、上、宽、高。</summary>
     IReadOnlyList<int>? Window { get; set; }
+
+    /// <summary>排版视图打字自动转弯引号（默认关）。</summary>
+    bool SmartQuotes { get => false; set { } }
+
+    /// <summary>选中文字停一下浮出小格式条（默认开，设置里能关）。</summary>
+    bool ShowsSelectionBar { get => true; set { } }
+
+    /// <summary>托盘常驻（设置里开，默认关，关窗即退出）。</summary>
+    bool TrayEnabled { get => false; set { } }
+
+    /// <summary>全局随手记快捷键（默认不设，使用者自己定）。</summary>
+    string GlobalHotkey { get => ""; set { } }
+
+    /// <summary>允许直接加载外链图片的域名白名单。</summary>
+    IReadOnlySet<string> AllowedImageDomains { get => new HashSet<string>(); set { } }
+
+    /// <summary>日记所在的文件夹、文件名格式与默认模板。</summary>
+    string DailyFolder { get => "日记"; set { } }
+    string DailyFormat { get => "YYYY-MM-DD"; set { } }
+    string DailyTemplate { get => "日记.md"; set { } }
+
+    /// <summary>随手记小窗尚未落盘的草稿。</summary>
+    string QuickNoteDraft { get => ""; set { } }
+
+    /// <summary>待办本地通知：第一次写带几点几分的待办时才询问。</summary>
+    bool TodoNotificationsAsked { get => false; set { } }
+    bool TodoNotificationsEnabled { get => false; set { } }
+
+    /// <summary>钉在这台设备搜索栏顶上的搜索条件。</summary>
+    IReadOnlyList<string> SavedSearches { get => []; set { } }
+
+    /// <summary>每本文集的排序方式（recent / name / custom）。</summary>
+    IReadOnlyDictionary<string, string> BookSortModes { get => new Dictionary<string, string>(); set { } }
+
+    /// <summary>书架是否切换为时间线看法。</summary>
+    bool ShelfTimeline { get => false; set { } }
 }

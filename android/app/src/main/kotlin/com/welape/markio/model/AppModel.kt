@@ -11,6 +11,8 @@ import com.welape.markio.drawing.DiagramArtist
 import com.welape.markio.drawing.Diagrams
 import com.welape.markio.drawing.NoArtist
 import com.welape.markio.editor.Editor
+import com.welape.markio.library.BookSortMode
+import com.welape.markio.library.ChapterOrder
 import com.welape.markio.library.ConnectLink
 import com.welape.markio.library.DocCard
 import com.welape.markio.library.DocID
@@ -24,6 +26,7 @@ import com.welape.markio.library.PlaceID
 import com.welape.markio.library.PlaceStatus
 import com.welape.markio.library.Recent
 import com.welape.markio.library.Rescue
+import com.welape.markio.library.SaveResult
 import com.welape.markio.library.Session
 import com.welape.markio.library.TagCount
 import com.welape.markio.library.Trouble
@@ -31,9 +34,15 @@ import com.welape.markio.library.signin.Grant
 import com.welape.markio.platform.Gift
 import com.welape.markio.side.SideState
 import com.welape.markio.side.TreeState
+import com.welape.markio.text.Edits
+import com.welape.markio.text.FrontMatter
 import com.welape.markio.text.Span
+import com.welape.markio.text.Templates
+import com.welape.markio.text.analyze
+import java.net.URI
 import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
@@ -45,7 +54,7 @@ import kotlinx.coroutines.launch
 
 /** 界面看到的全部数据。动静从资料库来，这里只负责重新取一遍，不自己记账。只在主线程上用。 */
 @Stable
-class AppModel(val library: Library, private val memory: Memory, private val scope: CoroutineScope, assistant: Assistant, artist: DiagramArtist = NoArtist) {
+class AppModel(val library: Library, internal val memory: Memory, internal val scope: CoroutineScope, assistant: Assistant, artist: DiagramArtist = NoArtist) {
     /** 正看着哪一栏。 */
     sealed interface Section {
         data object Shelf : Section
@@ -472,23 +481,19 @@ class AppModel(val library: Library, private val memory: Memory, private val sco
     fun newDoc() = files.room()?.let { create(it.place, it.path, "未命名", "") } ?: Unit.also { trouble = NOWHERE }
 
     /** 今天的日记，有就打开，没有就新建。 */
-    fun today() {
-        val place = writable.firstOrNull()?.id ?: return Unit.also { trouble = NOWHERE }
-        val day = LocalDate.now()
-        val (path, head) = daily(day)
-        val old = docs.firstOrNull { it.place == place && it.path == path }
-        if (old != null) return show(old.id)
-        create(place, path.substringBeforeLast('/'), "$day", head)
-    }
+    fun today() = openDaily(LocalDate.now())
 
-    private fun create(place: PlaceID, folder: String, name: String, text: String) {
+    internal fun createWithCursor(place: PlaceID, folder: String, name: String, text: String, cursorOffset: Int? = null) {
         scope.launch {
             val card = attempt { library.create(place, folder, name, text) }
             attempt { refresh() }
-            fresh = card?.id
-            card?.let { show(it.id) }
+            if (cursorOffset == null) fresh = card?.id
+            card?.let { show(it.id, cursorOffset?.let { c -> Spot.Words(Span.at(c.coerceIn(0, text.length))) }) }
         }
     }
+
+    private fun create(place: PlaceID, folder: String, name: String, text: String) =
+        createWithCursor(place, folder, name, text, null)
 
     /** 写完离开了。没收拾成也不要紧，还是原来的样子。 */
     suspend fun tidy(id: DocID) = try {
@@ -600,8 +605,19 @@ class AppModel(val library: Library, private val memory: Memory, private val sco
     /** 哪一篇要导出成网页，先挑放在哪里。 */
     var exporting by mutableStateOf<DocID?>(null)
 
+    /** 哪一篇要直接导出成 PDF 文件（不经系统打印框）。 */
+    var exportingPdf by mutableStateOf<DocID?>(null)
+
+    /** 第四节点的全局浮层开关：随手记、月历、从模板新建、资料库月度统计、附件盘点、跨来源搬移。 */
+    var showQuickNote by mutableStateOf(false)
+    var showCalendar by mutableStateOf(false)
+    var showTemplatePicker by mutableStateOf(false)
+    var showLibraryStats by mutableStateOf(false)
+    var attachmentsPlace by mutableStateOf<PlaceID?>(null)
+    var movingAcross by mutableStateOf<List<DocID>>(emptyList())
+
     /** 菜单、快捷键要正开着的那一篇做的事。 */
-    enum class Ask { Line, History, Rename, Retitle }
+    enum class Ask { Line, History, Rename, Retitle, Stats, QueryBuilder, RichBlocks }
     var ask by mutableStateOf<Ask?>(null)
 
     fun jump(section: Section) {
@@ -665,6 +681,38 @@ interface Memory {
 
     /** 宽屏下是否常驻显示大纲。 */
     var showsOutline: Boolean
+
+    var smartQuotes: Boolean
+        get() = false
+        set(_) {}
+
+    var allowedImageDomains: Set<String>
+        get() = emptySet()
+        set(_) {}
+
+    var dailyFolder: String
+        get() = "日记"
+        set(_) {}
+
+    var dailyFormat: String
+        get() = "yyyy-MM-dd"
+        set(_) {}
+
+    var dailyTemplate: String
+        get() = ""
+        set(_) {}
+
+    var quickNoteDraft: String
+        get() = ""
+        set(_) {}
+
+    var savedSearches: List<String>
+        get() = emptyList()
+        set(_) {}
+
+    var bookSortModes: Map<String, String>
+        get() = emptyMap()
+        set(_) {}
 }
 
 enum class Shade(val title: String) { Auto("跟随系统"), Light("白天"), Dark("夜里") }

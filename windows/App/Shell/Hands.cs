@@ -82,6 +82,9 @@ internal sealed class Hands(MainWindow window, AppModel model, IMemory memory, A
         {
             case Does.NewDoc: _ = model.Attempt(NewDoc); break;
             case Does.Today: _ = model.Attempt(model.Today); break;
+            case Does.FromTemplate: _ = model.Attempt(() => TemplatePickerDialog.Show(Root, model)); break;
+            case Does.FromClipboard: _ = model.Attempt(async () => await model.NewDocFromClipboard(await Copier.Get())); break;
+            case Does.QuickNote: QuickNoteWindow.ToggleOrShow(model); break;
             case Does.NewFolder: Reach(() => model.StartNaming(null, isFolder: true)); break;
             case Does.OpenFile: _ = model.Attempt(PickFiles); break;
             case Does.OpenFolder: _ = model.Attempt(adder.Folder); break;
@@ -89,6 +92,13 @@ internal sealed class Hands(MainWindow window, AppModel model, IMemory memory, A
             case Does.Save: if (editor is not null) model.Finish(editor.SaveNow); break;
             case Does.SaveAs: _ = model.Attempt(() => SaveAs(editor!)); break;
             case Does.Export: _ = model.Attempt(() => Export(editor!)); break;
+            case Does.ExportPdf: desk.View?.ExportPdf(); break;
+            case Does.SendMail: desk.View?.SendMail(); break;
+            case Does.DocStats: desk.ShowDocStats(); break;
+            case Does.CopyRich: desk.View?.CopyAs(CopyFormat.RichText); break;
+            case Does.CopyHtml: desk.View?.CopyAs(CopyFormat.Html); break;
+            case Does.CopyPlain: desk.View?.CopyAs(CopyFormat.PlainText); break;
+            case Does.CopyWeChat: desk.View?.CopyAs(CopyFormat.WeChat); break;
             case Does.HandOff: if (model.Doc is { } own) _ = HandOff([own]); break;
             case Does.History: _ = model.Attempt(() => HistoryDialog.Show(Root, editor!)); break;
             case Does.Print: desk.View?.Print(); break;
@@ -97,6 +107,10 @@ internal sealed class Hands(MainWindow window, AppModel model, IMemory memory, A
 
             case Does.Undo: editor!.Undo(); break;
             case Does.Redo: editor!.RedoStep(); break;
+            case Does.PastePlain: desk.View?.PastePlain(); break;
+            case Does.CjkSpacing:
+                if (editor!.FormatCjkSpacing()) Good("已加上中英文空格");
+                break;
             case Does.Find: desk.View?.Find(isReplacing: false); break;
             case Does.Replace: desk.View?.Find(isReplacing: true); break;
             case Does.FindNext: Step(isBackward: false); break;
@@ -123,6 +137,9 @@ internal sealed class Hands(MainWindow window, AppModel model, IMemory memory, A
             case Does.Tab: model.TurnTo(act.At); break;
 
             case Does.Shelf: Go(Section.Shelf.It); break;
+            case Does.Calendar: DailyCalendarFlyout.Show(desk.Side, model); break;
+            case Does.PinTodoWindow: PinnedTodoWindow.Toggle(model); break;
+            case Does.LibraryStats: _ = model.Attempt(() => StatsViews.ShowLibraryStats(Root, model)); break;
             case Does.Bin: Go(Section.Bin.It); break;
             case Does.Files: Look(SideView.Files); break;
             case Does.FindAll: Search(); break;
@@ -167,6 +184,13 @@ internal sealed class Hands(MainWindow window, AppModel model, IMemory memory, A
             case Does.ForgetBookmarks: editor!.ForgetBookmarks(); break;
             case Does.Format:
                 if (!editor!.Take(act)) editor.Press(act.Format!);
+                break;
+            case Does.Underline:
+                if (!editor!.Take(act)) editor.ToggleUnderline();
+                break;
+            case Does.QueryBuilder:
+                _ = editor!.Take(act);
+                desk.View?.OpenQueryBuilder();
                 break;
             case Does.Picture: desk.View?.PickImage(); break;
             case Does.Ink: desk.View?.OpenInk((string?)null); break;
@@ -399,6 +423,10 @@ internal sealed class Hands(MainWindow window, AppModel model, IMemory memory, A
         if (report.Files.Count > 0) editor.ForgetOffer();
         Told(report);
     });
+
+    public void InsertTable(int rows, int columns) => desk.View?.InsertTable(rows, columns);
+
+    public void NotifyReport(ReplaceReport? report) => Told(report);
 
     private void Told(ReplaceReport? report)
     {

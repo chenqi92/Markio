@@ -78,12 +78,56 @@ internal sealed partial class TagsPane : Grid, IPart
         }
         var tag = (TagRow.OfTag)row;
         var one = Button(SideRow.Of(SideRow.Mark(Glyph.Tag), SideRow.Name(tag.Short), row.Depth, end: tag.Count is { } count ? Make.Digits($"{count}", 12, Use.SideInk2) : null, arrow: SideRow.Arrow(tag.IsOpen)), tag.Name, () => _ = tags.Toggle(tag.Name));
+        if (model.Writable.Any())
+        {
+            one.CanDrag = true;
+            one.DragStarting += (_, args) =>
+            {
+                args.Data.SetData("Markio.MergeTag", tag.Name);
+                args.Data.RequestedOperation = Windows.ApplicationModel.DataTransfer.DataPackageOperation.Move;
+            };
+            one.AllowDrop = true;
+            one.DragOver += (_, args) =>
+            {
+                if (!args.DataView.Contains("Markio.MergeTag")) return;
+                args.AcceptedOperation = Windows.ApplicationModel.DataTransfer.DataPackageOperation.Move;
+                args.Handled = true;
+            };
+            one.Drop += async (_, args) =>
+            {
+                if (!args.DataView.Contains("Markio.MergeTag")) return;
+                args.Handled = true;
+                var wait = args.GetDeferral();
+                try
+                {
+                    if (await args.DataView.GetDataAsync("Markio.MergeTag") is string sourceTag &&
+                        !string.Equals(sourceTag, tag.Name, StringComparison.Ordinal))
+                    {
+                        await ConfirmAndMergeTag(sourceTag, tag.Name);
+                    }
+                }
+                finally
+                {
+                    wait.Complete();
+                }
+            };
+        }
         Menus.Context(one, () => Menus.Of(
             model.Writable.Any() ? Menus.Item("改名", Glyph.Edit, () => _ = model.Attempt(async () =>
             {
                 if (await Menus.AskName(XamlRoot, "标签改名", tag.Name) is { } name) await model.Side.Sweep.RenameTag(tag.Name, name);
             })) : null,
+            model.Writable.Any() && model.Tags.Count > 1 ? Menus.Sub("合并到", Glyph.Swap,
+                model.Tags.Where(t => t.Name != tag.Name).Take(20).Select(t =>
+                    Menus.Item("#" + t.Name, Glyph.Tag, () => _ = ConfirmAndMergeTag(tag.Name, t.Name)))) : null,
             Menus.Item("复制", null, () => Copier.Put("#" + tag.Name))));
         return one.Told($"标签 {tag.Name}，{tag.Count ?? 0} 篇", tag.IsOpen ? "展开着" : "收着");
+    }
+
+    private async Task ConfirmAndMergeTag(string sourceTag, string targetTag)
+    {
+        var affected = model.Tags.Where(t => t.Name == sourceTag || t.Name.StartsWith(sourceTag + "/", StringComparison.Ordinal)).Sum(t => t.Count);
+        if (!await Menus.Ask(XamlRoot, $"把 #{sourceTag} 合并到 #{targetTag}？", $"改 {Math.Max(1, affected)} 篇，做完可撤销。", "合并")) return;
+        await model.Side.Sweep.RenameTag(sourceTag, targetTag);
     }
 }

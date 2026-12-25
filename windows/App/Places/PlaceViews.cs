@@ -40,6 +40,7 @@ internal static class PlaceViews
     public static MenuFlyoutItemBase?[] Items(AppModel model, AddPlace adder, Place place, XamlRoot root) =>
     [
         Menus.Item("现在同步", Design.Glyph.Sync, () => model.Run(() => model.Library.Refresh(place.Id))),
+        Menus.Item("附件…", Design.Glyph.Paperclip, () => _ = model.Attempt(() => PlaceExtraDialogs.ShowAttachments(root, model, place))),
         place.Origin.IsRemote ? Menus.Item("同步设置与记录…", Design.Glyph.Filter, () => _ = adder.Settings(place, root)) : null,
         !place.Origin.IsRemote ? Menus.Item("让别的设备连这处…", Design.Glyph.Share, () => _ = adder.Host(place, root)) : null,
         place.Origin switch

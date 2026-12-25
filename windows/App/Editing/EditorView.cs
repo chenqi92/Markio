@@ -24,6 +24,7 @@ internal sealed partial class EditorView : IPane
     private readonly Hands hands;
     private readonly Baton baton;
     private readonly Grid body = new() { Background = Worn.Brush(Use.Page) }, stage = new(), paper = new();
+    private readonly StackPanel topDeck = new();
     private readonly Border coding = new(), side = new();
     private readonly Seam seam;
     private readonly Flat trouble, locked, outline, ask, more;
@@ -33,6 +34,9 @@ internal sealed partial class EditorView : IPane
     private PageView? page;
     private CodeView? code;
     private ChoiceList? suggest;
+    private SelectionFormatBar? selectionBar;
+    private PageHoverChrome? hoverChrome;
+    private RichBlocksPanel? richBlocks;
     private FindBar? find;
     private OutlineView? beside;
     private OfferLine? offer;
@@ -133,8 +137,12 @@ internal sealed partial class EditorView : IPane
         model.Changed += Note;
         if (model.Assistant is { } assistant) assistant.Changed += Look;
         find = new FindBar(editor) { Closed = Write };
-        Grid.SetColumn(find, 0);
-        body.Children.Add(find);
+        richBlocks = new RichBlocksPanel(editor, hands);
+        topDeck.Children.Clear();
+        topDeck.Children.Add(find);
+        topDeck.Children.Add(richBlocks);
+        Grid.SetColumn(topDeck, 0);
+        if (!body.Children.Contains(topDeck)) body.Children.Add(topDeck);
         offer = new OfferLine(editor, hands);
         Grid.SetRow(offer, 2);
         body.Children.Add(offer);
@@ -210,19 +218,33 @@ internal sealed partial class EditorView : IPane
     {
         var made = page = new PageView(own) { Follow = Follow, OpenInk = Continue, OpenPhoto = ShowLightbox, Take = Take, Peek = key => suggest?.Peek(key) == true, Zoomed = step => hands.Scale(Zoom.Next(hands.Memory.Zoom, step)) };
         suggest = new ChoiceList(own, made);
+        hoverChrome = new PageHoverChrome(own, made, hands);
+        selectionBar = new SelectionFormatBar(own, made, hands);
         paper.Children.Add(made);
+        paper.Children.Add(hoverChrome);
+        paper.Children.Add(selectionBar);
         paper.Children.Add(suggest);
         made.Focused += isIn =>
         {
-            if (!isIn) return;
+            if (!isIn)
+            {
+                selectionBar?.HideNow();
+                return;
+            }
             isCodeLeading = false;
             own.Lead(isCoding: false);
             Tell();
         };
-        made.Moved += Tell;
+        made.Moved += () =>
+        {
+            selectionBar?.Update();
+            Tell();
+        };
         made.Drawn += () =>
         {
             suggest?.Follow();
+            selectionBar?.HideNow();
+            hoverChrome?.HideHandles();
             Follow(isFresh: false);
             if (!isCodeLeading && laid == ViewMode.Both) code?.Align(made.Perch);
         };
@@ -231,11 +253,13 @@ internal sealed partial class EditorView : IPane
 
     private void TakeDown()
     {
+        hoverChrome?.Leave();
+        selectionBar?.HideNow();
         page?.Leave();
         code?.Leave();
         paper.Children.Clear();
         coding.Child = null;
-        (page, code, suggest, laid) = (null, null, null, null);
+        (page, code, suggest, selectionBar, hoverChrome, laid) = (null, null, null, null, null, null);
     }
 
     /// <summary>光标挪了：底下那一条、大纲里停在哪一节跟着变。</summary>
@@ -438,6 +462,7 @@ internal sealed partial class EditorView : IPane
         if (model.Assistant is { } assistant) assistant.Changed -= Look;
         editor.Changed -= Look;
         find?.Leave();
+        richBlocks?.Leave();
         beside?.Leave();
         offer?.Leave();
     }
@@ -449,5 +474,55 @@ internal sealed partial class EditorView : IPane
     {
         if (editor is not { } now) return;
         _ = model.Attempt(() => PrintNow(now));
+    }
+
+    /// <summary>直接出 PDF 文件，不经打印框。</summary>
+    public void ExportPdf()
+    {
+        if (editor is not { } now) return;
+        _ = model.Attempt(async () =>
+        {
+            if (await Platform.PickSave(window, Path.GetFileNameWithoutExtension(now.Card.File) + ".pdf", ".pdf") is not { } file) return;
+            var html = await WebPage.Of(now, Worn.Skin, Worn.Face);
+            await Platform.ExportPdf(window, html, file);
+            window.Say($"导出好了：{Path.GetFileName(file)}", "在资源管理器里显示", () => Platform.Reveal(file), isGood: true);
+        });
+    }
+
+    public void SendMail()
+    {
+        if (editor is not { } now) return;
+        var (cleanText, _) = Markio.Text.AccountBlocks.Strip(now.Draft.Text);
+        _ = model.Attempt(() => Platform.SendMail(now.Card.Name, cleanText));
+    }
+
+    public void PastePlain()
+    {
+        if (code is not null && (page is null || editor?.IsCoding == true)) code.Paste();
+        else page?.PastePlain();
+    }
+
+    public void InsertTable(int rows, int columns)
+    {
+        if (editor is not { IsLocked: false } own) return;
+        own.InsertTable(rows, columns);
+        Write();
+    }
+
+    public void OpenQueryBuilder()
+    {
+        if (editor is not { IsLocked: false } own || body.XamlRoot is not { } root) return;
+        _ = model.Attempt(() => QueryBuilderDialog.Show(root, own, Write));
+    }
+
+    public void CopyAs(CopyFormat format)
+    {
+        if (editor is not { } own) return;
+        var sel = own.Selected;
+        var source = !sel.IsEmpty
+            ? own.Draft.Text[sel.Start..sel.End]
+            : Markio.Text.AccountBlocks.Strip(own.Draft.Text).Text;
+        Copier.PutFormatted(format, source);
+        hands.Good("复制好了");
     }
 }

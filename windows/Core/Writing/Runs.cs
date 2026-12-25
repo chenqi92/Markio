@@ -96,6 +96,24 @@ internal sealed class Runs(PageStyle page, TextLook ground, int length)
         }
         foreach (var (at, width) in pads) Mixer.Add(new Span(at, at + 1), look => look with { Spacing = look.Spacing + width });
     }
+
+    /// <summary>同行成对的 <c>&lt;u&gt;…&lt;/u&gt;</c> 给中间文字画下划线。</summary>
+    public void UnderlineHtml(string words)
+    {
+        var cursor = 0;
+        while (cursor < words.Length)
+        {
+            var open = words.IndexOf("<u>", cursor, StringComparison.OrdinalIgnoreCase);
+            if (open < 0) break;
+            var close = words.IndexOf("</u>", open + 3, StringComparison.OrdinalIgnoreCase);
+            if (close < 0) break;
+            if (close > open + 3)
+            {
+                Mixer.Add(new Span(open + 3, close), look => look with { IsUnderlined = true });
+            }
+            cursor = close + 4;
+        }
+    }
 }
 
 internal enum Script { Han, Latin, Other }

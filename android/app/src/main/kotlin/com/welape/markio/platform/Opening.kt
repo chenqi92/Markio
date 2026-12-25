@@ -14,7 +14,9 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.platform.LocalContext
 import com.welape.markio.editor.Editor
 import com.welape.markio.editor.Exporter
+import com.welape.markio.editor.PdfExporter
 import com.welape.markio.editor.export
+import com.welape.markio.editor.exportDirectPdf
 import com.welape.markio.library.Trouble
 import com.welape.markio.model.AppModel
 import com.welape.markio.model.AppModel.Remedy
@@ -86,6 +88,12 @@ fun Picking(model: AppModel) {
         val editor = model.exporting?.let(model.keeping::find) as? Editor
         model.exporting = null
         if (editor != null) pages.launch(Exporter.name(editor))
+    }
+    val pdfs = rememberLauncherForActivityResult(SaveNear) { uri -> uri?.let { model.exportDirectPdf(it, context) } }
+    LaunchedEffect(model.exportingPdf) {
+        val editor = model.exportingPdf?.let(model.keeping::find) as? Editor
+        model.exportingPdf = null
+        if (editor != null) pdfs.launch(PdfExporter.name(editor))
     }
     // 上次留着、现在用不上的权限还回去。
     LaunchedEffect(model.isLoaded) { if (model.isLoaded) { model.files.loadRecents(); context.contentResolver.tidy(model) } }

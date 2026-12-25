@@ -28,9 +28,14 @@ class Styler(
     private val page: PageStyle,
     /** 图表画好了没有，给的是原文，和光标在不在里面。 */
     diagram: (String, Boolean) -> DiagramState = { _, _ -> DiagramState.Broken },
-    /** 图有多大。还没取到的先占一点地方。 */
-    private val picture: (String) -> LineLook.Picture,
+    /** 图有多大（第二个参数是写法里指定的宽度像素上限，如 `![图|300](…)`）。还没取到的先占一点地方。 */
+    private val picture: (String, Float?) -> LineLook.Picture,
 ) {
+    constructor(
+        page: PageStyle,
+        diagram: (String, Boolean) -> DiagramState = { _, _ -> DiagramState.Broken },
+        picture: (String) -> LineLook.Picture,
+    ) : this(page, diagram, { target, _ -> picture(target) })
     private val tables = Tables(page, ::lay)
     private val figures = Figures(page, diagram)
 
@@ -76,7 +81,8 @@ class Styler(
     /** 图取来了，知道有多大了。 */
     fun fit(look: LineLook): LineLook {
         val old = look.picture ?: return look
-        val new = picture(old.target).copy(label = old.label)
+        val reqPx = old.requestedWidthDp?.let { page.dp(it.toFloat()) }
+        val new = picture(old.target, reqPx).copy(label = old.label, requestedWidthDp = old.requestedWidthDp)
         return look.copy(picture = new, above = room(new))
     }
 
@@ -112,6 +118,7 @@ class Styler(
         text.dress(Ground(ground.face, ground.size, color, ground.tracking, ground.isTabular), start, end)
         if (ground.isCentered) text.put(Center(), start, end)
         for (run in line.runs) if (run.kind !is PaintRun.Kind.Formula || line.hidden.none { run.range.start in it }) lay(run, inner(run.range, line.hidden), ground, text)
+        applyHtmlUnderlines(line.runs, color, text)
         // 露着的公式、图表是要改的字，不是记号。
         if ((line.kind as? PaintKind.Drawing)?.isFence != false) for (mark in line.shown) if (line.runs.none { it.kind is PaintRun.Kind.Formula && it.range == mark }) text.put(Ink(page.color(Use.Syn)), mark.start, mark.end)
         val sums = sums(line, ground.size, page.width - look.indent, text)
@@ -210,7 +217,9 @@ class Styler(
             PaintKind.TableRule -> code.copy(look = look.copy(block = LineLook.Block.Table), ink = Use.Syn, height = if (look.isFolded) 1f else code.height)
             PaintKind.Rule -> body.copy(ink = Use.Syn)
             is PaintKind.Picture -> {
-                val own = picture(kind.target).copy(label = kind.label)
+                val (cleanLabel, reqWidthDp) = parsePictureLabelAndWidth(kind.label)
+                val reqPx = reqWidthDp?.let { page.dp(it.toFloat()) }
+                val own = picture(kind.target, reqPx).copy(label = cleanLabel, requestedWidthDp = reqWidthDp)
                 code.copy(look = look.copy(picture = own, above = room(own)), ink = Use.Syn, height = if (look.isFolded) page.dp(4f) else code.height)
             }
             is PaintKind.Callout -> body.copy(face = page.text(600), ink = Use.Ink, look = look.copy(block = LineLook.Block.Callout(kind.kind), indent = page.step))
@@ -268,6 +277,21 @@ class Styler(
                 val color = page.color(Use.Link)
                 text.put(Ink(color, line = if (page.skin.slots.link == "underline") color and 0xFFFFFF or (0x73 shl 24) else null), start, end)
                 text.put(Leads(Goal(kind.target, kind.anchor, kind.isExternal)), start, end)
+            }
+        }
+    }
+
+    /** 识别成对的 `<u>…</u>` HTML 标签，给夹在中间的文字画下划线。 */
+    private fun applyHtmlUnderlines(runs: List<PaintRun>, textColor: Int, text: Spannable) {
+        var openEnd = -1
+        for (run in runs) {
+            if (run.kind != PaintRun.Kind.Html) continue
+            val tag = text.subSequence(run.range.start, run.range.end).toString().lowercase()
+            if (tag == "<u>") {
+                openEnd = run.range.end
+            } else if (tag == "</u>" && openEnd >= 0 && openEnd < run.range.start) {
+                text.put(Ink(textColor, line = textColor), openEnd, run.range.start)
+                openEnd = -1
             }
         }
     }

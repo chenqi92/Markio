@@ -56,8 +56,8 @@ internal fun StatusBar(model: AppModel, modifier: Modifier = Modifier) = Column(
         if (editor != null) {
             val caret = editor.caret
             Word("${caret.line}:${caret.column}", "第 ${caret.line} 行，第 ${caret.column} 个字，跳到第几行") { model.ask = AppModel.Ask.Line }
-            if (caret.picked > 0) Word("选中 %,d 字".format(caret.picked))
-            Word("%,d 字".format(editor.count))
+            if (caret.picked > 0) Word("选中 %,d 字".format(caret.picked), "字数与阅读时间") { model.ask = AppModel.Ask.Stats }
+            Word("%,d 字".format(editor.count), "字数与阅读时间") { model.ask = AppModel.Ask.Stats }
             Box {
                 Word(editor.coding.encoding.title, "编码 ${editor.coding.encoding.title}") { open = "编码" }
                 DropdownMenu(open == "编码", close) { EncodingChoices(editor, close) }

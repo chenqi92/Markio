@@ -61,9 +61,13 @@ import com.welape.markio.find.Sweep
 import com.welape.markio.find.Tool
 import com.welape.markio.library.FileNode
 import com.welape.markio.library.ReplaceReport
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import com.welape.markio.model.AppModel
 import com.welape.markio.model.folder
 import com.welape.markio.model.name
+import com.welape.markio.model.savedSearches
+import com.welape.markio.model.toggleSavedSearch
 import com.welape.markio.shell.Choice
 import com.welape.markio.shell.Split
 
@@ -86,8 +90,29 @@ internal fun SearchPane(model: AppModel) {
             if (sweep.isFiltering) FindField("*.md, 日记/**, !归档/**", sweep.glob, { sweep.glob = it }, Modifier.fillMaxWidth(), 0, {}, {}, FIELD) {}
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.weight(1f)) { Reaches(model) }
+                val qWords = sweep.query.words.trim()
+                if (qWords.isNotEmpty()) {
+                    val saved = qWords in model.savedSearches
+                    Tool(if (saved) Glyph.Starred else Glyph.Star, if (saved) "取消存搜索" else "存下这次搜索", isPicked = saved, inks = INKS) {
+                        model.toggleSavedSearch(qWords)
+                    }
+                }
                 Tool(Glyph.Filter, "只看这些文件", isPicked = sweep.isFiltering, inks = INKS) { sweep.isFiltering = !sweep.isFiltering }
                 Tool(Glyph.Replace, "替换", isPicked = sweep.isReplacing, inks = INKS) { sweep.isReplacing = !sweep.isReplacing }
+            }
+            if (sweep.query.words.isBlank() && model.savedSearches.isNotEmpty()) {
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), Arrangement.spacedBy(6.dp)) {
+                    for (savedQ in model.savedSearches) {
+                        Box(
+                            Modifier.clip(SHAPE)
+                                .background(look[Use.SideWash])
+                                .clickable { sweep.query = sweep.query.copy(words = savedQ) }
+                                .padding(horizontal = 9.dp, vertical = 5.dp),
+                        ) {
+                            Words(savedQ, style(Voice.Ui, 12.5f, 500, Use.SideWashInk))
+                        }
+                    }
+                }
             }
         }
         val report = sweep.report

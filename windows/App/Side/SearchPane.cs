@@ -14,6 +14,7 @@ internal sealed partial class SearchPane : Grid, IPart
 {
     private readonly AppModel model;
     private readonly Hands hands;
+    private readonly Border savedBar = new();
     private readonly StackPanel top = new() { Spacing = 6, Padding = new Thickness(10, 2, 10, 6) };
     private readonly Border told = new();
     private readonly Part quotes = new();
@@ -21,8 +22,10 @@ internal sealed partial class SearchPane : Grid, IPart
     private readonly LineField words, filler, only;
     private readonly ContentControl options = new() { IsTabStop = false, VerticalAlignment = VerticalAlignment.Center }, tools = new() { IsTabStop = false, HorizontalContentAlignment = HorizontalAlignment.Stretch };
 
-    /// <summary>“只看这些文件”那一条打开着。</summary>
+    /// <summary>“只看这些文件”那一条打开着；以及按标签、按修改时间的收窄条件。</summary>
     private bool isFiltering;
+    private string? filterTag;
+    private int? filterDays;
     private int called;
 
     private readonly Taps taps;
@@ -43,7 +46,7 @@ internal sealed partial class SearchPane : Grid, IPart
             Sweep.Filler = now;
             Build();
         };
-        foreach (var one in (UIElement[])[words, filler, only, tools]) top.Children.Add(one);
+        foreach (var one in (UIElement[])[savedBar, words, filler, only, tools]) top.Children.Add(one);
         for (var at = 0; at < 3; at++) RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         RowDefinitions.Add(new RowDefinition());
         SetRow(quotes, 1);
@@ -104,9 +107,18 @@ internal sealed partial class SearchPane : Grid, IPart
     private void Build()
     {
         var sweep = Sweep;
+        savedBar.Child = BuildSavedSearchesBar();
         options.Content = QueryOptions.Of(sweep.Query, now => Ask(() => sweep.Query = now), Use.SideWash, Use.SideWashInk, Use.SideInk2);
         (filler.Visibility, only.Visibility) = (sweep.IsReplacing ? Visibility.Visible : Visibility.Collapsed, isFiltering ? Visibility.Visible : Visibility.Collapsed);
-        tools.Content = Make.Line("*,Auto,Auto", 2, Reach(),
+        var currentSpec = sweep.Query.Words.Trim();
+        var isPinned = currentSpec.Length > 0 && model.IsSearchSaved(currentSpec);
+        tools.Content = Make.Line("*,Auto,Auto,Auto,Auto", 2, Reach(), NarrowButton(),
+            SideRow.Switch(Glyph.Pin, isPinned ? "取消钉住搜索" : "钉住这个搜索", isPinned, () =>
+            {
+                if (currentSpec.Length == 0) return;
+                model.ToggleSavedSearch(currentSpec);
+                Build();
+            }),
             SideRow.Switch(Glyph.Filter, "只看这些文件", isFiltering, () =>
             {
                 isFiltering = !isFiltering;
@@ -117,13 +129,120 @@ internal sealed partial class SearchPane : Grid, IPart
             SideRow.Switch(Glyph.Swap, "替换", sweep.IsReplacing, () => Replace(!sweep.IsReplacing)));
         told.Child = sweep.Report is { } report ? ReportBox.Of(sweep, report) : sweep.Query.Words.Length > 0 ? Summary() : null;
         quotes.Show(sweep.Quotes, () => sweep.Quotes.Count == 0 ? null : Make.Column(6, [.. sweep.Quotes.Select(Quote)]).With(it => it.Padding = new Thickness(10, 0, 10, 8)));
-        var all = sweep.Rows;
+        var all = FilterSweepRows(sweep.Rows);
         var change = sweep.IsReplacing ? (sweep.Query, sweep.Filler) : default;
         rows.Show(all.Count, at => (all[at], change, IsLead(all[at]), model.Doc is { } doc && all[at] is SweepRow.OfFile file && file.File.Doc == doc), at => Row(all[at]));
         if (sweep.Lead is { } lead)
         {
             for (var at = 0; at < all.Count; at++) if (all[at] is SweepRow.OfLine line && line.Line.Key == lead) rows.Reveal(at);
         }
+    }
+
+    private UIElement? BuildSavedSearchesBar()
+    {
+        var saved = model.SavedSearches;
+        if (saved.Count == 0) return null;
+        var strip = Make.Row(4);
+        foreach (var spec in saved)
+        {
+            var active = Sweep.Query.Words.Trim() == spec;
+            var chip = new Flat(
+                Make.Words(spec, Voice.Ui, 11.5, active ? 600 : 400, active ? Use.SideWashInk : Use.SideInk2).With(t => t.Margin = new Thickness(7, 2, 7, 2)),
+                $"搜索：{spec}",
+                () =>
+                {
+                    words.Text = spec;
+                    Ask(() => Sweep.Query = Sweep.Query with { Words = spec });
+                })
+            {
+                Background = Worn.Brush(active ? Use.SideWash : Use.Sunk),
+                CornerRadius = new CornerRadius(5),
+                AllowFocusOnInteraction = false,
+            };
+            Menus.Context(chip, () => Menus.Of(Menus.Item("取消钉住", Glyph.Close, () =>
+            {
+                model.ToggleSavedSearch(spec);
+                Build();
+            })));
+            strip.Children.Add(chip);
+        }
+        return new ScrollViewer
+        {
+            Content = strip,
+            HorizontalScrollMode = ScrollMode.Enabled,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden,
+            VerticalScrollMode = ScrollMode.Disabled,
+            IsTabStop = false,
+        };
+    }
+
+    private Flat NarrowButton()
+    {
+        var parts = new List<string>();
+        if (filterTag is { } t) parts.Add("#" + t);
+        if (filterDays is { } d) parts.Add(d == 1 ? "今天" : $"{d}天");
+        var label = parts.Count == 0 ? "筛选" : string.Join('·', parts);
+        var btn = new Flat(
+            Make.Words(label, Voice.Ui, 12, parts.Count > 0 ? 600 : 400, parts.Count > 0 ? Use.Accent : Use.SideInk2).With(w => w.Margin = new Thickness(5, 0, 5, 0)),
+            "按标签或时间收窄",
+            () => { })
+        {
+            Height = 24, AllowFocusOnInteraction = false,
+        };
+        btn.Click += (_, _) =>
+        {
+            var tagItems = new List<MenuFlyoutItemBase>
+            {
+                Menus.Toggle("全部标签", filterTag is null, () => { filterTag = null; Build(); }),
+            };
+            tagItems.AddRange(model.Tags.Take(24).Select(tc => Menus.Toggle($"#{tc.Name}（{tc.Count}）", filterTag == tc.Name, () => { filterTag = tc.Name; Build(); })));
+
+            Menus.Of(
+                Menus.Sub("标签", Glyph.Tag, tagItems),
+                Menus.Sub("时间", Glyph.Today,
+                [
+                    Menus.Toggle("不限时间", filterDays is null, () => { filterDays = null; Build(); }),
+                    Menus.Toggle("今天", filterDays == 1, () => { filterDays = 1; Build(); }),
+                    Menus.Toggle("7 天内", filterDays == 7, () => { filterDays = 7; Build(); }),
+                    Menus.Toggle("30 天内", filterDays == 30, () => { filterDays = 30; Build(); }),
+                ]),
+                filterTag is not null || filterDays is not null
+                    ? Menus.Item("清除筛选", Glyph.Close, () => { (filterTag, filterDays) = (null, null); Build(); })
+                    : null).ShowAt(btn);
+        };
+        return btn;
+    }
+
+    private IReadOnlyList<SweepRow> FilterSweepRows(IReadOnlyList<SweepRow> raw)
+    {
+        if (filterTag is null && filterDays is null) return raw;
+        var cutoff = filterDays is { } days ? DateTimeOffset.Now.AddDays(-days) : (DateTimeOffset?)null;
+        bool Matches(SweepFile sf)
+        {
+            var card = sf.Doc is { } id ? model.Card(id) : model.Docs.FirstOrDefault(c => c.Place == sf.Where.Place && c.Path == sf.Where.Path);
+            if (card is null) return filterTag is null && cutoff is null;
+            if (cutoff is { } minDate && card.Modified < minDate) return false;
+            if (filterTag is { } wantedTag)
+            {
+                var hasFrontTag = card.AllProps.TryGetValue("tags", out var tv) && tv switch
+                {
+                    FrontValue.List(var arr) => arr.Any(x => x.Equals(wantedTag, StringComparison.OrdinalIgnoreCase) || x.StartsWith(wantedTag + "/", StringComparison.OrdinalIgnoreCase)),
+                    FrontValue.Text(var s) => s.Equals(wantedTag, StringComparison.OrdinalIgnoreCase),
+                    _ => false,
+                };
+                if (!hasFrontTag && !sf.Lines.Any(l => l.Text.Contains("#" + wantedTag, StringComparison.OrdinalIgnoreCase))) return false;
+            }
+            return true;
+        }
+        return
+        [
+            .. raw.Where(r => r switch
+            {
+                SweepRow.OfFile f => Matches(f.File),
+                SweepRow.OfLine l => Matches(l.File),
+                _ => true,
+            }),
+        ];
     }
 
     public void Replace(bool isOn)
@@ -151,8 +270,11 @@ internal sealed partial class SearchPane : Grid, IPart
         ToolTipService.SetToolTip(button, "在哪里找");
         MenuFlyoutItemBase One(string words, SweepReach reach) => Menus.Toggle(words, sweep.Reach == reach, () => Ask(() => sweep.Reach = reach));
         button.Click += (_, _) => Menus.Of([
-            One("全部", SweepReach.All.It), .. model.Places.Select(place => One(place.Name, new SweepReach.InPlace(place.Id))),
-            sweep.Reach is SweepReach.InFolder own ? One(own.Folder.Path, own) : null, One("开着的标签", SweepReach.Tabs.It)]).ShowAt(button);
+            One("全部", SweepReach.All.It),
+            .. model.Places.Select(place => One(place.Name, new SweepReach.InPlace(place.Id))),
+            model.Books.Count > 0 ? Menus.Sub("文集", Glyph.Shelf, model.Books.Select(b => One(b.Name, new SweepReach.InFolder(new Where(b.Place, b.Folder))))) : null,
+            sweep.Reach is SweepReach.InFolder own ? One(own.Folder.Path, own) : null,
+            One("开着的标签", SweepReach.Tabs.It)]).ShowAt(button);
         return button;
     }
 

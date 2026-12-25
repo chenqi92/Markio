@@ -11,8 +11,11 @@ import com.welape.markio.library.DocID
 import com.welape.markio.text.Heading
 import com.welape.markio.text.Links
 import com.welape.markio.text.Span
+import com.welape.markio.text.TaskDates
+import com.welape.markio.text.Templates
 import com.welape.markio.text.TextEdit
 import com.welape.markio.text.analyze
+import java.time.LocalDateTime
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -25,8 +28,10 @@ class Offer(val name: String, val glyph: Glyph, val note: String, internal val a
 /** 边写边挑：`[[` 连到哪一篇、哪一节，行首的 `/` 变成什么。只看，不碰输入法手里的字。 */
 @Stable
 class Choosing internal constructor(private val editor: Editor, private val scope: CoroutineScope) {
+    private enum class Kind { Link, Command, Tag, TaskDate }
+
     /** 正打着的记号从哪里开始，后面跟着写了什么。 */
-    private data class Asking(val isCommand: Boolean, val at: Int, val words: String)
+    private data class Asking(val kind: Kind, val at: Int, val words: String)
 
     enum class Step { Up, Down, Accept, Cancel }
 
@@ -49,7 +54,13 @@ class Choosing internal constructor(private val editor: Editor, private val scop
 
     /** 刚打的字才问；光标路过写好的链接、在代码里写 `[[`，都不问。`typed` 是刚打的字到哪里为止。 */
     internal fun note(words: CharSequence, select: Span, typed: Int, isPlain: Boolean) {
-        val found = if (select.isEmpty && isPlain) linking(words, select.start) ?: commanding(words, words.line(select.start).start, select.start) else null
+        val lineStart = if (select.isEmpty && isPlain) words.line(select.start).start else 0
+        val found = if (select.isEmpty && isPlain) {
+            linking(words, select.start)
+                ?: commanding(words, lineStart, select.start)
+                ?: dating(words, lineStart, select.start)
+                ?: tagging(words, lineStart, select.start)
+        } else null
         askAt = if (found != null && (select.start == typed || found.at == askAt)) found.at else -1
         if (askAt != quietAt) quietAt = -1
         val now = if (askAt < 0 || quietAt >= 0) null else found
@@ -69,7 +80,7 @@ class Choosing internal constructor(private val editor: Editor, private val scop
     private fun linking(words: CharSequence, end: Int): Asking? {
         val open = if (end < 2) -1 else words.lastIndexOf("[[", end - 2)
         if (open < 0 || end - open > MOST_LETTERS || (open + 2 until end).any { words[it] == '\n' || words[it] == ']' || words[it] == '|' }) return null
-        return Asking(false, open, words.substring(open + 2, end))
+        return Asking(Kind.Link, open, words.substring(open + 2, end))
     }
 
     /** 一行的开头打的 `/`，中文输入法里也可能是 `、`。 */
@@ -78,19 +89,79 @@ class Choosing internal constructor(private val editor: Editor, private val scop
         while (at < end && words[at] in " \t>-*+0123456789.[]") at++
         if (at >= end || words[at] != '/' && words[at] != '、' || end - at > 12) return null
         val rest = words.substring(at + 1, end)
-        return if (rest.any { it.isWhitespace() || it == '/' }) null else Asking(true, at, rest)
+        return if (rest.any { it.isWhitespace() || it == '/' }) null else Asking(Kind.Command, at, rest)
+    }
+
+    /** 正文里打 `#` 补全已有标签（跳过行首的 `# ` 标题记号与双链内的 `#`）。 */
+    private fun tagging(words: CharSequence, lineStart: Int, end: Int): Asking? {
+        if (end <= lineStart) return null
+        var hash = end - 1
+        while (hash >= lineStart && !words[hash].isWhitespace() && words[hash] != '#') hash--
+        if (hash < lineStart || words[hash] != '#') return null
+        if (hash > lineStart && !words[hash - 1].isWhitespace()) return null
+        val rest = words.substring(hash + 1, end)
+        if (rest.length > 36 || rest.any { it in "[]()<>|`\"'" }) return null
+        return Asking(Kind.Tag, hash, rest)
+    }
+
+    /** 待办行里打 `@` 补全自然日期（`@今天`、`@明天`、`@周六` -> `@YYYY-MM-DD`）。 */
+    private fun dating(words: CharSequence, lineStart: Int, end: Int): Asking? {
+        if (end <= lineStart) return null
+        val linePrefix = words.substring(lineStart, end)
+        if (!TASK_PREFIX.containsMatchIn(linePrefix)) return null
+        val at = linePrefix.lastIndexOf('@')
+        if (at < 0) return null
+        val absAt = lineStart + at
+        if (absAt > lineStart && !words[absAt - 1].isWhitespace()) return null
+        val word = words.substring(absAt + 1, end)
+        if (word.length > 16 || word.any { it.isWhitespace() }) return null
+        return Asking(Kind.TaskDate, absAt, word)
     }
 
     // region 列哪些
 
-    private fun list(asking: Asking): List<Offer> {
-        if (asking.isCommand) {
+    private fun list(asking: Asking): List<Offer> = when (asking.kind) {
+        Kind.Command -> {
             // 单独打开的文件旁边放不了东西。说得正好的排在前面。
             val fits = FormatItem.commands.filter { it.isLike(asking.words) && (it.extra == null || !editor.card.isLoose) }.sortedBy { !it.isExactly(asking.words) }
-            return fits.map { item -> Offer(item.name, item.glyph, "") { put(item, Span(asking.at, caret)) } } + tasks(asking)
+            fits.map { item -> Offer(item.name, item.glyph, "") { put(item, Span(asking.at, caret)) } } + tasks(asking)
         }
-        val hash = asking.words.indexOf('#')
-        return if (hash < 0) docs(asking) else headings(asking, asking.words.take(hash), asking.words.drop(hash + 1))
+        Kind.Link -> {
+            val hash = asking.words.indexOf('#')
+            if (hash < 0) docs(asking) else headings(asking, asking.words.take(hash), asking.words.drop(hash + 1))
+        }
+        Kind.Tag -> {
+            val q = asking.words
+            editor.model.tags
+                .filter { q.isEmpty() || it.name.contains(q, ignoreCase = true) }
+                .take(MOST)
+                .map { tag ->
+                    Offer("#${tag.name}", Glyph.Tag, "${tag.count} 篇") {
+                        editor.put(TextEdit(Span(asking.at, caret), "#${tag.name} "))
+                    }
+                }
+        }
+        Kind.TaskDate -> {
+            val dt = LocalDateTime.now()
+            val now = Templates.Moment(dt.year, dt.monthValue, dt.dayOfMonth, dt.hour, dt.minute, dt.second)
+            val candidates = LinkedHashMap<String, String>()
+            val typed = asking.words.trim()
+            if (typed.isNotEmpty()) {
+                TaskDates.complete(typed, now)?.let { iso -> candidates[typed] = iso }
+            }
+            for (preset in listOf("今天", "明天", "后天", "下周一", "周六", "周日")) {
+                if (typed.isEmpty() || preset.startsWith(typed)) {
+                    TaskDates.complete(preset, now)?.let { iso ->
+                        if (iso !in candidates.values) candidates[preset] = iso
+                    }
+                }
+            }
+            candidates.entries.take(MOST).map { (label, iso) ->
+                Offer("@$iso", Glyph.Today, label) {
+                    editor.put(TextEdit(Span(asking.at, caret), "@$iso"))
+                }
+            }
+        }
     }
 
     /** 选好了模型的，还能替人改这一段、接着写。 */
@@ -149,7 +220,7 @@ class Choosing internal constructor(private val editor: Editor, private val scop
             val text = editor.model.attempt { editor.model.library.open(id, isQuiet = true).text } ?: return@launch
             read = id to withContext(Dispatchers.Default) { analyze(text).headings }
             // 读的时候又打了几个字，照现在写的列。
-            asking?.takeIf { !it.isCommand }?.let { put(list(it)) }
+            asking?.takeIf { it.kind == Kind.Link }?.let { put(list(it)) }
         }
     }
 
@@ -183,12 +254,21 @@ class Choosing internal constructor(private val editor: Editor, private val scop
 
     /** 工具条上点的。行首正打着 `/…`，就当是从里面挑了这一样。 */
     fun take(item: FormatItem) {
+        if (item.extra == FormatItem.Extra.Underline) {
+            editor.toggleUnderline()
+            return
+        }
         val now = asking
-        if (now?.isCommand == true && offers.isNotEmpty()) choose(Offer(item.name, item.glyph, "") { put(item, Span(now.at, caret)) }) else item.extra?.let(reach) ?: editor.press(item.does)
+        if (now?.kind == Kind.Command && offers.isNotEmpty()) choose(Offer(item.name, item.glyph, "") { put(item, Span(now.at, caret)) }) else item.extra?.let(reach) ?: editor.press(item.does)
     }
 
     /** 打的 `/…` 去掉，换成挑中的，撤销一次就回到刚打完的样子。 */
     private fun put(item: FormatItem, typed: Span) {
+        if (item.extra == FormatItem.Extra.Underline) {
+            editor.instead(null, typed)
+            editor.toggleUnderline()
+            return
+        }
         editor.instead(item.does.takeIf { item.extra == null }, typed)
         item.extra?.let(reach)
     }
@@ -205,5 +285,6 @@ class Choosing internal constructor(private val editor: Editor, private val scop
     private companion object {
         const val MOST = 12
         const val MOST_LETTERS = 90
+        val TASK_PREFIX = Regex("""^\s*(?:>\s*)*[-*+]\s+\[ ]""")
     }
 }

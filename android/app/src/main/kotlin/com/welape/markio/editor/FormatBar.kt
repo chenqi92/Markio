@@ -34,16 +34,28 @@ import com.welape.markio.shell.Choice
 import com.welape.markio.shell.Split
 import com.welape.markio.text.CaretAction
 
-/** 写字时浮在键盘上面的一条，常用的不用切键盘。 */
+/** 写字时浮在键盘上面的一条，常用的不用切键盘；光标进了表格时自动换成表格操作条。 */
 @Composable
 internal fun FormatBar(editor: Editor, backdrop: Backdrop, pick: () -> Unit, ink: () -> Unit, line: () -> Unit) {
     if (editor.isTyping) return CodeBar(editor, backdrop, line)
+    val located = remember(editor.draft.text, editor.caret) { editor.locatedTable() }
+    var forceFormat by remember(located == null) { mutableStateOf(false) }
+    if (located != null && !forceFormat) {
+        return TableActionStrip(editor, located, backdrop) { forceFormat = true }
+    }
     var isPicking by remember { mutableStateOf(false) }
+    var isPickingTable by remember { mutableStateOf(false) }
     @Composable fun Item(item: FormatItem) = Key(item.glyph, item.name) { editor.choosing.take(item) }
     Row(
         Modifier.widthIn(max = 720.dp).height(52.dp).glass(backdrop, 26.dp).horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (located != null) {
+            Box(
+                Modifier.height(48.dp).clickable(role = Role.Button) { forceFormat = false }.padding(horizontal = 10.dp),
+                Alignment.Center,
+            ) { Words("表", style(Voice.Ui, 14f, 600, Use.Accent)) }
+        }
         Tasks(editor)
         Box {
             Key(Glyph.Heading, "标题") { isPicking = true }
@@ -51,14 +63,26 @@ internal fun FormatBar(editor: Editor, backdrop: Backdrop, pick: () -> Unit, ink
                 for (item in FormatItem.headings) Choice(item.name) { isPicking = false; editor.choosing.take(item) }
             }
         }
-        for (item in listOf(FormatItem.strong, FormatItem.emphasis, FormatItem.highlight) + FormatItem.blocks) Item(item)
+        for (item in listOf(FormatItem.strong, FormatItem.emphasis, FormatItem.underline, FormatItem.highlight) + FormatItem.blocks) Item(item)
         // 单独打开的文件旁边放不了东西。
         if (!editor.card.isLoose) {
             Key(Glyph.Image, "图片", act = pick)
             Key(Glyph.Pen, "手写", act = ink)
         }
         for (item in listOf(FormatItem.link, FormatItem.code, FormatItem.strike)) Item(item)
-        for (item in FormatItem.inserts) Item(item)
+        for (item in FormatItem.inserts) {
+            if (item.name == "表格") {
+                Box {
+                    Key(Glyph.Table, "表格") { isPickingTable = true }
+                    TableGridPickerPopup(isPickingTable, { isPickingTable = false }) { r, c ->
+                        editor.insertTable(r, c)
+                    }
+                }
+            } else {
+                Item(item)
+            }
+        }
+        if (!editor.card.isLoose) Item(FormatItem.query)
         Key(Glyph.Undo, "撤销", editor.canUndo) { editor.undo() }
         Key(Glyph.Redo, "重做", editor.canRedo) { editor.redoStep() }
     }

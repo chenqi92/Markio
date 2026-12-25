@@ -65,7 +65,8 @@ internal sealed class Grounds(PageStyle page, Func<string, Picture> picture, Fig
             case PaintKind.Rule:
                 return body with { Text = body.Text with { Ink = page[Use.Syn] } };
             case PaintKind.Picture shown:
-                var own = picture(shown.Target) with { Label = shown.Label };
+                var (cleanLabel, reqWidth) = Pictures.SplitWidthLabel(shown.Label);
+                var own = Pictures.ApplyRequestedWidth(picture(shown.Target), reqWidth, page.Width) with { Label = cleanLabel };
                 return code with
                 {
                     Text = code.Text with { Ink = page[Use.Syn] },

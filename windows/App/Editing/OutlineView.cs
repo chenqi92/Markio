@@ -15,14 +15,14 @@ internal sealed partial class OutlineView : Grid
     private readonly Editor editor;
     private readonly Hands hands;
     private readonly Action done;
-    private readonly StackPanel headings = new(), links = new();
+    private readonly StackPanel headings = new(), links = new(), mentions = new() { Margin = new Thickness(0, 16, 0, 0) };
     private object? shown;
 
     /// <param name="done">点过一样了，浮着的收起来。</param>
     public OutlineView(Editor editor, Hands hands, Action done)
     {
         (this.editor, this.hands, this.done) = (editor, hands, done);
-        Children.Add(Rows.Scroll(Make.Column(0, headings, links).With(it => it.Padding = new Thickness(8, 12, 8, 24))));
+        Children.Add(Rows.Scroll(Make.Column(0, headings, links, mentions).With(it => it.Padding = new Thickness(8, 12, 8, 24))));
         this.Named("大纲和链接");
         editor.Changed += Look;
         editor.Model.Changed += Fetch;
@@ -90,18 +90,65 @@ internal sealed partial class OutlineView : Grid
         if (editor.IsClosed || !editor.Card.IsDoc) return;
         var found = await editor.Model.Library.Backlinks(editor.Doc);
         links.Children.Clear();
-        if (found.Count == 0) return;
-        links.Children.Add(Title("谁链接到这里"));
-        foreach (var link in found)
+        if (found.Count > 0)
         {
-            var name = Make.Words(link.Card.Name, Voice.Ui, 13.5, 600);
-            var words = Make.Words(link.Snippet, Voice.Ui, 12.5, use: Use.Ink2, leading: 1.45, lines: 3);
-            words.TextHighlighters.Add(DocRows.Marked(link.Marks.Where(it => it.End <= link.Snippet.Length)));
-            links.Children.Add(new Flat(Make.Column(2, name, words).With(it => it.Margin = new Thickness(8, 5, 8, 6)), $"{link.Card.Name}：{link.Snippet}", () =>
+            links.Children.Add(Title("谁链接到这里"));
+            foreach (var link in found)
             {
-                editor.Model.Show(link.Card.Id, link.JumpRange);
-                done();
-            }) { HorizontalAlignment = HorizontalAlignment.Stretch, AllowFocusOnInteraction = false });
+                var name = Make.Words(link.Card.Name, Voice.Ui, 13.5, 600);
+                var words = Make.Words(link.Snippet, Voice.Ui, 12.5, use: Use.Ink2, leading: 1.45, lines: 3);
+                words.TextHighlighters.Add(DocRows.Marked(link.Marks.Where(it => it.End <= link.Snippet.Length)));
+                links.Children.Add(new Flat(Make.Column(2, name, words).With(it => it.Margin = new Thickness(8, 5, 8, 6)), $"{link.Card.Name}：{link.Snippet}", () =>
+                {
+                    editor.Model.Show(link.Card.Id, link.JumpRange);
+                    done();
+                }) { HorizontalAlignment = HorizontalAlignment.Stretch, AllowFocusOnInteraction = false });
+            }
+        }
+
+        var unlinked = await editor.Model.FindUnlinkedMentions(editor.Doc);
+        if (editor.IsClosed) return;
+        mentions.Children.Clear();
+        if (unlinked.Count == 0) return;
+
+        var targetStem = editor.Card.Stem;
+        var writableHits = unlinked.Where(u => editor.Model.CanWrite(u.Card)).ToList();
+        Flat? linkAllBtn = writableHits.Count > 1
+            ? new Flat(Make.Words("全部连上", Voice.Ui, 11.5, 600, Use.Accent).With(t => t.Margin = new Thickness(6, 2, 6, 2)), "全部连上", () => _ = editor.Model.Attempt(async () =>
+            {
+                var fileCount = writableHits.Select(u => u.Card.Id).Distinct().Count();
+                if (!await Menus.Ask(hands.Root, $"改 {fileCount} 篇 {writableHits.Count} 处？", null, "全部连上")) return;
+                var report = await editor.Model.LinkAllMentions(writableHits, targetStem);
+                hands.NotifyReport(report);
+                Fetch();
+            })) { AllowFocusOnInteraction = false }
+            : null;
+
+        mentions.Children.Add(Make.Line("*,Auto", 4, Title($"没连上的提及（{unlinked.Count}）"), linkAllBtn));
+        foreach (var item in unlinked)
+        {
+            var openBtn = new Flat(
+                Make.Column(2,
+                    Make.Words(item.Card.Name, Voice.Ui, 13, 600),
+                    Make.Words(item.Hit.MarkedLine, Voice.Ui, 12, use: Use.Ink2, leading: 1.4, lines: 2)).With(c => c.Margin = new Thickness(8, 4, 4, 5)),
+                $"{item.Card.Name}：{item.Hit.MarkedLine}",
+                () =>
+                {
+                    editor.Model.Show(item.Card.Id, item.Hit.Range);
+                    done();
+                })
+            {
+                HorizontalAlignment = HorizontalAlignment.Stretch, AllowFocusOnInteraction = false,
+            };
+            Flat? linkOneBtn = editor.Model.CanWrite(item.Card)
+                ? new Flat(Make.Words("连上", Voice.Ui, 11.5, 600, Use.Accent).With(t => t.Margin = new Thickness(6, 3, 6, 3)), "连上", () => _ = editor.Model.Attempt(async () =>
+                {
+                    var report = await editor.Model.LinkSingleMention(item, targetStem);
+                    hands.NotifyReport(report);
+                    Fetch();
+                })) { VerticalAlignment = VerticalAlignment.Center, AllowFocusOnInteraction = false }
+                : null;
+            mentions.Children.Add(Make.Line("*,Auto", 2, openBtn, linkOneBtn));
         }
     });
 }

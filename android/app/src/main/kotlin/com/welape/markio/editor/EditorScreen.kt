@@ -52,6 +52,7 @@ import com.welape.markio.design.Use
 import com.welape.markio.design.behindGlass
 import com.welape.markio.design.look
 import com.welape.markio.design.rememberBackdrop
+import com.welape.markio.docs.DocStatsDialog
 import com.welape.markio.find.FindBar
 import com.welape.markio.ink.InkPad
 import com.welape.markio.library.DocCard
@@ -131,6 +132,14 @@ private sealed interface Cover {
     data object History : Cover
     data object Rename : Cover
     data object Line : Cover
+    data object Stats : Cover
+    data object QueryBuilder : Cover
+    data object RichBlocks : Cover
+    data class BlockMenu(val place: Int) : Cover
+    data class CodeLanguage(val place: Int) : Cover
+    data class EditLink(val link: com.welape.markio.text.Link) : Cover
+    data class ImageOpts(val target: String, val place: Int) : Cover
+    data class PreviewGoal(val goal: Goal) : Cover
 
     /** 改第几个标题。 */
     data class Retitle(val heading: Int) : Cover
@@ -167,7 +176,18 @@ private fun EditorBody(editor: Editor, back: (() -> Unit)?) = BoxWithConstraints
 
     DisposableEffect(editor) {
         editor.follow = { goal -> scope.launch { cover = follow(goal, editor, context::browse) ?: cover } }
-        editor.choosing.reach = { if (it == FormatItem.Extra.Picture) pick() else cover = Cover.Ink(null) }
+        editor.previewGoal = { goal -> cover = Cover.PreviewGoal(goal) }
+        editor.openBlockMenu = { place -> cover = Cover.BlockMenu(place) }
+        editor.editLink = { place -> editor.linkAt(place)?.let { cover = Cover.EditLink(it) } }
+        editor.openImageOptions = { target, place -> cover = Cover.ImageOpts(target, place) }
+        editor.choosing.reach = { extra ->
+            when (extra) {
+                FormatItem.Extra.Picture -> pick()
+                FormatItem.Extra.Ink -> cover = Cover.Ink(null)
+                FormatItem.Extra.Underline -> editor.toggleUnderline()
+                FormatItem.Extra.QueryBuilder -> cover = Cover.QueryBuilder
+            }
+        }
         editor.write = { target -> scope.launch { model.attempt { model.library.locate(target, editor.doc) }?.let { cover = Cover.Ink(it) } } }
         editor.enlarge = { exhibit, place -> cover = Cover.Large(exhibit, place) }
         onDispose { }
@@ -187,7 +207,16 @@ private fun EditorBody(editor: Editor, back: (() -> Unit)?) = BoxWithConstraints
         cover = Cover.History
     }
     LaunchedEffect(editor, model.ask) {
-        cover = when (model.ask) { AppModel.Ask.Line -> Cover.Line; AppModel.Ask.History -> Cover.History; AppModel.Ask.Rename -> Cover.Rename; AppModel.Ask.Retitle -> editor.heading.takeIf { it >= 0 }?.let(Cover::Retitle); null -> return@LaunchedEffect }
+        cover = when (model.ask) {
+            AppModel.Ask.Line -> Cover.Line
+            AppModel.Ask.History -> Cover.History
+            AppModel.Ask.Rename -> Cover.Rename
+            AppModel.Ask.Retitle -> editor.heading.takeIf { it >= 0 }?.let(Cover::Retitle)
+            AppModel.Ask.Stats -> Cover.Stats
+            AppModel.Ask.QueryBuilder -> Cover.QueryBuilder
+            AppModel.Ask.RichBlocks -> Cover.RichBlocks
+            null -> return@LaunchedEffect
+        }
         model.ask = null
     }
 
@@ -197,9 +226,11 @@ private fun EditorBody(editor: Editor, back: (() -> Unit)?) = BoxWithConstraints
     val bottom = if (LocalDesk.current) deskBottom() else safe.calculateBottomPadding()
     val density = LocalDensity.current
     var finder by remember { mutableIntStateOf(0) }
+    var propsHeight by remember { mutableIntStateOf(0) }
     var asking by remember { mutableIntStateOf(0) }
     val finding = editor.finding
-    val covered = with(density) { (top + BAR).roundToPx() + (if (finding.isShown) finder else 0) to (bottom + if (editor.isActive) 68.dp else 0.dp).roundToPx() }
+    val showsProps = editor.mode != ViewMode.Code && editor.card.isDoc
+    val covered = with(density) { (top + BAR).roundToPx() + (if (finding.isShown) finder else 0) + (if (showsProps) propsHeight else 0) to (bottom + if (editor.isActive) 68.dp else 0.dp).roundToPx() }
     // 卡片浮上来，正改着的那一段还要看得见。
     val doing = editor.doing
     LaunchedEffect(doing) { if (doing != null) { delay(120); editor.bring(doing.place) } }
@@ -214,6 +245,11 @@ private fun EditorBody(editor: Editor, back: (() -> Unit)?) = BoxWithConstraints
         val paper = now[Use.Page]
         Spacer(Modifier.fillMaxWidth().height(top + 14.dp).background(Brush.verticalGradient(0f to paper, 0.6f to paper.copy(alpha = 0.9f), 1f to paper.copy(alpha = 0f))))
         if (finding.isShown) FindBar(finding, editor.isLocked, isNarrow, Modifier.padding(top = top + BAR).onSizeChanged { finder = it.height })
+        if (showsProps) {
+            Box(Modifier.padding(top = top + BAR + with(density) { (if (finding.isShown) finder else 0).toDp() }).onSizeChanged { propsHeight = it.height }) {
+                FrontMatterPropsBar(editor)
+            }
+        }
         Row(Modifier.fillMaxWidth().padding(top = top).height(BAR).padding(horizontal = 16.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
             if (back == null) Spacer(Modifier) else GlassButtons(backdrop, Modifier, Action(Glyph.Back, "返回", back))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -226,8 +262,9 @@ private fun EditorBody(editor: Editor, back: (() -> Unit)?) = BoxWithConstraints
                         else -> null
                     }
                     val unsaved = if (editor.isUnsaved && state == null) Action(Glyph.Check, "存", true, Use.Accent) { model.finish(editor::save) } else null
+                    val richBtn = if (hasRichBlocks(editor.draft.text)) Action(Glyph.All, "嵌入与查询") { cover = Cover.RichBlocks } else null
                     val ask = if (model.aide.isReady) Action(Glyph.Chat, "问", true, if (model.isDesk && model.aide.isOpen) Use.Accent else Use.BarInk) { model.aide.put(!model.aide.isOpen) } else null
-                    GlassButtons(backdrop, Modifier, *listOfNotNull(state, unsaved, ask, Action(Glyph.Outline, "大纲和链接") { model.toggleOutline(isNarrow) }, Action(Glyph.More, "更多") { isMenu = true }).toTypedArray())
+                    GlassButtons(backdrop, Modifier, *listOfNotNull(state, unsaved, richBtn, ask, Action(Glyph.Outline, "大纲和链接") { model.toggleOutline(isNarrow) }, Action(Glyph.More, "更多") { isMenu = true }).toTypedArray())
                     StateMenu(editor, isState && state != null) { isState = false }
                     EditorMenu(editor, isMenu, isNarrow, { isMenu = false }, ::pick, { cover = Cover.Ink(null) }, { cover = Cover.History }, { cover = Cover.Rename }) { cover = Cover.Line }
                 }
@@ -248,6 +285,14 @@ private fun EditorBody(editor: Editor, back: (() -> Unit)?) = BoxWithConstraints
         Cover.History -> HistorySheet(editor, close)
         Cover.Rename -> NameDialog("改名", editor.card.stem, close) { model.rename(editor.card, it) }
         Cover.Line -> LineDialog(editor, close)
+        Cover.Stats -> DocStatsDialog(editor, close)
+        Cover.QueryBuilder -> QueryBuilderDialog(editor, close)
+        Cover.RichBlocks -> DocRichBlocksSheet(editor, close)
+        is Cover.BlockMenu -> BlockActionSheet(editor, open.place, { cover = Cover.CodeLanguage(open.place) }, close)
+        is Cover.CodeLanguage -> CodeLanguageDialog(editor, open.place, close)
+        is Cover.EditLink -> LinkEditDialog(editor, open.link, close)
+        is Cover.ImageOpts -> ImageOptionsDialog(editor, open.target, open.place, close)
+        is Cover.PreviewGoal -> WikilinkPreviewDialog(editor, open.goal, close)
         is Cover.Retitle -> RetitleSheet(editor, open.heading, null, close)
         is Cover.Follow -> RetitleSheet(editor, open.offer.at, open.offer, close)
         is Cover.Ink -> Over { InkPad(editor, open.path, close) }

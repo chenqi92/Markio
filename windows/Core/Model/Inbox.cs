@@ -55,7 +55,7 @@ public sealed class Inbox
             var clean = word.Trim().Trim('"');
             // 带横杠的是给程序的话，不是文件。
             if (clean.Length == 0 || clean.StartsWith('-') && !Path.Exists(Path.Combine(folder, clean))) continue;
-            if (ConnectLink.Parse(clean) is not null)
+            if (ConnectLink.Parse(clean) is not null || clean.StartsWith("markio:", StringComparison.OrdinalIgnoreCase))
             {
                 if (!files.Contains(clean)) files.Add(clean);
                 continue;

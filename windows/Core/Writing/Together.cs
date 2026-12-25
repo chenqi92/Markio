@@ -31,12 +31,13 @@ public sealed partial class Editor
         // 刚开出来的，看法、停在哪里和原来那边一样。
         Restore(origin.Mode, model.Tabs.Views.GetValueOrDefault(Doc) ?? origin.Stance);
         wasLocked = IsLocked;
-        Pictures = new Pictures(model.Library, Card, () => Page.Width);
+        Pictures = new Pictures(model.Library, Card, () => Page.Width, model.IsImageDomainAllowed);
         Pictures.Arrived += FitPicture;
         deafen = () => origin.Changed -= Echo;
         origin.Changed += Echo;
         origin.twins.Add(this);
         model.Changed += Look;
+        model.RemoteImagesChanged += ReloadRemotePictures;
         model.Hold(this);
         Outline();
     }
@@ -73,6 +74,7 @@ public sealed partial class Editor
         outlining?.Cancel();
         deafen();
         Model.Changed -= Look;
+        Model.RemoteImagesChanged -= ReloadRemotePictures;
         Draft.Drop(brush);
         origin.twins.Remove(this);
         Model.Drop(this);

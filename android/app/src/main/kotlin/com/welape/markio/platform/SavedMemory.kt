@@ -60,6 +60,46 @@ class SavedMemory(context: Context) : Memory {
         get() = own.getBoolean("showsOutline", false)
         set(value) = own.edit { putBoolean("showsOutline", value) }
 
+    override var smartQuotes: Boolean
+        get() = own.getBoolean("smartQuotes", false)
+        set(value) = own.edit { putBoolean("smartQuotes", value) }
+
+    override var allowedImageDomains: Set<String>
+        get() = own.getStringSet("allowedImageDomains", emptySet())?.toSet().orEmpty()
+        set(value) = own.edit { putStringSet("allowedImageDomains", value.toSet()) }
+
+    override var dailyFolder: String
+        get() = own.getString("dailyFolder", null) ?: "日记"
+        set(value) = own.edit { putString("dailyFolder", value) }
+
+    override var dailyFormat: String
+        get() = own.getString("dailyFormat", null) ?: "yyyy-MM-dd"
+        set(value) = own.edit { putString("dailyFormat", value) }
+
+    override var dailyTemplate: String
+        get() = own.getString("dailyTemplate", null).orEmpty()
+        set(value) = own.edit { putString("dailyTemplate", value) }
+
+    override var quickNoteDraft: String
+        get() = own.getString("quickNoteDraft", null).orEmpty()
+        set(value) = own.edit { putString("quickNoteDraft", value) }
+
+    override var savedSearches: List<String>
+        get() = own.getString("savedSearches", null).orEmpty().split('\n').filter { it.isNotBlank() }
+        set(value) = own.edit { putString("savedSearches", value.filter { it.isNotBlank() }.distinct().joinToString("\n")) }
+
+    override var bookSortModes: Map<String, String>
+        get() = own.getString("bookSortModes", null).orEmpty()
+            .split('\n')
+            .mapNotNull { line ->
+                val tab = line.indexOf('\t')
+                if (tab <= 0) null else line.substring(0, tab) to line.substring(tab + 1)
+            }
+            .toMap()
+        set(value) = own.edit {
+            putString("bookSortModes", value.entries.joinToString("\n") { "${it.key}\t${it.value}" })
+        }
+
     override var bookColors: Map<String, Int>
         get() = colors.all.mapNotNull { (id, color) -> (color as? Int)?.let { id to it } }.toMap()
         set(value) = colors.edit { value.forEach { (id, color) -> putInt(id, color) } }

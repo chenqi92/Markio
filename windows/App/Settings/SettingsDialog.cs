@@ -13,9 +13,10 @@ internal static class SettingsDialog
     private enum Stop { Top, Skin, Shade, Models }
 
     /// <param name="isAboutModels">直接看“模型”那一节。</param>
-    public static Task Show(XamlRoot root, AppModel model, Wardrobe wardrobe, AddPlace adder, bool isAboutModels = false) => Show(root, model, wardrobe, adder, isAboutModels ? Stop.Models : Stop.Top);
+    public static Task Show(XamlRoot root, AppModel model, Wardrobe wardrobe, AddPlace adder, bool isAboutModels = false, Action? onSystemChanged = null) =>
+        Show(root, model, wardrobe, adder, isAboutModels ? Stop.Models : Stop.Top, onSystemChanged);
 
-    private static async Task Show(XamlRoot root, AppModel model, Wardrobe wardrobe, AddPlace adder, Stop stop)
+    private static async Task Show(XamlRoot root, AppModel model, Wardrobe wardrobe, AddPlace adder, Stop stop, Action? onSystemChanged = null)
     {
         var column = new StackPanel { Margin = new Thickness(0, 0, 18, 0) };
         // 开着的时候窗口也会变窄。
@@ -44,6 +45,39 @@ internal static class SettingsDialog
         column.Children.Add(Make.Section("写").With(it => it.Margin = new Thickness(0, 28, 0, 0)));
         column.Children.Add(Picks("打开时先看", [(ViewMode.Source, "源码"), (ViewMode.Both, "对照"), (ViewMode.Page, "排版")], () => model.OpensIn, view => model.OpensIn = view));
         column.Children.Add(Picks("存进文件", [(true, "自动"), (false, "按 Ctrl+S 才存")], () => model.SavesItself, isOn => model.SavesItself = isOn));
+        column.Children.Add(Picks("弯引号", [(false, "关"), (true, "开")], () => model.SmartQuotes, isOn => model.SmartQuotes = isOn));
+        column.Children.Add(Picks("选中浮出格式条", [(true, "开"), (false, "关")], () => model.ShowsSelectionBar, isOn => model.ShowsSelectionBar = isOn));
+
+        var domainsCount = Make.Words(AllowedDomainsLabel(model), Voice.Ui, 13, use: Use.Ink2);
+        var clearDomainsBtn = new Button { Content = "清掉名单", Padding = new Thickness(10, 4, 10, 4), IsEnabled = model.Memory.AllowedImageDomains.Count > 0 };
+        clearDomainsBtn.Click += (_, _) =>
+        {
+            model.ClearAllowedImageDomains();
+            domainsCount.Text = AllowedDomainsLabel(model);
+            clearDomainsBtn.IsEnabled = false;
+        };
+        column.Children.Add(new Pair("外链图片名单", Make.Row(8, domainsCount, clearDomainsBtn)));
+
+        column.Children.Add(Make.Section("日记与收进来").With(it => it.Margin = new Thickness(0, 28, 0, 0)));
+        column.Children.Add(new Pair("日记文件夹", InlineField(model.Memory.DailyFolder, "日记", v => model.Memory.DailyFolder = v)));
+        column.Children.Add(new Pair("日记文件名", InlineField(model.Memory.DailyFormat, "YYYY-MM-DD", v => model.Memory.DailyFormat = v)));
+        column.Children.Add(new Pair("日记模板", InlineField(model.Memory.DailyTemplate, "日记.md", v => model.Memory.DailyTemplate = v)));
+        column.Children.Add(Picks("托盘常驻", [(false, "关"), (true, "开")], () => model.TrayEnabled, isOn =>
+        {
+            model.TrayEnabled = isOn;
+            onSystemChanged?.Invoke();
+        }));
+        column.Children.Add(new Pair("全局随手记快捷键", InlineField(model.GlobalHotkey, "留空不设，如 Win+Shift+N", v =>
+        {
+            model.GlobalHotkey = v;
+            onSystemChanged?.Invoke();
+        })));
+        column.Children.Add(Picks("待办到点通知", [(false, "关"), (true, "开")], () => model.Memory.TodoNotificationsEnabled, isOn =>
+        {
+            model.Memory.TodoNotificationsAsked = true;
+            model.Memory.TodoNotificationsEnabled = isOn;
+            Platform.SyncTodoNotifications([], false);
+        }));
         if (model.Assistant is { } assistant)
         {
             var name = Make.Section("模型").With(it => it.Margin = new Thickness(0, 28, 0, 0));
@@ -98,7 +132,17 @@ internal static class SettingsDialog
             root.Changed -= Fit;
         }
         if (pendingChange is not null) await pendingChange();
-        if (again is { } next) await Show(root, model, wardrobe, adder, next);
+        if (again is { } next) await Show(root, model, wardrobe, adder, next, onSystemChanged);
+    }
+
+    private static string AllowedDomainsLabel(AppModel model) =>
+        model.Memory.AllowedImageDomains.Count == 0 ? "未放行任何网站" : $"{model.Memory.AllowedImageDomains.Count} 个网站";
+
+    private static TextBox InlineField(string initial, string placeholder, Action<string> save)
+    {
+        var box = new TextBox { Text = initial, PlaceholderText = placeholder, Width = 200 };
+        box.LostFocus += (_, _) => save(box.Text.Trim());
+        return box;
     }
 
     private static Windows.Foundation.Point? CenterOf(FrameworkElement? element)

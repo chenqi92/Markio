@@ -7,7 +7,7 @@ namespace Markio.Writing;
 /// <param name="Spacing">每个字后面多空多少。</param>
 /// <param name="IsHidden">收着，不占地方。</param>
 public readonly record struct TextLook(
-    string Face, double Size, int Weight, Tone Ink, double Spacing = 0, bool IsLeaning = false, bool IsStruck = false, bool IsHidden = false);
+    string Face, double Size, int Weight, Tone Ink, double Spacing = 0, bool IsLeaning = false, bool IsStruck = false, bool IsHidden = false, bool IsUnderlined = false);
 
 /// <summary>一段字和它的样子，位置从行首算起。</summary>
 public readonly record struct Dressed(Span Range, TextLook Look);
@@ -64,7 +64,9 @@ public sealed record Cell(Span Range, CellAlign Align, string Words, Values<Dres
 /// <summary>整段的一张图。高是 0 的取不到，不占地方。</summary>
 /// <param name="IsLater">附件还没取到这台设备上：不是没有了，点一下就取。</param>
 /// <param name="Percent">正取着的，取到了百分之几。没在取是空的。</param>
-public sealed record Picture(string Target, string Label = "", double Width = 0, double Height = 0, bool IsInk = false, bool IsLater = false, int? Percent = null);
+public sealed record Picture(
+    string Target, string Label = "", double Width = 0, double Height = 0, bool IsInk = false, bool IsLater = false, int? Percent = null,
+    bool IsRemoteBlocked = false, string RemoteHost = "", int? RequestedWidth = null);
 
 /// <summary>一行怎么画。生成以后不再变，两份一样的才真的相等。</summary>
 public sealed record LineLook

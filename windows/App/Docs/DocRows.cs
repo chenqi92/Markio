@@ -8,13 +8,16 @@ namespace Markio.Ui;
 /// <summary>一篇在列表里长什么样。</summary>
 internal static class DocRows
 {
-    /// <summary>一行：题目、开头、什么时候、在哪里。</summary>
+    /// <summary>一行：题目、颜色圆点、置顶、开头、什么时候、在哪里。</summary>
     public static Flat Line(AppModel model, DocCard card, bool showsExcerpt)
     {
-        var name = Make.Words(card.Name, Voice.Text, Worn.Skin.Type.RowSize, 600);
+        var titleRow = Make.Row(6,
+            DocColorVisuals.Dot(card.Color),
+            card.IsPinned ? Make.Icon(Glyph.Pin, 13, Use.Accent) : null,
+            Make.Words(card.Name, Voice.Text, Worn.Skin.Type.RowSize, 600));
         var excerpt = showsExcerpt && card.Excerpt.Length > 0 ? Make.Words(card.Excerpt, Voice.Ui, 13, use: Use.Ink3) : null;
         var place = PlaceViews.Differ(model) && model.PlaceOf(card.Place) is { } own ? Make.Icon(PlaceViews.Glyph(own), 16, Use.Ink3) : null;
-        var line = Make.Line("*,Auto,Auto,Auto", 12, Make.Column(4, name, excerpt), card.Original is null ? null : Copy(), place, Make.Digits(card.Modified.Short(), 13).With(it => (it.MinWidth, it.TextAlignment) = (68, TextAlignment.Right)));
+        var line = Make.Line("*,Auto,Auto,Auto", 12, Make.Column(4, titleRow, excerpt), card.Original is null ? null : Copy(), place, Make.Digits(card.Modified.Short(), 13).With(it => (it.MinWidth, it.TextAlignment) = (68, TextAlignment.Right)));
         line.Padding = new Thickness(8, showsExcerpt ? 11 : 13, 8, showsExcerpt ? 11 : 13);
         return Open(model, card, line).With(it => it.Margin = new Thickness(-8, 0, -8, 0));
     }
@@ -24,9 +27,13 @@ internal static class DocRows
         new((card with { Opened = null, Words = 0 }, card.Modified.Short(), isOn, isFirst), () => ListPane.Row(Cell(model, card, isOn), isFirst));
 
     /// <summary>题目下面有两行开头。</summary>
-    private static Flat Cell(AppModel model, DocCard card, bool isOn)
+    public static Flat Cell(AppModel model, DocCard card, bool isOn)
     {
-        var top = Make.Line("*,Auto,Auto", 10, Make.Words(card.Name, Voice.Text, Worn.Skin.Type.RowSize, 600, isOn ? Use.WashInk : Use.Ink), card.Original is null ? null : Copy(), Make.Digits(card.Modified.Short(), 12.5, isOn ? Use.WashInk : Use.Ink3));
+        var titleRow = Make.Row(6,
+            DocColorVisuals.Dot(card.Color),
+            card.IsPinned ? Make.Icon(Glyph.Pin, 13, isOn ? Use.WashInk : Use.Accent) : null,
+            Make.Words(card.Name, Voice.Text, Worn.Skin.Type.RowSize, 600, isOn ? Use.WashInk : Use.Ink));
+        var top = Make.Line("*,Auto,Auto", 10, titleRow, card.Original is null ? null : Copy(), Make.Digits(card.Modified.Short(), 12.5, isOn ? Use.WashInk : Use.Ink3));
         var excerpt = card.Excerpt.Length > 0 ? Make.Words(card.Excerpt, Voice.Ui, 13, use: isOn ? Use.WashInk : Use.Ink2, leading: 1.5, lines: 2) : null;
         var cell = Open(model, card, Make.Column(5, top, excerpt).With(it => it.Padding = new Thickness(12, 11, 12, 11)));
         if (isOn) cell.Background = Worn.Brush(Use.Wash);
@@ -51,10 +58,15 @@ internal static class DocRows
     {
         if (!model.CanWrite(card)) return null;
         var books = model.Neighbors(card);
+        var hasOtherWritablePlaces = !card.IsLoose && model.Writable.Any(p => p.Id != card.Place);
         return Menus.Of(
+            card.IsDoc ? Menus.Item(card.IsPinned ? "取消置顶" : "钉在最前", Glyph.Pin, () => _ = model.ToggleDocPin(card)) : null,
+            card.IsDoc ? DocColorVisuals.ColorSubMenu(model, card) : null,
+            Menus.Split(),
             Menus.Item("改名", Glyph.Edit, () => Rename(model, card, at.XamlRoot)),
-            books.Count == 0 ? null : Menus.Sub("移到", Glyph.Move, books.Select(book =>
+            books.Count == 0 ? null : Menus.Sub("移到文集", Glyph.Move, books.Select(book =>
                 Menus.Item(book.Name, Glyph.Folder, () => model.Move(card, book.Folder.Length == 0 ? card.File : $"{book.Folder}/{card.File}")))),
+            hasOtherWritablePlaces ? Menus.Item("挪到别的来源…", Glyph.Share, () => _ = model.Attempt(() => PlaceExtraDialogs.MoveDocAcrossPlaces(at.XamlRoot, model, card))) : null,
             Menus.Split(),
             Menus.Item("删除", Glyph.Bin, () => model.Trash(card), Use.Bad));
     }

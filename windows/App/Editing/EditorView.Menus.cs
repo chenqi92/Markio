@@ -76,15 +76,37 @@ internal sealed partial class EditorView
         var own = editor!;
         var isDoc = own.Card.IsDoc;
         return Menus.Of(
-            hands.Item(Does.Find), own.IsLocked ? null : hands.Item(Does.Replace), Menus.Split(), hands.Jobs(),
+            hands.Item(Does.Find), own.IsLocked ? null : hands.Item(Does.Replace),
+            own.IsLocked || !isDoc ? null : hands.Item(Does.CjkSpacing),
+            Menus.Split(), hands.Jobs(),
             own.IsLocked ? null : hands.Lines(), Menus.Split(),
-            hands.Item(Does.Wrap), hands.Item(Does.Blanks), hands.Item(Does.Focus), Menus.Split(),
+            hands.Item(Does.Wrap), hands.Item(Does.Blanks), hands.Item(Does.Focus),
+            hands.Item(Does.DocStats), Menus.Split(),
             Menus.Item("复制全文", Glyph.Doc, () => CopyAll(own)),
-            hands.Item(Does.SaveAs), isDoc ? hands.Item(Does.Export) : null, isDoc ? hands.Item(Does.HandOff) : null, hands.Item(Does.Print), hands.Item(Does.History), Menus.Split(),
+            isDoc ? CopyFormatsSubMenu() : null,
+            hands.Item(Does.SaveAs),
+            isDoc ? hands.Item(Does.Export) : null,
+            hands.Item(Does.ExportPdf),
+            hands.Item(Does.Print),
+            hands.Item(Does.SendMail),
+            isDoc ? hands.Item(Does.HandOff) : null,
+            hands.Item(Does.History), Menus.Split(),
             own.IsLocked ? null : hands.Item(Does.RenameDoc),
             isDoc && !own.IsLocked ? hands.Item(Does.Retitle) : null,
+            own.IsLocked || own.Card.IsLoose || model.Writable.Count(p => p.Id != own.Card.Place) == 0 ? null
+                : Menus.Item("挪到别的来源…", Glyph.Move, () => _ = model.Attempt(() => PlaceExtraDialogs.MoveDocAcrossPlaces(hands.Root, model, own.Card))),
             own.IsLocked || own.Card.IsLoose ? null : Menus.Item("删除", Glyph.Bin, () => _ = hands.Trash([new Where(own.Card.Place, own.Card.Path)]), Use.Bad));
     }
+
+    private MenuFlyoutSubItem CopyFormatsSubMenu() =>
+        Menus.Sub("拷成", Glyph.Copy,
+        [
+            Menus.Item("Markdown", Glyph.Doc, () => CopyAs(CopyFormat.Markdown)),
+            Menus.Item("带样式", Glyph.Bold, () => CopyAs(CopyFormat.RichText)),
+            Menus.Item("HTML", Glyph.Code, () => CopyAs(CopyFormat.Html)),
+            Menus.Item("纯文字", Glyph.Lines, () => CopyAs(CopyFormat.PlainText)),
+            Menus.Item("微信公众号", Glyph.Share, () => CopyAs(CopyFormat.WeChat)),
+        ]);
 
     /// <summary>账号块不跟着进剪贴板，那里别的软件看得到。真要的，选中了再复制。</summary>
     private void CopyAll(Editor own)
@@ -94,28 +116,79 @@ internal sealed partial class EditorView
         if (count > 0) window.Say($"复制好了，{count} 块账号没带上");
     }
 
-    /// <summary>右键。点在链接上的，先给打开链接；停在标题上的，给改标题。</summary>
+    /// <summary>右键。点在图片、链接、表格、代码块上的，给对应上下文操作；停在标题上的，给改标题。</summary>
     private MenuFlyout Here(PageView page)
     {
+        var own = editor!;
+        var items = new List<MenuFlyoutItemBase?>();
+
+        if (page.PictureAt(page.LastPoint) is var (picture, picRowStart))
+        {
+            items.AddRange(LinkAndTableMenus.ImageMenuItems(window, hands, own, picture, picRowStart, ShowLightbox, Write));
+            items.Add(Menus.Split());
+        }
+
         var goal = page.GoalAt(page.LastPoint);
+        var linkAt = own.LinkAt(own.Selected.Start, goal?.Target);
+        if (goal is not null || (linkAt is not null && linkAt.Kind is not LinkKind.Image))
+        {
+            if (goal is not null) items.Add(Menus.Item("打开链接", Glyph.Link, () => Follow(goal)));
+            var addr = goal is not null ? (goal.Anchor is { Length: > 0 } a ? $"{goal.Target}#{a}" : goal.Target) : linkAt?.Target ?? "";
+            if (addr.Length > 0) items.Add(Menus.Item("拷贝地址", Glyph.Copy, () => Copier.Put(addr)));
+            if (!own.IsLocked && linkAt is not null)
+            {
+                items.Add(Menus.Item("改字和地址…", Glyph.Edit, () => _ = LinkAndTableMenus.EditLinkDialog(hands.Root, own, linkAt, Write)));
+                items.Add(Menus.Item("去掉链接", Glyph.Close, () => own.Unlink(linkAt)));
+            }
+            items.Add(Menus.Split());
+        }
+
+        if (!own.IsLocked && own.LocatedTable() is not null)
+        {
+            items.Add(LinkAndTableMenus.TableSubMenu(own));
+            items.Add(Menus.Split());
+        }
+
+        if (own.CodeBlockAt(own.Selected.Start) is { } cb)
+        {
+            items.Add(Menus.Item("复制代码块", Glyph.Copy, () => Copier.Put(cb.Code)));
+            if (!own.IsLocked) items.Add(Menus.Item("删除整块代码", Glyph.Bin, () => own.DeleteBlock(cb.Range), Use.Bad));
+            items.Add(Menus.Split());
+        }
+
         var hasWords = page.Chosen.Length > 0;
-        MenuFlyoutItemBase?[] open = goal is null ? [] : [Menus.Item("打开链接", Glyph.Link, () => Follow(goal)), Menus.Split()];
-        return Menus.Of([.. open, .. Clips(hasWords, page.Cut, page.Copy, page.Paste, page.ChooseAll), Menus.Split(), hands.Jobs(), .. Shapes()]);
+        items.AddRange(Clips(hasWords, page.Cut, page.Copy, page.Paste, page.ChooseAll, page.PastePlain));
+        if (hasWords && own.Card.IsDoc) items.Add(CopyFormatsSubMenu());
+        items.Add(Menus.Split());
+        items.Add(hands.Jobs());
+        items.AddRange(Shapes());
+        if (!own.IsLocked && own.Card.IsDoc && own.BlockAt(own.Selected.Start) is { } blk)
+        {
+            items.Add(Menus.Sub("这一段", Glyph.Within, [.. PageHoverChrome.BuildBlockMenu(own, hands, blk).Items]));
+        }
+        return Menus.Of([.. items]);
     }
 
     private MenuFlyout HereInCode()
     {
         var own = code!;
+        var hasWords = own.Chosen.Length > 0;
         return Menus.Of([
-            .. Clips(own.Chosen.Length > 0, own.Cut, own.Copy, own.Paste, () => editor!.Act(Text.CaretAction.Everything)), Menus.Split(),
+            .. Clips(hasWords, own.Cut, own.Copy, own.Paste, () => editor!.Act(Text.CaretAction.Everything), own.Paste),
+            hasWords && editor!.Card.IsDoc ? CopyFormatsSubMenu() : null,
+            Menus.Split(),
             hands.Jobs(), editor!.IsLocked ? null : hands.Lines(), .. Shapes(), Menus.Split(), hands.Item(Does.Bookmark), hands.Item(Does.Fold)]);
     }
 
-    private IEnumerable<MenuFlyoutItemBase?> Clips(bool hasWords, Action cut, Action copy, Action paste, Action all)
+    private IEnumerable<MenuFlyoutItemBase?> Clips(bool hasWords, Action cut, Action copy, Action paste, Action all, Action? pastePlain = null)
     {
         if (!editor!.IsLocked) yield return Menus.Item("剪切", null, cut, keys: "Ctrl+X").With(it => it.IsEnabled = hasWords);
         yield return Menus.Item("复制", null, copy, keys: "Ctrl+C").With(it => it.IsEnabled = hasWords);
-        if (!editor.IsLocked) yield return Menus.Item("粘贴", null, paste, keys: "Ctrl+V");
+        if (!editor.IsLocked)
+        {
+            yield return Menus.Item("粘贴", null, paste, keys: "Ctrl+V");
+            if (pastePlain is not null) yield return Menus.Item("只贴纯文字", null, pastePlain, keys: "Ctrl+Shift+V");
+        }
         yield return Menus.Item("全选", null, all, keys: "Ctrl+A");
     }
 

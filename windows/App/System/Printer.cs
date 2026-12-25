@@ -49,4 +49,44 @@ internal static partial class Platform
         };
         web.Navigate(new Uri(file).AbsoluteUri);
     }
+
+    /// <summary>直接出 PDF 文件，不经过打印框。</summary>
+    public static async Task ExportPdf(Window window, string page, string outputFile)
+    {
+        var folder = Path.Combine(Path.GetTempPath(), "Markio");
+        Directory.CreateDirectory(folder);
+        var htmlFile = Path.Combine(folder, $"{Guid.NewGuid():N}.html");
+        await File.WriteAllTextAsync(htmlFile, page);
+        var view = new WebView2 { Width = 900, Height = 1200, Opacity = 0, IsHitTestVisible = false };
+        var hostGrid = window.Content as Grid;
+        hostGrid?.Children.Add(view);
+        try
+        {
+            await view.EnsureCoreWebView2Async(
+                await CoreWebView2Environment.CreateWithOptionsAsync(null, Path.Combine(Home, "web"), new CoreWebView2EnvironmentOptions()));
+            var web = view.CoreWebView2;
+            web.Settings.AreDevToolsEnabled = false;
+            web.Settings.AreDefaultContextMenusEnabled = false;
+            var ready = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            web.NavigationCompleted += (_, args) => ready.TrySetResult(args.IsSuccess);
+            web.Navigate(new Uri(htmlFile).AbsoluteUri);
+            var ok = await ready.Task.WaitAsync(TimeSpan.FromSeconds(20));
+            if (!ok) throw new Trouble(TroubleCode.Other, "生成 PDF 页面失败");
+            var printSettings = web.Environment.CreatePrintSettings();
+            printSettings.ShouldPrintBackgrounds = true;
+            printSettings.ShouldPrintHeaderAndFooter = false;
+            var printed = await web.PrintToPdfAsync(outputFile, printSettings);
+            if (!printed) throw new Trouble(TroubleCode.Other, "导出 PDF 文件失败");
+        }
+        catch (Exception error) when (error is FileNotFoundException or System.Runtime.InteropServices.COMException)
+        {
+            throw new Trouble(TroubleCode.Other, "这台电脑没装 WebView2，导出 PDF 要用到它");
+        }
+        finally
+        {
+            hostGrid?.Children.Remove(view);
+            view.Close();
+            try { File.Delete(htmlFile); } catch { }
+        }
+    }
 }

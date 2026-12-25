@@ -33,6 +33,14 @@ import com.welape.markio.design.Themed
 import com.welape.markio.editor.EditorScreen
 import com.welape.markio.library.DocID
 import com.welape.markio.model.Shade
+import com.welape.markio.model.newDocFromClipboard
+import com.welape.markio.platform.ACTION_OPEN_CLIPBOARD
+import com.welape.markio.platform.ACTION_OPEN_DOC
+import com.welape.markio.platform.ACTION_OPEN_NEW_DOC
+import com.welape.markio.platform.ACTION_OPEN_QUICK_NOTE
+import com.welape.markio.platform.ACTION_OPEN_TODAY
+import com.welape.markio.platform.EXTRA_SHORTCUT_DOC_ID
+import com.welape.markio.platform.MarkioAppWidgetProvider
 import com.welape.markio.platform.open
 import com.welape.markio.platform.receive
 import com.welape.markio.platform.signedIn
@@ -64,6 +72,7 @@ class MainActivity : ComponentActivity() {
             val model = app.model
             val transitioner = remember { ThemeTransitioner() }
             LaunchedEffect(Unit) { if (!model.isLoaded) model.begin() }
+            LaunchedEffect(model.docs) { if (model.isLoaded) MarkioAppWidgetProvider.refresh(this@MainActivity) }
             val wardrobe = Wardrobe(app.skins, skin, shade, { new: Skin -> skin = new; app.memory.skin = new.id }) { shade = it; app.memory.shade = it }
             CompositionLocalProvider(LocalCovers provides app.covers, LocalWardrobe provides wardrobe, LocalThemeTransitioner provides transitioner) {
                 Themed(Look(skin, isDark)) {
@@ -81,9 +90,23 @@ class MainActivity : ComponentActivity() {
         take(intent)
     }
 
-    /** 别的应用让打开一个文件，或者分享来的，或者扫码连接、网页登录回来。 */
+    /** 别的应用让打开一个文件，或者分享来的，或者扫码连接、网页登录回来、桌面快捷入口。 */
     private fun take(intent: Intent) {
         val model = (application as MarkioApp).model
+        when (intent.action) {
+            ACTION_OPEN_TODAY -> { model.act { kotlinx.coroutines.delay(80); model.today() }; return }
+            ACTION_OPEN_QUICK_NOTE -> { model.showQuickNote = true; return }
+            ACTION_OPEN_NEW_DOC -> { model.act { kotlinx.coroutines.delay(80); model.newDoc() }; return }
+            ACTION_OPEN_CLIPBOARD -> { model.newDocFromClipboard(this); return }
+            ACTION_OPEN_DOC -> {
+                intent.getStringExtra(EXTRA_SHORTCUT_DOC_ID)?.let { raw ->
+                    runCatching { DocID.fromString(raw) }.getOrNull()?.let { id ->
+                        model.act { kotlinx.coroutines.delay(80); model.show(id) }
+                    }
+                }
+                return
+            }
+        }
         intent.toOpen()?.let { model.open(it, contentResolver, isVisit = true) }
         intent.toGift()?.let(model::receive)
         intent.toConnectLink()?.let(model::connectFromLink)

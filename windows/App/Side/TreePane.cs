@@ -91,7 +91,7 @@ internal sealed partial class TreePane : UserControl, IPart
         TreeRow.Head head => (row, Tree.IsShut(head.Part)),
         TreeRow.OfRecent recent => (row.Key, recent.Recent.Path, Tree.IsPicked(row), model.Doc == recent.Recent.Id, Tree.Twins.Contains(row.Name)),
         TreeRow.OfStar star => (row, Tree.IsPicked(row), Tree.Twins.Contains(row.Name)),
-        TreeRow.OfFile file => (row.Key, file.Depth, file.IsOpen, file.Node.IsAway || file.Node.IsLater, Tree.IsPicked(row), IsNamed(row), IsHere(file), goal == row.Where),
+        TreeRow.OfFile file => (row.Key, file.Depth, file.IsOpen, file.Node.IsAway || file.Node.IsLater, Tree.IsPicked(row), IsNamed(row), IsHere(file), goal == row.Where, DocMeta(file)),
         TreeRow.OfPlace place => (place.Place, place.IsOpen, Tree.IsPicked(row), goal == row.Where),
         _ => (row, Tree.Naming),
     };
@@ -100,6 +100,9 @@ internal sealed partial class TreePane : UserControl, IPart
 
     /// <summary>正开着的就是它。文字文件在书架里没有编号，照位置认。</summary>
     private bool IsHere(TreeRow.OfFile file) => model.Doc is { } id && (file.Node.Doc == id || model.Known(id) is { } card && card.Place == file.Place && card.Path == file.Node.Path);
+
+    private (DocColor?, bool) DocMeta(TreeRow.OfFile file) =>
+        file.Node.Doc is { } id && model.Card(id) is { } card ? (card.Color, card.IsPinned) : (null, false);
 
     private Grid Ringed(TreeRow own)
     {
@@ -135,7 +138,11 @@ internal sealed partial class TreePane : UserControl, IPart
                 var isFolder = file.Node.Kind == FileKind.Folder;
                 var name = IsNamed(row) ? Field(model.NameToEdit(row.Where!), isFolder) : (FrameworkElement)SideRow.Name(file.Name, isOn, IsHere(file));
                 if (file.Node.IsAway || file.Node.IsLater) name.Opacity = 0.55;
-                return Goal(Wired(SideRow.Of(SideRow.Mark(SideRow.GlyphOf(file.Node.Kind), isOn), name, file.Depth, isOn, arrow: isFolder ? SideRow.Arrow(file.IsOpen) : null), row, isFolder ? () => Tree.Toggle(row.Where!) : () => _ = hands.Open(row.Where!, isPassing: true)), row);
+                var cardMeta = file.Node.Doc is { } docId ? model.Card(docId) : null;
+                FrameworkElement? endBadge = cardMeta is { Color: not null } or { IsPinned: true }
+                    ? Make.Row(4, cardMeta.IsPinned ? Make.Icon(Glyph.Pin, 11, Use.SideInk2) : null, DocColorVisuals.Dot(cardMeta.Color, 6))
+                    : null;
+                return Goal(Wired(SideRow.Of(SideRow.Mark(SideRow.GlyphOf(file.Node.Kind), isOn), name, file.Depth, isOn, end: endBadge, arrow: isFolder ? SideRow.Arrow(file.IsOpen) : null), row, isFolder ? () => Tree.Toggle(row.Where!) : () => _ = hands.Open(row.Where!, isPassing: true)), row);
             default:
                 var isNew = Tree.Naming is Naming.New { IsFolder: true };
                 return SideRow.Of(SideRow.Mark(isNew ? Glyph.Folder : Glyph.Doc), Field(isNew ? "新建文件夹" : "未命名", isFolder: true), row is TreeRow.Fresh fresh ? fresh.Depth : 0, isOn: true);

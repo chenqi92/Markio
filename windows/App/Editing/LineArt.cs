@@ -89,6 +89,14 @@ internal sealed class LineArt(Editor editor, Canvas below, Canvas above, Places 
 
     public double Top(Sheet.Row row) => places.Baseline(row.Start) - row.Look.Baseline - row.Look.SpaceAbove;
 
+    public (double Top, double Bottom) Bounds(int rowIndex)
+    {
+        var rows = editor.Sheet.Rows;
+        var clamped = Math.Clamp(rowIndex, 0, rows.Count - 1);
+        var p = Of(rows[clamped], clamped == 0, clamped == rows.Count - 1);
+        return (p.Top, p.Bottom);
+    }
+
     private Place Of(Sheet.Row row, bool isTop, bool isEnd)
     {
         var look = row.Look;
@@ -364,6 +372,22 @@ internal sealed class LineArt(Editor editor, Canvas below, Canvas above, Places 
                     IsTabStop = false,
                     AllowFocusOnInteraction = false,
                 }, left, top);
+                break;
+            // 站外图片默认不取：显示域名框，点一下取这一张，右键可允许整个网站。
+            case null when picture.IsRemoteBlocked:
+                var hostWords = Make.Words($"{picture.RemoteHost} · 点一下取这一张", Voice.Ui, Math.Round(Size * 0.86), use: Use.Ink2);
+                var hostLine = Make.Line("Auto,*", 10, Make.Icon(Glyph.Globe, 18, Use.Ink2), hostWords);
+                (hostLine.Padding, hostLine.VerticalAlignment) = (new Thickness(16, 0, 16, 0), VerticalAlignment.Center);
+                var remoteBox = new Flat(hostLine, $"加载来自 {picture.RemoteHost} 的图片", () => editor.Pictures.AllowOnce(picture.Target))
+                {
+                    Width = picture.Width, Height = picture.Height, CornerRadius = corner, Background = Worn.Brush(Use.Sunk), HorizontalContentAlignment = HorizontalAlignment.Left,
+                    IsTabStop = false, AllowFocusOnInteraction = false,
+                };
+                Menus.Context(remoteBox, () => Menus.Of(
+                    Menus.Item("取这一张", Glyph.PutDown, () => editor.Pictures.AllowOnce(picture.Target)),
+                    picture.RemoteHost.Length > 0 ? Menus.Item($"“{picture.RemoteHost}”的图都取", Glyph.Globe, () => editor.Model.AllowImageDomain(picture.RemoteHost)) : null,
+                    Menus.Item("拷贝图片地址", Glyph.Copy, () => Copier.Put(picture.Target))));
+                over.Put(remoteBox, left, top);
                 break;
             // 附件还没取到这台设备上：点一下就取，取着的时候再点就不取了。
             case null when picture.IsLater:

@@ -34,6 +34,36 @@ class Sight(private val memory: Memory) {
         get() = focuses
         set(new) { focuses = new; memory.isFocusing = new }
 
+    private var curlyQuotes by mutableStateOf(memory.smartQuotes)
+    var smartQuotes: Boolean
+        get() = curlyQuotes
+        set(new) { curlyQuotes = new; memory.smartQuotes = new }
+
+    private var imageDomains by mutableStateOf(memory.allowedImageDomains)
+    var allowedImageDomains: Set<String>
+        get() = imageDomains
+        set(new) { imageDomains = new; memory.allowedImageDomains = new }
+
+    fun allowImageDomain(host: String) {
+        val clean = host.trim().lowercase()
+        if (clean.isNotEmpty()) allowedImageDomains = allowedImageDomains + clean
+    }
+
+    private var nowDailyFolder by mutableStateOf(memory.dailyFolder)
+    var dailyFolder: String
+        get() = nowDailyFolder
+        set(new) { nowDailyFolder = new.trim().trim('/'); memory.dailyFolder = nowDailyFolder }
+
+    private var nowDailyFormat by mutableStateOf(memory.dailyFormat)
+    var dailyFormat: String
+        get() = nowDailyFormat
+        set(new) { nowDailyFormat = new.trim().ifEmpty { "yyyy-MM-dd" }; memory.dailyFormat = nowDailyFormat }
+
+    private var nowDailyTemplate by mutableStateOf(memory.dailyTemplate)
+    var dailyTemplate: String
+        get() = nowDailyTemplate
+        set(new) { nowDailyTemplate = new; memory.dailyTemplate = new }
+
     private var first by mutableStateOf(ViewMode.entries.firstOrNull { it.name == memory.view } ?: ViewMode.Page)
 
     /** 头一次打开的用哪种看法。 */

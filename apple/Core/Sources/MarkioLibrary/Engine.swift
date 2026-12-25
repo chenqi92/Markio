@@ -11,10 +11,18 @@ final class Engine: Sendable {
         var clashes: [String] = []
         /// 没同步成的，和原因。
         var troubles: [String: String] = [:]
+        /// 对面有、这里不碰的。不算没同步成。
+        var untouched: [PlaceStatus.Untouched] = []
         /// 少了一大批，等人确认的。
         var held: [String] = []
+        /// 对面不让写了，它的原话。
+        var refused: String?
+        /// 本地有要传的，这一趟说好了先不传。
+        var isWaiting = false
         /// 登录失效、断网这些，剩下的都没做。
         var stopped: Trouble?
+        /// 停下来只是因为推不过去，对面的还取得来。
+        var isOnlyOut = false
         /// 这一趟动过东西。
         var didWork = false
     }
@@ -38,28 +46,43 @@ final class Engine: Sendable {
     let keep: @Sendable (_ path: String, _ old: Data) -> Void
     let progress: Progress
     let suspects = Suspects()
+    let later = Later()
     /// 同时处理几篇。
     let width: Int
+    /// 两次推送至少隔这么久。
+    let gap: TimeInterval
+    /// 歇一会儿。测试里不真的等。
+    let rest: @Sendable (TimeInterval) async throws -> Void
+    /// 攒着推的才有。
+    let batch: (any Batching)?
+    let pushing: Pushing
 
     init(
-        folder: Folder, remote: any Remote, ledger: Ledger, device: String, writes: Bool = true, width: Int = 4,
-        now: @escaping @Sendable () -> Date = { .now },
+        folder: Folder, remote: any Remote, ledger: Ledger, device: String, writes: Bool = true, width: Int = 4, gap: TimeInterval = 0, most: Int = 32 << 20,
+        now: @escaping @Sendable () -> Date = { .now }, rest: @escaping @Sendable (TimeInterval) async throws -> Void = { try await Task.sleep(for: .seconds($0)) },
         keep: @escaping @Sendable (String, Data) -> Void = { _, _ in }, progress: @escaping Progress = { _, _ in }
     ) {
-        (self.folder, self.remote, self.ledger, self.device) = (folder, remote, ledger, device)
-        (self.writes, self.width, self.now, self.keep, self.progress) = (writes, width, now, keep, progress)
+        (self.folder, self.remote, self.ledger, self.device, batch, pushing) = (folder, remote, ledger, device, remote as? any Batching, Pushing(most))
+        (self.writes, self.width, self.gap, self.now, self.rest, self.keep, self.progress) = (writes, width, gap, now, rest, keep, progress)
     }
 
     /// 同步到没有事可做。连目录都列不出来才报错，单个文件的失败记在结果里。
-    func run() async throws -> Report {
+    ///
+    /// `isHolding` 是这一趟只把对面的取进来，本地的先不动对面；`pause` 是这么多秒之内刚写过的先不传，多半是别的程序正写着。攒着推的才用得上。
+    func run(isHolding: Bool = false, pause: TimeInterval = 0) async throws -> Report {
         try ledger.belong(to: remote.identity)
+        try batch?.use(ledger)
+        pushing.begin()
+        defer { pushing.begin() }
+        if batch != nil { try pushing.recall(ledger) }
         let traits = try await connect()
-        var report = Report()
+        var report = Report(refused: try ledger.fact(Self.refusal))
         for round in 1...6 {
             report.troubles = [:]
-            let again = try await pass(traits, &report)
+            let again = try await pass(traits, isHolding, pause, isLast: round == 6, &report)
             if again.isEmpty || report.stopped != nil { break }
-            if round == 6 {
+            // 正好在最后一趟知道对面不让写的，不用再等谁。
+            if round == 6, report.refused == nil {
                 for path in again { report.troubles[path] = "一直有人在改，先放一放" }
                 // 也可能是服务器换了脾气，下次重新试一遍它会什么。
                 try ledger.setTraits(nil)
@@ -73,7 +96,13 @@ final class Engine: Sendable {
     func approve(_ paths: [String]) throws { try ledger.allow(paths) }
 
     /// 不是真删的：忘掉以前说好的，下一趟从还有的那一边补齐。
-    func putBack(_ paths: [String]) throws { try paths.forEach(ledger.forget) }
+    func putBack(_ paths: [String]) throws {
+        try ledger.together {
+            try paths.forEach(ledger.forget)
+            // 仓库里后来写明了不要的，人说了要，也放回去。
+            if batch != nil { try ledger.want(paths) }
+        }
+    }
 
     private func connect() async throws -> RemoteTraits {
         if let traits = try ledger.traits() {
@@ -81,39 +110,126 @@ final class Engine: Sendable {
             return traits
         }
         let traits = try await remote.probe(writing: writes)
-        // 只读时没试过写，以后能写了要重新试。
-        if writes { try ledger.setTraits(traits) }
+        // 只读时没试过写，以后能写了要重新试。Git 会什么是定好的，不用。
+        if writes || batch != nil { try ledger.setTraits(traits) }
         return traits
     }
 
     // MARK: 一趟
 
-    private func pass(_ traits: RemoteTraits, _ report: inout Report) async throws -> Set<String> {
+    private func pass(_ traits: RemoteTraits, _ isHolding: Bool, _ pause: TimeInterval, isLast: Bool, _ report: inout Report) async throws -> Set<String> {
         let local = try await folder.run { try $0.list() }
-        let there = try await remote.list()
+        let there = try await remote.list(), pending = try await recount()
         let hashes = try await hash(local)
-        var pass = Pass(traits: traits, sent: try ledger.sent(), leaving: try ledger.leaving(), hashes: hashes)
-        var items = pair(try ledger.bases(), local, there, &pass, &report)
-        var again = try await followRenames(&items, &pass)
+        var pass = Pass(traits: traits, sent: try ledger.sent(), leaving: try ledger.leaving(), heavy: batch == nil ? [:] : try ledger.heavy(), hashes: hashes)
+        (pass.isHolding, pass.pause, pass.allowed, pass.pending) = (isHolding || report.refused != nil, pause, try ledger.allowed(), pending)
+        report.isWaiting = false
+        report.untouched = batch == nil ? [] : there.unseen.map { .init(path: $0.key, why: $0.value) }.sorted { $0.path < $1.path }
+        let items = pair(try ledger.bases(), local, there, &pass, &report)
+        let again = try await go(items, &pass, isLast, &report)
+        try ledger.settle()
+        return again
+    }
+
+    /// 推过、没听到回音的那几次，到底推成了没有。对面的历史说得准，照着字去猜说不准：别处接着同一句写过的，会写成两句。
+    ///
+    /// 推成了的，从那一版接着算。返回还说不准的那几次里有哪几篇：也许还在路上，别急着忘掉。
+    private func recount() async throws -> Set<String> {
+        guard let batch else { return [] }
+        let pushes = try ledger.pushes()
+        guard let first = pushes.first else { return [] }
+        if batch.head == first.since {
+            // 对面还是老样子。过了这么久的，不会再来了。
+            let left = pushes.filter { now().timeIntervalSince($0.at) <= Self.halfSent }
+            if left.isEmpty { try ledger.unpush() }
+            return Set(left.flatMap { $0.files.map(\.path) })
+        }
+        let there = try await batch.landed(Set(pushes.map(\.id)), since: first.since) ?? []
+        try ledger.together {
+            for push in pushes where there.contains(push.id) { try push.files.forEach(ledger.landed) }
+            try ledger.unpush()
+        }
+        return []
+    }
+
+    private func go(_ all: [Item], _ pass: inout Pass, _ isLast: Bool, _ report: inout Report) async throws -> Set<String> {
+        var items = all
+        var again = try await followRenames(&items, &pass, &report)
+        // 仓库里写明了不要的，新的不传。早就在里面的、从里面挪过去的照常。
+        if batch != nil { items.removeAll { [pass] in $0.base == nil && $0.remote == nil && isIgnored($0, pass) } }
+        findTwins(items, &pass)
         report.held = try holdBack(items, pass)
         pass.held = Set(report.held)
         if !again.isEmpty { report.didWork = true }
 
-        let stages = Dictionary(grouping: items) { stage($0) }
-        var count = Count(total: items.count { !isSettled($0, pass) })
-        for stage in Stage.allCases where report.stopped == nil {
-            try await work((stages[stage] ?? []).sorted { Self.isNewer($0, $1) }, stage, pass, &count, &report, &again)
+        var stages = Dictionary(grouping: items) { stage($0) }.mapValues { $0.sorted { Self.isNewer($0, $1) } }, order = Stage.allCases
+        // 传到一半老是断：字先走、单独走，附件从小的开始，一个传不完的不能挡着后面的。
+        let isShaky = pushing.isShaky
+        if isShaky {
+            order = [.docs, .leaving, .sending, .reading, .taking, .removing]
+            stages[.sending]?.sort { (Self.weight($0), $0.path) < (Self.weight($1), $1.path) }
         }
+        // 大的刚断过，歇一会儿再传：不能每次停笔都把几十 MB 传一遍。
+        let resting = pushing.isResting(now()) ? (stages[.sending] ?? []).filter { Self.weight($0) > Pushing.small } : []
+        if !resting.isEmpty { stages[.sending]?.removeAll { Self.weight($0) > Pushing.small } }
+        defer { if !resting.isEmpty { report.isWaiting = true } }
+        if let batch { batch.expect(await wanted(order.flatMap { stages[$0] ?? [] }, pass)) }
+
+        var count = Count(total: items.count { !isSettled($0, pass) }), stuck: Trouble?
+        // 只是推不过去的，不耽误对面的进来：记下原因，后面的照取。返回要不要接着做。
+        func goesOn() -> Bool {
+            guard let why = report.stopped, report.isOnlyOut else { return false }
+            (stuck, report.stopped) = (why, nil)
+            return true
+        }
+        for stage in order where report.stopped == nil && (stuck == nil || !stage.isOut) {
+            let own = stages[stage] ?? []
+            let isTurning = batch != nil && (stage == .reading && [.reading, .taking].contains { stages[$0]?.contains { !isSettled($0, pass) } == true } || isShaky && stage == .sending && !own.isEmpty)
+            if isTurning, stuck == nil {
+                // 自己写的先走，不等对面的：慢的网上可能要很久，断了还会把它拖住。反正还要再来一趟的，下一趟再一起推、再取。
+                if !again.isEmpty, !isLast { return again }
+                if try await !submit(pass, &report, &again) {
+                    if !goesOn() { return again }
+                    if stage.isOut { continue }
+                }
+            }
+            // 没有要取的就没有推过，不能说自己的都推完了。
+            if stage == .reading, isTurning { pushing.take(owes: stuck != nil || report.isWaiting) }
+            if stage == .leaving {
+                let clashing = (stages[.taking] ?? []).filter { $0.local != nil && $0.hash != $0.base?.hash }
+                try await keepUnsent(own, items, again, report, &pass, late: resting + clashing + (isShaky ? stages[.sending] ?? [] : []))
+                pass.isPausing = pass.pause > 0 && report.isWaiting
+            }
+            // 推不上去的，剩下的重看一趟再说。
+            if try await !work(own, stage, pass, &count, &report, &again), !goesOn() { return again }
+            // 有刚写的等着推，剩下的下一趟接着取。
+            if pushing.isAsked { break }
+        }
+        if let stuck {
+            report.stopped = report.stopped ?? stuck
+            return again
+        }
+        // 反正还要再来一趟的，到时候一起推，少一个提交。
+        if report.stopped == nil, again.isEmpty || isLast { _ = try await submit(pass, &report, &again) }
         return again
     }
 
     /// 附件先传出去，再传引用它们的文档，别处看到时图已经在了。取进来的反过来，先看得到字，图和大文件慢慢来。最后才删。
-    private enum Stage: CaseIterable { case sending, docs, taking, removing }
+    ///
+    /// 攒着推的，要推的都在前面：`leaving` 是从对面删的，和新的在同一个提交里；`reading` 是只取不推的文档。别的来源没有这两样。
+    private enum Stage: CaseIterable {
+        case sending, docs, leaving, reading, taking, removing
+        /// 是往对面写的。只有攒着推的才分得这样清。
+        var isOut: Bool { self == .sending || self == .docs || self == .leaving }
+    }
 
     private func stage(_ item: Item) -> Stage {
-        if item.isRemoval { return .removing }
-        if Paths.isDoc(item.path) { return .docs }
-        return item.remote != nil && (item.local == nil || item.hash == item.base?.hash) ? .taking : .sending
+        let isOwn = item.remote == nil || item.local != nil && item.hash != item.base?.hash
+        if item.isRemoval, batch == nil || item.local == nil || item.hash == item.base?.hash { return batch != nil && item.local == nil && item.remote != nil ? .leaving : .removing }
+        if Paths.isDoc(item.path) { return batch == nil || isOwn ? .docs : .reading }
+        // 两边都改过的附件，要先取来才知道怎么合，别挡着字。
+        if batch != nil, item.local != nil, let file = item.remote, item.base?.isAt(file) != true { return .taking }
+        return isOwn ? .sending : .taking
     }
 
     /// 自己写的先传，对面的从最近改过的取起。
@@ -125,41 +241,60 @@ final class Engine: Sendable {
     /// 两边都还是说好的样子，什么都不用做。
     private func isSettled(_ item: Item, _ pass: Pass) -> Bool {
         guard let base = item.base, item.local != nil, let remote = item.remote else { return false }
-        return item.hash == base.hash && base.version.same(as: remote.version) && base.version.isSettled && base.there == remote.path && pass.sent[item.path] == nil
+        return item.hash == base.hash && base.isAt(remote) && pass.sent[item.path] == nil
     }
 
     private struct Count { var done = 0, total: Int }
 
+    /// 返回要不要接着做后面的。
     private func work(
         _ items: [Item], _ stage: Stage, _ pass: Pass, _ count: inout Count, _ report: inout Report, _ again: inout Set<String>
+    ) async throws -> Bool {
+        var offline = 0, rest = items[...]
+        while true {
+            try await some(&rest, stage, pass, &offline, &count, &report, &again)
+            // 攒满了，手上的都收好尾才停下来，先推一次。
+            if report.stopped != nil || pushing.isAsked || rest.isEmpty && !isFull(0, 0) { return true }
+            guard try await submit(pass, &report, &again) else { return false }
+        }
+    }
+
+    private func some(
+        _ rest: inout ArraySlice<Item>, _ stage: Stage, _ pass: Pass, _ offline: inout Int, _ count: inout Count, _ report: inout Report, _ again: inout Set<String>
     ) async throws {
-        var offline = 0
         try await withThrowingTaskGroup(of: Outcome.self) { group in
-            var rest = items[...], running = 0
+            var (running, going, blocked) = (0, 0, 0)
             while true {
-                while running < width, report.stopped == nil, !Task.isCancelled, let item = rest.popFirst() {
-                    running += 1
+                while running < width, report.stopped == nil, !pushing.isAsked, !Task.isCancelled, let item = rest.first, !isFull(going, Self.weight(item)) {
+                    rest.removeFirst()
+                    (running, going) = (running + 1, going + Self.weight(item))
                     group.addTask { [self] in
                         var out: Outcome
                         do { out = try await settle(item, pass) } catch { out = Outcome(failed: item.path, failure: error) }
-                        out.wasSettled = isSettled(item, pass)
+                        (out.wasSettled, out.weight) = (isSettled(item, pass), Self.weight(item))
                         return out
                     }
                 }
                 guard running > 0, let done = try await group.next() else { break }
-                running -= 1
+                (running, going) = (running - 1, going - done.weight)
                 if !done.wasSettled {
                     count.done += 1
                     progress(count.done, count.total)
                 }
                 switch done.failure {
                 case nil:
-                    offline = 0
+                    (offline, blocked) = (0, 0)
                     report.pulled.formUnion(done.pulled)
                     report.clashes += done.clashes
                     again.formUnion(done.again)
                     if done.didWork { report.didWork = true }
+                    if done.isWaiting { report.isWaiting = true }
                 case let error? where error is CancellationError: throw error
+                case let error as Blocked:
+                    report.troubles[done.failed] = error.why.message
+                    blocked += 1
+                    // 连着几次都写不进这台设备，再取也是白取。自己的字还要接着推。
+                    if blocked >= 3, !stage.isOut { report.stopped = error.why }
                 // 列完目录以后又有人动过，再看一趟就好。
                 case is Folder.Changed, Refused.changed?: again.insert(done.failed)
                 case let error?:
@@ -207,75 +342,8 @@ final class Engine: Sendable {
 
     /// 和说好的不一样的有几个，不用问对面。
     static func unsent(_ folder: Folder, _ ledger: Ledger) throws -> Int {
-        let bases = try ledger.bases(), here = try hash(folder.list(), ledger.hashes(), folder, .now).0
-        return here.count { bases[$0.key]?.hash != $0.value }
-    }
-
-    /// 把说好的、本地、对面三份名单里同一篇放到一起。有一边没看清楚的不管。
-    private func pair(
-        _ bases: [String: Ledger.Base], _ local: Folder.Listing, _ there: RemoteListing, _ pass: inout Pass, _ report: inout Report
-    ) -> [Item] {
-        var items = [String: Item]()
-        for (path, base) in bases { items[path] = Item(path: path, base: base) }
-        let aliases = aliases(local, Set(bases.keys).union(there.files.map(\.path)))
-        for item in local.items.sorted(by: { $0.path.utf8.lexicographicallyPrecedes($1.path.utf8) }) {
-            let path = aliases[item.path] ?? item.path
-            if items[path]?.local != nil {
-                report.troubles[path] = "这台设备上有两个名字看起来一样的文件，只同步了一个"
-                continue
-            }
-            items[path, default: Item(path: path)].local = item.path
-            items[path]?.hash = pass.hashes[item.path]
-            // 没下载的、读不出来的，内容不知道，先不动它。
-            if pass.hashes[item.path] == nil { items[path]?.isUnclear = true }
-        }
-        let known = Set(bases.values.map { Array($0.there.utf8) })
-        // 两个名字只差拼法时，以前同步过的那个优先。
-        for file in there.files.sorted(by: { known.contains(Array($0.path.utf8)) && !known.contains(Array($1.path.utf8)) }) {
-            if items[file.path]?.remote != nil {
-                report.troubles[file.path] = "对面有两个名字看起来一样的文件，只同步了一个"
-                continue
-            }
-            items[file.path, default: Item(path: file.path)].remote = file
-        }
-        for path in items.keys {
-            guard var item = items[path] else { continue }
-            if item.local == nil, local.hides(path) { item.isUnclear = true }
-            if item.remote == nil, let why = there.why(path) {
-                item.isUnclear = true
-                if item.local != nil, item.hash != item.base?.hash { report.troubles[path] = why }
-            }
-            // 是我删掉的，不是别人：本地又有了就是新的，不能跟着再删一遍、改一遍。
-            if pass.leaving.contains(path), item.local != nil || item.remote == nil { item.base = nil }
-            items[path] = item
-        }
-        for (path, _) in pass.sent where items[path] == nil {
-            // 两边都没有，也没说好过：那一次没写成，或者写完又删了。
-            if there.why(path) == nil, !local.hides(path) { try? ledger.forget(path) }
-        }
-        return items.values.filter { !$0.isUnclear }.sorted { $0.path < $1.path }
-    }
-
-    /// 磁盘不分大小写时，对面的 `笔记/Tea/a.md` 和 `笔记/tea/b.md` 会落进同一个文件夹，列出来的和对面写的就差着大小写。
-    /// 按对面的认，不然两台电脑会轮流把对方的文件夹改名，没完没了。文件自己的名字改了大小写，还算改名。
-    private func aliases(_ local: Folder.Listing, _ known: Set<String>) -> [String: String] {
-        guard folder.isCaseBlind else { return [:] }
-        let key = { (path: String) in Paths.join(Paths.folder(path).uppercased(), Paths.name(path)) }
-        let here = Set(local.items.map(\.path))
-        let lost = Dictionary(known.subtracting(here).filter { $0.contains("/") }.map { (key($0), $0) }) { min($0, $1) }
-        return Dictionary(uniqueKeysWithValues: here.subtracting(known).filter { $0.contains("/") }.compactMap { path in lost[key(path)].map { (path, $0) } })
-    }
-
-    /// 一下子少了一大批，或者全没了：先不删，等人确认。
-    private func holdBack(_ items: [Item], _ pass: Pass) throws -> [String] {
-        let allowed = try ledger.allowed()
-        let known = items.filter { $0.base != nil && ($0.local != nil || $0.remote != nil) }
-        var out = [String]()
-        for missing in [known.filter { $0.local != nil && $0.remote == nil }, writes ? known.filter { $0.local == nil && $0.remote != nil } : []] {
-            let paths = missing.map(\.path).filter { !allowed.contains($0) && !pass.renamed.contains($0) }
-            if !paths.isEmpty, paths.count == known.count || paths.count >= 5 && paths.count * 10 > known.count { out += paths }
-        }
-        return out.sorted()
+        let bases = try ledger.bases(), here = try hash(folder.list(), ledger.hashes(), folder, .now).0, isIgnored = try GitRemote.ignoring(ledger)
+        return here.count { path, hash in bases[path].map { $0.hash != hash } ?? !isIgnored(path) }
     }
 }
 
@@ -289,6 +357,9 @@ extension Engine {
         var hash: String?
         var remote: RemoteFile?
         var isUnclear = false
+        /// 本地有多少字节，什么时候写的。
+        var size = 0
+        var written: Date?
 
         var isRemoval: Bool { base != nil && (local == nil || remote == nil) }
     }
@@ -299,11 +370,52 @@ extension Engine {
         var sent: [String: [Ledger.Sent]]
         /// 上次去删、没等到回音的。
         var leaving: Set<String>
+        /// 单独推也太大的，和当时的内容。
+        var heavy: [String: String]
         /// 本地每个文件的内容。
         var hashes: [String: String]
         var held: Set<String> = []
+        /// 说好的那些，这一趟怎么看都不改。
+        var bases: [String: Ledger.Base] = [:]
+        /// 人在应用里删的、挪的，和问过以后说是真的删了的。
+        var allowed: Set<String> = []
+        /// 推过、没听到回音、还说不准成没成的那几次里有哪几篇。
+        var pending: Set<String> = []
+        /// 有说好的、这一趟没看清楚的。
+        var unsure: Set<String> = []
         /// 换了名字的，旧名字不算丢了。
         var renamed: Set<String> = []
+
+        /// 只取不传：还没到推的时候，或者对面不让写了。本地删的、改名的也都先放着。
+        var isHolding = false
+        /// 这么多秒之内刚写过的先放着。
+        var pause: TimeInterval = 0
+        /// 有刚写过的、歇着的在等，删的也跟着等：可能是同一篇挪了地方，不能旧的先没了，新的还没到。
+        var isPausing = false
+        /// 本地新冒出来、照规矩不推的。
+        var strays: [Item] = []
+        /// 本地新冒出来、这会儿读不出来的，推没推过都说不清。
+        var unread: [Item] = []
+        /// 本地没列成的文件夹。
+        var unseen: [String] = []
+        /// 照规矩不推，也还是要推的：应用里从仓库里挪过去的、人说过要放回去的。
+        var moved: Set<String> = []
+        /// 挪到了推不上去的地方，对面原来那份先不删：原来在哪里，现在在哪里、为什么。没写原因的，新的那份还没轮到推。
+        var kept: [String: (now: String, why: String)] = [:]
+        /// 本地哪一个文件正好是对面的这一份内容。
+        var twins: [String: String] = [:]
+        let tray = Tray()
+        let lines = Lines()
+
+        func hides(_ path: String) -> Bool { Folder.Listing(unseen: unseen).hides(path) }
+    }
+
+    /// 比过的几篇里各有哪些话，读过一次就留着。
+    final class Lines: @unchecked Sendable {
+        private let lock = NSLock()
+        private var all: [String: Set<String>?] = [:]
+        func value(_ key: String) -> Set<String>?? { lock.withLock { all[key] } }
+        func keep(_ lines: Set<String>?, _ key: String) { lock.withLock { all[key] = .some(lines) } }
     }
 
     struct Outcome: Sendable {
@@ -312,7 +424,10 @@ extension Engine {
         /// 还要再来一趟的。
         var again: [String] = []
         var didWork = false
+        /// 有要传的，先放着。
+        var isWaiting = false
         var wasSettled = false
+        var weight = 0
         var failed = ""
         var failure: (any Error)?
     }

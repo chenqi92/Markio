@@ -52,17 +52,15 @@ final class Stage: @unchecked Sendable {
     }
 }
 
-/// 一台设备连着服务器的那根线。走到第几个请求时整个应用被关掉。
+/// 一台设备连着服务器的那根线。
 struct Line: Transport {
     let who: Int
     let stage: Stage
     let server: any Transport
-    let left: Box<Int>
     let trace: @Sendable (HTTPRequest, String) -> Void
 
     func send(_ request: HTTPRequest) async throws -> HTTPReply {
         await stage.enter(who)
-        if left.change({ $0 -= 1; return $0 < 0 }) { throw CancellationError() }
         do {
             let reply = try await server.send(request)
             trace(request, "\(reply.status)")
@@ -82,6 +80,15 @@ protocol FakeServer: Transport {
     func remote(over transport: any Transport) -> any Remote
     /// 这一个是不是在列目录。
     static func isList(_ request: HTTPRequest) -> Bool
+    /// 写的先攒着，最后一起推的。
+    var isBatched: Bool { get }
+    /// 这一个是不是在推。
+    static func isPush(_ request: HTTPRequest) -> Bool
+}
+
+extension FakeServer {
+    var isBatched: Bool { false }
+    static func isPush(_: HTTPRequest) -> Bool { false }
 }
 
 extension FakeS3: FakeServer {}
@@ -99,9 +106,11 @@ final class World: @unchecked Sendable {
 
     struct Device {
         let name: String
+        /// 装成 Mac 的磁盘，不分大小写。
+        let isBlind: Bool
         let disk = Scratch()
         let books = Scratch()
-        var folder: Folder { Folder(disk.url) }
+        var folder: Folder { Folder(disk.url, actsBlind: isBlind) }
     }
 
     struct Failure: Error, CustomStringConvertible { var description: String }
@@ -109,7 +118,12 @@ final class World: @unchecked Sendable {
     private(set) var dice: Dice
     private let clock: Box<Date>
     let server: any FakeServer
-    let devices = ["手机", "电脑", "平板"].map(Device.init)
+    let devices: [Device]
+    /// 真的有字没推、也真的没去推的有几趟；好好地收了尾关掉的有几次；动过文件以后被一下子杀掉的又有几次。
+    private let held = Box(0), cuts = Box(0), deaths = Box(0)
+    var counts: (holds: Int, cuts: Int, deaths: Int) { (held.value, cuts.value, deaths.value) }
+    /// 说好只收的那一趟却推了。
+    private let broken = Box([String]())
     /// 写过、没被人删掉的记号。
     private(set) var alive: Set<Int> = []
     private var count = 0
@@ -117,7 +131,8 @@ final class World: @unchecked Sendable {
     /// 同步记录偶尔会坏掉、从头再来。挡不住同时写的服务器上，丢了记录就看不出谁盖了谁，不测这个。
     let losesBooks: Bool
 
-    init(_ seed: UInt64, losesBooks: Bool = false, _ server: (@escaping @Sendable () -> Date) -> any FakeServer) {
+    init(_ seed: UInt64, losesBooks: Bool = false, isMixed: Bool = false, _ server: (@escaping @Sendable () -> Date) -> any FakeServer) {
+        devices = ["手机", "电脑", "平板"].enumerated().map { Device(name: $1, isBlind: isMixed && $0 > 0) }
         let clock = Box(Date(timeIntervalSince1970: (Date.now.timeIntervalSince1970 + 100).rounded()))
         (dice, self.clock, self.server, self.losesBooks) = (Dice(seed), clock, server { clock.value }, losesBooks)
     }
@@ -221,7 +236,7 @@ final class World: @unchecked Sendable {
 
     private func engine(_ who: Int, _ transport: any Transport) throws -> Engine {
         let ledger = try Ledger(devices[who].books.file("同步.sqlite"))
-        return Engine(folder: devices[who].folder, remote: server.remote(over: transport), ledger: ledger, device: devices[who].name, width: 1) { [clock] in clock.value }
+        return Engine(folder: devices[who].folder, remote: server.remote(over: transport), ledger: ledger, device: devices[who].name, width: 1, now: { [clock] in clock.value }, rest: { _ in })
     }
 
     private func breakNetwork(_ percent: Int) {
@@ -247,12 +262,15 @@ final class World: @unchecked Sendable {
     private func syncSome() async throws {
         let going = devices.indices.filter { _ in dice.percent(66) }
         if going.isEmpty { return }
-        var limits = [Int]()
+        var limits = [Int](), holding = [Bool](), falls = [(isDead: Bool, isAfter: Bool)]()
         for who in going {
-            limits.append(dice.percent(33) ? dice.roll(1..<40) : .max)
+            // Git 一趟也就几个请求，数到几十就碰不上了。
+            limits.append(dice.percent(server.isBatched ? 50 : 33) ? dice.roll(server.isBatched ? 1..<7 : 1..<40) : .max)
+            holding.append(server.isBatched && dice.percent(40))
+            falls.append(server.isBatched && limits.last != .max && dice.percent(60) ? (true, dice.percent(50)) : (false, false))
             let isLost = losesBooks && dice.percent(5)
             if isLost { Database.delete(devices[who].books.file("同步.sqlite")) }
-            log.append("\(devices[who].name)：\(isLost ? "记录坏了，从头" : "")同步\(limits.last == .max ? "" : "，会被关掉")")
+            log.append("\(devices[who].name)：\(isLost ? "记录坏了，从头" : "")\(holding.last == true ? "只收不推" : "同步")\(limits.last == .max ? "" : falls.last?.isDead == true ? "，会被杀掉" : "，会被关掉")")
         }
         let stage = Stage(going.count) { [self] count in
             watch("在本地")
@@ -261,18 +279,37 @@ final class World: @unchecked Sendable {
         }
         try await withThrowingTaskGroup(of: Void.self) { group in
             for (at, who) in going.enumerated() {
-                let engine = try engine(who, Line(who: who, stage: stage, server: server, left: Box(limits[at])) { [self] in trace(who, $0, $1) })
-                group.addTask {
+                let isHolding = holding[at], fall = falls[at], books = devices[who].books.file("同步.sqlite"), here = devices[who].disk.all()
+                let frozen = Box<Frozen?>(nil), pushed = Box(false), hasMoved = Box(false)
+                // 排到了再看是不是到点了：杀掉的那一刻，别人都停着。
+                let doomed = Doomed(server: server, left: Box(limits[at]), isAfter: fall.isAfter) { [devices] in
+                    guard fall.isDead else { return }
+                    frozen.change { $0 = Frozen(books) }
+                    hasMoved.change { $0 = devices[who].disk.all() != here }
+                }
+                let engine = try engine(who, Line(who: who, stage: stage, server: doomed) { [self] request, result in
+                    if type(of: server).isPush(request) { pushed.change { $0 = true } }
+                    trace(who, request, result)
+                })
+                group.addTask { [held, cuts, deaths, broken] in
                     defer {
                         engine.ledger.close()
+                        if let frozen = frozen.value { frozen.thaw() }
                         stage.leave()
                     }
                     // 走到这里就算“开始了”，第一个请求之前的活儿也要排队。
-                    _ = try? await engine.run()
+                    do {
+                        // 只看真的有字先放着的那几趟：掷出来是只收，不等于引擎真的照做了。
+                        if try await engine.run(isHolding: isHolding).isWaiting, isHolding { held.change { $0 += 1 } }
+                    } catch is CancellationError {
+                        if frozen.value == nil { cuts.change { $0 += 1 } } else if hasMoved.value { deaths.change { $0 += 1 } }
+                    } catch {}
+                    if isHolding, pushed.value { broken.change { $0.append(engine.device) } }
                 }
             }
             try await group.waitForAll()
         }
+        if let first = broken.value.first { throw Failure(description: "\(first)说好只收，却推了") }
     }
 
     /// 网络好了，也没人再改，轮流同步到没事可做。
@@ -286,7 +323,9 @@ final class World: @unchecked Sendable {
                 let engine = try engine(who, server)
                 defer { engine.ledger.close() }
                 let before = server.requests.count, old = round > 35 ? server.all : [:]
-                let report = try await engine.run()
+                var report = try await engine.run()
+                // 对面有两个只差大小写的，不分大小写的那台放不下，说出来就好。
+                if devices[who].isBlind { for (path, why) in report.troubles where hasTwin(path) && why.contains("只差大小写") { report.troubles[path] = nil } }
                 // 停不下来的，把最后一轮在忙什么记下来。
                 if round > 35 { log += server.all.filter { old[$0.key] != $0.value }.map { "    \(devices[who].name) 写了 \($0.key)：\($0.value.debugDescription)" } }
                 if round == 39 {
@@ -307,15 +346,27 @@ final class World: @unchecked Sendable {
         throw Failure(description: "同步停不下来")
     }
 
+    private func hasTwin(_ path: String) -> Bool { server.all.keys.contains { $0 != path && $0.uppercased() == path.uppercased() } }
+
     private func check() throws {
         let there = server.all
         for device in devices where device.disk.all() != there {
             let here = device.disk.all()
-            let odd = Set(here.keys).union(there.keys).filter { here[$0] != there[$0] }.sorted()
-            throw Failure(description: "\(device.name)和对面不一样：\(odd)")
+            // 文件夹的大小写跟着这台磁盘上先有的那个走。
+            func find(_ path: String, _ all: [String: String]) -> String? {
+                all[path] ?? (device.isBlind ? all.first { $0.key.uppercased() == path.uppercased() && Paths.name($0.key) == Paths.name(path) }?.value : nil)
+            }
+            let odd = Set(here.keys).union(there.keys).filter { !(device.isBlind && hasTwin($0)) && find($0, here) != find($0, there) }.sorted()
+            if !odd.isEmpty { throw Failure(description: "\(device.name)和对面不一样：\(odd)") }
         }
         let lost = alive.subtracting(there.values.reduce(into: Set()) { $0.formUnion(Self.tokens($1)) })
         if !lost.isEmpty { throw Failure(description: "丢了 \(lost.sorted())") }
+        // 记录没丢过的，同一句不能写成两句。
+        guard server.isBatched, !losesBooks else { return }
+        for (path, text) in there {
+            let twice = Self.tokens(text).filter { text.ranges(of: "〔\($0)〕").count > 1 }
+            if !twice.isEmpty { throw Failure(description: "\(path) 里写了两遍 \(twice.sorted())") }
+        }
     }
 
     func play(_ days: Int = 30) async throws {

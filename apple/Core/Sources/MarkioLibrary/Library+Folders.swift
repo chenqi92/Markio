@@ -40,14 +40,14 @@ extension Library {
 
     /// 不管在第几层，连里面的附件一起进回收站，都能还原。
     public func trashFolder(_ path: String, in place: Place.ID) async throws {
-        let files = try writable(place), path = try Paths.check(path)
+        _ = try writable(place)
+        let path = try Paths.check(path)
         try await surveyed(place)
         let inside = records.catalog.files(under: path, in: place), known = inside.compactMap { records.catalog.id(at: $0, in: place) }
-        try ledger(place)?.allow(inside)
         binned.formUnion(known)
         let rest: [String]
         do {
-            rest = try await files.run { [records] files in
+            rest = try await discard(inside, in: place) { [records] files in
                 let date = Date.now
                 for item in try files.list(path).items { try files.trash(item.path, date: date) }
                 files.sweep(folder: path)

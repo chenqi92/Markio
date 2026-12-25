@@ -9,6 +9,29 @@ public struct Place: Identifiable, Hashable, Codable, Sendable {
         case folder
         case webdav(address: URL, user: String)
         case s3(endpoint: URL, region: String, bucket: String, prefix: String, keyID: String)
+        case git(Git)
+
+        /// 写的先攒着，停笔一会儿再一起推的。
+        public var isBatched: Bool { if case .git = self { true } else { false } }
+    }
+
+    /// Git 仓库里的一条分支。
+    public struct Git: Hashable, Codable, Sendable {
+        /// 怎么写都认：网页的地址、`git@` 开头的。连上以后换成走 https 的那一种。
+        public var address: String
+        /// 空的是默认的那一条，连上以后定下来。
+        public var branch: String
+        /// 只要仓库里的这个文件夹，空的是整个。
+        public var folder: String
+        /// 有的地方光有令牌不够，还要账号名。
+        public var user: String
+        /// 提交时写的名字和邮箱，空着就照账号名写一个。
+        public var author: String
+        public var mail: String
+
+        public init(_ address: String, branch: String = "", folder: String = "", user: String = "", author: String = "", mail: String = "") {
+            (self.address, self.branch, self.folder, self.user, self.author, self.mail) = (address, branch, folder, user, author, mail)
+        }
     }
 
     public let id: UUID
@@ -31,10 +54,20 @@ public struct PlaceStatus: Hashable, Sendable {
     public var trouble: Trouble?
     /// 这一趟要做的不少，做到第几件了。几件小事一眨眼就完，不说。
     public var work: Work?
-    /// 上次没同步成的时候，这台设备上还有几个文件没传出去。
+    /// 这台设备上还有几个文件没传出去：上次没同步成的，和攒着还没到推的时候的。
     public var unsent = 0
     /// 对面少了一大批，等人确认是不是真删了：确认之前两边都不删。
     public var held: [String] = []
+    /// 对面不让写了（受保护的分支这类），它的原话。这时只收不发，点了再试才接着发。
+    public var refused: String?
+    /// 对面有、这里不碰的，不算没同步成。
+    public var untouched: [Untouched] = []
+
+    /// 对面的一样东西，和为什么不碰它。
+    public struct Untouched: Hashable, Sendable {
+        public var path: String
+        public var why: String
+    }
 
     public struct Work: Hashable, Sendable {
         public var done: Int
@@ -191,12 +224,23 @@ public enum LibraryEvent: Sendable, Equatable {
     case incoming(doc: DocID)
 }
 
+/// 连接之前看一眼的仓库。
+public struct GitRepo: Sendable, Equatable {
+    /// 补全了的：没写分支的，写上了默认的那一条。
+    public var origin: Place.Git
+    public var branches: [String]
+    /// 这条分支上有哪些文件夹。空值是这会儿列不出来，由人自己写。
+    public var folders: [String]?
+}
+
 /// 说得清楚的错误，`message` 直接给人看。
 public struct Trouble: LocalizedError, Hashable, Sendable {
     public enum Code: String, Hashable, Sendable {
         case notFound, exists, invalidName, noPermission, readOnly, offline, slow, badCredentials, badServer, tooLarge, unreadable, other
         /// 有字存不进这种编码。
         case unencodable
+        /// 人自己不要了。
+        case cancelled
     }
 
     public var code: Code

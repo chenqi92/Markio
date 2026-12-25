@@ -8,6 +8,7 @@ extension Place {
         case .folder: "folder"
         case .webdav: "externaldrive.connected.to.line.below"
         case .s3: "cylinder.split.1x2"
+        case .git: "arrow.triangle.branch"
         }
     }
 
@@ -16,6 +17,7 @@ extension Place {
         case .folder: "文件夹"
         case .webdav: "WebDAV"
         case .s3: "S3"
+        case .git: "Git"
         }
     }
 }
@@ -64,7 +66,9 @@ struct PlaceMenu: View {
         let status = model.status[place.id]
         Section {
             Button("现在同步", systemImage: "arrow.triangle.2.circlepath") { Task { await sync() } }
-            Button(place.origin == .folder ? "重新选文件夹…" : "改地址和密码…", systemImage: place.origin == .folder ? "folder.badge.gearshape" : "key") { model.placing = .mend(place) }
+            if !place.origin.isBatched {
+                Button(place.origin == .folder ? "重新选文件夹…" : "改地址和密码…", systemImage: place.origin == .folder ? "folder.badge.gearshape" : "key") { model.placing = .mend(place) }
+            }
             Button("改名", systemImage: "pencil") { model.placing = .rename(place) }
             Toggle("只看不改", systemImage: "lock", isOn: .init { place.isReadOnly } set: { only in Task { await model.setReadOnly(only, place.id) } })
         } header: {
@@ -143,6 +147,8 @@ private struct Placing: ViewModifier {
             case .folder: nil
             case .webdav: Form(isS3: false, place: place)
             case .s3: Form(isS3: true, place: place)
+            // 连接页还没有，菜单上也先不给。
+            case .git: nil
             }
         default: nil
         }

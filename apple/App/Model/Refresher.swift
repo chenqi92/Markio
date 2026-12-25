@@ -15,7 +15,7 @@ enum Refresher {
 
     static func run(_ store: Store) async {
         plan()
-        for place in await store.library.places where place.origin != .folder { try? await store.library.refresh(place.id) }
+        for place in await store.library.places where place.origin != .folder { try? await store.library.refresh(place.id, byHand: false) }
     }
 }
 #endif

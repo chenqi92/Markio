@@ -86,7 +86,8 @@ targets:
   MarkioMacTests:
     type: bundle.unit-test
     platform: macOS
-    sources: [MacTests, Core/Tests/MarkioAssistTests/FakeModel.swift]
+    # 散列、zlib、网络在两边的系统上都要对。
+    sources: [MacTests, Core/Tests/MarkioAssistTests/FakeModel.swift, Tests/SyncTests.swift]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.welape.markio.mactests

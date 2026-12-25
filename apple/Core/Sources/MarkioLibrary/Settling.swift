@@ -7,8 +7,8 @@ extension Engine {
         switch (item.base, item.local, item.remote) {
         case let (base?, local?, remote?): try await follow(item, base, local, remote, pass)
         case let (nil, local?, remote?): try await meet(item, local, remote, pass)
-        case let (nil, local?, nil): try await offer(item.path, local, pass)
-        case let (nil, nil, remote?): try await take(remote, pass)
+        case let (nil, local?, nil): try await offer(item, local, pass)
+        case let (nil, nil, remote?): try await take(item, remote, pass)
         case let (base?, local?, nil): try await goneThere(item, base, local, pass)
         case let (base?, nil, remote?): try await goneHere(item, base, remote, pass)
         case (_, nil, nil):
@@ -17,32 +17,60 @@ extension Engine {
     }
 
     private func forgetting(_ path: String) throws -> Outcome {
-        try ledger.forget(path)
+        try mark { [ledger] in try ledger.forget(path) }
         return Outcome()
     }
 
     /// 两边都在：先并入对面的，再写回去。
     private func follow(_ item: Item, _ old: Ledger.Base, _ local: String, _ remote: RemoteFile, _ pass: Pass) async throws -> Outcome {
         var (out, base, hash) = (Outcome(), old, item.hash)
-        if !old.version.same(as: remote.version) || !old.version.isSettled || old.there != remote.path {
-            let (theirs, version) = try await self.remote.read(remote.path, listed: remote.version)
+        if !old.isAt(remote) {
+            let (theirs, version) = try await fetch(item, remote, pass)
             (base, hash) = try await absorb(item, local, remote.path, theirs, version, pass, &out)
         } else if let sent = pass.sent[item.path], sent.contains(where: isOver) {
             // 过了这么久还是我写的那一版，没有被谁盖掉。
             try ledger.agree(base, text: nil, sent: sent.filter { !isOver($0) })
+        } else if batch != nil, let sent = pass.sent[item.path], sent.contains(where: { now().timeIntervalSince($0.at) > Self.halfSent }) {
+            // 那一次推送没有回音，过了这么久对面还是老样子，不会再来了。
+            try ledger.agree(base, text: nil)
         }
         guard writes, hash != base.hash else { return out }
-        try await push(item.path, local, to: remote.path, over: base, pass)
+        if pass.isHolding || isFresh(item, pass) {
+            out.isWaiting = true
+            return out
+        }
+        try await push(item, local, to: remote.path, over: base, pass)
         out.didWork = true
         return out
     }
 
+    /// 刚写过，多半还没写完，这一趟先不传。时间写在以后的说不准，不等它。
+    func isFresh(_ item: Item, _ pass: Pass) -> Bool {
+        guard pass.pause > 0, let written = item.written else { return false }
+        let age = now().timeIntervalSince(written)
+        return age >= 0 && age < pass.pause
+    }
+
     /// 本地的写过去。先记下打算写什么，没等到回音时才说得清成没成。
-    private func push(_ path: String, _ local: String, to there: String, over base: Ledger.Base?, _ pass: Pass) async throws {
+    private func push(_ item: Item, _ local: String, to there: String, over base: Ledger.Base?, _ pass: Pass) async throws {
+        let path = item.path
+        if let no = batch?.objection(there, item.size) { throw no }
         let mine = try await folder.run { try $0.read(local) }
         let hash = Folder.version(mine)
         if hash == base?.hash { return }
         var sent = Ledger.Sent(path: path, before: base?.hash, mine: hash, at: now())
+        if batch != nil {
+            try checkHeavy(path, hash, pass)
+            let next = Ledger.Base(path: path, there: there, hash: hash, version: try await remote.write(mine, to: there, over: base?.version, pass.traits))
+            // 原文先记进账本，不跟着篮子一起留在内存里。没推成的，这一趟完了会清掉。
+            if let words = text(mine, of: path) { try mark { [ledger] in try ledger.hold(words, hash) } }
+            pass.tray.add(Staged(what: .init(path: path, there: there, hash: hash, version: next.version), intend: { [ledger, sent] in try ledger.intend(sent, text: nil) }, agree: { [ledger] in
+                try ledger.agree(next, text: nil)
+                // 到了对面，从哪里挪来的就不用再记。
+                try ledger.unmove([path])
+            }, undo: withdrawing(sent, pass)))
+            return
+        }
         try ledger.intend(sent, text: text(mine, of: path))
         let version: RemoteVersion
         do {
@@ -61,15 +89,17 @@ extension Engine {
     }
 
     /// 本地的新文件。
-    private func offer(_ path: String, _ local: String, _ pass: Pass) async throws -> Outcome {
-        guard writes else { return Outcome() }
-        try await push(path, local, to: local.precomposedStringWithCanonicalMapping, over: nil, pass)
+    private func offer(_ item: Item, _ local: String, _ pass: Pass) async throws -> Outcome {
+        guard writes, !isIgnored(item, pass) else { return Outcome() }
+        if pass.isHolding || isFresh(item, pass) { return Outcome(isWaiting: true) }
+        try await push(item, local, to: local.precomposedStringWithCanonicalMapping, over: nil, pass)
         return Outcome(didWork: true)
     }
 
     /// 对面的新文件。
-    private func take(_ file: RemoteFile, _ pass: Pass) async throws -> Outcome {
-        let (theirs, version) = try await remote.read(file.path, listed: file.version)
+    private func take(_ item: Item, _ file: RemoteFile, _ pass: Pass) async throws -> Outcome {
+        if batch != nil { try await checkRoom(file.path) }
+        let (theirs, version) = try await fetch(item, file, pass)
         let hash = Folder.version(theirs)
         let base = Ledger.Base(path: file.path, there: file.path, hash: hash, version: version)
         if let sent = pass.sent[file.path], sent.contains(where: { $0.mine == hash }) {
@@ -78,47 +108,64 @@ extension Engine {
             return Outcome(again: [file.path])
         }
         try waitForRest(file.path, nil, theirs, version, pass)
-        try await land(theirs, file.path)
-        try ledger.agree(base, text: text(theirs, of: file.path))
+        try await land(theirs, file)
+        let words = text(theirs, of: file.path)
+        try mark { [ledger] in try ledger.agree(base, text: words) }
         return Outcome(pulled: [file.path], didWork: true)
     }
 
     /// 对面的放到本地，那里该是空的。
-    private func land(_ theirs: Data, _ path: String) async throws {
-        try await folder.run { folder in
+    private func land(_ theirs: Data, _ file: RemoteFile) async throws {
+        let path = file.path
+        try await writing(file) { folder in
             do { try folder.write(theirs, to: path, expect: .absent) } catch let error as Folder.Changed {
                 // 不分大小写的磁盘上，`Tea.md` 和 `tea.md` 只放得下一个。
-                guard folder.has(path) || folder.item(path) == nil else {
-                    throw Trouble(.exists, "和另一个文件只差大小写，这台设备上放不下")
-                }
+                guard folder.has(path) || folder.item(path) == nil else { throw Self.twin }
                 throw error
             }
+        }
+    }
+
+    /// 对面的写进本地。盘满了、没有权限的，取来多少遍都是白取，说清楚，好让后面的先别取。
+    private func writing(_ file: RemoteFile, _ work: @escaping @Sendable (Folder) throws -> Void) async throws {
+        do { try await folder.run(work) } catch let error where batch != nil && !(error is Folder.Changed || error is CancellationError) && (error as? Trouble) != Self.twin {
+            let why = Trouble.of(error, "“\(Paths.name(file.path))”")
+            if !Paths.isDoc(file.path) { later.failed(file, why, now(), most: 3_600) }
+            throw Blocked(why: why)
         }
     }
 
     /// 两边各有一个同名的，没有说好过。
     private func meet(_ item: Item, _ local: String, _ file: RemoteFile, _ pass: Pass) async throws -> Outcome {
         var out = Outcome()
-        let (theirs, version) = try await remote.read(file.path, listed: file.version)
-        _ = try await absorb(item, local, file.path, theirs, version, pass, &out)
-        // 登记好了，合出来的下一趟再写过去。
-        if out.didWork { out.again = [item.path] }
+        let (theirs, version) = try await fetch(item, file, pass)
+        let (base, hash) = try await absorb(item, local, file.path, theirs, version, pass, &out)
+        // 登记好了，合出来的下一趟再写过去。攒着推的，本地接着改过的也别等到下次。
+        if out.didWork || batch != nil && writes && hash != base.hash { out.again = [item.path] }
         return out
     }
 
     /// 对面删了。本地没动过就跟着删，动过的重新传上去。
     private func goneThere(_ item: Item, _ base: Ledger.Base, _ local: String, _ pass: Pass) async throws -> Outcome {
-        // 刚写过去就不见了，多半是删的人没看见我写的。
-        let isUntouched = item.hash == base.hash && pass.sent[item.path] == nil
+        // 刚写过去就不见了，多半是删的人没看见我写的。人看过、说了是真的删了的，就是删了。
+        let isUntouched = item.hash == base.hash && (pass.sent[item.path] == nil || pass.allowed.contains(item.path))
         if !isUntouched {
             guard writes else { return Outcome() }
-            try ledger.forget(item.path)
-            return try await offer(item.path, local, pass)
+            // 整个都没了还在问人的、还不到推的时候，先放着，记着它原来是有的。
+            if pass.held.contains(item.path) || pass.isHolding || isFresh(item, pass) { return Outcome(isWaiting: true) }
+            // 攒着推的等收下了再换：没推成就忘了的话，对面又放回来时没有原来的可比，一句会写成两句。
+            guard let batch else {
+                try ledger.forget(item.path)
+                return try await offer(item, local, pass)
+            }
+            // 从仓库里拿掉草稿都是这样做的，不能又推回去。可是也不能装作没事：改过的字只剩这里有了。
+            if batch.ignores(local.precomposedStringWithCanonicalMapping) { throw Trouble(.other, "对面删了，仓库里又写明了不要，改过的只在这台设备上") }
+            return try await offer(item, local, pass)
         }
         if pass.held.contains(item.path) { return Outcome() }
         guard try await remote.look(base.there) == nil else { throw Refused.changed }
         // 先忘掉再扔。反过来的话断在中间，后来同名的新文件会被当成是从这一篇改出来的。
-        try ledger.forget(item.path)
+        try mark { [ledger] in try ledger.forget(item.path) }
         try await folder.run { folder in
             try folder.trash(local, version: base.hash)
             folder.tidy(Paths.folder(local))
@@ -132,23 +179,41 @@ extension Engine {
         guard writes else {
             // 只读的来源是对面的样子，少了就补回来。
             try ledger.forget(item.path)
-            return try await take(file, pass)
+            return try await take(item, file, pass)
         }
+        if pass.isHolding || pass.isPausing { return Outcome(isWaiting: true) }
         var version = file.version
         if !base.version.same(as: version) || !base.version.isSettled {
+            if batch != nil { try await checkRoom(file.path) }
             let theirs: Data
-            (theirs, version) = try await remote.read(file.path, listed: file.version)
+            (theirs, version) = try await fetch(item, file, pass)
             let hash = Folder.version(theirs)
             guard hash == base.hash || pass.sent[item.path]?.contains(where: { $0.mine == hash }) == true else {
                 try waitForRest(file.path, try ledger.text(base.hash), theirs, version, pass)
-                try await land(theirs, file.path)
+                try await land(theirs, file)
                 try ledger.agree(.init(path: item.path, there: file.path, hash: hash, version: version), text: text(theirs, of: file.path))
                 return Outcome(pulled: [item.path], didWork: true)
             }
         }
         // 只看大小写也一样的：改名只改了大小写时，旧名字问起来还是“在”。
         guard try await !folder.run({ $0.has(item.path) }) else { throw Refused.changed }
-        if let old = try ledger.text(base.hash) { keep(item.path, old) }
+        if let (now, why) = pass.kept[item.path] {
+            // 新的那份还没轮到，等它推了再删。
+            if why.isEmpty { return Outcome(isWaiting: true) }
+            throw Trouble(.other, "挪到了“\(now)”，那里\(why)，仓库里原来那份还留着")
+        }
+        let old = try ledger.text(base.hash), path = item.path
+        if batch != nil {
+            try await remote.remove(file.path, version, pass.traits)
+            // 上次去删也没有回音的，这一次没删，不等于那一次没删成。
+            let isOld = pass.leaving.contains(path)
+            pass.tray.add(Staged(what: .init(path: path, there: file.path), intend: { [ledger, keep] in
+                if let old { keep(path, old) }
+                try ledger.leave(path)
+            }, agree: { [ledger] in try ledger.forget(path) }, undo: { [ledger] in if !isOld { try ledger.stay(path) } }))
+            return Outcome(didWork: true)
+        }
+        if let old { keep(path, old) }
         try ledger.leave(item.path)
         do { try await remote.remove(file.path, version, pass.traits) } catch let refused as Refused {
             try ledger.stay(item.path)
@@ -172,16 +237,17 @@ extension Engine {
             // 没有说好的那一版可比，就拿本地的比。
             let before = try item.base.flatMap { try ledger.text($0.hash) }
             try waitForRest(there, before == nil ? await folder.run { [local] in try $0.read(local.name) } : before, theirs, version, pass)
-            local.hash = try await weave(item, local.name, theirs, start(item, theirs, sent, pass), &out)
+            local.hash = try await weave(item, local.name, .init(path: there, version: version), theirs, start(item, theirs, sent, pass), &out)
             out.didWork = true
         }
-        try ledger.agree(base, text: text(theirs, of: item.path), sent: remaining(sent, version, pass))
+        let words = text(theirs, of: item.path), left = remaining(sent, version, pass)
+        try mark { [ledger] in try ledger.agree(base, text: words, sent: left) }
         return (base, local.hash)
     }
 
-    /// 断在半路的那一次，对面留下了前半截。
+    /// 断在半路的那一次，对面留下了前半截。攒着推的不会有一半：短了就是真的有人删了。
     private func isHalf(_ sent: Ledger.Sent, _ theirs: Data) -> Bool {
-        guard !sent.isHeard, let mine = try? ledger.text(sent.mine) else { return false }
+        guard batch == nil, !sent.isHeard, let mine = try? ledger.text(sent.mine) else { return false }
         return mine.count > theirs.count && mine.starts(with: theirs)
     }
 
@@ -222,7 +288,7 @@ extension Engine {
     }
 
     /// 合到一起，写进本地。合不上的，本地那份另存，原来的位置放对面的。返回本地现在的内容。
-    private func weave(_ item: Item, _ local: String, _ theirs: Data, _ start: Traces.Start, _ out: inout Outcome) async throws -> String {
+    private func weave(_ item: Item, _ local: String, _ file: RemoteFile, _ theirs: Data, _ start: Traces.Start, _ out: inout Outcome) async throws -> String {
         let mine = try await folder.run { try $0.read(local) }
         let hash = Folder.version(mine)
         var result = theirs
@@ -236,7 +302,7 @@ extension Engine {
         }
         if result != mine {
             keep(item.path, mine)
-            try await folder.run { [result] in _ = try $0.write(result, to: local, expect: .version(hash)) }
+            try await writing(file) { [result] in _ = try $0.write(result, to: local, expect: .version(hash)) }
             out.pulled.append(item.path)
         }
         return Folder.version(result)
@@ -273,7 +339,7 @@ extension Engine {
 
     /// 别的设备正传到一半，或者断在了半路。取了就会以为后半篇被删掉了，所以等一等。
     private func waitForRest(_ path: String, _ before: Data?, _ theirs: Data, _ version: RemoteVersion, _ pass: Pass) throws {
-        guard pass.traits.mayTear || !writes, Paths.isDoc(path), Traces.looksCut(before: before, theirs: theirs) else { return }
+        guard batch == nil, pass.traits.mayTear || !writes, Paths.isDoc(path), Traces.looksCut(before: before, theirs: theirs) else { return }
         // 对面的钟可能快，那样永远显得刚写不久，所以也从第一次看见时算起。
         let first = suspects.first("\(path) \(Folder.version(theirs))", now())
         let written = version.modified ?? first
@@ -287,5 +353,5 @@ extension Engine {
     /// 要留原文的才给。别的合不了，留着没用。
     private func text(_ data: Data, of path: String) -> Data? { Paths.isDoc(path) && data.count <= Ledger.mostText ? data : nil }
 
-    private func words(_ data: Data) -> String? { try? TextCodec.decode(data).text }
+    func words(_ data: Data) -> String? { try? TextCodec.decode(data).text }
 }

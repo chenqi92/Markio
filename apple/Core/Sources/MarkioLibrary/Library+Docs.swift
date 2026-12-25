@@ -184,8 +184,7 @@ extension Library {
         if isBlank(text) {
             // 写过又清空的留着，以前的字还找得回来。
             guard try await history(of: id).allSatisfy({ isBlank($0.text) }) else { return }
-            try ledger(row.place)?.allow([row.path])
-            try await folder.run { [records] folder in
+            try await discard([row.path], in: row.place) { [records] folder in
                 do { try folder.remove(row.path, version: Folder.version(data)) } catch is Folder.Changed { return }
                 records.forget([id])
             }
@@ -213,12 +212,27 @@ extension Library {
         try await trash(try Paths.check(path), records.catalog.id(at: path, in: place), in: place)
     }
 
+    /// 应用里真的不要这几个了：不见了不用再问，那几个名字上以后写的也是另一篇。没删成的还照原来的，以后不见了要问。
+    func discard<T: Sendable>(_ paths: [String], in place: Place.ID, _ work: @escaping @Sendable (Folder) throws -> T) async throws -> T {
+        let ledger = try ledger(place)
+        try ledger?.allow(paths)
+        return try await writable(place).run { folder in
+            defer {
+                if let ledger {
+                    let left = Set(paths.filter { folder.item($0) != nil })
+                    try? ledger.disallow(Array(left))
+                    try? ledger.unmove(paths.filter { !left.contains($0) })
+                }
+            }
+            return try work(folder)
+        }
+    }
+
     private func trash(_ path: String, _ id: DocID?, in place: Place.ID) async throws {
-        let folder = try writable(place)
-        try ledger(place)?.allow([path])
+        _ = try writable(place)
         if let id { binned.insert(id) }
         do {
-            try await folder.run { [records] folder in
+            try await discard([path], in: place) { [records] folder in
                 if id == nil, folder.item(path) == nil { throw Trouble(.notFound, "“\(Paths.name(path))”不在了") }
                 try folder.trash(path)
                 records.forget(path, in: place)
@@ -255,7 +269,7 @@ extension Library {
         let ledger = try ledger(place)
         let id = try await writable(place).run { [records] folder in
             let goal = try folder.restore(path, date: date)
-            try? ledger?.disallow(goal)
+            try? ledger?.disallow([goal])
             return try records.note(goal, Paths.isDoc(goal) ? folder.read(goal) : Data(), in: place, id: nil, folder).id ?? records.catalog.id(at: goal, in: place)
         }
         if let id { binned.remove(id) }
@@ -275,9 +289,7 @@ extension Library {
             throw Trouble(.notFound, "“\(Paths.stem(row.path))”原来的那一篇不在了")
         }
         if !keepCopy { return try await trash(copy) }
-        let folder = try writable(row.place)
-        try ledger(row.place)?.allow([row.path])
-        try await folder.run { [records] folder in
+        try await discard([row.path], in: row.place) { [records] folder in
             let (old, new) = (try folder.read(original.path), try folder.read(row.path))
             do {
                 if old != new {

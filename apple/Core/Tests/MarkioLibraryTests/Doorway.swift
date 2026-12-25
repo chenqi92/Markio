@@ -16,6 +16,8 @@ final class Doorway: @unchecked Sendable {
         /// 收了请求，不回话。
         case silent
         case redirect(String)
+        /// 不说有多长，一直给到完。
+        case unsized
     }
 
     let port: Int
@@ -73,6 +75,7 @@ final class Doorway: @unchecked Sendable {
             if reply.headers["content-length"] == nil { reply.headers["content-length"] = "\(reply.body.count)" }
             switch trick {
             case .none: break
+            case .unsized: reply.headers["content-length"] = nil
             case .hangUp: body = body.prefix(body.count / 2)
             case .silent:
                 try? await Task.sleep(for: .seconds(3))

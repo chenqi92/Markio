@@ -24,6 +24,12 @@ final class Database: @unchecked Sendable {
     private var handle: OpaquePointer?
     private var statements: [String: OpaquePointer] = [:]
     private var depth = 0
+    /// 正在记的这一笔不等落盘。
+    private var isLight = false
+    /// 从什么时候起欠着没落盘的。
+    private var owed: ContinuousClock.Instant?
+    /// 落过几次盘。真的磁盘上一次要好几毫秒，几千篇不能一篇一次。
+    private(set) var commits = 0
 
     /// 里面的都能重新算出来：打不开、坏了、结构变了，一律扔掉重来。
     static func disposable(_ url: URL, layout: Int, schema: String) throws -> Database {
@@ -112,7 +118,12 @@ final class Database: @unchecked Sendable {
         if code != SQLITE_OK { throw failure(code) }
     }
 
-    func run(_ sql: String, _ values: (any Storable)?...) throws { _ = try healing { try all(sql, values) { _ in } } }
+    func run(_ sql: String, _ values: (any Storable)?...) throws {
+        _ = try healing {
+            if depth == 0 { commits += 1 }
+            return try all(sql, values) { _ in }
+        }
+    }
 
     func rows<T>(_ sql: String, _ values: (any Storable)?..., map: (Row) throws -> T) throws -> [T] { try healing { try all(sql, values, map) } }
 
@@ -156,11 +167,43 @@ final class Database: @unchecked Sendable {
             do {
                 let out = try work()
                 try script("COMMIT")
+                if !isLight { commits += 1 }
                 return out
             } catch {
                 try? script("ROLLBACK")
                 throw error
             }
+        }
+    }
+
+    /// 记下来，先不等它落到盘上：应用被杀掉也还在，只有断电才可能少最后几笔。真的磁盘上几千篇一篇等一次，要等好几分钟。
+    ///
+    /// 最多欠一秒，隔得久了就等一次。
+    func lightly<T>(_ work: () throws -> T) throws -> T {
+        try lock.withLock {
+            guard isPrecious, depth == 0 else { return try transaction(work) }
+            try script("PRAGMA synchronous = NORMAL")
+            isLight = true
+            defer {
+                isLight = false
+                try? script("PRAGMA synchronous = FULL")
+            }
+            let out = try transaction(work)
+            if let owed, .now - owed >= .seconds(1) {
+                try script("PRAGMA synchronous = FULL")
+                try settle()
+            } else if owed == nil { owed = .now }
+            return out
+        }
+    }
+
+    /// 欠着的都等到落了盘。
+    func settle() throws {
+        try lock.withLock {
+            if owed == nil { return }
+            // 要真的写一笔才会等，前面的跟着一起落。写的还是原来那个数。
+            try script("PRAGMA user_version = \(layout)")
+            (owed, commits) = (nil, commits + 1)
         }
     }
 

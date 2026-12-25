@@ -8,6 +8,8 @@ package struct HTTPRequest: Sendable {
     package var url: URL
     package var headers: [String: String] = [:]
     package var body: Data?
+    /// 攒在内存里的回应最多这么大，不写就照网络那一层自己的。
+    package var most: Int?
 
     package init(method: String, url: URL, headers: [String: String] = [:], body: Data? = nil) { (self.method, self.url, self.headers, self.body) = (method, url, headers, body) }
 }
@@ -30,6 +32,20 @@ package struct HTTPReply: Sendable {
 package protocol Transport: Sendable {
     /// 不跟着跳转，不自己加账号。
     func send(_ request: HTTPRequest) async throws -> HTTPReply
+    /// 做成了的，正文来一块就交给 `take` 一块，不攒在内存里；没做成的照旧放在回应里。
+    ///
+    /// `take` 一次只叫一个，它报错就不收了。
+    func pour(_ request: HTTPRequest, _ take: @escaping @Sendable (Data) throws -> Void) async throws -> HTTPReply
+}
+
+extension Transport {
+    package func pour(_ request: HTTPRequest, _ take: @escaping @Sendable (Data) throws -> Void) async throws -> HTTPReply {
+        var reply = try await send(request)
+        guard reply.isDone else { return reply }
+        try take(reply.body)
+        reply.body = Data()
+        return reply
+    }
 }
 
 /// 边来边收的回应。
@@ -157,6 +173,11 @@ package final class Web: NSObject, Transport, StreamTransport, URLSessionDataDel
     private struct Waiting {
         var done: CheckedContinuation<HTTPReply, any Error>
         var body = Data()
+        /// 不攒着的，来一块交出去一块。
+        var take: (@Sendable (Data) throws -> Void)?
+        var isPouring = false
+        /// 攒着的最多这么大。
+        var most: Int
     }
 
     /// 边来边给的。头还没到的时候 `begun` 在等。
@@ -172,6 +193,7 @@ package final class Web: NSObject, Transport, StreamTransport, URLSessionDataDel
     /// 还没登记上就已经取消了的。
     private var dropped: Set<Int> = []
     private var session: URLSession!
+    private var isClosed = false
     /// 再大的不收，免得把内存撑满。
     private let most: Int
 
@@ -189,18 +211,25 @@ package final class Web: NSObject, Transport, StreamTransport, URLSessionDataDel
     }
 
     /// 不关的话，会话会一直拿着自己不放。
-    package func close() { session.finishTasksAndInvalidate() }
+    package func close() {
+        lock.withLock { isClosed = true }
+        session.finishTasksAndInvalidate()
+    }
 
-    private func task(_ request: HTTPRequest) -> URLSessionDataTask {
+    private func task(_ request: HTTPRequest) throws -> URLSessionDataTask {
         var out = URLRequest(url: request.url)
         out.httpMethod = request.method
         out.httpBody = request.body
         request.headers.forEach { out.setValue($1, forHTTPHeaderField: $0) }
-        return session.dataTask(with: out)
+        // 会话关了以后再要，系统会直接让应用崩掉。
+        return try lock.withLock {
+            if isClosed { throw CancellationError() }
+            return session.dataTask(with: out)
+        }
     }
 
     package func stream(_ request: HTTPRequest) async throws -> HTTPStream {
-        let task = task(request), id = task.taskIdentifier
+        let task = try task(request), id = task.taskIdentifier
         let (body, tell) = AsyncThrowingStream.makeStream(of: Data.self, throwing: (any Error).self)
         // 不取了，或者取完了，都不再占着连接。
         tell.onTermination = { [weak self] _ in
@@ -227,14 +256,18 @@ package final class Web: NSObject, Transport, StreamTransport, URLSessionDataDel
         }
     }
 
-    package func send(_ request: HTTPRequest) async throws -> HTTPReply {
-        let task = task(request), id = task.taskIdentifier
+    package func send(_ request: HTTPRequest) async throws -> HTTPReply { try await send(request, nil) }
+
+    package func pour(_ request: HTTPRequest, _ take: @escaping @Sendable (Data) throws -> Void) async throws -> HTTPReply { try await send(request, take) }
+
+    private func send(_ request: HTTPRequest, _ take: (@Sendable (Data) throws -> Void)?) async throws -> HTTPReply {
+        let task = try task(request), id = task.taskIdentifier
         defer { _ = lock.withLock { dropped.remove(id) } }
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { done in
                 let isLate = lock.withLock {
                     if dropped.contains(id) { return true }
-                    waiting[id] = Waiting(done: done)
+                    waiting[id] = Waiting(done: done, take: take, most: min(request.most ?? most, most))
                     return false
                 }
                 if isLate { done.resume(throwing: CancellationError()) } else { task.resume() }
@@ -272,24 +305,37 @@ package final class Web: NSObject, Transport, StreamTransport, URLSessionDataDel
             ready.begun?.resume(returning: HTTPStream(status: answer?.statusCode ?? 0, headers: answer.map(Self.headers) ?? [:], body: ready.body))
             return completionHandler(.allow)
         }
-        if response.expectedContentLength > most { refuse(dataTask) }
-        completionHandler(response.expectedContentLength > most ? .cancel : .allow)
+        let isPouring = lock.withLock {
+            guard waiting[dataTask.taskIdentifier]?.take != nil, let status = (response as? HTTPURLResponse)?.statusCode, 200..<300 ~= status else { return false }
+            waiting[dataTask.taskIdentifier]?.isPouring = true
+            return true
+        }
+        if !isPouring, response.expectedContentLength > lock.withLock({ waiting[dataTask.taskIdentifier]?.most ?? most }) {
+            refuse(dataTask)
+            return completionHandler(.cancel)
+        }
+        completionHandler(.allow)
     }
 
     package func urlSession(_: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
         if let tell = lock.withLock({ flowing[dataTask.taskIdentifier]?.tell }) { return _ = tell.yield(data) }
-        let size = lock.withLock {
-            waiting[dataTask.taskIdentifier]?.body.append(data)
-            return waiting[dataTask.taskIdentifier]?.body.count ?? 0
+        if let take = lock.withLock({ waiting[dataTask.taskIdentifier].flatMap { $0.isPouring ? $0.take : nil } }) {
+            // 出了锁再交，它要解压、写磁盘。系统一次只叫一个，不会乱了先后。
+            do { try take(data) } catch { refuse(dataTask, error) }
+            return
         }
-        if size > most { refuse(dataTask) }
+        let isOver = lock.withLock {
+            waiting[dataTask.taskIdentifier]?.body.append(data)
+            return waiting[dataTask.taskIdentifier].map { $0.body.count > $0.most } ?? false
+        }
+        if isOver { refuse(dataTask) }
     }
 
     /// 只放弃这一个。不能让人当成是整趟同步被取消了。
-    private func refuse(_ task: URLSessionTask) {
+    private func refuse(_ task: URLSessionTask, _ why: any Error = Trouble(.tooLarge, "对面的文件太大，这台设备放不下")) {
         let ended = lock.withLock { waiting.removeValue(forKey: task.taskIdentifier) }
         task.cancel()
-        ended?.done.resume(throwing: Trouble(.tooLarge, "对面的文件太大，这台设备放不下"))
+        ended?.done.resume(throwing: why)
     }
 
     package func urlSession(_: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {

@@ -9,6 +9,9 @@ final class Ledger: Sendable {
         var there: String
         var hash: String
         var version: RemoteVersion
+
+        /// 对面还是说好的那一版。说不准的不算，要读出来比过才知道。
+        func isAt(_ file: RemoteFile) -> Bool { version.same(as: file.version) && version.isSettled && there == file.path }
     }
 
     /// 写过去、还没把握的一次。
@@ -22,6 +25,26 @@ final class Ledger: Sendable {
         var at: Date
         /// 对面说写好了。没说的可能写成了，也可能没有。
         var isHeard = false
+    }
+
+    /// 一个提交里的一样东西：推成了以后，哪里是哪一版。
+    struct Pushed: Sendable {
+        var path: String
+        var there: String
+        var hash = ""
+        /// 空的是从对面删掉。
+        var version: RemoteVersion?
+        /// 改名的，原来叫什么。
+        var old: String?
+    }
+
+    /// 推过、没听到回音的一个提交。
+    struct Push: Sendable {
+        var id: String
+        /// 接在哪个提交后面。
+        var since: String?
+        var at: Date
+        var files: [Pushed]
     }
 
     /// 再大的不留原文，合不了就两份都留。
@@ -39,10 +62,26 @@ final class Ledger: Sendable {
         CREATE TABLE facts (name TEXT PRIMARY KEY, value TEXT);
         CREATE INDEX sent_path ON sent (path);
         """)
-        try db.run("CREATE TABLE IF NOT EXISTS leaving (path TEXT PRIMARY KEY)")
+        // 后来才有的。不改结构的版本号：旧版本的应用照样打得开。
+        for table in ["leaving (path TEXT PRIMARY KEY)", "trees (id TEXT PRIMARY KEY, data BLOB)", "strays (path TEXT PRIMARY KEY, hash TEXT)", "moves (path TEXT PRIMARY KEY, now TEXT)", "heavy (path TEXT PRIMARY KEY, hash TEXT)",
+                      "pushes (id TEXT, since TEXT, at REAL, path TEXT, there TEXT, hash TEXT, tag TEXT, size INTEGER, old TEXT)"] {
+            try db.run("CREATE TABLE IF NOT EXISTS \(table)")
+        }
+        // 挪一夹几千篇，每一篇都要问一句它是从哪里挪来的。
+        try db.run("CREATE INDEX IF NOT EXISTS moves_now ON moves (now)")
     }
 
     func close() { db.close() }
+
+    var commits: Int { db.commits }
+
+    /// 几样一起记，要么都记下，要么都没记。
+    func together<T>(_ work: () throws -> T) throws -> T { try db.transaction(work) }
+
+    /// 也是一起记，只是不等落盘。断电可能少最后几笔，少了只是重看一遍的才这样记；接着要往对面写以前，先 `settle`。
+    func lightly<T>(_ work: () throws -> T) throws -> T { try db.lightly(work) }
+
+    func settle() throws { try db.settle() }
 
     private func key(_ path: String) -> String { path.precomposedStringWithCanonicalMapping }
 
@@ -52,7 +91,7 @@ final class Ledger: Sendable {
     func belong(to identity: String) throws {
         if try fact("identity") == identity { return }
         try db.transaction {
-            for table in ["bases", "sent", "texts", "allowed", "leaving", "facts"] { try db.run("DELETE FROM \(table)") }
+            for table in ["bases", "sent", "texts", "allowed", "leaving", "facts", "trees", "strays", "moves", "heavy", "pushes"] { try db.run("DELETE FROM \(table)") }
             try setFact("identity", identity)
         }
     }
@@ -89,7 +128,7 @@ final class Ledger: Sendable {
 
     func forget(_ path: String) throws {
         try db.transaction {
-            for table in ["bases", "sent", "allowed", "leaving"] { try db.run("DELETE FROM \(table) WHERE path = ?", key(path)) }
+            for table in ["bases", "sent", "allowed", "leaving", "moves"] { try db.run("DELETE FROM \(table) WHERE path = ?", key(path)) }
         }
     }
 
@@ -129,7 +168,52 @@ final class Ledger: Sendable {
                    key(one.path), one.before, one.mine, one.at, one.isHeard)
     }
 
+    // MARK: 推过、没听到回音的
+
+    /// 送出去之前记下。同一个提交又送一次的，还算原来那一次。返回是不是头一次。
+    func push(_ push: Push) throws -> Bool {
+        if try !db.rows("SELECT id FROM pushes WHERE id = ? LIMIT 1", push.id, map: { $0.text(0) }).isEmpty { return false }
+        try db.transaction {
+            for one in push.files {
+                try db.run("INSERT INTO pushes VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", push.id, push.since, push.at, key(one.path), one.there, one.hash, one.version?.tag, one.version?.size, one.old.map(key))
+            }
+        }
+        return true
+    }
+
+    func pushes() throws -> [Push] {
+        let all = try db.rows("SELECT id, since, at, path, there, hash, tag, size, old FROM pushes ORDER BY rowid") { row in
+            Push(id: row.text(0), since: row.maybe(1), at: row.date(2) ?? .distantPast, files: [
+                Pushed(path: row.text(3), there: row.text(4), hash: row.text(5), version: row.maybe(6).map { RemoteVersion(tag: $0, size: row.int(7), isSettled: true) }, old: row.maybe(8)),
+            ])
+        }
+        return all.reduce(into: []) { out, one in if out.last?.id == one.id { out[out.count - 1].files += one.files } else { out.append(one) } }
+    }
+
+    /// 有了结果。不说是哪一个就是全部。
+    func unpush(_ id: String? = nil) throws { if let id { try db.run("DELETE FROM pushes WHERE id = ?", id) } else { try db.run("DELETE FROM pushes") } }
+
+    /// 没听到回音的那一次其实推成了，照推成了记。以后本地又改过、又挪走、又放回来的，都是在这一版上做的。
+    func landed(_ one: Pushed) throws {
+        try db.transaction {
+            let isAllowed = try !db.rows("SELECT path FROM allowed WHERE path = ?", key(one.path), map: { $0.text(0) }).isEmpty
+            if let old = one.old {
+                // 推过以后又在应用里挪走的，从这里接着算。
+                let now = try db.rows("SELECT now FROM moves WHERE path = ?", key(old), map: { $0.text(0) }).first
+                try forget(old)
+                if let now, now != key(one.path) { try db.run("INSERT OR REPLACE INTO moves VALUES (?, ?)", key(one.path), now) }
+            }
+            guard let version = one.version else { return try forget(one.path) }
+            try agree(.init(path: one.path, there: one.there, hash: one.hash, version: version), text: nil)
+            // 后来在应用里删的，不用再问。
+            if isAllowed { try allow([one.path]) }
+        }
+    }
+
     // MARK: 原文
+
+    /// 先记下来，后面多半要用。没用上的 `sweep` 会清掉。
+    func hold(_ text: Data, _ hash: String) throws { try keep(text, hash) }
 
     private func keep(_ text: Data?, _ hash: String) throws {
         guard let text, text.count <= Self.mostText else { return }
@@ -142,7 +226,7 @@ final class Ledger: Sendable {
     func sweep() throws {
         try db.run("""
         DELETE FROM texts WHERE hash NOT IN (SELECT hash FROM bases) AND hash NOT IN (SELECT mine FROM sent)
-        AND hash NOT IN (SELECT before FROM sent WHERE before IS NOT NULL)
+        AND hash NOT IN (SELECT before FROM sent WHERE before IS NOT NULL) AND hash NOT IN (SELECT hash FROM pushes)
         """)
     }
 
@@ -154,8 +238,10 @@ final class Ledger: Sendable {
         try db.transaction { for path in paths { try db.run("INSERT OR IGNORE INTO allowed VALUES (?)", key(path)) } }
     }
 
-    /// 又放回来了，以后再不见就不是这一次准许的。
-    func disallow(_ path: String) throws { try db.run("DELETE FROM allowed WHERE path = ?", key(path)) }
+    /// 又放回来了、其实没做成的，以后再不见就不是这一次准许的。
+    func disallow(_ paths: [String]) throws {
+        try db.transaction { for path in paths { try db.run("DELETE FROM allowed WHERE path = ?", key(path)) } }
+    }
 
     // MARK: 正要从对面删的
 
@@ -166,6 +252,76 @@ final class Ledger: Sendable {
 
     /// 对面明说没删。
     func stay(_ path: String) throws { try db.run("DELETE FROM leaving WHERE path = ?", key(path)) }
+
+    // MARK: 挪了地方、推不上去的
+
+    /// 早就看见过、照规矩不推的那些，和当时的内容。以后新冒出来的、换了内容的，才可能是刚挪过去的。
+    func strays() throws -> [String: String] { try table("strays", "hash") }
+
+    func setStrays(_ now: [String: String], known: [String: String]) throws {
+        let gone = known.keys.filter { now[$0] == nil }, changed = now.filter { known[$0.key] != $0.value }
+        if gone.isEmpty, changed.isEmpty { return }
+        try db.transaction {
+            for path in gone { try db.run("DELETE FROM strays WHERE path = ?", key(path)) }
+            for (path, hash) in changed { try db.run("INSERT OR REPLACE INTO strays VALUES (?, ?)", key(path), hash) }
+        }
+    }
+
+    /// 应用里挪过、还没告诉对面的：原来在哪里，现在在哪里。
+    func moves() throws -> [String: String] { try table("moves", "now") }
+
+    /// 接着挪的，还从最早的那里算起；挪回来的就不算挪过。对面从来没有的不用记，推过没听到回音的也许有了，要记。
+    ///
+    /// 同一个名字上先后挪走两篇的，头一篇才是对面的那一篇，后来的不能把它换掉。
+    func move(_ all: [(old: String, now: String)]) throws {
+        try db.transaction {
+            for (old, now) in all.map({ (key($0.old), key($0.now)) }) where old != now {
+                let first = try db.rows("SELECT path FROM moves WHERE now = ?", old, map: { $0.text(0) }).first
+                // 以前挪到那里去的早就不在了，不然放不下。
+                try db.run("DELETE FROM moves WHERE now = ?", now)
+                if let first {
+                    try db.run("UPDATE moves SET now = ? WHERE path = ?", now, first)
+                    try db.run("DELETE FROM moves WHERE path = ? AND now = path AND path IN (SELECT path FROM bases)", now)
+                } else { try db.run("INSERT OR IGNORE INTO moves SELECT DISTINCT path, ? FROM (SELECT path FROM bases UNION SELECT path FROM pushes WHERE tag IS NOT NULL) WHERE path = ?", now, old) }
+            }
+        }
+    }
+
+    /// 挪过去的到了对面，或者又不在了：以后同一个名字上的是另一篇。
+    func unmove(_ now: [String]) throws {
+        try db.transaction { for path in now { try db.run("DELETE FROM moves WHERE now = ?", key(path)) } }
+    }
+
+    /// 人说过要放回对面去的，写明了不要也推。记成从这里挪到这里，以后又挪走的也跟得上。
+    func want(_ paths: [String]) throws {
+        try db.transaction { for path in paths { try db.run("INSERT OR REPLACE INTO moves VALUES (?, ?)", key(path), key(path)) } }
+    }
+
+    /// 单独推也太大、服务器不收的，和当时的内容。
+    func heavy() throws -> [String: String] { try table("heavy", "hash") }
+
+    func setHeavy(_ path: String, _ hash: String) throws { try db.run("INSERT OR REPLACE INTO heavy VALUES (?, ?)", key(path), hash) }
+
+    /// 人说再试一次，也许服务器肯收了。
+    func lighten() throws { try db.run("DELETE FROM heavy") }
+
+    private func table(_ name: String, _ value: String) throws -> [String: String] {
+        Dictionary(try db.rows("SELECT path, \(value) FROM \(name)") { ($0.text(0), $0.text(1)) }) { $1 }
+    }
+
+    // MARK: 对面的目录
+
+    /// Git 仓库里每一级目录的原样字节，照编号放。没变过的下次不用再取。
+    func trees() throws -> [String: Data] { Dictionary(try db.rows("SELECT id, data FROM trees") { ($0.text(0), $0.data(1)) }) { $1 } }
+
+    /// 换成这些，不在里面的不留。
+    func setTrees(_ all: [String: Data]) throws {
+        try db.transaction {
+            let known = Set(try db.rows("SELECT id FROM trees") { $0.text(0) })
+            for id in known where all[id] == nil { try db.run("DELETE FROM trees WHERE id = ?", id) }
+            for (id, data) in all where !known.contains(id) { try db.run("INSERT INTO trees VALUES (?, ?)", id, data) }
+        }
+    }
 
     // MARK: 本地内容
 

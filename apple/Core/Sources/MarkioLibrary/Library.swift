@@ -20,6 +20,10 @@ public actor Library {
         var recheck: Duration = .seconds(Engine.crossing + 1)
         /// 刚叫醒过，这么久之内不再叫。
         var doze: Duration = .seconds(10)
+        /// 攒着推的，停笔这么久才推。
+        var pause: Duration = .seconds(30)
+        /// 两次推送至少隔这么久。
+        var gap: Duration = .seconds(15)
     }
 
     /// 一处来源正在用的东西。
@@ -39,6 +43,18 @@ public actor Library {
         var isDirty = false
         /// 写过的正在传。传完之前也不能当成没事了。
         var isSending = false
+        /// 递给对面的凭据。令牌会换，同一次登录只能有这一个在换。
+        var key: Key?
+        /// 应用里上次写是什么时候。
+        var lastWrite: ContinuousClock.Instant?
+        /// 不等停笔了，下一趟就推：离开了那一篇、切到了后台、点了“现在同步”。
+        var isUrgent = false
+        /// 仓库大得这台设备放不下。再试也一样，还每次都要拉几百 MB，等人来点。
+        var isOverfull = false
+        /// 攒着推的，自己不用再试了，等人来。
+        var isStuck: Bool { isOverfull || status.trouble?.code == .badCredentials }
+        /// 有写过的还没传出去。正传着的也算，自己的都推过了、手上只剩对面的不算。
+        var owes: Bool { isDirty || isSending && engine?.pushing.isClear != true }
         #if canImport(Darwin)
         var watch: FolderWatch?
         #endif
@@ -74,6 +90,8 @@ public actor Library {
     var isAway = false
     /// 正在换地方的，这会儿不同步也不看。
     var moving: Set<Place.ID> = []
+    /// 登录换来的，照拿来时的样子找正用着的那一个。
+    var keys: [String: Key] = [:]
 
     /// `home` 放目录、索引、历史、同步记录和远端来源在本机的那一份。
     /// `files` 是用户看得见的地方，应用自己建的来源各占一个文件夹；不给就放在 `home` 里。
@@ -170,47 +188,66 @@ public actor Library {
         }
     }
 
-    /// 先连上试一遍（能列、能写、认得版本），不行就说清楚哪里不行。
+    /// 先连上试一遍（能列、能写、认得版本），不行就说清楚哪里不行。`secret` 是人填的密码、令牌，或者登录换来的 `Grant.secret`。
     public func addRemote(name: String, origin: Place.Origin, secret: String) async throws -> Place {
-        let remote = try self.remote(origin, secret)
-        let same = { [transport] (entry: Roster.Entry) in entry.place.origin.remote(secret: "", transport: transport)?.identity == remote.identity }
-        let name = try label(name)
+        let key = key(for: secret), remote = try self.remote(origin, key), name = try label(name)
+        share(key, secret)
         let traits: RemoteTraits
         do { traits = try await remote.probe(writing: true) } catch let refused as Refused { throw refused.trouble }
         // 试的这会儿也可能又点了一次。
-        if let there = roster.entries.first(where: same) { throw Trouble(.exists, "已经连着了，就是“\(there.place.name)”") }
-        let old = roster.left.first(where: same)
-        let place = Place(id: old?.place.id ?? UUID(), name: name, origin: origin)
-        try secrets.set(secret, for: Self.secretName(place.id))
+        try checkFree(remote)
+        let old = roster.left.first { identity($0.place.origin) == remote.identity }
+        let place = Place(id: old?.place.id ?? UUID(), name: name, origin: remote.settled ?? origin)
+        // 看的时候也许换过令牌了，存的是现在这一份。
+        try key.keep(in: secrets, Self.secretName(place.id))
         let ledger = try Ledger(ledgerURL(place.id))
         try ledger.belong(to: remote.identity)
         try ledger.setTraits(traits)
+        try Engine.forgive(ledger)
         ledger.close()
-        return try join(Roster.Entry(place: place))
+        let made = try join(Roster.Entry(place: place))
+        sites[made.id]?.key = key
+        return made
     }
 
-    private func remote(_ origin: Place.Origin, _ secret: String) throws -> any Remote {
-        guard let remote = origin.remote(secret: secret, transport: transport) else { throw Trouble(.badServer, "没有填服务器地址") }
-        // 名单是明文存的，密码只能进钥匙串。
-        if let address = origin.server, address.user() != nil || address.password() != nil { throw Trouble(.badServer, "账号和密码不要写在地址里，请单独填") }
+    private func identity(_ origin: Place.Origin) -> String? { origin.remote(secret: "", transport: transport)?.identity }
+
+    private func checkFree(_ remote: any Remote, but own: Place.ID? = nil) throws {
+        if let there = places.first(where: { $0.id != own && identity($0.origin) == remote.identity }) { throw Trouble(.exists, "已经连着了，就是“\(there.name)”") }
+    }
+
+    func remote(_ origin: Place.Origin, _ key: Key) throws -> any Remote {
+        // 登录换来的只给发它的那一家，不能当成 WebDAV、S3 的密码送出去。
+        if key.isGrant, !origin.takesGrant { throw Trouble(.badCredentials, "换了地方，要重新登录") }
+        guard let remote = origin.remote(secret: key.secret, transport: transport, key: key) else { throw Trouble(.badServer, "没有填服务器地址") }
+        // 名单是明文存的，密码只能进钥匙串。仓库的地址里写着的，自己会拿掉。
+        if !origin.isBatched, let address = origin.server, address.user() != nil || address.password() != nil { throw Trouble(.badServer, "账号和密码不要写在地址里，请单独填") }
         return remote
     }
 
     /// 改地址、换密码。`secret` 空着就用原来的。先连上试一遍，不行就还是老样子。
     public func reconnect(_ place: Place.ID, origin: Place.Origin, secret: String?) async throws {
         guard let about = places.first(where: { $0.id == place }), about.origin != .folder else { throw Self.unknown }
-        guard let secret = try secret ?? secrets.secret(for: Self.secretName(place)) else { throw Trouble(.badCredentials, "要填密码") }
-        let remote = try remote(origin, secret)
-        let isTaken = places.first { $0.id != place && $0.origin.remote(secret: "", transport: transport)?.identity == remote.identity }
-        if let isTaken { throw Trouble(.exists, "已经连着了，就是“\(isTaken.name)”") }
+        // 没换密码的接着用正用着的那一个：令牌同时只能有一个人在换。换成另一种来源的，原来的密码不跟过去。
+        guard let key = try secret.map(key) ?? (origin.isLike(about.origin) ? key(of: place) : nil) else { throw Trouble(.badCredentials, "要填密码") }
+        let remote = try remote(origin, key)
+        try checkFree(remote, but: place)
         let traits: RemoteTraits
         do { traits = try await remote.probe(writing: !about.isReadOnly) } catch let refused as Refused { throw refused.trouble }
-        try await rearrange(place) { _ in
-            try secrets.set(secret, for: Self.secretName(place))
-            try change(place) { $0.origin = origin }
+        // 连上了才知道是哪条分支，试的这会儿也可能又点了一次。
+        try checkFree(remote, but: place)
+        try await rearrange(place) { site in
+            if site.key !== key { site.key?.leave(Self.secretName(place)) }
+            try key.keep(in: secrets, Self.secretName(place))
+            site.key = key
+            try change(place) { $0.origin = remote.settled ?? origin }
             // 换到了别处，以前说好的就都不算数，两边重新对一遍。
-            try ledger(place)?.belong(to: remote.identity)
-            if !about.isReadOnly { try ledger(place)?.setTraits(traits) }
+            let ledger = try ledger(place)
+            try ledger?.belong(to: remote.identity)
+            if !about.isReadOnly { try ledger?.setTraits(traits) }
+            try ledger.map(Engine.forgive)
+            site.ledger = ledger
+            if origin.isBatched { (site.isDirty, site.isUrgent) = (true, true) }
         }
     }
 
@@ -226,8 +263,8 @@ public actor Library {
         await site.surveys.stop()
         guard var now = sites[place] else { throw Self.unknown }
         try work(&now)
-        (now.folder, now.engine, now.isSurveyed) = (nil, nil, false)
-        now.status.trouble = nil
+        (now.folder, now.engine, now.isSurveyed, now.isOverfull) = (nil, nil, false, false)
+        (now.status.trouble, now.status.refused) = (nil, nil)
         sites[place] = now
         hub.docsChanged(place)
     }
@@ -257,6 +294,7 @@ public actor Library {
         if let site { await rest(site) }
         // 停的这会儿又连回来了，就别把它的东西清掉。
         guard sites[place] == nil else { return }
+        site?.key?.leave(Self.secretName(place))
         try? secrets.set(nil, for: Self.secretName(place))
         site?.ledger?.close()
         records.catalog.close(place)
@@ -308,28 +346,59 @@ public actor Library {
         }
     }
 
-    /// 写过还没传的，现在就传。最多等 `limit` 这么久，没传完的下次接着来。
+    /// 写过还没传的，现在就传；正换着令牌的，等新的存好。最多等 `limit` 这么久，没传完的下次接着来。
     public func flush(within limit: Duration) async {
-        let dirty = places.map(\.id).filter { sites[$0].map { $0.isDirty || $0.isSending } == true }
-        if dirty.isEmpty { return }
-        let (done, over) = AsyncStream.makeStream(of: Never.self)
-        let work = Task {
+        let dirty = places.filter { place in sites[place.id].map { $0.owes && !(place.origin.isBatched && $0.isStuck) } == true }.map(\.id)
+        // 旧的令牌已经作废，新的没存好就走了，下次就要重新登录。
+        let keys = sites.values.compactMap(\.key)
+        if dirty.isEmpty, keys.isEmpty { return }
+        for place in dirty {
+            hurry(place)
+            // 正取着对面的图，先停下，把写的推过去：等图取完，应用早被收走了。已经到了的都记下了。
+            if isBatched(place), sites[place]?.engine?.pushing.isTaking == true { sites[place]?.syncs.yield() }
+        }
+        await Self.first {
             await withTaskGroup(of: Void.self) { group in
-                for place in dirty { group.addTask { try? await self.sync(place) } }
+                for place in dirty { group.addTask { await self.deliver(place) } }
+                for key in keys { group.addTask { await key.settled(within: .seconds(5)) } }
             }
+        } or: {
+            try? await Task.sleep(for: limit)
+        }
+    }
+
+    /// 把写过的传过去。攒着推的，自己的推完就算，不等对面的图取完：退出应用的人还在等。
+    private func deliver(_ place: Place.ID) async {
+        guard isBatched(place) else {
+            try? await sync(place)
+            return
+        }
+        await Self.first {
+            try? await self.sync(place)
+        } or: {
+            while !Task.isCancelled, await self.isOwing(place) { try? await Task.sleep(for: .milliseconds(50)) }
+        }
+    }
+
+    private func isOwing(_ place: Place.ID) -> Bool { sites[place]?.owes == true }
+
+    /// 两件里先完一件就算完。`one` 是正事，没完的接着做；`other` 只是陪着等的，用完就停。
+    private static func first(_ one: @escaping @Sendable () async -> Void, or other: @escaping @Sendable () async -> Void) async {
+        let (done, over) = AsyncStream.makeStream(of: Never.self)
+        Task {
+            await one()
             over.finish()
         }
-        let clock = Task {
-            try? await Task.sleep(for: limit)
+        let waiting = Task {
+            await other()
             over.finish()
         }
         for await _ in done {}
-        clock.cancel()
-        _ = work
+        waiting.cancel()
     }
 
     /// 应用里写过、还没传出去的来源有没有。
-    public var isDirty: Bool { sites.values.contains { $0.isDirty || $0.isSending } }
+    public var isDirty: Bool { sites.values.contains(where: \.owes) }
 
     // MARK: 里面
 
@@ -411,5 +480,7 @@ public actor Library {
         await site.syncs.stop()
         await site.surveys.stop()
         for task in tasks { await task.value }
+        // 正换着令牌的，等新的存好：旧的已经作废，丢了就要重新登录。没有回音的不一直等。
+        await site.key?.settled(within: .seconds(5))
     }
 }

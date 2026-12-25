@@ -172,4 +172,28 @@ import Testing
     @Test func 桶不对说得清楚() async throws {
         await #expect(throws: Trouble(.notFound, "没有叫“别的桶”的桶")) { try await FakeS3().remote(bucket: "别的桶").list() }
     }
+
+    /// 打招呼、看分支、报错的网页，都只该有几句话：一直给个没完的，不能攒上几百兆才说不对。
+    @Test(arguments: [200, 500], [true, false]) func 几句话的回应不收几十兆(_ status: Int, _ isSized: Bool) async throws {
+        let door = try Doorway(GitDoorTests.Plain { _ in HTTPReply(status: status, headers: [:], body: Data(count: 40 << 20)) })
+        defer { door.stop() }
+        if !isSized { door.trick.change { $0 = { _ in .unsized } } }
+        let web = Web(timeout: 20), key = Key("x", SignIn(transport: web)), remote = GitRemote(.init("http://127.0.0.1:\(door.port)/a"), key, web)
+        let why = await trouble { _ = try await remote.probe(writing: false) }
+        #expect(why?.code == .tooLarge, "\(String(describing: why))")
+        // 登录的服务器也一样。
+        let sign = await trouble { _ = try await SignIn(transport: Elsewhere(web: web, port: door.port)).code(try #require(Services.find("github")), "编号") }
+        #expect(sign?.code == .tooLarge, "\(String(describing: sign))")
+        web.close()
+    }
+
+    /// 不管要去哪里，都送到这扇门。
+    private struct Elsewhere: Transport {
+        let web: Web, port: Int
+        func send(_ request: HTTPRequest) async throws -> HTTPReply {
+            var own = request
+            own.url = URL(string: "http://127.0.0.1:\(port)/")!
+            return try await web.send(own)
+        }
+    }
 }

@@ -127,6 +127,7 @@ final class Seat {
         guard users[doc] == 0 else { return }
         Task {
             await last.save()
+            await last.model.library.depart(doc)
             if isKept(doc) { return }
             // 只是换一层界面的话，这会儿已经有人来接着用了。
             try? await Task.sleep(for: .seconds(1))
@@ -140,6 +141,7 @@ final class Seat {
         (editors[doc], users[doc]) = (nil, nil)
         closing[doc] = Task {
             await last.close()
+            await last.model.library.depart(doc)
             closing[doc] = nil
         }
     }

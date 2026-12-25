@@ -222,7 +222,7 @@ final class Opener: NSObject, NSApplicationDelegate {
 
     override init() {
         super.init()
-        Self.shared = self
+        Self.shared = Self.shared ?? self
     }
 
     private(set) var store: Store?
@@ -262,6 +262,14 @@ final class Opener: NSObject, NSApplicationDelegate {
 
     func applicationDidBecomeActive(_ notification: Notification) {
         Task { await store?.library.wake() }
+    }
+
+    /// 去用别的软件了，攒着的这时候推。
+    func applicationDidResignActive(_ notification: Notification) {
+        Task {
+            await store?.saveAll()
+            await store?.library.stepBack()
+        }
     }
 
     /// 在前面那个窗口里开成标签。

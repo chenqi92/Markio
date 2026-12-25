@@ -52,7 +52,10 @@ final class Folder: Sendable {
     private let writing = NSRecursiveLock()
     private let queue = DispatchQueue(label: "folder", attributes: .concurrent)
 
-    init(_ root: URL, isScoped: Bool = false) { (self.root, self.isScoped) = (root, isScoped) }
+    /// 测试时在 Linux 上装成 Mac 的磁盘。
+    private let actsBlind: Bool
+
+    init(_ root: URL, isScoped: Bool = false, actsBlind: Bool = false) { (self.root, self.isScoped, self.actsBlind) = (root, isScoped, actsBlind) }
 
     /// 挪到别的线程上做，不占着并发用的那几个。
     func run<T: Sendable>(_ work: @escaping @Sendable (Folder) throws -> T) async throws -> T {
@@ -69,7 +72,15 @@ final class Folder: Sendable {
         return try work()
     }
 
-    func url(_ path: String) -> URL { root.appending(path: path, directoryHint: .notDirectory) }
+    func url(_ path: String) -> URL { root.appending(path: actsBlind ? spelled(path) : path, directoryHint: .notDirectory) }
+
+    /// 磁盘上已经有只差大小写的，用的就是它。
+    private func spelled(_ path: String) -> String {
+        path.split(separator: "/").reduce("") { folder, part in
+            let names = (try? FileManager.default.contentsOfDirectory(atPath: root.appending(path: folder).path(percentEncoded: false))) ?? []
+            return Paths.join(folder, names.contains { $0.utf8.elementsEqual(part.utf8) } ? String(part) : names.first { $0.uppercased() == part.uppercased() } ?? String(part))
+        }
+    }
 
     // MARK: 看
 
@@ -138,11 +149,12 @@ final class Folder: Sendable {
         #if canImport(Darwin)
         pathconf(file(""), _PC_CASE_SENSITIVE) == 0
         #else
-        false
+        actsBlind
         #endif
     }
 
     private func file(_ path: String) -> String {
+        let path = actsBlind ? spelled(path) : path
         let base = root.path(percentEncoded: false)
         return path.isEmpty ? base : (base.hasSuffix("/") ? base : base + "/") + path
     }
@@ -282,7 +294,7 @@ final class Folder: Sendable {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             if let new {
                 guard new.st_ino == old.st_ino, new.st_dev == old.st_dev, from != to else { throw Changed(now: nil) }
-                try check(rename(file(from), file(to)))
+                try check(rename(file(from), Paths.join(file(Paths.folder(to)), Paths.name(to))))
             } else {
                 if let twin = twin(to), twin.utf8.elementsEqual(from.utf8) == false { throw Changed(now: nil) }
                 try place(self.url(from), at: url)
@@ -306,7 +318,7 @@ final class Folder: Sendable {
             // 那里要是有个空文件夹，正好换掉。
             if isTaken(to, by: from), !isFolder(to) || !names(in: to).isEmpty { throw Changed(now: nil) }
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try check(rename(file(from), file(to)))
+            try check(rename(file(from), Paths.join(file(Paths.folder(to)), Paths.name(to))))
         }
     }
 

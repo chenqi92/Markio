@@ -2,11 +2,65 @@ import Foundation
 
 /// 跟上磁盘和远端的变化。
 extension Library {
-    /// 看一遍磁盘，远端的再同步一次。
-    public func refresh(_ place: Place.ID) async throws {
+    /// 看一遍磁盘，远端的再同步一次。`byHand` 是人点的；系统叫醒的不算，太大的不会因此一遍一遍地重传。
+    public func refresh(_ place: Place.ID, byHand: Bool = true) async throws {
         try await survey(place)
-        if isRemote(place) { try await sync(place) }
+        guard isRemote(place) else { return }
+        if byHand, isBatched(place) {
+            // 太大、服务器没收的，人点了就再试一次。歇着的也马上试。
+            try ledger(place)?.lighten()
+            try forgetOverfull(place)
+            sites[place]?.engine?.pushing.rested()
+            sites[place]?.engine?.later.clear()
+            hurry(place)
+        }
+        try await sync(place)
     }
+
+    /// 仓库大得放不下，要等人来点的。上次打开时就知道了的也算。
+    private func isOverfull(_ place: Place.ID) throws -> Bool {
+        if sites[place]?.isOverfull == true { return true }
+        guard isBatched(place), let why = try ledger(place)?.fact(Engine.overfull) else { return false }
+        sites[place]?.isOverfull = true
+        update(place) { $0.trouble = Trouble(.tooLarge, why) }
+        return true
+    }
+
+    private func forgetOverfull(_ place: Place.ID) throws {
+        sites[place]?.isOverfull = false
+        if try ledger(place)?.fact(Engine.overfull) != nil { try ledger(place)?.setFact(Engine.overfull, nil) }
+    }
+
+    /// 对面说过不让写、改成只收了的，再试一次。
+    public func retry(_ place: Place.ID) async throws {
+        try ledger(place).map(Engine.forgive)
+        try await refresh(place)
+    }
+
+    /// 离开了这一篇，存好以后叫。写过就传的早就在传了，攒着的这时候推。不在这里等它推完。
+    public func depart(_ doc: DocID) { records.catalog.known(doc).map { sendNow($0.place) } }
+
+    /// 应用让到后面去了，存好以后叫。和离开一篇一样，几处攒着的都推。
+    public func stepBack() { places.forEach { sendNow($0.id) } }
+
+    private func sendNow(_ place: Place.ID) {
+        guard isStarted, isBatched(place), let site = sites[place], site.isDirty, !site.isStuck else { return }
+        hurry(place)
+        sites[place]?.waiting = Task { [weak self] in
+            if !Task.isCancelled { try? await self?.sync(place) }
+        }
+    }
+
+    /// 不再等停笔，下一趟就推。这一趟要是正取着对面的，手上的取完就让给下一趟。叫完要接着叫 `sync`。
+    func hurry(_ place: Place.ID) {
+        guard isBatched(place) else { return }
+        sites[place]?.waiting?.cancel()
+        sites[place]?.waiting = nil
+        sites[place]?.isUrgent = true
+        if sites[place]?.isDirty == true { sites[place]?.engine?.pushing.want() }
+    }
+
+    func isBatched(_ place: Place.ID) -> Bool { places.contains { $0.id == place && $0.origin.isBatched } }
 
     /// 确认那一批是真删了，还是要从还有的那一边补回来。
     public func answerHeld(_ place: Place.ID, reallyGone: Bool) async throws {
@@ -15,6 +69,8 @@ extension Library {
         let engine = try engine(place)
         try reallyGone ? engine.approve(held) : engine.putBack(held)
         update(place) { $0.held = [] }
+        try forgetOverfull(place)
+        hurry(place)
         try await sync(place)
     }
 
@@ -72,13 +128,22 @@ extension Library {
     // MARK: 同步
 
     func sync(_ place: Place.ID) async throws {
-        guard let site = sites[place] else { throw Self.unknown }
-        try await site.syncs.join { [weak self] in try await self?.exchange(place) }.value
+        while true {
+            guard let site = sites[place] else { throw Self.unknown }
+            // 半路让给了后面那一趟的，接着等那一趟。
+            do { return try await site.syncs.join { [weak self] in try await self?.exchange(place) }.value } catch is Yielded {}
+        }
     }
 
     private func exchange(_ place: Place.ID) async throws {
         if moving.contains(place) { throw CancellationError() }
+        // 再试也一样，还每次都要拉几百 MB。
+        if try isOverfull(place) { return }
         let wasDirty = sites[place]?.isDirty == true
+        // 正写着的先不推，只把对面的取进来。攒着的来源才这样。
+        let isPatient = isBatched(place) && sites[place]?.isUrgent != true
+        let isHolding = isPatient && sites[place]?.lastWrite.map { ContinuousClock.now - $0 < pace.pause } == true
+        sites[place]?.isUrgent = false
         sites[place]?.isDirty = false
         sites[place]?.isSending = wasDirty
         update(place) { $0.isSyncing = true }
@@ -87,11 +152,17 @@ extension Library {
             update(place) { ($0.isSyncing, $0.work) = (false, nil) }
         }
         do {
-            let report = try await engine(place).run()
+            let report = try await engine(place).run(isHolding: isHolding, pause: isPatient ? pace.pause.seconds : 0)
             if report.didWork || !report.pulled.isEmpty || !report.clashes.isEmpty { try await survey(place) }
+            // 先放着没传的，还算没传。
+            if isBatched(place), report.isWaiting, report.refused == nil { sites[place]?.isDirty = true }
+            // 不让写的、先放着的，还有几个没传出去要说得出来，不能说已经同步了。
+            let left = report.refused == nil && !owes(place) ? 0 : await unsent(place)
+            // 只是删了几篇的，数出来是零，也还是没传完。
+            let unsent = report.refused == nil && owes(place) ? max(left, 1) : left
             update(place) { status in
-                (status.held, status.trouble) = (report.held, report.stopped ?? Self.trouble(report))
-                if report.stopped == nil { (status.lastSynced, status.unsent) = (.now, 0) }
+                (status.held, status.refused, status.untouched, status.trouble) = (report.held, report.refused, report.untouched, report.stopped ?? Self.trouble(report))
+                if report.stopped == nil { (status.lastSynced, status.unsent) = (.now, unsent) }
             }
             if let stopped = report.stopped { throw stopped }
             try? sites[place]?.ledger?.setFact("synced", String(Date.now.timeIntervalSinceReferenceDate))
@@ -99,14 +170,26 @@ extension Library {
         } catch let error where !(error is CancellationError) {
             let trouble = (error as? Refused)?.trouble ?? Trouble.of(error, "同步")
             if wasDirty { sites[place]?.isDirty = true }
+            if isBatched(place), trouble.code == .tooLarge {
+                sites[place]?.isOverfull = true
+                try? sites[place]?.ledger?.setFact(Engine.overfull, trouble.message)
+            }
             let unsent = await unsent(place)
             update(place) { ($0.trouble, $0.unsent) = (trouble, unsent) }
             throw trouble
+        } catch {
+            // 半路停下的，写过的也许还没传。
+            if wasDirty, isBatched(place) { sites[place]?.isDirty = true }
+            throw error
         }
     }
 
+    /// 攒着推的，写过还没推。
+    private func owes(_ place: Place.ID) -> Bool { isBatched(place) && sites[place]?.isDirty == true }
+
     /// 一两个文件的事，说出是哪个。
     private static func trouble(_ report: Engine.Report) -> Trouble? {
+        if let words = report.refused { return Trouble(.noPermission, "服务器不让写，改成只收了" + (words.isEmpty ? "" : "：\(words)")) }
         guard let (path, why) = report.troubles.min(by: { $0.key < $1.key }) else { return nil }
         let more = report.troubles.count > 1 ? "等 \(report.troubles.count) 个文件" : ""
         return Trouble(.other, "“\(Paths.name(path))”\(more)没同步成：\(why)")
@@ -134,12 +217,10 @@ extension Library {
     private func engine(_ place: Place.ID) throws -> Engine {
         if let ready = sites[place]?.engine { return ready }
         guard let about = places.first(where: { $0.id == place }), let ledger = try ledger(place) else { throw Self.unknown }
-        guard let secret = try secrets.secret(for: Self.secretName(place)) else {
-            throw Trouble(.badCredentials, "这台设备上没有“\(about.name)”的密码")
-        }
-        guard let remote = about.origin.remote(secret: secret, transport: transport) else { throw Self.unknown }
+        guard let key = try key(of: place) else { throw Trouble(.badCredentials, "这台设备上没有“\(about.name)”的密码") }
+        guard let remote = about.origin.remote(secret: key.secret, transport: transport, key: key) else { throw Self.unknown }
         let engine = Engine(
-            folder: try folder(place), remote: remote, ledger: ledger, device: device, writes: !about.isReadOnly,
+            folder: try folder(place), remote: remote, ledger: ledger, device: device, writes: !about.isReadOnly, gap: pace.gap.seconds,
             keep: { [records] path, old in records.keep(old, at: path, in: place) },
             progress: { [weak self] done, total in
                 // 几千件的时候，一件说一次也太吵。
@@ -189,7 +270,8 @@ extension Library {
 
     /// 刚写过去的还没把握，过一会儿再看一眼。早点看清楚，别处的改动才不会被当成是没看见我写的。
     private func recheck(_ place: Place.ID) {
-        guard isStarted, sites[place]?.recheck == nil, (try? sites[place]?.ledger?.isWaiting()) == true else { return }
+        // 攒着推的挡得住同时写的，说不清的那一次平常那一趟就看得清。等着人答的，看多少遍都一样。
+        guard isStarted, !isBatched(place), let site = sites[place], site.recheck == nil, let sent = try? site.ledger?.sent(), !Set(sent.keys).isSubset(of: site.status.held) else { return }
         sites[place]?.recheck = Task { [weak self, pace] in
             try? await Task.sleep(for: pace.recheck)
             if !Task.isCancelled { await self?.lookAgain(place) }
@@ -205,11 +287,25 @@ extension Library {
     func syncSoon(_ place: Place.ID) {
         guard isRemote(place) else { return }
         sites[place]?.isDirty = true
-        guard isStarted else { return }
+        sites[place]?.lastWrite = .now
+        let isBatched = isBatched(place)
+        // 要等停笔才推，这会儿就不能再说已经同步了。
+        if isBatched { update(place) { $0.unsent = max($0.unsent, 1) } }
+        guard isStarted, !(isBatched && sites[place]?.isStuck == true) else { return }
         sites[place]?.waiting?.cancel()
         sites[place]?.waiting = Task { [weak self, pace] in
-            try? await Task.sleep(for: pace.settle)
-            if !Task.isCancelled { try? await self?.sync(place) }
+            try? await Task.sleep(for: isBatched ? pace.pause : pace.settle)
+            if !Task.isCancelled { await self?.push(place) }
         }
+    }
+
+    /// 停笔够久了。时候到了就是到了，不用再比一遍钟。
+    private func push(_ place: Place.ID) async {
+        if isBatched(place) {
+            // 说话的就是等着的那一个，别把自己取消了。
+            sites[place]?.waiting = nil
+            hurry(place)
+        }
+        try? await sync(place)
     }
 }

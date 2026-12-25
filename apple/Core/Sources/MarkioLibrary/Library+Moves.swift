@@ -62,11 +62,18 @@ extension Library {
         let tails = Set((files + [new] + moved.flatMap(\.aliases)).map(Index.tail))
         let mentions = Set(try await ask(waiting: true) { try $0.mentions(of: tails, in: place) }.map(\.doc))
         // 应用里改的名，旧名字不见了不用再问。
-        try ledger(place)?.allow(files)
+        let ledger = try ledger(place), isBatched = isBatched(place), goals = files.map { Links.moved($0, moving: old, to: new) }
+        try ledger?.allow(files)
         try await folder.run { [records] folder in
-            do { try isFolder ? folder.moveFolder(old, to: new) : folder.move(old, to: new) } catch is Folder.Changed {
+            do { try isFolder ? folder.moveFolder(old, to: new) : folder.move(old, to: new) } catch {
+                // 没挪成，就当什么都没说过。
+                try? ledger?.disallow(files)
+                guard error is Folder.Changed else { throw error }
                 throw Trouble(.exists, "已经有一\(!isFolder && Paths.isDoc(new) ? "篇" : "个")叫“\(Paths.isDoc(new) ? Paths.stem(new) : Paths.name(new))”的了")
             }
+            try? ledger?.disallow(goals)
+            // 攒着推的还要记下挪到了哪里：挪的时候改过链接，也认得出是同一篇。
+            if isBatched { try? ledger?.move(Array(zip(files, goals))) }
             try records.moved(old, to: new, isFolder: isFolder, in: place, folder)
         }
         follow(old, to: new, in: place)

@@ -1,8 +1,13 @@
 import Foundation
 
+/// 半路让给了后面那一趟，不算没做成。
+struct Yielded: Error {}
+
 /// 一次只做一趟。正做着的时候又有人要，后来的合用下一趟，看到的一定是要之后的样子。
 final class Turns<Value: Sendable>: @unchecked Sendable {
     private let lock = NSLock()
+    /// 正做着的那一趟在让路。
+    private var isYielding = false
     private var running: Task<Value, any Error>?
     private var next: Task<Value, any Error>?
 
@@ -12,18 +17,30 @@ final class Turns<Value: Sendable>: @unchecked Sendable {
             let before = running
             let turn = Task { [self] in
                 _ = await before?.result
-                lock.withLock { (running, next) = (next, nil) }
+                lock.withLock { (running, next, isYielding) = (next, nil, false) }
                 try Task.checkCancellation()
-                return try await work()
+                do { return try await work() } catch is CancellationError where lock.withLock({ isYielding }) { throw Yielded() }
             }
             next = turn
             return turn
         }
     }
 
+    /// 正做着的先停下，后面那一趟接着来。等着它的人会听到 `Yielded`。
+    func yield() {
+        lock.withLock {
+            guard let running else { return }
+            isYielding = true
+            running.cancel()
+        }
+    }
+
     /// 停下来，等手上的收好尾。
     func stop() async {
-        let all = lock.withLock { [running, next] }
+        let all = lock.withLock {
+            isYielding = false
+            return [running, next]
+        }
         for turn in all { turn?.cancel() }
         for turn in all { _ = await turn?.result }
     }

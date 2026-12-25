@@ -15,10 +15,14 @@ func cases<T: Decodable>(_ file: String, _ fields: String, as type: T.Type) thro
 final class Scratch: Sendable {
     let url: URL
 
+    /// 放在哪里。平常在内存盘上，要量真的磁盘就给 `MARKIO_SCRATCH`。
+    static let base: URL = {
+        if let own = ProcessInfo.processInfo.environment["MARKIO_SCRATCH"] { return URL(filePath: own, directoryHint: .isDirectory) }
+        return FileManager.default.isWritableFile(atPath: "/dev/shm") ? URL(filePath: "/dev/shm", directoryHint: .isDirectory) : FileManager.default.temporaryDirectory
+    }()
+
     init() {
-        let fast = URL(filePath: "/dev/shm", directoryHint: .isDirectory)
-        let base = FileManager.default.isWritableFile(atPath: "/dev/shm") ? fast : FileManager.default.temporaryDirectory
-        url = base.appending(path: "markio-\(UUID().uuidString)", directoryHint: .isDirectory)
+        url = Self.base.appending(path: "markio-\(UUID().uuidString)", directoryHint: .isDirectory)
         try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
     }
 

@@ -100,6 +100,7 @@ struct SettingsScreen: View {
             } header: { Text("来源") }.listRowBackground(skin.color(.page))
             MindSection(mind: model.store.mind, near: model.store.near)
             #if os(macOS)
+            ClipLoopbackSettingsSection()
             HallSection(hall: model.store.hall)
             #endif
         }

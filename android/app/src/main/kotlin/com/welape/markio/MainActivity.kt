@@ -107,6 +107,13 @@ class MainActivity : ComponentActivity() {
                 return
             }
         }
+        intent.data?.let { uri ->
+            val scheme = uri.scheme?.lowercase()
+            if ((scheme == "markio" || scheme == "com.welape.markio") && uri.host?.lowercase() == "clip") {
+                model.webClipInitialUrl = uri.getQueryParameter("url").orEmpty()
+                return
+            }
+        }
         intent.toOpen()?.let { model.open(it, contentResolver, isVisit = true) }
         intent.toGift()?.let(model::receive)
         intent.toConnectLink()?.let(model::connectFromLink)

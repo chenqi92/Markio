@@ -361,12 +361,53 @@ public interface ILibrary : IAsyncDisposable
     Task<IReadOnlyList<MonthlyWriting>> MonthlyWritingStats() =>
         Task.FromResult<IReadOnlyList<MonthlyWriting>>([]);
 
+    /// <summary>资料库内部元数据目录（无本地目录的测试替身返回空）。</summary>
+    string? HomeDirectory => null;
+
     /// <summary>把预览好的导入方案真正写进指定来源，并记录增量重导账本。</summary>
     Task<ImportOutcome> ExecuteImport(ImportPlan plan, PlaceId place, ImportLedger ledger, Func<bool>? isCancelled = null) =>
         Task.FromException<ImportOutcome>(new Trouble(TroubleCode.Other, "不支持导入"));
 
     /// <summary>底部“撤销”：把刚导入的一批文档、导入记录与附件整批放进回收站。</summary>
     Task UndoImportBatch(IReadOnlyList<string> createdPaths, PlaceId place) => Task.CompletedTask;
+
+    /// <summary>检查当前来源连接的服务端是否已配置微信公众号草稿箱。</summary>
+    Task<bool> CheckServerWeChatEnabled(PlaceId place, CancellationToken cancel = default) =>
+        Task.FromResult(false);
+
+    /// <summary>通过已配置的服务端代存微信公众号草稿，返回 media_id。</summary>
+    Task<string> SaveToServerWeChatDraft(
+        PlaceId place,
+        WeChatRenderedArticle article,
+        string author = "",
+        string digest = "",
+        string sourceUrl = "",
+        string coverDataUrl = "",
+        string? existingMediaId = null,
+        CancellationToken cancel = default) =>
+        Task.FromException<string>(new Trouble(TroubleCode.BadServer, "当前来源不支持服务端公众号草稿箱"));
+
+    /// <summary>抓取公开网页或订阅源字节流（自动拦截私网与本机回环地址）。</summary>
+    Task<(int Status, IReadOnlyDictionary<string, string> Headers, byte[] Body)> FetchPublicWebData(
+        string url,
+        IReadOnlyDictionary<string, string>? headers = null,
+        CancellationToken cancel = default) =>
+        Task.FromException<(int, IReadOnlyDictionary<string, string>, byte[])>(new Trouble(TroubleCode.Offline, "网络不可用"));
+
+    /// <summary>探测本机 PicGo / PicList 服务是否在线。</summary>
+    Task<bool> ProbePicGo(ImageBedPicGoConfig config, CancellationToken cancel = default) =>
+        Task.FromResult(false);
+
+    /// <summary>上传单张图片到 PicGo / PicList 并返回公开图床 URL。</summary>
+    Task<string> UploadToPicGo(byte[] imageData, ImageBedPicGoConfig config, CancellationToken cancel = default) =>
+        Task.FromException<string>(new Trouble(TroubleCode.BadServer, "PicGo 未连接"));
+
+    /// <summary>直传单张图片到用户自配的 S3 兼容图床并校验公网直链。</summary>
+    Task<(string PublicUrl, ImageBedVerifyDiagnostic Diagnostic)> UploadToS3ImageBed(
+        byte[] imageData,
+        ImageBedS3Config config,
+        CancellationToken cancel = default) =>
+        Task.FromException<(string, ImageBedVerifyDiagnostic)>(new Trouble(TroubleCode.BadServer, "S3 图床未配置"));
 
     /// <summary>开始看着文件夹、定时同步。</summary>
     void Start();

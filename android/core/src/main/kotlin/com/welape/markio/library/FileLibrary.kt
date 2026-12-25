@@ -374,6 +374,103 @@ class FileLibrary internal constructor(
         }
     }
 
+    override val homeDirectory: File get() = sites.home
+
+    private fun resolveMarkioServerBase(place: PlaceID): Pair<String, String>? {
+        val about = sites.places.firstOrNull { it.id == place } ?: return null
+        val origin = about.origin as? Place.Origin.WebDAV ?: return null
+        val parsed = okhttp3.HttpUrl.run { origin.address.run { okhttp3.HttpUrl.Companion.run { toHttpUrlOrNull() } } } ?: return null
+        val segments = parsed.pathSegments.filter { it.isNotEmpty() }
+        val davIdx = segments.indexOfFirst { it.equals("dav", ignoreCase = true) }
+        if (davIdx < 0) return null
+        val basePath = segments.take(davIdx).joinToString("/")
+        val hostPart = if (':' in parsed.host && !parsed.host.startsWith("[")) "[${parsed.host}]" else parsed.host
+        val portPart = if (parsed.port == okhttp3.HttpUrl.defaultPort(parsed.scheme)) "" else ":${parsed.port}"
+        val root = "${parsed.scheme}://$hostPart$portPart" + (if (basePath.isEmpty()) "" else "/$basePath")
+        val token = sites.key(place)?.secret.orEmpty()
+        return if (token.isEmpty()) null else root to token
+    }
+
+    override suspend fun checkServerWeChatEnabled(place: PlaceID): Boolean = seeing {
+        val (baseUrl, token) = resolveMarkioServerBase(place) ?: return@seeing false
+        val about = sites.place(place)
+        val wire = sites.wires.wire(place, about.origin)
+        NotePublisher.checkServerWeChatEnabled(baseUrl, token, wire)
+    }
+
+    override suspend fun saveToServerWeChatDraft(
+        place: PlaceID,
+        article: com.welape.markio.text.WeChatRenderedArticle,
+        author: String,
+        digest: String,
+        sourceUrl: String,
+        coverDataUrl: String,
+        existingMediaId: String?,
+    ): String = seeing {
+        val (baseUrl, token) = resolveMarkioServerBase(place)
+            ?: throw Trouble(Trouble.Code.BadServer, "这一处不是 Markio 服务端来源")
+        val about = sites.place(place)
+        val wire = sites.wires.wire(place, about.origin)
+        NotePublisher.saveToServerWeChatDraft(
+            serverBaseUrl = baseUrl,
+            token = token,
+            article = article,
+            author = author,
+            digest = digest,
+            sourceUrl = sourceUrl,
+            coverDataUrl = coverDataUrl,
+            existingMediaId = existingMediaId,
+            transport = wire,
+        )
+    }
+
+    override suspend fun fetchPublicWebData(
+        url: String,
+        headers: Map<String, String>,
+    ): Triple<Int, Map<String, String>, ByteArray> = withContext(Dispatchers.IO) {
+        var current = okhttp3.HttpUrl.Companion.run { url.toHttpUrlOrNull() }
+            ?: throw Trouble(Trouble.Code.Other, "网址格式不对")
+        repeat(5) {
+            if (current.scheme != "http" && current.scheme != "https" || WebClipper.isPrivateOrLoopbackHost(current.host)) {
+                throw Trouble(Trouble.Code.NoPermission, "不允许访问本机或内网地址")
+            }
+            val reqHeaders = LinkedHashMap(headers)
+            if ("User-Agent" !in reqHeaders) {
+                reqHeaders["User-Agent"] = "Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+            }
+            if (current.host.lowercase().endsWith("qpic.cn")) {
+                reqHeaders.remove("Referer")
+                reqHeaders.remove("referer")
+            }
+            val reply = sites.wires.plain.send(HttpRequest("GET", current, reqHeaders))
+            if (reply.status in listOf(301, 302, 303, 307, 308)) {
+                val loc = reply.headers["location"] ?: reply.headers["Location"]
+                val next = loc?.let { current.resolve(it) }
+                if (next != null) {
+                    current = next
+                    return@repeat
+                }
+            }
+            return@withContext Triple(reply.status, reply.headers, reply.body)
+        }
+        throw Trouble(Trouble.Code.BadServer, "网页跳转次数过多")
+    }
+
+    override suspend fun probePicGo(config: ImageBedPicGoConfig): Boolean = withContext(Dispatchers.IO) {
+        ImageBedClient.probePicGo(config, sites.wires.plain)
+    }
+
+    override suspend fun uploadToPicGo(imageData: ByteArray, config: ImageBedPicGoConfig): String = withContext(Dispatchers.IO) {
+        ImageBedClient.uploadToPicGo(imageData, config, sites.wires.plain)
+    }
+
+    override suspend fun uploadToS3ImageBed(
+        imageData: ByteArray,
+        config: ImageBedS3Config,
+    ): Pair<String, ImageBedVerifyDiagnostic> = withContext(Dispatchers.IO) {
+        ImageBedClient.uploadToS3(imageData, config, transport = sites.wires.plain)
+    }
+
     // 跟上外面的变化
 
     override fun start() = telling {

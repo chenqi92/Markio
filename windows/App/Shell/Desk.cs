@@ -53,8 +53,9 @@ internal sealed partial class Desk : Grid
         veil = new Border { Background = Worn.Brush(Tone.Black.Faded(0.32)), Visibility = Visibility.Collapsed };
         veil.Tapped += (_, _) => ShowSide(false);
         seam = new Seam(this, x => model.Side.Resize(x), () => model.Side.Resize(260), Use.SideLine) { HorizontalAlignment = HorizontalAlignment.Left };
-        foreach (var high in (GridLength[])[GridLength.Auto, GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto]) main.RowDefinitions.Add(new RowDefinition { Height = high });
-        foreach (var (one, row) in (IEnumerable<(FrameworkElement, int)>)[(top, 0), (tabs, 1), (middle, 2), (status, 3)])
+        var importUndo = ImportUndoBanner.Create(model);
+        foreach (var high in (GridLength[])[GridLength.Auto, GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto, GridLength.Auto]) main.RowDefinitions.Add(new RowDefinition { Height = high });
+        foreach (var (one, row) in (IEnumerable<(FrameworkElement, int)>)[(top, 0), (tabs, 1), (middle, 2), (importUndo, 3), (status, 4)])
         {
             SetRow(one, row);
             main.Children.Add(one);
@@ -202,8 +203,8 @@ internal sealed partial class Desk : Grid
             IPane nextPane = model.Section switch
             {
                 Section.Bin => new BinView(model),
-                Section.OfBook or Section.OfPlace or Section.OfTag or Section.All => new DocList(model, model.Section, hands.Adder),
-                _ => new ShelfView(model, hands.Adder),
+                Section.OfBook or Section.OfPlace or Section.OfTag or Section.All => new DocList(model, model.Section, hands.Adder, window),
+                _ => new ShelfView(model, hands.Adder, window),
             };
             Open(nextPane, slidesFromLeft: wasOnShelf && nextPane is DocList);
         }

@@ -16,6 +16,7 @@ internal sealed partial class DocList : IPane
     private readonly ListPane pane;
     private readonly Flat? syncSettings;
     private readonly Flat? attachmentsBtn;
+    private readonly Flat? bookExportBtn;
     private readonly Flat? sortBtn;
     private readonly Flat add;
     private readonly HashSet<string> collapsedChapters = new(StringComparer.Ordinal);
@@ -24,7 +25,7 @@ internal sealed partial class DocList : IPane
     public Bar Bar => pane.Bar;
     public UIElement Body => pane;
 
-    public DocList(AppModel model, Section section, AddPlace? adder = null)
+    public DocList(AppModel model, Section section, AddPlace? adder = null, MainWindow? window = null)
     {
         (this.model, this.section) = (model, section);
         syncSettings = adder is not null && section is Section.OfPlace
@@ -47,6 +48,18 @@ internal sealed partial class DocList : IPane
             : null;
         if (section is Section.OfBook bookSec)
         {
+            if (window is not null)
+            {
+                bookExportBtn = Flat.Icon(Glyph.Share, "导出文集", () => { });
+                bookExportBtn.Click += (_, _) =>
+                {
+                    if (model.BookOf(bookSec.Id) is not { } book || pane.XamlRoot is not { } root) return;
+                    Menus.Of(
+                        Menus.Item("导出整本电子书（.epub）…", Glyph.Shelf, () => _ = model.Attempt(() => Node5Exporters.ExportBookEpub(window, model, book))),
+                        Menus.Item("导出为静态网站…", Glyph.Globe, () => _ = model.Attempt(() => StaticSiteExportDialog.Show(window, root, model, initialBook: book))))
+                        .ShowAt(bookExportBtn);
+                };
+            }
             sortBtn = Flat.Icon(Glyph.Sort, "排序", () => { });
             sortBtn.Click += (_, _) =>
             {
@@ -58,7 +71,7 @@ internal sealed partial class DocList : IPane
             };
         }
         add = Flat.Icon(Glyph.Add, Acts.One(Does.NewDoc).Tip, () => _ = model.Attempt(model.NewDoc));
-        var barButtons = new UIElement?[] { attachmentsBtn, syncSettings, sortBtn, add }.OfType<UIElement>().ToArray();
+        var barButtons = new UIElement?[] { attachmentsBtn, syncSettings, bookExportBtn, sortBtn, add }.OfType<UIElement>().ToArray();
         pane = new ListPane(new Bar("", barButtons));
         model.Changed += Build;
         model.Moved += Choose;

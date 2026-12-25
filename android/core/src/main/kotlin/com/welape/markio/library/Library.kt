@@ -324,6 +324,39 @@ interface Library {
     /** 底部“撤销”：把刚导入的一批文档、导入记录与附件整批放进回收站。 */
     suspend fun undoImportBatch(createdPaths: List<String>, place: PlaceID) = Unit
 
+    /** 应用内部数据目录（供导入账本、订阅缓存与关系图坐标落盘）。 */
+    val homeDirectory: java.io.File? get() = null
+
+    /** 探查该来源是否为开启了公众号草稿箱的自建 Markio 服务端。 */
+    suspend fun checkServerWeChatEnabled(place: PlaceID): Boolean = false
+
+    /** 将排版好的文章保存到自建 Markio 服务端的公众号草稿箱。 */
+    suspend fun saveToServerWeChatDraft(
+        place: PlaceID,
+        article: com.welape.markio.text.WeChatRenderedArticle,
+        author: String = "",
+        digest: String = "",
+        sourceUrl: String = "",
+        coverDataUrl: String = "",
+        existingMediaId: String? = null,
+    ): String = throw Trouble(Trouble.Code.BadServer, "这一处不是 Markio 服务端来源")
+
+    /** 安全拉取公网网页、订阅源或外链图片（拦截本机与内网地址防 SSRF，微信图片不带 Referer）。 */
+    suspend fun fetchPublicWebData(
+        url: String,
+        headers: Map<String, String> = emptyMap(),
+    ): Triple<Int, Map<String, String>, ByteArray> = throw Trouble(Trouble.Code.Offline, "不支持联网抓取")
+
+    suspend fun probePicGo(config: ImageBedPicGoConfig): Boolean = false
+
+    suspend fun uploadToPicGo(imageData: ByteArray, config: ImageBedPicGoConfig): String =
+        throw Trouble(Trouble.Code.BadServer, "PicGo 未连接")
+
+    suspend fun uploadToS3ImageBed(
+        imageData: ByteArray,
+        config: ImageBedS3Config,
+    ): Pair<String, ImageBedVerifyDiagnostic> = throw Trouble(Trouble.Code.BadServer, "S3 图床未配置")
+
     fun start()
 
     /** 有窗口看得见，就挂着等对面说变了；都看不见了就不挂。 */

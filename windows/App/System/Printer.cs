@@ -50,8 +50,13 @@ internal static partial class Platform
         web.Navigate(new Uri(file).AbsoluteUri);
     }
 
-    /// <summary>直接出 PDF 文件，不经过打印框。</summary>
-    public static async Task ExportPdf(Window window, string page, string outputFile)
+    /// <summary>直接出 PDF 文件，不经过打印框；优先走 CDP A4 矢量标签大纲输出并经 PdfTailPatcher 修正部首字映射与书签。</summary>
+    public static async Task ExportPdf(
+        Window window,
+        string page,
+        string outputFile,
+        string? docTitle = null,
+        IReadOnlyList<PdfOutlineHeading>? headings = null)
     {
         var folder = Path.Combine(Path.GetTempPath(), "Markio");
         Directory.CreateDirectory(folder);
@@ -72,11 +77,43 @@ internal static partial class Platform
             web.Navigate(new Uri(htmlFile).AbsoluteUri);
             var ok = await ready.Task.WaitAsync(TimeSpan.FromSeconds(20));
             if (!ok) throw new Trouble(TroubleCode.Other, "生成 PDF 页面失败");
-            var printSettings = web.Environment.CreatePrintSettings();
-            printSettings.ShouldPrintBackgrounds = true;
-            printSettings.ShouldPrintHeaderAndFooter = false;
-            var printed = await web.PrintToPdfAsync(outputFile, printSettings);
-            if (!printed) throw new Trouble(TroubleCode.Other, "导出 PDF 文件失败");
+
+            byte[]? rawPdf = null;
+            try
+            {
+                const string cdpParams =
+                    "{\"landscape\":false,\"displayHeaderFooter\":false,\"printBackground\":true," +
+                    "\"paperWidth\":8.27,\"paperHeight\":11.69,\"marginTop\":0.55,\"marginBottom\":0.55," +
+                    "\"marginLeft\":0.6,\"marginRight\":0.6,\"preferCSSPageSize\":true," +
+                    "\"generateTaggedPDF\":true,\"generateDocumentOutline\":true}";
+                var cdpJson = await web.CallDevToolsProtocolMethodAsync("Page.printToPDF", cdpParams);
+                if (System.Text.Json.Nodes.JsonNode.Parse(cdpJson) is System.Text.Json.Nodes.JsonObject obj &&
+                    obj["data"]?.GetValue<string>() is { Length: > 0 } b64)
+                {
+                    rawPdf = Convert.FromBase64String(b64);
+                }
+            }
+            catch
+            {
+                // 低版本 WebView2 不支持 CDP 参数时回退 PrintToPdfAsync。
+            }
+
+            if (rawPdf is { Length: > 0 })
+            {
+                var patched = PdfTailPatcher.Patch(rawPdf, docTitle, headings);
+                await File.WriteAllBytesAsync(outputFile, patched);
+            }
+            else
+            {
+                var printSettings = web.Environment.CreatePrintSettings();
+                printSettings.ShouldPrintBackgrounds = true;
+                printSettings.ShouldPrintHeaderAndFooter = false;
+                var printed = await web.PrintToPdfAsync(outputFile, printSettings);
+                if (!printed) throw new Trouble(TroubleCode.Other, "导出 PDF 文件失败");
+                var existingBytes = await File.ReadAllBytesAsync(outputFile);
+                var patched = PdfTailPatcher.Patch(existingBytes, docTitle, headings);
+                await File.WriteAllBytesAsync(outputFile, patched);
+            }
         }
         catch (Exception error) when (error is FileNotFoundException or System.Runtime.InteropServices.COMException)
         {

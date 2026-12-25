@@ -201,9 +201,10 @@ private struct Windowed: ViewModifier {
             }
             #if os(iOS)
             .onOpenURL { url in
+                let scheme = url.scheme?.lowercased()
                 if let link = ConnectLink.parse(url.absoluteString) {
                     model.placing = .connectLink(link)
-                } else if url.scheme?.lowercased() == "com.welape.markio" {
+                } else if scheme == "com.welape.markio" || scheme == "markio" {
                     Task {
                         await model.store.begin()
                         _ = await model.handleAppActionURL(url)
@@ -222,6 +223,23 @@ private struct Windowed: ViewModifier {
             .sheet(item: $model.handing) { HandoffSheet(ask: $0).environment(model) }
             .sheet(item: $model.attachmentsPlace) { AttachmentsSheet(place: $0).environment(model) }
             .sheet(isPresented: $model.showsLibraryStats) { LibraryStatsSheet().environment(model) }
+            .sheet(isPresented: $model.showsImportSheet) { ImportWizardSheet().environment(model) }
+            .sheet(isPresented: .init { model.webClipInitialUrl != nil } set: { if !$0 { model.webClipInitialUrl = nil } }) {
+                WebClipSheet(initialUrl: model.webClipInitialUrl ?? "").environment(model)
+            }
+            .sheet(isPresented: $model.showsFeedsSheet) { FeedsSheet().environment(model) }
+            .sheet(isPresented: .init { model.publishingDoc != nil } set: { if !$0 { model.publishingDoc = nil } }) {
+                if let docId = model.publishingDoc { PublishSheet(docId: docId).environment(model) }
+            }
+            .sheet(item: $model.siteExportScope) { scope in StaticSiteExportSheet(scope: scope).environment(model) }
+            .sheet(item: $model.graphScope) { scope in NoteGraphSheet(initialScope: scope).environment(model) }
+            .overlay(alignment: .bottom) {
+                if let ticket = model.lastImportUndo {
+                    ImportUndoBanner(ticket: ticket)
+                        .environment(model)
+                        .transition(Motion.edgeTransition(.bottom))
+                }
+            }
             .sheet(isPresented: $model.showsQuickNoteSheet) {
                 NavigationStack {
                     QuickNotePanel(store: model.store)
@@ -417,7 +435,7 @@ final class Opener: NSObject, NSApplicationDelegate {
             for url in urls {
                 if let link = ConnectLink.parse(url.absoluteString) {
                     model.placing = .connectLink(link)
-                } else if url.scheme?.lowercased() == "com.welape.markio" {
+                } else if url.scheme?.lowercased() == "com.welape.markio" || url.scheme?.lowercased() == "markio" {
                     _ = await model.handleAppActionURL(url)
                 } else if url.isFileURL, let doc = await model.open(url) {
                     model.show(doc)

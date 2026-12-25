@@ -118,6 +118,10 @@ extension Store {
         Task {
             await library.front(true)
             await library.wake()
+            await drainAllClipInboxes()
+            if feedStore.hasSubscriptions {
+                await refreshDueFeeds(force: false)
+            }
         }
         near.wake()
     }

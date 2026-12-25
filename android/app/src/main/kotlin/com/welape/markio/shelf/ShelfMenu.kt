@@ -34,6 +34,13 @@ fun ShelfMenu(model: AppModel, isOpen: Boolean, close: () -> Unit) {
         Choice("从剪贴板新建", Glyph.Copy) { close(); model.newDocFromClipboard(context) }
         Split()
         Choice("写作统计…", Glyph.Chart) { close(); model.showLibraryStats = true }
+        Choice("关系图…", Glyph.Diagram) { close(); model.graphScope = com.welape.markio.docs.GraphScope.Full }
+        Choice("导入笔记…", Glyph.OpenFile) { close(); model.showImportSheet = true }
+        Choice("剪藏网页…", Glyph.Globe) { close(); model.webClipInitialUrl = "" }
+        Choice("订阅…", Glyph.Globe) {
+            close()
+            if (model.isDesk && model.hasFeedSubscriptions) model.side.showFeeds() else model.showFeedsSheet = true
+        }
         Choice("添加来源", Glyph.Drive) { close(); isAdding = true }
         Choice("回收站", Glyph.Bin) { close(); model.section = AppModel.Section.Bin }
         Choice("设置", Glyph.Settings) { close(); isSetting = true }

@@ -161,6 +161,8 @@ internal sealed partial class MainWindow : Window
         }
         _ = Platform.ConfigureJumpList();
         RefreshSystemIntegrations();
+        if (memory.ClipLoopbackEnabled) model.SetClipLoopbackEnabled(true);
+        _ = model.Attempt(model.DrainClipInboxAsync);
         model.Changed += SyncTodoReminders;
         SyncTodoReminders();
         MarkioApp.Inbox.Listen(() => DispatcherQueue.TryEnqueue(() => _ = model.Attempt(Receive)));
@@ -230,6 +232,12 @@ internal sealed partial class MainWindow : Window
             {
                 await CompleteTodoFromNotification(file["markio:complete-todo:".Length..]);
             }
+            else if (file.StartsWith("markio://clip", StringComparison.OrdinalIgnoreCase))
+            {
+                Come();
+                var clipUrl = ExtractClipUrlParam(file);
+                if (root.XamlRoot is { } clipRoot) await WebClipDialog.Show(this, clipRoot, model, clipUrl);
+            }
             else if (ConnectLink.Parse(file) is { } connect)
             {
                 if (root.XamlRoot is { } xamlRoot) await RemoteDialog.Show(xamlRoot, model, connect);
@@ -239,6 +247,22 @@ internal sealed partial class MainWindow : Window
                 await model.Open(file);
             }
         }
+    }
+
+    private static string? ExtractClipUrlParam(string rawUri)
+    {
+        if (!Uri.TryCreate(rawUri, UriKind.Absolute, out var uri)) return null;
+        var q = uri.Query;
+        if (q.StartsWith('?')) q = q[1..];
+        foreach (var part in q.Split('&', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var kv = part.Split('=', 2);
+            if (kv.Length == 2 && kv[0].Equals("url", StringComparison.OrdinalIgnoreCase))
+            {
+                return Uri.UnescapeDataString(kv[1]);
+            }
+        }
+        return null;
     }
 
     private async Task CompleteTodoFromNotification(string payload)
@@ -449,6 +473,7 @@ internal sealed partial class MainWindow : Window
         MarkioApp.Leaving();
         NetworkChange.NetworkAddressChanged -= Connected;
         model.Changed -= SyncTodoReminders;
+        model.ClipLoopback.Stop();
         Platform.UnregisterGlobalHotkey(this);
         Platform.ConfigureTray(this, false, () => { }, () => { }, () => { }, () => [], () => { }, () => { });
         try

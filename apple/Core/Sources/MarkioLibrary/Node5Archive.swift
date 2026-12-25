@@ -130,6 +130,10 @@ public enum ImportNames {
         let file = ext.isEmpty ? base : "\(base).\(ext)"
         return dirs.isEmpty ? file : (dirs + [file]).joined(separator: "/")
     }
+
+    public static func sanitizeFileName(_ raw: String, fallback: String = "未命名") -> String {
+        cleanSegment(raw, fallback: fallback)
+    }
 }
 
 // MARK: - 网页与导入文本编码识别（UTF-8 -> 标签 -> GB18030 vs Big5 -> Windows-1252）

@@ -12,6 +12,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.platform.LocalContext
+import com.welape.markio.docs.exportBookEpubToUri
+import com.welape.markio.docs.exportDocx
+import com.welape.markio.docs.exportSingleEpub
 import com.welape.markio.editor.Editor
 import com.welape.markio.editor.Exporter
 import com.welape.markio.editor.PdfExporter
@@ -94,6 +97,30 @@ fun Picking(model: AppModel) {
         val editor = model.exportingPdf?.let(model.keeping::find) as? Editor
         model.exportingPdf = null
         if (editor != null) pdfs.launch(PdfExporter.name(editor))
+    }
+    val docxs = rememberLauncherForActivityResult(SaveNear) { uri -> uri?.let { model.exportDocx(it, context) } }
+    LaunchedEffect(model.exportingDocx) {
+        val editor = model.exportingDocx?.let(model.keeping::find) as? Editor
+        model.exportingDocx = null
+        if (editor != null) docxs.launch(PdfExporter.name(editor).removeSuffix(".pdf") + ".docx")
+    }
+    val epubs = rememberLauncherForActivityResult(SaveNear) { uri -> uri?.let { model.exportSingleEpub(it, context) } }
+    LaunchedEffect(model.exportingEpub) {
+        val editor = model.exportingEpub?.let(model.keeping::find) as? Editor
+        model.exportingEpub = null
+        if (editor != null) epubs.launch(PdfExporter.name(editor).removeSuffix(".pdf") + ".epub")
+    }
+    var pendingBookForEpub by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<com.welape.markio.model.Book?>(null) }
+    val bookEpubs = rememberLauncherForActivityResult(SaveNear) { uri ->
+        val b = pendingBookForEpub
+        pendingBookForEpub = null
+        if (uri != null && b != null) model.exportBookEpubToUri(b, uri, context)
+    }
+    LaunchedEffect(model.exportingBookEpub) {
+        val b = model.exportingBookEpub ?: return@LaunchedEffect
+        model.exportingBookEpub = null
+        pendingBookForEpub = b
+        bookEpubs.launch("${b.name}.epub")
     }
     // 上次留着、现在用不上的权限还回去。
     LaunchedEffect(model.isLoaded) { if (model.isLoaded) { model.files.loadRecents(); context.contentResolver.tidy(model) } }

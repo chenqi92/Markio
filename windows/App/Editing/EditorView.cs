@@ -484,7 +484,10 @@ internal sealed partial class EditorView : IPane
         {
             if (await Platform.PickSave(window, Path.GetFileNameWithoutExtension(now.Card.File) + ".pdf", ".pdf") is not { } file) return;
             var html = await WebPage.Of(now, Worn.Skin, Worn.Face);
-            await Platform.ExportPdf(window, html, file);
+            var headings = Markio.Text.Analysis.Analyze(now.Draft.Text).Headings
+                .Select(h => new PdfOutlineHeading(h.Level, h.Title, 1))
+                .ToList();
+            await Platform.ExportPdf(window, html, file, now.Card.Name, headings);
             window.Say($"导出好了：{Path.GetFileName(file)}", "在资源管理器里显示", () => Platform.Reveal(file), isGood: true);
         });
     }

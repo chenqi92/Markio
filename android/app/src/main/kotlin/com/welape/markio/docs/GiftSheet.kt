@@ -73,6 +73,36 @@ internal fun GiftSheet(model: AppModel, gift: Gift) {
                 }
                 Hairline(Modifier.padding(horizontal = 22.dp, vertical = 6.dp))
             }
+            if (gift.hasWebClipCandidate) {
+                Row(
+                    Modifier.fillMaxWidth().clickable(!gift.isGoing, role = Role.Button) {
+                        val pid = chosen ?: return@clickable
+                        val trimmed = gift.words.trim()
+                        val singleUrl = trimmed.takeIf { !it.contains('\n') && (it.startsWith("http://") || it.startsWith("https://")) }
+                        if (gift.html.isNotBlank()) {
+                            gift.isGoing = true
+                            model.scope.launch {
+                                val clip = com.welape.markio.library.WebClipper.extract(
+                                    url = singleUrl.orEmpty(),
+                                    providedHtml = gift.html,
+                                    baseUrl = singleUrl,
+                                ).let { if (it.title.isEmpty() && gift.title.isNotEmpty()) it.copy(title = gift.title) else it }
+                                val id = model.saveExtractedClip(clip, pid, "剪藏", null)
+                                gift.isGoing = false
+                                model.gift = null
+                                if (id != null) model.show(id)
+                            }
+                        } else if (singleUrl != null) {
+                            model.gift = null
+                            model.webClipInitialUrl = singleUrl
+                        }
+                    }.padding(horizontal = 22.dp).heightIn(min = 52.dp),
+                    Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
+                ) {
+                    Icon(Glyph.Globe, use = if (gift.isGoing) Use.Ink3 else Use.Accent, size = 22.dp)
+                    Words("按网页剪藏收进来", style(Voice.Ui, 16f, 500, if (gift.isGoing) Use.Ink3 else Use.Ink), Modifier.weight(1f))
+                }
+            }
             for ((name, glyph, isToday) in listOf(Triple("新的一篇", Glyph.NewDoc, false), Triple("今日笔记", Glyph.Today, true))) Row(
                 Modifier.fillMaxWidth().clickable(!gift.isGoing, role = Role.Button) { chosen?.let { model.accept(gift, it, isToday, files) } }.padding(horizontal = 22.dp).heightIn(min = 52.dp),
                 Arrangement.spacedBy(12.dp), Alignment.CenterVertically,

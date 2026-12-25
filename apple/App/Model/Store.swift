@@ -9,14 +9,26 @@ import Observation
 /// 几个窗口共用的数据。动静从资料库来，这里只负责重新取一遍，不自己记账。
 @MainActor @Observable
 final class Store {
+    let home: URL
     let library: Library
     /// 接的是哪个模型。
     let mind: Mind
     /// 意思相近的也找得到。
     let near: Near
+    /// 订阅源与最近条目，独立于笔记存放。
+    let feedStore: FeedStore
+    var hasFeedSubscriptions = false
+    var feedTurn = 0
+    /// 分享扩展与本机浏览器扩展放进来的剪藏收件箱。
+    let clipInbox: ClipInboxQueue
     #if os(macOS)
     /// 本机别的软件来查笔记的口子。
     let hall: Hall
+    @ObservationIgnored private var clipServer: ClipLoopbackServer?
+    private(set) var isClipServerRunning = false
+    private(set) var clipServerPort = 0
+    private(set) var pendingClipPair: PendingClipPairSession?
+    private(set) var pairedClipExtensions: [PairedClipExtension] = []
     #endif
     private(set) var places: [Place] = []
     private(set) var status: [Place.ID: PlaceStatus] = [:]
@@ -99,16 +111,36 @@ final class Store {
     /// 正开着的编辑器各自关心自己那一篇。
     @ObservationIgnored private var listeners: [DocID: [UUID: () -> Void]] = [:]
     @ObservationIgnored private var hearing: Task<Void, Never>?
+    @ObservationIgnored private var feedTimer: Task<Void, Never>?
     #if os(macOS)
     @ObservationIgnored private var sleeping: [any NSObjectProtocol] = []
     #endif
 
     init(home: URL, files: URL, device: String, secrets: any SecretStore = Keychain()) throws {
+        self.home = home
         library = try Library(home: home, files: files, device: device, secrets: secrets, network: SystemNetwork())
         mind = Mind(home: home, secrets: secrets)
         near = Near(home: home, library, mind)
+        feedStore = FeedStore(storageDirectory: home.appending(path: "feeds"))
+        hasFeedSubscriptions = feedStore.hasSubscriptions
+        let inboxQueue = ClipInboxQueue(directoryURL: home.appending(path: "clip-inbox"))
+        clipInbox = inboxQueue
         #if os(macOS)
         hall = Hall(library, mind)
+        let pairedURL = home.appending(path: "clip-paired.json")
+        let server = ClipLoopbackServer(
+            stateFileURL: pairedURL,
+            onPairRequested: { [weak self] session in
+                Task { @MainActor in self?.pendingClipPair = session }
+            },
+            onSaveClip: { [weak self] item in
+                try inboxQueue.enqueue(item)
+                Task { @MainActor in await self?.drainAllClipInboxes() }
+                return "剪藏/\(ImportNames.sanitizeFileName(item.title.isEmpty ? "网页剪藏" : item.title)).md"
+            }
+        )
+        clipServer = server
+        pairedClipExtensions = server.pairedList
         let center = NSWorkspace.shared.notificationCenter
         sleeping = [
             center.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [library] _ in
@@ -167,7 +199,21 @@ final class Store {
             near.follow()
             #if os(macOS)
             await hall.resume()
+            if UserDefaults.standard.bool(forKey: "clipLoopbackEnabled") {
+                setClipServerEnabled(true)
+            }
             #endif
+            await drainAllClipInboxes()
+            if feedTimer == nil {
+                feedTimer = Task { [weak self] in
+                    while !Task.isCancelled {
+                        if let self, !self.isAway, self.feedStore.hasSubscriptions {
+                            await self.refreshDueFeeds(force: false)
+                        }
+                        try? await Task.sleep(for: .seconds(3600))
+                    }
+                }
+            }
         }
         beginning = work
         await work.value
@@ -244,4 +290,48 @@ final class Store {
 
     /// 一个窗口存好了，开着同一篇的别的窗口跟上。
     func wrote(_ doc: DocID, by own: UUID?) { listeners[doc]?.forEach { if $0.key != own { $0.value() } } }
+
+    #if os(macOS)
+    func setClipServerEnabled(_ enabled: Bool) {
+        guard let clipServer else { return }
+        if enabled {
+            if let port = try? clipServer.start() {
+                isClipServerRunning = true
+                clipServerPort = port
+                UserDefaults.standard.set(true, forKey: "clipLoopbackEnabled")
+            } else {
+                isClipServerRunning = false
+                clipServerPort = 0
+                trouble = "本机剪藏端口（27182–27186）均被占用，未能开启"
+            }
+        } else {
+            clipServer.stop()
+            isClipServerRunning = false
+            clipServerPort = 0
+            pendingClipPair = nil
+            UserDefaults.standard.set(false, forKey: "clipLoopbackEnabled")
+        }
+    }
+
+    func approvePendingClipPair(pairId: String) {
+        clipServer?.approvePairing(pairId: pairId)
+        pendingClipPair = nil
+        // 配对轮询在浏览器扩展取走口令后落盘，稍候同步一次已配对列表
+        Task {
+            for _ in 0..<10 {
+                try? await Task.sleep(for: .milliseconds(600))
+                pairedClipExtensions = clipServer?.pairedList ?? []
+            }
+        }
+    }
+
+    func dismissPendingClipPair() {
+        pendingClipPair = nil
+    }
+
+    func revokeClipExtension(id: String) {
+        clipServer?.revokePairedExtension(id: id)
+        pairedClipExtensions = clipServer?.pairedList ?? []
+    }
+    #endif
 }

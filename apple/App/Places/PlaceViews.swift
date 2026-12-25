@@ -87,6 +87,10 @@ struct PlaceMenu: View {
             ) { model.placing = .mend(place) }
             Button("改名", systemImage: "pencil") { model.placing = .rename(place) }
             Button("附件…", systemImage: "paperclip") { model.attachmentsPlace = place }
+            if !place.isReadOnly {
+                Button("导入笔记…", systemImage: "tray.and.arrow.down") { model.showsImportSheet = true }
+            }
+            Button("导出成网站…", systemImage: "globe") { model.siteExportScope = .place(place.id) }
             if !place.origin.isAlwaysReadOnly {
                 Toggle("只看不改", systemImage: "lock", isOn: .init { place.isReadOnly } set: { only in Task { await model.setReadOnly(only, place.id) } })
             }

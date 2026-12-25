@@ -2,11 +2,16 @@ package com.welape.markio.model
 
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.welape.markio.ai.Assistant
 import com.welape.markio.aide.Aide
+import com.welape.markio.docs.GraphScope
+import com.welape.markio.docs.ImportUndoTicket
+import com.welape.markio.docs.SiteExportScope
+import com.welape.markio.docs.refreshDueFeeds
 import com.welape.markio.drawing.DiagramArtist
 import com.welape.markio.drawing.Diagrams
 import com.welape.markio.drawing.NoArtist
@@ -16,6 +21,8 @@ import com.welape.markio.library.ChapterOrder
 import com.welape.markio.library.ConnectLink
 import com.welape.markio.library.DocCard
 import com.welape.markio.library.DocID
+import com.welape.markio.library.FeedStore
+import java.io.File
 import com.welape.markio.library.FileNode
 import com.welape.markio.library.FileTree
 import com.welape.markio.library.Found
@@ -390,9 +397,13 @@ class AppModel(val library: Library, internal val memory: Memory, internal val s
     suspend fun finished() = finishing.toList().joinAll()
     private val finishing = ArrayList<Job>()
 
-    /** 网断了又通，和切回来的时候：没传的接着传，没算完的接着算。 */
+    /** 网断了又通，和切回来的时候：没传的接着传，没算完的接着算，到点的订阅刷新一遍。 */
     fun online() { keeping.online(); aide.near.resume() }
-    fun comeBack() { keeping.comeBack(); aide.near.resume() }
+    fun comeBack() {
+        keeping.comeBack()
+        aide.near.resume()
+        if (hasFeedSubscriptions) refreshDueFeeds(force = false)
+    }
 
     /** 点一下就去做，没做成说一声。 */
     fun act(work: suspend () -> Unit) { scope.launch { attempt(work) } }
@@ -605,8 +616,11 @@ class AppModel(val library: Library, internal val memory: Memory, internal val s
     /** 哪一篇要导出成网页，先挑放在哪里。 */
     var exporting by mutableStateOf<DocID?>(null)
 
-    /** 哪一篇要直接导出成 PDF 文件（不经系统打印框）。 */
+    /** 哪一篇要直接导出成 PDF / Word (.docx) / 电子书 (.epub) 文件。 */
     var exportingPdf by mutableStateOf<DocID?>(null)
+    var exportingDocx by mutableStateOf<DocID?>(null)
+    var exportingEpub by mutableStateOf<DocID?>(null)
+    var exportingBookEpub by mutableStateOf<Book?>(null)
 
     /** 第四节点的全局浮层开关：随手记、月历、从模板新建、资料库月度统计、附件盘点、跨来源搬移。 */
     var showQuickNote by mutableStateOf(false)
@@ -615,6 +629,25 @@ class AppModel(val library: Library, internal val memory: Memory, internal val s
     var showLibraryStats by mutableStateOf(false)
     var attachmentsPlace by mutableStateOf<PlaceID?>(null)
     var movingAcross by mutableStateOf<List<DocID>>(emptyList())
+
+    /** 第五节点的全局浮层与订阅状态：导入、剪藏、订阅、发布预览、网站导出、关系图。 */
+    val feedStore: FeedStore by lazy {
+        val dir = library.homeDirectory?.resolve("feeds") ?: File(System.getProperty("java.io.tmpdir"), "markio-feeds")
+        FeedStore(dir)
+    }
+    var hasFeedSubscriptions by mutableStateOf(runCatching { feedStore.hasSubscriptions }.getOrDefault(false))
+    var feedTurn by mutableIntStateOf(0)
+    fun syncFeedState() {
+        hasFeedSubscriptions = feedStore.hasSubscriptions
+        feedTurn++
+    }
+    var showImportSheet by mutableStateOf(false)
+    var lastImportUndo by mutableStateOf<ImportUndoTicket?>(null)
+    var webClipInitialUrl by mutableStateOf<String?>(null)
+    var showFeedsSheet by mutableStateOf(false)
+    var publishingDoc by mutableStateOf<DocID?>(null)
+    var siteExportScope by mutableStateOf<SiteExportScope?>(null)
+    var graphScope by mutableStateOf<GraphScope?>(null)
 
     /** 菜单、快捷键要正开着的那一篇做的事。 */
     enum class Ask { Line, History, Rename, Retitle, Stats, QueryBuilder, RichBlocks }

@@ -63,7 +63,7 @@ targets:
             NSSendTypes: [NSStringPboardType, public.utf8-plain-text]
         CFBundleURLTypes:
           - CFBundleURLName: com.welape.markio
-            CFBundleURLSchemes: [com.welape.markio, msauth.com.welape.markio]
+            CFBundleURLSchemes: [com.welape.markio, markio, msauth.com.welape.markio]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.welape.markio
@@ -107,7 +107,9 @@ targets:
   MarkioShare:
     type: app-extension
     platform: iOS
-    sources: [Share]
+    sources:
+      - { path: Share, excludes: [Page.js] }
+      - { path: Share/Page.js, buildPhase: resources }
     info:
       path: Generated/MarkioShare-Info.plist
       properties:
@@ -117,8 +119,10 @@ targets:
           NSExtensionPrincipalClass: ShareViewController
           NSExtensionAttributes:
             NSExtensionActivationRule:
+              NSExtensionActivationSupportsWebPageWithMaxCount: 1
               NSExtensionActivationSupportsWebURLWithMaxCount: 5
               NSExtensionActivationSupportsText: true
+            NSExtensionJavaScriptPreprocessingFile: Page
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.welape.markio.share

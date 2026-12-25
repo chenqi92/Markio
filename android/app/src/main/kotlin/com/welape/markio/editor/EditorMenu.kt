@@ -79,8 +79,14 @@ internal fun EditorMenu(
         Choice("发邮件…", Glyph.Mail, act = then { editor.sendByMail(context) })
         Choice("加到日程或提醒…", Glyph.Bell, act = then { editor.addToSystemReminder(context) })
         val card = editor.card
+        if (card.isDoc) {
+            Choice("发布预览…", Glyph.Share, act = then { editor.model.publishingDoc = editor.doc })
+            Choice("这一篇附近的关系图…", Glyph.Diagram, act = then { editor.model.graphScope = com.welape.markio.docs.GraphScope.Neighborhood(editor.doc) })
+        }
         if (card.isDoc && !card.isLoose) Choice("带走一份…", Glyph.Pack, act = then { editor.model.handOff(listOf(Where(card.place, card.path))) })
         if (editor.modes.size > 1) Choice("导出网页…", Glyph.Out, act = then { editor.model.exporting = editor.doc })
+        if (editor.modes.size > 1) Choice("导出 Word (.docx)…", Glyph.Doc, act = then { editor.model.exportingDocx = editor.doc })
+        if (editor.modes.size > 1) Choice("导出电子书 (.epub)…", Glyph.Shelf, act = then { editor.model.exportingEpub = editor.doc })
         if (editor.modes.size > 1) Choice("导出 PDF…", Glyph.Doc, act = then { editor.model.exportingPdf = editor.doc })
         if (editor.modes.size > 1) Choice("打印或存成 PDF", Glyph.Print, act = then { PagePrinter(editor).print(context) })
         Choice("字数与阅读时间…", Glyph.Chart, act = then { editor.model.ask = AppModel.Ask.Stats })

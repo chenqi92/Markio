@@ -316,6 +316,12 @@ private struct EditorBody: View {
                         Button(fmt.menuTitle) { Task { await ShareAndSystemExport.copy(editor, as: fmt) } }
                     }
                 }
+                if editor.card.isDoc {
+                    Button("发布预览…", systemImage: "paperplane") { model.publishingDoc = editor.doc }
+                    Button("这一篇附近的关系图…", systemImage: "point.3.connected.trianglepath.dotted") {
+                        model.graphScope = .neighborhood(editor.doc)
+                    }
+                }
                 Menu("导出", systemImage: "square.and.arrow.up") {
                     ShareLink("分享原文", item: Handed(editor: editor), preview: SharePreview(editor.card.name))
                     ForEach(Export.allCases) { kind in Button(kind.name, systemImage: kind.symbol) { Task { await Exporter.export(editor, as: kind) } } }

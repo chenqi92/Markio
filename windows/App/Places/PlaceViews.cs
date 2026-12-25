@@ -29,18 +29,24 @@ internal static class PlaceViews
         return line;
     }
 
-    public static MenuFlyout Menu(AppModel model, AddPlace adder, Place place, XamlRoot root)
+    public static MenuFlyout Menu(AppModel model, AddPlace adder, Place place, XamlRoot root, MainWindow? window = null)
     {
-        var menu = Menus.Of(Items(model, adder, place, root));
+        var menu = Menus.Of(Items(model, adder, place, root, window));
         Head(menu, model, place);
         return menu;
     }
 
     /// <summary>一处来源能做的事。</summary>
-    public static MenuFlyoutItemBase?[] Items(AppModel model, AddPlace adder, Place place, XamlRoot root) =>
+    public static MenuFlyoutItemBase?[] Items(AppModel model, AddPlace adder, Place place, XamlRoot root, MainWindow? window = null) =>
     [
         Menus.Item("现在同步", Design.Glyph.Sync, () => model.Run(() => model.Library.Refresh(place.Id))),
         Menus.Item("附件…", Design.Glyph.Paperclip, () => _ = model.Attempt(() => PlaceExtraDialogs.ShowAttachments(root, model, place))),
+        window is not null && !place.IsReadOnly
+            ? Menus.Item("导入别的笔记到这里…", Design.Glyph.PutDown, () => _ = model.Attempt(() => ImportWizardDialog.Show(window, root, model, place.Id)))
+            : null,
+        window is not null
+            ? Menus.Item("导出为静态网站…", Design.Glyph.Globe, () => _ = model.Attempt(() => StaticSiteExportDialog.Show(window, root, model, initialPlace: place.Id)))
+            : null,
         place.Origin.IsRemote ? Menus.Item("同步设置与记录…", Design.Glyph.Filter, () => _ = adder.Settings(place, root)) : null,
         !place.Origin.IsRemote ? Menus.Item("让别的设备连这处…", Design.Glyph.Share, () => _ = adder.Host(place, root)) : null,
         place.Origin switch

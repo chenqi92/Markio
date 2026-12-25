@@ -109,9 +109,10 @@ extension AppModel {
         return url
     }
 
-    /// 处理从小组件、分享扩展或系统深链进来的 `com.welape.markio://` 动作。
+    /// 处理从小组件、分享扩展或系统深链进来的 `com.welape.markio://` 与 `markio://` 动作。
     func handleAppActionURL(_ url: URL) async -> Bool {
-        guard url.scheme?.lowercased() == "com.welape.markio" else { return false }
+        let scheme = url.scheme?.lowercased() ?? ""
+        guard scheme == "com.welape.markio" || scheme == "markio" else { return false }
         let host = (url.host ?? "").lowercased()
         switch host {
         case "today":
@@ -119,6 +120,12 @@ extension AppModel {
             return true
         case "quick-note":
             showsQuickNoteSheet = true
+            return true
+        case "clip":
+            let comps = URLComponents(url: url, resolvingAgainstBaseURL: false)
+            let rawUrl = comps?.queryItems?.first(where: { $0.name == "url" })?.value?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            // 绝不静默落盘，打开剪藏预览单子由用户核对点选
+            webClipInitialUrl = rawUrl
             return true
         case "doc":
             let idStr = url.pathComponents.dropFirst().first ?? ""
@@ -145,8 +152,9 @@ extension AppModel {
         }
     }
 
-    /// 同步最近几篇到 App Group，并消费分享扩展暂存的待收条目。
+    /// 同步最近几篇到 App Group，并消费分享扩展与本机剪藏收件箱暂存的待收条目。
     func syncWidgetSnapshotAndDrainShareInbox() async {
+        await store.drainAllClipInboxes()
         let shared = UserDefaults(suiteName: "group.com.welape.markio")
         let recentsPayload: [[String: String]] = store.recents.prefix(5).map {
             ["id": $0.id.uuidString, "name": $0.name]
@@ -157,9 +165,26 @@ extension AppModel {
            let place = writable.first?.id {
             shared?.removeObject(forKey: "pendingSharedCaptures")
             for item in queued {
-                let text = (item["text"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !text.isEmpty else { continue }
+                let rawHtml = item["html"] ?? ""
+                let rawUrl = (item["url"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                let rawBase = (item["base"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                let rawSel = item["selection"] ?? ""
                 let rawTitle = (item["title"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                if !rawHtml.isEmpty || !rawUrl.isEmpty {
+                    var clip = WebClipper.extract(
+                        url: rawUrl,
+                        html: rawHtml.isEmpty ? nil : rawHtml,
+                        baseUrl: rawBase.isEmpty ? rawUrl : rawBase,
+                        selectionHtml: rawSel.isEmpty ? nil : rawSel
+                    )
+                    if clip.title.isEmpty && !rawTitle.isEmpty { clip.title = rawTitle }
+                    if !clip.isBlocked && !clip.markdownBody.isEmpty {
+                        _ = await store.saveExtractedClip(clip, in: place, folder: "剪藏")
+                        continue
+                    }
+                }
+                let text = (item["text"] ?? rawUrl).trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !text.isEmpty else { continue }
                 let title = rawTitle.isEmpty ? String((text.split(whereSeparator: \.isNewline).first ?? "分享摘录").prefix(30)) : String(rawTitle.prefix(40))
                 let body = Self.singleWebURL(in: text) != nil ? "# \(title)\n\n<\(text)>\n" : text
                 _ = await add(in: place, folder: "", name: title, text: body)

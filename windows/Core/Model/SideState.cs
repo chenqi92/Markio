@@ -17,6 +17,7 @@ public sealed class SideState
     public event Action? Changed;
 
     public SideView View { get; private set; }
+    public bool IsShowingFeeds { get; private set; }
     public bool IsShown { get; private set; } = true;
     public double Width { get; private set; } = 260;
 
@@ -34,8 +35,15 @@ public sealed class SideState
     /// <summary>换到这一样看，收着的打开。</summary>
     public void Look(SideView view)
     {
-        (View, IsShown) = (view, true);
+        (View, IsShowingFeeds, IsShown) = (view, false, true);
         if (view == SideView.Search) Searching++;
+        Told();
+    }
+
+    /// <summary>切换到订阅栏（有订阅时侧栏第五项）。</summary>
+    public void ShowFeeds()
+    {
+        (IsShowingFeeds, IsShown) = (true, true);
         Told();
     }
 

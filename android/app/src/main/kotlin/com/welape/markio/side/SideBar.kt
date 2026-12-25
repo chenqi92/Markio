@@ -68,27 +68,42 @@ fun SideBar(model: AppModel, modifier: Modifier = Modifier) {
     val side = model.side
     var isSetting by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { model.files.watch(); side.tree.build() }
+    val showingFeeds = side.isShowingFeeds && model.hasFeedSubscriptions
     Column(modifier.fillMaxHeight().background(look[Use.Side]).padding(top = safe.calculateTopPadding())) {
         Switcher(model)
         Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp).padding(bottom = 6.dp).selectableGroup(), Arrangement.spacedBy(4.dp)) {
             for (view in View.entries) {
-                val isOn = side.view == view
+                val isOn = !showingFeeds && side.view == view
                 Box(
                     Modifier.weight(1f).height(40.dp).clip(SHAPE)
                         .background(if (isOn) look[Use.SideWash] else look[Use.Side])
                         .then(if (isOn) Modifier else Modifier.pointerHover(look[Use.SideWash].copy(alpha = 0.45f), SHAPE))
-                        .selectable(isOn, role = Role.Tab) { side.view = view }
+                        .selectable(isOn, role = Role.Tab) { side.isShowingFeeds = false; side.view = view }
                         .semantics { contentDescription = view.title },
                     Alignment.Center,
                 ) { Icon(view.glyph, use = if (isOn) Use.SideWashInk else Use.SideInk2, size = 20.dp) }
             }
+            if (model.hasFeedSubscriptions) {
+                Box(
+                    Modifier.weight(1f).height(40.dp).clip(SHAPE)
+                        .background(if (showingFeeds) look[Use.SideWash] else look[Use.Side])
+                        .then(if (showingFeeds) Modifier else Modifier.pointerHover(look[Use.SideWash].copy(alpha = 0.45f), SHAPE))
+                        .selectable(showingFeeds, role = Role.Tab) { side.isShowingFeeds = true }
+                        .semantics { contentDescription = "订阅" },
+                    Alignment.Center,
+                ) { Icon(Glyph.Globe, use = if (showingFeeds) Use.SideWashInk else Use.SideInk2, size = 20.dp) }
+            }
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
-            when (side.view) {
-                View.FILES -> TreeView(model)
-                View.SEARCH -> SearchPane(model)
-                View.TAGS -> TagsPane(model)
-                View.TODOS -> TodosPane(model)
+            if (showingFeeds) {
+                com.welape.markio.docs.FeedsPane(model)
+            } else {
+                when (side.view) {
+                    View.FILES -> TreeView(model)
+                    View.SEARCH -> SearchPane(model)
+                    View.TAGS -> TagsPane(model)
+                    View.TODOS -> TodosPane(model)
+                }
             }
         }
         Hairline(use = Use.SideLine)

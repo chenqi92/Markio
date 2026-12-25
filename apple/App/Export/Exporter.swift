@@ -1,16 +1,19 @@
 import MarkioLibrary
 import MarkioText
+import PDFKit
 import SwiftUI
 import UniformTypeIdentifiers
 
 /// 能导出成什么。
 enum Export: String, CaseIterable, Identifiable {
-    case pdf, web
+    case pdf, docx, epub, web
     var id: Self { self }
 
     var name: String {
         switch self {
         case .pdf: "PDF…"
+        case .docx: "Word (.docx)…"
+        case .epub: "电子书 (.epub)…"
         case .web: "网页…"
         }
     }
@@ -18,11 +21,29 @@ enum Export: String, CaseIterable, Identifiable {
     var symbol: String {
         switch self {
         case .pdf: "arrow.down.doc"
+        case .docx: "doc.richtext"
+        case .epub: "book.closed"
         case .web: "globe"
         }
     }
 
-    fileprivate var ending: String { self == .pdf ? "pdf" : "html" }
+    fileprivate var ending: String {
+        switch self {
+        case .pdf: "pdf"
+        case .docx: "docx"
+        case .epub: "epub"
+        case .web: "html"
+        }
+    }
+
+    fileprivate var contentType: UTType {
+        switch self {
+        case .pdf: .pdf
+        case .docx: UTType(filenameExtension: "docx") ?? .data
+        case .epub: .epub
+        case .web: .html
+        }
+    }
 }
 
 /// 把一篇带出去：PDF、网页、打印、带格式地拷贝。都从同一张网页来，公式、图表、图片一起带着。
@@ -35,7 +56,7 @@ enum Exporter {
             #if os(macOS)
             let panel = NSSavePanel()
             (panel.nameFieldStringValue, panel.canCreateDirectories) = ("\(name).\(kind.ending)", true)
-            panel.allowedContentTypes = [kind == .pdf ? .pdf : .html]
+            panel.allowedContentTypes = [kind.contentType]
             guard await panel.ask() == .OK, let url = panel.url else { return }
             try await file(editor, as: kind).write(to: url, options: .atomic)
             #else
@@ -52,12 +73,52 @@ enum Exporter {
     /// 导出的那个文件里是什么。
     static func file(_ editor: Editor, as kind: Export) async throws -> Data {
         switch kind {
-        case .web: return await Data(page(editor, isPaper: false).utf8)
+        case .web:
+            return await Data(page(editor, isPaper: false).utf8)
         case .pdf:
             let sheet = WebSheet()
             try await sheet.load(page(editor, isPaper: true))
-            return try await sheet.pdf()
+            let rawPdf = try await sheet.pdf()
+            let cleanMd = editor.handed
+            let outline = analyze(cleanMd).headings.map { h in
+                PdfOutlineHeading(level: max(1, min(6, h.level)), title: h.text, pageIndex: 1)
+            }
+            let patched = PdfTailPatcher.patch(pdfData: rawPdf, title: editor.card.name, headings: outline)
+            if let origDoc = PDFDocument(data: rawPdf), let patchedDoc = PDFDocument(data: patched), patchedDoc.pageCount == origDoc.pageCount {
+                return patched
+            }
+            return rawPdf
+        case .docx:
+            let cleanMd = editor.handed
+            let images = await preloadLocalImages(in: cleanMd, editor: editor)
+            return DocxExporter.export(
+                markdown: cleanMd,
+                title: editor.card.name,
+                loadImageData: { images[$0] }
+            ).data
+        case .epub:
+            let cleanMd = editor.handed
+            let images = await preloadLocalImages(in: cleanMd, editor: editor)
+            let iso = ISO8601DateFormatter().string(from: editor.card.modified)
+            return EpubExporter.export(
+                title: editor.card.name,
+                identifierSeed: editor.doc.uuidString,
+                modifiedIso: iso,
+                chapters: [EpubChapterInput(title: editor.card.name, markdown: cleanMd, sourcePath: editor.card.path)],
+                loadImageData: { images[$0] }
+            )
         }
+    }
+
+    static func preloadLocalImages(in markdown: String, editor: Editor) async -> [String: Data] {
+        var resolved: [String: Data] = [:]
+        for link in analyze(markdown).links where link.kind == .image && !link.isExternal {
+            if resolved[link.target] != nil { continue }
+            if let (_, bytes) = await editor.pictures.bytes(link.target) {
+                resolved[link.target] = bytes
+            }
+        }
+        return resolved
     }
 
     static func print(_ editor: Editor) async {

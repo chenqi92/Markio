@@ -1786,6 +1786,18 @@ public struct GraphSnapshot: Equatable, Sendable {
     public var edges: [GraphEdge]
     public var isolatedCount: Int
     public var accessibleRows: [GraphAccessibleRow]
+
+    public init(
+        nodes: [GraphNode] = [],
+        edges: [GraphEdge] = [],
+        isolatedCount: Int = 0,
+        accessibleRows: [GraphAccessibleRow] = []
+    ) {
+        self.nodes = nodes
+        self.edges = edges
+        self.isolatedCount = isolatedCount
+        self.accessibleRows = accessibleRows
+    }
 }
 
 public final class NoteGraph: @unchecked Sendable {
@@ -2189,5 +2201,111 @@ public final class NoteGraph: @unchecked Sendable {
 private extension Set where Element == String {
     mutating func appendIfNeeded(_ element: String) {
         insert(element)
+    }
+}
+
+// MARK: - Library 面向客户端界面的公共桥接（网络剪藏、图床、服务端公众号草稿箱）
+
+extension Library {
+    public nonisolated var homeDirectory: URL { home }
+
+    /// 探查该来源是否为开启了公众号草稿箱的自建 Markio 服务端。
+    public func checkServerWeChatEnabled(in place: Place.ID) async -> Bool {
+        guard let about = places.first(where: { $0.id == place }),
+              case let .webdav(address, _) = about.origin,
+              let (site, _) = WebDAV.postOf(address),
+              let baseUrl = URL(string: site + "/"),
+              let storedKey = try? key(of: place),
+              !storedKey.secret.isEmpty
+        else { return false }
+        let wire = wires.wire(for: place, origin: about.origin)
+        return await NotePublisher.checkServerWeChatEnabled(
+            serverBaseUrl: baseUrl,
+            token: storedKey.secret,
+            transport: wire
+        )
+    }
+
+    /// 将当前排版好的文章保存到自建 Markio 服务端的公众号草稿箱。
+    public func saveToServerWeChatDraft(
+        in place: Place.ID,
+        article: WeChatRenderedArticle,
+        author: String = "",
+        digest: String = "",
+        sourceUrl: String = "",
+        coverDataUrl: String = "",
+        existingMediaId: String? = nil
+    ) async throws -> String {
+        guard let about = places.first(where: { $0.id == place }),
+              case let .webdav(address, _) = about.origin,
+              let (site, _) = WebDAV.postOf(address),
+              let baseUrl = URL(string: site + "/")
+        else {
+            throw Trouble(.badServer, "这一处不是 Markio 服务端来源")
+        }
+        guard let storedKey = try key(of: place), !storedKey.secret.isEmpty else {
+            throw Trouble(.badCredentials, "缺少服务端访问口令")
+        }
+        let wire = wires.wire(for: place, origin: about.origin)
+        return try await NotePublisher.saveToServerWeChatDraft(
+            serverBaseUrl: baseUrl,
+            token: storedKey.secret,
+            article: article,
+            author: author,
+            digest: digest,
+            sourceUrl: sourceUrl,
+            coverDataUrl: coverDataUrl,
+            existingMediaId: existingMediaId,
+            transport: wire
+        )
+    }
+
+    /// 安全拉取公网网页、订阅源或外链图片（严格拦截本机与内网地址防 SSRF，微信图片不带 Referer）。
+    public func fetchPublicWebData(
+        url initialUrl: URL,
+        headers: [String: String] = [:]
+    ) async throws -> (status: Int, headers: [String: String], body: Data) {
+        var current = initialUrl
+        for _ in 0..<5 {
+            guard let scheme = current.scheme?.lowercased(), scheme == "http" || scheme == "https",
+                  let host = current.host, !WebClipper.isPrivateOrLoopbackHost(host)
+            else {
+                throw Trouble(.noPermission, "不允许访问本机或内网地址")
+            }
+            var reqHeaders = headers
+            if reqHeaders["User-Agent"] == nil {
+                reqHeaders["User-Agent"] = "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15"
+            }
+            if host.lowercased().hasSuffix("qpic.cn") {
+                reqHeaders.removeValue(forKey: "Referer")
+                reqHeaders.removeValue(forKey: "referer")
+            }
+            var req = HTTPRequest(method: "GET", url: current, headers: reqHeaders)
+            req.patience = 20
+            let reply = try await wires.plain.send(req)
+            if [301, 302, 303, 307, 308].contains(reply.status),
+               let loc = reply.headers["location"],
+               let next = URL(string: loc, relativeTo: current)?.absoluteURL {
+                current = next
+                continue
+            }
+            return (reply.status, reply.headers, reply.body)
+        }
+        throw Trouble(.badServer, "网页跳转次数过多")
+    }
+
+    public func probePicGo(_ config: ImageBedPicGoConfig) async throws -> Bool {
+        try await ImageBedClient.probePicGo(config, transport: wires.plain)
+    }
+
+    public func uploadToPicGo(imageData: Data, config: ImageBedPicGoConfig) async throws -> String {
+        try await ImageBedClient.uploadToPicGo(imageData: imageData, config: config, transport: wires.plain)
+    }
+
+    public func uploadToS3ImageBed(
+        imageData: Data,
+        config: ImageBedS3Config
+    ) async throws -> (publicUrl: String, diagnostic: ImageBedVerifyDiagnostic) {
+        try await ImageBedClient.uploadToS3(imageData: imageData, config: config, transport: wires.plain)
     }
 }

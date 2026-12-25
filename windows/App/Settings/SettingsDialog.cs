@@ -78,6 +78,7 @@ internal static class SettingsDialog
             model.Memory.TodoNotificationsEnabled = isOn;
             Platform.SyncTodoNotifications([], false);
         }));
+        column.Children.Add(ClipLoopbackSettingsPart.Create(model));
         if (model.Assistant is { } assistant)
         {
             var name = Make.Section("模型").With(it => it.Margin = new Thickness(0, 28, 0, 0));

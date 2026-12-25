@@ -6,12 +6,12 @@ namespace Markio;
 /// <summary>能做的事，一件一个。</summary>
 public enum Does
 {
-    NewDoc, Today, FromTemplate, FromClipboard, QuickNote, NewFolder, OpenFile, OpenFolder,
-    Save, SaveAs, Export, ExportPdf, SendMail, DocStats, CopyRich, CopyHtml, CopyPlain, CopyWeChat, HandOff, History, Print, RenameDoc, Retitle,
+    NewDoc, Today, FromTemplate, FromClipboard, QuickNote, ImportNotes, ClipWeb, NewFolder, OpenFile, OpenFolder,
+    Save, SaveAs, Export, ExportPdf, ExportDocx, ExportEpub, PublishPreview, GraphNear, SendMail, DocStats, CopyRich, CopyHtml, CopyPlain, CopyWeChat, HandOff, History, Print, RenameDoc, Retitle,
     Undo, Redo, PastePlain, CjkSpacing, Find, Replace, FindNext, FindBefore, PickHits,
     Quick, Commands, GoLine, GoSection, Back, Ahead,
     NewWindow, Apart, CloseTab, ReopenTab, CloseRest, CloseAll, NextUsed, LastUsed, LeftTab, RightTab, Tab,
-    Shelf, Calendar, PinTodoWindow, LibraryStats, Files, FindAll, ReplaceAll, Tags, Todos, Bin, Settings,
+    Shelf, Calendar, PinTodoWindow, LibraryStats, Feeds, ExportSite, GraphFull, Files, FindAll, ReplaceAll, Tags, Todos, Bin, Settings,
     Side, Outline, Focus, Wrap, Blanks, ZoomIn, ZoomOut, ZoomBack,
     Source, Both, Page,
     NextSame, AllSame, CaretAbove, CaretBelow, SplitCarets, Tool, DropMarked, KeepMarked,
@@ -94,14 +94,22 @@ public static class Acts
     [
         Of("新建文档", Does.NewDoc, "Ctrl+N", glyph: Glyph.Add), Of("今日笔记", Does.Today, "Ctrl+Shift+D", glyph: Glyph.Today),
         Of("从模板新建…", Does.FromTemplate, glyph: Glyph.Doc), Of("从剪贴板新建", Does.FromClipboard, "Ctrl+Shift+B", glyph: Glyph.Copy),
-        Of("随手记", Does.QuickNote, "Ctrl+Shift+U", glyph: Glyph.Flash), Of("新建文件夹", Does.NewFolder, glyph: Glyph.Folder),
+        Of("随手记", Does.QuickNote, "Ctrl+Shift+U", glyph: Glyph.Flash),
+        Of("剪藏网页…", Does.ClipWeb, glyph: Glyph.Globe), Of("导入别的笔记…", Does.ImportNotes, glyph: Glyph.PutDown),
+        Of("新建文件夹", Does.NewFolder, glyph: Glyph.Folder),
         Of("打开文件…", Does.OpenFile, "Ctrl+O"), Of("打开文件夹…", Does.OpenFolder, "Ctrl+Shift+O"),
     ];
 
     public static readonly IReadOnlyList<Act> Doc =
     [
-        Of("存", Does.Save, "Ctrl+S", Need.Editor), Of("另存为…", Does.SaveAs, "Ctrl+Shift+S", Need.Editor), Of("导出网页…", Does.Export, "Ctrl+E", Need.Editor, glyph: Glyph.Share),
-        Of("直接导出 PDF…", Does.ExportPdf, need: Need.Editor, glyph: Glyph.Print), Of("打印或存成 PDF", Does.Print, need: Need.Editor, glyph: Glyph.Print),
+        Of("存", Does.Save, "Ctrl+S", Need.Editor), Of("另存为…", Does.SaveAs, "Ctrl+Shift+S", Need.Editor),
+        Of("发布预览…", Does.PublishPreview, need: Need.Editor, glyph: Glyph.Share),
+        Of("导出网页…", Does.Export, "Ctrl+E", Need.Editor, glyph: Glyph.Share),
+        Of("直接导出 PDF…", Does.ExportPdf, need: Need.Editor, glyph: Glyph.Print),
+        Of("导出 Word（.docx）…", Does.ExportDocx, need: Need.Editor, glyph: Glyph.Doc),
+        Of("导出电子书（.epub）…", Does.ExportEpub, need: Need.Editor, glyph: Glyph.Shelf),
+        Of("打印或存成 PDF", Does.Print, need: Need.Editor, glyph: Glyph.Print),
+        Of("这一篇附近的关系图…", Does.GraphNear, need: Need.Editor, glyph: Glyph.Diagram),
         Of("发邮件", Does.SendMail, need: Need.Editor, glyph: Glyph.Mail), Of("字数统计", Does.DocStats, need: Need.Editor, glyph: Glyph.Chart),
         Of("拷成带样式", Does.CopyRich, need: Need.Editor, glyph: Glyph.Copy), Of("拷成 HTML", Does.CopyHtml, need: Need.Editor, glyph: Glyph.Code),
         Of("拷成纯文字", Does.CopyPlain, need: Need.Editor, glyph: Glyph.Lines), Of("拷成微信公众号", Does.CopyWeChat, need: Need.Editor, glyph: Glyph.Share),
@@ -139,6 +147,8 @@ public static class Acts
     [
         Of("书架", Does.Shelf, glyph: Glyph.Shelf), Of("日记月历", Does.Calendar, glyph: Glyph.Today),
         Of("钉在角上的待办", Does.PinTodoWindow, glyph: Glyph.Pin), Of("资料库统计", Does.LibraryStats, glyph: Glyph.Chart),
+        Of("订阅", Does.Feeds, glyph: Glyph.Bell), Of("全库关系图…", Does.GraphFull, glyph: Glyph.Diagram),
+        Of("导出静态网站…", Does.ExportSite, glyph: Glyph.Globe),
         Of("文件树", Does.Files, "Ctrl+Shift+E", glyph: Glyph.Folder), Of("在全部文件里查找", Does.FindAll, "Ctrl+Shift+F", glyph: Glyph.Search), Of("在全部文件里替换", Does.ReplaceAll),
         Of("全部标签", Does.Tags, glyph: Glyph.Tag), Of("全部待办", Does.Todos, glyph: Glyph.Todo), Of("回收站", Does.Bin, glyph: Glyph.Bin), Of("设置", Does.Settings, "Ctrl+,", glyph: Glyph.Settings),
     ];

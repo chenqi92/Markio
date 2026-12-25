@@ -22,7 +22,7 @@ internal sealed partial class SideBar : Grid
     private readonly Hands hands;
     private readonly Border switcher = new() { VerticalAlignment = VerticalAlignment.Center }, views = new() { Padding = new Thickness(10, 0, 10, 6) }, body = new();
     private IPart? part;
-    private SideView? shown;
+    private (SideView View, bool IsFeeds, bool HasFeeds)? shown;
     private object? about;
 
     public SideBar(AppModel model, Hands hands)
@@ -40,7 +40,10 @@ internal sealed partial class SideBar : Grid
             Menus.Item("新建文档", Glyph.Add, () => hands.Run(Does.NewDoc), keys: Acts.One(Does.NewDoc).Label),
             Menus.Item("从模板新建…", Glyph.Doc, () => hands.Run(Does.FromTemplate)),
             Menus.Item("从剪贴板新建", Glyph.Copy, () => hands.Run(Does.FromClipboard), keys: Acts.One(Does.FromClipboard).Label),
-            Menus.Item("随手记", Glyph.Flash, () => hands.Run(Does.QuickNote), keys: Acts.One(Does.QuickNote).Label)));
+            Menus.Item("随手记", Glyph.Flash, () => hands.Run(Does.QuickNote), keys: Acts.One(Does.QuickNote).Label),
+            Menus.Split(),
+            Menus.Item("剪藏网页…", Glyph.Globe, () => hands.Run(Does.ClipWeb)),
+            Menus.Item("导入别的笔记…", Glyph.PutDown, () => hands.Run(Does.ImportNotes))));
         var foot = Make.Line("Auto,Auto,Auto,Auto,*,Auto,Auto", 2,
             Foot(Does.Bin), Foot(Does.Settings), Foot(Does.Today), calendarBtn, null,
             Flat.Icon(Glyph.NewFolder, "新建文件夹", () => hands.Run(Does.NewFolder), use: Use.SideInk2), newBtn);
@@ -53,6 +56,7 @@ internal sealed partial class SideBar : Grid
         model.Side.Changed += Build;
         model.Side.Tree.Changed += Switcher;
         model.Changed += Switcher;
+        model.FeedsChanged += Build;
         Build();
     }
 
@@ -61,6 +65,7 @@ internal sealed partial class SideBar : Grid
         model.Side.Changed -= Build;
         model.Side.Tree.Changed -= Switcher;
         model.Changed -= Switcher;
+        model.FeedsChanged -= Build;
         part?.Leave();
     }
 
@@ -78,19 +83,36 @@ internal sealed partial class SideBar : Grid
     {
         Switcher();
         var view = model.Side.View;
-        if (shown == view) return;
-        shown = view;
-        var names = (IReadOnlyList<(SideView View, string Name, Glyph Glyph)>)[(SideView.Files, "文件", Glyph.Folder), (SideView.Search, "查找", Glyph.Search), (SideView.Tags, "标签", Glyph.Tag), (SideView.Todos, "待办", Glyph.Todo)];
-        views.Child = Make.Line("*,*,*,*", 4, [.. names.Select(it => SideRow.Switch(it.Glyph, it.Name, it.View == view, () => model.Side.Look(it.View), double.NaN, 17)
+        var hasFeeds = model.HasFeedSubscriptions;
+        var isFeeds = model.Side.IsShowingFeeds && hasFeeds;
+        var state = (view, isFeeds, hasFeeds);
+        if (shown == state) return;
+        shown = state;
+
+        var tabs = new List<(string Name, Glyph Glyph, bool IsOn, Action Pick)>
+        {
+            ("文件", Glyph.Folder, !isFeeds && view == SideView.Files, () => model.Side.Look(SideView.Files)),
+            ("查找", Glyph.Search, !isFeeds && view == SideView.Search, () => model.Side.Look(SideView.Search)),
+            ("标签", Glyph.Tag, !isFeeds && view == SideView.Tags, () => model.Side.Look(SideView.Tags)),
+            ("待办", Glyph.Todo, !isFeeds && view == SideView.Todos, () => model.Side.Look(SideView.Todos)),
+        };
+        if (hasFeeds)
+        {
+            tabs.Add(("订阅", Glyph.Bell, isFeeds, () => model.Side.ShowFeeds()));
+        }
+        var cols = string.Join(',', tabs.Select(_ => "*"));
+        views.Child = Make.Line(cols, 4, [.. tabs.Select(it => SideRow.Switch(it.Glyph, it.Name, it.IsOn, it.Pick, double.NaN, 17)
             .With(one => (one.HorizontalAlignment, one.Height, one.CornerRadius) = (HorizontalAlignment.Stretch, 26, new CornerRadius(Math.Min(Worn.Skin.Radius, 7)))))]);
         part?.Leave();
-        part = view switch
-        {
-            SideView.Search => new SearchPane(model, hands),
-            SideView.Tags => new TagsPane(model, hands),
-            SideView.Todos => new TodosPane(model),
-            _ => new TreePane(model, hands),
-        };
+        part = isFeeds
+            ? new FeedsPane(hands.Window, model)
+            : view switch
+            {
+                SideView.Search => new SearchPane(model, hands),
+                SideView.Tags => new TagsPane(model, hands),
+                SideView.Todos => new TodosPane(model),
+                _ => new TreePane(model, hands),
+            };
         body.Child = (UIElement)part;
     }
 
@@ -125,7 +147,7 @@ internal sealed partial class SideBar : Grid
         var menu = Menus.Of([
             Menus.Toggle("全部来源", now is null, () => Choose(null)), .. model.Places.Select(place => Menus.Toggle(Named(place), now?.Id == place.Id, () => Choose(place.Id))),
             Menus.Split(), Menus.Sub("添加来源", Glyph.Add, hands.Adder.Items(XamlRoot)),
-            .. now is null ? [] : PlaceViews.Items(model, hands.Adder, now, XamlRoot).Prepend(Menus.Split())]);
+            .. now is null ? [] : PlaceViews.Items(model, hands.Adder, now, XamlRoot, hands.Window).Prepend(Menus.Split())]);
         return menu;
     }
 

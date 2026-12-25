@@ -12,7 +12,8 @@ internal sealed partial class ShelfView : IPane
 {
     private readonly AppModel model;
     private readonly AddPlace adder;
-    private readonly Flat timelineBtn, statsBtn, add;
+    private readonly MainWindow? window;
+    private readonly Flat timelineBtn, statsBtn, intakeBtn, add;
     private readonly Grid body = new() { Background = Worn.Brush(Use.Page) };
     private readonly StackPanel column = new() { Margin = new Thickness(0, 12, 0, 48) };
     private readonly StackPanel side = new() { Spacing = 34 };
@@ -25,16 +26,29 @@ internal sealed partial class ShelfView : IPane
     public Bar Bar { get; }
     public UIElement Body => body;
 
-    public ShelfView(AppModel model, AddPlace adder)
+    public ShelfView(AppModel model, AddPlace adder, MainWindow? window = null)
     {
-        (this.model, this.adder) = (model, adder);
+        (this.model, this.adder, this.window) = (model, adder, window);
         timelineBtn = Flat.Icon(Glyph.History, "时间线", () => model.ShelfTimeline = !model.ShelfTimeline);
         statsBtn = Flat.Icon(Glyph.Chart, "资料库统计", () =>
         {
             if (body.XamlRoot is { } root) _ = model.Attempt(() => StatsViews.ShowLibraryStats(root, model));
         });
+        intakeBtn = Flat.Icon(Glyph.Globe, "剪藏、导入与关系图", () => { });
+        intakeBtn.Click += (_, _) =>
+        {
+            if (body.XamlRoot is not { } root) return;
+            Menus.Of(
+                window is null ? null : Menus.Item("剪藏网页…", Glyph.Globe, () => _ = model.Attempt(() => WebClipDialog.Show(window, root, model))),
+                window is null ? null : Menus.Item("导入别的笔记…", Glyph.PutDown, () => _ = model.Attempt(() => ImportWizardDialog.Show(window, root, model))),
+                window is null ? null : Menus.Item("订阅…", Glyph.Bell, () => _ = model.Attempt(() => FeedsPane.ShowDialog(window, root, model))),
+                Menus.Split(),
+                Menus.Item("全库关系图…", Glyph.Diagram, () => _ = model.Attempt(() => NoteGraphDialog.Show(root, model, null))),
+                window is null ? null : Menus.Item("导出静态网站…", Glyph.Share, () => _ = model.Attempt(() => StaticSiteExportDialog.Show(window, root, model))))
+                .ShowAt(intakeBtn);
+        };
         add = Flat.Icon(Glyph.Add, Acts.One(Does.NewDoc).Tip, () => _ = model.Attempt(model.NewDoc));
-        Bar = new Bar("书架", timelineBtn, statsBtn, add);
+        Bar = new Bar("书架", timelineBtn, statsBtn, intakeBtn, add);
         body.Children.Add(Rows.Scroll(column));
         body.SizeChanged += (_, args) =>
         {
@@ -214,6 +228,12 @@ internal sealed partial class ShelfView : IPane
         var volume = new Flat(Make.Column(0, cover, foot), $"{book.Name}，{book.Count} 篇", () => model.Section = new Section.OfBook(book.Id)) { Width = each, Foreground = Worn.Brush(Tone.Black.Faded(0)) };
         volume.PointerEntered += (_, _) => Motion.ToY(lift, -5, Motion.HoverMs);
         volume.PointerExited += (_, _) => Motion.ToY(lift, 0, Motion.HoverMs);
+        if (window is not null)
+        {
+            Menus.Context(volume, () => body.XamlRoot is not { } root ? null : Menus.Of(
+                Menus.Item("导出整本电子书（.epub）…", Glyph.Shelf, () => _ = model.Attempt(() => Node5Exporters.ExportBookEpub(window, model, book))),
+                Menus.Item("导出为静态网站…", Glyph.Globe, () => _ = model.Attempt(() => StaticSiteExportDialog.Show(window, root, model, initialBook: book)))));
+        }
         return volume;
     }
 
@@ -266,7 +286,7 @@ internal sealed partial class ShelfView : IPane
         {
             if (rows.Count > 0) rows.Add(Make.Hairline());
             var row = new Flat(PlaceViews.Row(model, place), place.Name, () => model.Section = new Section.OfPlace(place.Id)) { Margin = new Thickness(-8, 0, -8, 0), HorizontalAlignment = HorizontalAlignment.Stretch };
-            Menus.Context(row, () => PlaceViews.Menu(model, adder, place, body.XamlRoot));
+            Menus.Context(row, () => PlaceViews.Menu(model, adder, place, body.XamlRoot, window));
             rows.Add(row);
         }
         return Make.Column(0, [Make.Section("来源").With(it => it.Margin = new Thickness(0, 0, 0, 6)), .. rows]);

@@ -17,9 +17,17 @@ struct BookMenu: View {
                 #if os(macOS)
                 Button("在访达中显示", systemImage: "folder") { Task { await model.reveal(book) } }
                 #endif
-                Divider()
-                Button("删除", systemImage: "trash", role: .destructive) { model.trashing = book }
             }
+        }
+        Button("导出电子书 (.epub)…", systemImage: "book.closed") {
+            Task { await BookEpubExporter.exportBook(book, model: model) }
+        }
+        Button("导出成网站…", systemImage: "globe") {
+            model.siteExportScope = .book(book)
+        }
+        if model.writable.contains(where: { $0.id == book.place }), book.isFolder {
+            Divider()
+            Button("删除", systemImage: "trash", role: .destructive) { model.trashing = book }
         }
     }
 }

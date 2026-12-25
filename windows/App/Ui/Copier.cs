@@ -1,3 +1,4 @@
+using Markio.Text;
 using Markio.Writing;
 using Windows.ApplicationModel.DataTransfer;
 
@@ -26,16 +27,37 @@ internal static class Copier
         Clipboard.SetContent(parcel);
     }
 
-    /// <summary>按五种拷贝格式写入系统剪贴板（带样式与微信公众号同时放 HTML 剪贴板片段）。</summary>
+    /// <summary>写入微信公众号专用内联样式 HTML（CF_HTML UTF-8 字节偏移，不放 RTF 免得微信后台误吃丢失样式）。</summary>
+    public static void PutWeChatHtml(string wechatHtml, string plainFallback)
+    {
+        if (wechatHtml.Length == 0) return;
+        var parcel = new DataPackage();
+        parcel.SetHtmlFormat(CfHtmlFormatter.CreateHtmlFormat(wechatHtml));
+        if (plainFallback.Length > 0)
+        {
+            parcel.SetText(plainFallback.Replace("\r\n", "\n").Replace("\n", "\r\n"));
+        }
+        Clipboard.SetContent(parcel);
+        try { Clipboard.Flush(); } catch { }
+    }
+
+    /// <summary>按五种拷贝格式写入系统剪贴板（带样式与微信公众号同时放 CF_HTML 剪贴板片段）。</summary>
     public static void PutFormatted(CopyFormat format, string markdown)
     {
         if (markdown.Length == 0) return;
+        if (format == CopyFormat.WeChat)
+        {
+            var article = NotePublisher.PrepareWeChat(markdown);
+            var plain = CopyFormatRenderer.Render(CopyFormat.PlainText, markdown);
+            PutWeChatHtml(article.Html, plain);
+            return;
+        }
         var rendered = CopyFormatRenderer.Render(format, markdown);
         var parcel = new DataPackage();
         switch (format)
         {
-            case CopyFormat.RichText or CopyFormat.WeChat:
-                parcel.SetHtmlFormat(CreateCfHtml(rendered));
+            case CopyFormat.RichText:
+                parcel.SetHtmlFormat(CfHtmlFormatter.CreateHtmlFormat(rendered));
                 parcel.SetText(CopyFormatRenderer.Render(CopyFormat.PlainText, markdown).Replace("\n", "\r\n"));
                 break;
             case CopyFormat.Markdown:
@@ -47,21 +69,6 @@ internal static class Copier
                 break;
         }
         Clipboard.SetContent(parcel);
-    }
-
-    private static string CreateCfHtml(string fragment)
-    {
-        const string head = "<html><body><!--StartFragment-->";
-        const string tail = "<!--EndFragment--></body></html>";
-        const string headerTpl = "Version:0.9\r\nStartHTML:{0:D10}\r\nEndHTML:{1:D10}\r\nStartFragment:{2:D10}\r\nEndFragment:{3:D10}\r\n";
-        var startHtml = string.Format(System.Globalization.CultureInfo.InvariantCulture, headerTpl, 0, 0, 0, 0).Length;
-        var headBytes = System.Text.Encoding.UTF8.GetByteCount(head);
-        var fragBytes = System.Text.Encoding.UTF8.GetByteCount(fragment);
-        var tailBytes = System.Text.Encoding.UTF8.GetByteCount(tail);
-        var startFrag = startHtml + headBytes;
-        var endFrag = startFrag + fragBytes;
-        var endHtml = endFrag + tailBytes;
-        return string.Format(System.Globalization.CultureInfo.InvariantCulture, headerTpl, startHtml, endHtml, startFrag, endFrag) + head + fragment + tail;
     }
 
     public static async Task<string?> Get()

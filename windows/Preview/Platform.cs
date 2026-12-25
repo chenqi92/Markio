@@ -129,7 +129,29 @@ internal static class Platform
 
     public static Task Print(Window window, string title, string page) => File.WriteAllTextAsync(Path.Combine(root, "print.html"), page);
 
-    public static Task ExportPdf(Window window, string page, string outputFile) => File.WriteAllTextAsync(outputFile, page);
+    public static Task ExportPdf(
+        Window window,
+        string page,
+        string outputFile,
+        string? docTitle = null,
+        IReadOnlyList<PdfOutlineHeading>? headings = null) => File.WriteAllTextAsync(outputFile, page);
+
+    public static Task<string?> PickImportFile(Window window) =>
+        Task.FromResult(Environment.GetEnvironmentVariable("MARKIO_IMPORT_FILE"));
+
+    public static (FrameworkElement Element, Action<string> SetHtml) CreateHtmlPreview(double minHeight = 320)
+    {
+        var block = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(12) };
+        var scroll = new ScrollViewer { MinHeight = minHeight, Content = block };
+        return (scroll, html => block.Text = WebClipper.DomText(Markio.Text.HtmlPaste.MiniDom.Parse(html)).Trim());
+    }
+
+    public static Task<(string Url, string Title, string Html)?> CaptureLiveWebPage(Window owner, string initialUrl) =>
+        Task.FromResult<(string Url, string Title, string Html)?>(null);
+
+    public static bool IsUrlProtocolRegistered() => false;
+
+    public static bool SetUrlProtocolRegistered(bool enabled) => false;
 
     public static Task ConfigureJumpList() => Task.CompletedTask;
 

@@ -13,11 +13,15 @@ struct SideBar: View {
             Switcher().padding(.horizontal, 10).padding(.bottom, 6)
             panes.padding(.horizontal, 10).padding(.bottom, 6)
             Group {
-                switch model.side.view {
-                case .files: TreeView()
-                case .search: SearchPane()
-                case .tags: TagsPane()
-                case .todos: TodosPane()
+                if model.side.isShowingFeeds && model.store.hasFeedSubscriptions {
+                    FeedsPane()
+                } else {
+                    switch model.side.view {
+                    case .files: TreeView()
+                    case .search: SearchPane()
+                    case .tags: TagsPane()
+                    case .todos: TodosPane()
+                    }
                 }
             }
             .frame(maxHeight: .infinity)
@@ -27,12 +31,16 @@ struct SideBar: View {
         .background(skin.color(.side).ignoresSafeArea())
     }
 
-    /// 四种看法，一排图标。
+    /// 四种看法（订过源时多出一栏“订阅”，没订过任何源绝不出现）。
     private var panes: some View {
-        HStack(spacing: 4) {
+        let showingFeeds = model.side.isShowingFeeds && model.store.hasFeedSubscriptions
+        return HStack(spacing: 4) {
             ForEach(Session.Side.View.all, id: \.self) { view in
-                let isOn = model.side.view == view
-                Button { model.side.view = view } label: {
+                let isOn = !showingFeeds && model.side.view == view
+                Button {
+                    model.side.isShowingFeeds = false
+                    model.side.view = view
+                } label: {
                     Image(systemName: view.symbol).font(.system(size: 13, weight: isOn ? .semibold : .regular))
                         .foregroundStyle(skin.color(isOn ? .sideWashInk : .sideInk2))
                         .frame(maxWidth: .infinity, minHeight: SideFoot.height - 6)
@@ -43,6 +51,22 @@ struct SideBar: View {
                 .help(view.name)
                 .accessibilityLabel(view.name)
                 .accessibilityAddTraits(isOn ? .isSelected : [])
+            }
+            if model.store.hasFeedSubscriptions {
+                Button {
+                    model.side.isShowingFeeds = true
+                } label: {
+                    Image(systemName: "dot.radiowaves.up.forward")
+                        .font(.system(size: 13, weight: showingFeeds ? .semibold : .regular))
+                        .foregroundStyle(skin.color(showingFeeds ? .sideWashInk : .sideInk2))
+                        .frame(maxWidth: .infinity, minHeight: SideFoot.height - 6)
+                        .background(showingFeeds ? skin.color(.sideWash) : .clear, in: .rect(cornerRadius: min(skin.shape.radius, 7)))
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .help("订阅")
+                .accessibilityLabel("订阅")
+                .accessibilityAddTraits(showingFeeds ? .isSelected : [])
             }
         }
     }

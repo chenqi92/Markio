@@ -142,6 +142,21 @@ fun Editor.copyAsFormat(context: Context, format: CopyFormat) {
         draft.text
     }
     val safeSource = Secrets.strip(source)
+    if (format == CopyFormat.WeChat) {
+        model.scope.launch {
+            val imgs = HashMap<String, ByteArray>()
+            for (l in analyze(safeSource).links) {
+                if (l.kind == Link.Kind.IMAGE && !l.isExternal && l.target !in imgs) {
+                    val loc = runCatching { model.library.locate(l.target, doc) }.getOrNull() ?: continue
+                    val raw = runCatching { model.library.read(loc, card.place) }.getOrNull() ?: continue
+                    imgs[l.target] = raw
+                }
+            }
+            val article = com.welape.markio.library.NotePublisher.prepareWeChat(safeSource, card.name) { imgs[it] }
+            model.said = com.welape.markio.docs.copyWeChatHtmlSafely(context, article)
+        }
+        return
+    }
     val rendered = CopyFormat.render(format, safeSource)
     val board = context.getSystemService(ClipboardManager::class.java) ?: return
     val clip = when (format) {
@@ -435,7 +450,14 @@ fun AppModel.exportDirectPdf(uri: Uri, context: Context) = finish {
         }
         withContext(Dispatchers.IO) {
             try {
-                context.contentResolver.openOutputStream(uri, "wt")?.use(pdf::writeTo) ?: throw IOException()
+                val rawOut = java.io.ByteArrayOutputStream()
+                pdf.writeTo(rawOut)
+                val cleanMd = Secrets.strip(editor.draft.text)
+                val outline = analyze(cleanMd).headings.map { h ->
+                    com.welape.markio.library.PdfOutlineHeading(h.level.coerceIn(1, 6), h.text, 1)
+                }
+                val patched = com.welape.markio.library.PdfTailPatcher.patch(rawOut.toByteArray(), editor.card.name, outline)
+                context.contentResolver.openOutputStream(uri, "wt")?.use { it.write(patched) } ?: throw IOException()
             } catch (error: Exception) {
                 if (error !is IOException && error !is SecurityException) throw error
                 runCatching { DocumentsContract.deleteDocument(context.contentResolver, uri) }

@@ -13,6 +13,7 @@ namespace Markio.Ui;
 /// <summary>把 <see cref="Act"/> 真的做出来。菜单、快捷键、快速打开、按钮都从这里走，做的是同一件事。</summary>
 internal sealed class Hands(MainWindow window, AppModel model, IMemory memory, AddPlace adder, Desk desk)
 {
+    public MainWindow Window => window;
     public AddPlace Adder => adder;
     public IMemory Memory => memory;
     public XamlRoot Root => desk.XamlRoot!;
@@ -85,14 +86,20 @@ internal sealed class Hands(MainWindow window, AppModel model, IMemory memory, A
             case Does.FromTemplate: _ = model.Attempt(() => TemplatePickerDialog.Show(Root, model)); break;
             case Does.FromClipboard: _ = model.Attempt(async () => await model.NewDocFromClipboard(await Copier.Get())); break;
             case Does.QuickNote: QuickNoteWindow.ToggleOrShow(model); break;
+            case Does.ImportNotes: _ = model.Attempt(() => ImportWizardDialog.Show(window, Root, model)); break;
+            case Does.ClipWeb: _ = model.Attempt(() => WebClipDialog.Show(window, Root, model)); break;
             case Does.NewFolder: Reach(() => model.StartNaming(null, isFolder: true)); break;
             case Does.OpenFile: _ = model.Attempt(PickFiles); break;
             case Does.OpenFolder: _ = model.Attempt(adder.Folder); break;
 
             case Does.Save: if (editor is not null) model.Finish(editor.SaveNow); break;
             case Does.SaveAs: _ = model.Attempt(() => SaveAs(editor!)); break;
+            case Does.PublishPreview: if (editor is not null) _ = model.Attempt(() => PublishPreviewDialog.Show(window, Root, model, editor)); break;
             case Does.Export: _ = model.Attempt(() => Export(editor!)); break;
             case Does.ExportPdf: desk.View?.ExportPdf(); break;
+            case Does.ExportDocx: if (editor is not null) _ = model.Attempt(() => Node5Exporters.ExportDocx(window, model, editor)); break;
+            case Does.ExportEpub: if (editor is not null) _ = model.Attempt(() => Node5Exporters.ExportSingleEpub(window, model, editor)); break;
+            case Does.GraphNear: _ = model.Attempt(() => NoteGraphDialog.Show(Root, model, model.Doc)); break;
             case Does.SendMail: desk.View?.SendMail(); break;
             case Does.DocStats: desk.ShowDocStats(); break;
             case Does.CopyRich: desk.View?.CopyAs(CopyFormat.RichText); break;
@@ -140,6 +147,9 @@ internal sealed class Hands(MainWindow window, AppModel model, IMemory memory, A
             case Does.Calendar: DailyCalendarFlyout.Show(desk.Side, model); break;
             case Does.PinTodoWindow: PinnedTodoWindow.Toggle(model); break;
             case Does.LibraryStats: _ = model.Attempt(() => StatsViews.ShowLibraryStats(Root, model)); break;
+            case Does.Feeds: OpenFeeds(); break;
+            case Does.ExportSite: _ = model.Attempt(() => StaticSiteExportDialog.Show(window, Root, model)); break;
+            case Does.GraphFull: _ = model.Attempt(() => NoteGraphDialog.Show(Root, model, null)); break;
             case Does.Bin: Go(Section.Bin.It); break;
             case Does.Files: Look(SideView.Files); break;
             case Does.FindAll: Search(); break;
@@ -233,6 +243,22 @@ internal sealed class Hands(MainWindow window, AppModel model, IMemory memory, A
         model.Side.Look(view);
         desk.Side.Enter();
     });
+
+    private void OpenFeeds()
+    {
+        if (model.HasFeedSubscriptions)
+        {
+            Reach(() =>
+            {
+                model.Side.ShowFeeds();
+                desk.Side.Enter();
+            });
+        }
+        else
+        {
+            _ = model.Attempt(() => FeedsPane.ShowDialog(window, Root, model));
+        }
+    }
 
     private void Search() => Look(SideView.Search);
 

@@ -166,6 +166,15 @@ struct Act: Identifiable {
         Act("全部标签", need: .main) { $0.window?.look(.tags) },
         Act("全部待办", need: .main) { $0.window?.look(.todos) },
         Act("统计…", need: .main) { $0.window?.showsLibraryStats = true },
+        Act("关系图…", need: .main) { $0.window?.graphScope = .full },
+        Act("订阅…", need: .main) { hands in
+            guard let w = hands.window else { return }
+            if w.isDesk && w.store.hasFeedSubscriptions {
+                w.side.showFeeds()
+            } else {
+                w.showsFeedsSheet = true
+            }
+        },
         Act("回收站", need: .main) { $0.window?.go(to: .bin) },
     ]
 
@@ -297,11 +306,30 @@ struct Act: Identifiable {
         items.map { item in Act(item.name, item.shortcut, need: .page) { $0.editor?.use(item) } }
     }
 
+    @MainActor static let intake: [Act] = [
+        Act("导入笔记…", need: .main) { $0.window?.showsImportSheet = true },
+        Act("剪藏网页…", need: .main) { $0.window?.webClipInitialUrl = "" },
+        Act("发布预览…", need: .editor) { hands in
+            if let doc = hands.editor?.doc { hands.window?.publishingDoc = doc }
+        },
+        Act("这一篇附近的关系图…", need: .editor) { hands in
+            if let doc = hands.editor?.doc { hands.window?.graphScope = .neighborhood(doc) }
+        },
+        Act("导出成网站…", need: .main) { hands in
+            guard let w = hands.window else { return }
+            if case let .book(bid) = w.section, let b = w.book(bid) {
+                w.siteExportScope = .book(b)
+            } else if let pid = w.side.tree.place ?? w.places.first?.id {
+                w.siteExportScope = .place(pid)
+            }
+        },
+    ]
+
     /// 快速打开里打 `>` 列的全部。
     @MainActor static let all: [Act] = {
         // 一长串加号编译器要猜很久，一组一组放进来。
         let groups: [[Act]] = [
-            make, pick, doc, find, Array(go.dropFirst(2)), views, show, places, tabs, steps, carets, moves, sorts, tidies, cases, folds, flags, sizes, copies,
+            make, pick, doc, intake, find, Array(go.dropFirst(2)), views, show, places, tabs, steps, carets, moves, sorts, tidies, cases, folds, flags, sizes, copies,
             format(FormatItem.menu), format(FormatItem.inserts), help,
         ]
         return groups.flatMap { $0 }

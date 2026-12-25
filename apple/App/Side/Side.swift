@@ -21,12 +21,20 @@ final class SideState {
     @ObservationIgnored var isNarrow = false
     /// 键盘停在文件树里。
     @ObservationIgnored var isInTree = false
+    /// 侧栏是否正停在“订阅”一栏（没订过任何源时不显示图标，也不停留）。
+    var isShowingFeeds = false
 
     /// 真的看得见。
     var isOut: Bool { isShown && !isTucked }
 
     func show(_ view: Session.Side.View) {
+        isShowingFeeds = false
         self.view = view
+        (isShown, isTucked) = (true, false)
+    }
+
+    func showFeeds() {
+        isShowingFeeds = true
         (isShown, isTucked) = (true, false)
     }
 

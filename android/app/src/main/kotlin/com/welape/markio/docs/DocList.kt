@@ -186,6 +186,17 @@ fun DocList(model: AppModel, section: Section) {
                     Choice("自己排顺序", isOn = bookSort == BookSortMode.Custom) {
                         isSortMenu = false; bookSort = BookSortMode.Custom; model.setBookSortMode(section.id, BookSortMode.Custom)
                     }
+                    if (currentBook != null) {
+                        com.welape.markio.shell.Split()
+                        Choice("导出电子书 (.epub)…", Glyph.Shelf) {
+                            isSortMenu = false
+                            model.exportingBookEpub = currentBook
+                        }
+                        Choice("导出成网站…", Glyph.Globe) {
+                            isSortMenu = false
+                            model.siteExportScope = SiteExportScope.OfBook(currentBook)
+                        }
+                    }
                 }
             }
         },

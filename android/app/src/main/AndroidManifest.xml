@@ -85,14 +85,21 @@
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="markio" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="msauth" android:host="com.welape.markio" />
             </intent-filter>
-            <!-- 别的应用分享来的文字和图。放在哪里由人挑，也不抢着当默认的。 -->
+            <!-- 别的应用分享来的文字、网页和图。放在哪里由人挑，也不抢着当默认的。 -->
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
                 <action android:name="android.intent.action.SEND_MULTIPLE" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />
+                <data android:mimeType="text/html" />
                 <data android:mimeType="text/markdown" />
                 <data android:mimeType="image/*" />
             </intent-filter>

@@ -74,4 +74,10 @@ public interface IMemory
 
     /// <summary>书架是否切换为时间线看法。</summary>
     bool ShelfTimeline { get => false; set { } }
+
+    /// <summary>是否开启浏览器剪藏扩展本机回环端口（127.0.0.1:27182–27186，默认关）。</summary>
+    bool ClipLoopbackEnabled { get => false; set { } }
+
+    /// <summary>当前用户是否登记了 markio:// 协议唤起（HKCU，默认关）。</summary>
+    bool UrlProtocolEnabled { get => false; set { } }
 }

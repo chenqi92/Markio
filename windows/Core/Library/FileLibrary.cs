@@ -418,6 +418,8 @@ public sealed class FileLibrary : ILibrary
     public Task<IReadOnlyList<MonthlyWriting>> MonthlyWritingStats() =>
         Do(() => Node4LibraryHelpers.ComputeMonthlyWriting(sites));
 
+    public string? HomeDirectory => sites.Home;
+
     public Task<ImportOutcome> ExecuteImport(ImportPlan plan, PlaceId place, ImportLedger ledger, Func<bool>? isCancelled = null) =>
         Do(() => Node5LibraryHelpers.ExecuteImport(sites, docs, plan, place, ledger, isCancelled));
 
@@ -429,6 +431,91 @@ public sealed class FileLibrary : ILibrary
             catch (Exception) { }
         }
     }
+
+    private (string BaseUrl, string Token)? ResolveServerBaseAndToken(PlaceId place)
+    {
+        Place about;
+        try { about = sites.Place(place); }
+        catch { return null; }
+        if (about.Origin is not Origin.WebDav dav) return null;
+        var trimmed = dav.Address.Trim().TrimEnd('/');
+        if (!trimmed.EndsWith("/dav", StringComparison.OrdinalIgnoreCase)) return null;
+        var baseUrl = trimmed[..^4];
+        var token = sites.KeyOf(place)?.Secret ?? "";
+        return baseUrl.Length > 0 && token.Length > 0 ? (baseUrl, token) : null;
+    }
+
+    public async Task<bool> CheckServerWeChatEnabled(PlaceId place, CancellationToken cancel = default)
+    {
+        var resolved = await Do(() => ResolveServerBaseAndToken(place)).ConfigureAwait(false);
+        if (resolved is not var (baseUrl, token)) return false;
+        return await NotePublisher.CheckServerWeChatEnabled(baseUrl, token, sites.Wires.Plain, cancel).ConfigureAwait(false);
+    }
+
+    public async Task<string> SaveToServerWeChatDraft(
+        PlaceId place,
+        WeChatRenderedArticle article,
+        string author = "",
+        string digest = "",
+        string sourceUrl = "",
+        string coverDataUrl = "",
+        string? existingMediaId = null,
+        CancellationToken cancel = default)
+    {
+        var resolved = await Do(() => ResolveServerBaseAndToken(place)).ConfigureAwait(false);
+        if (resolved is not var (baseUrl, token))
+            throw new Trouble(TroubleCode.BadServer, "当前来源未连接自建 Markio 服务端");
+        return await NotePublisher.SaveToServerWeChatDraft(
+            baseUrl, token, article, sites.Wires.Plain, author, digest, sourceUrl, coverDataUrl, existingMediaId, cancel).ConfigureAwait(false);
+    }
+
+    public async Task<(int Status, IReadOnlyDictionary<string, string> Headers, byte[] Body)> FetchPublicWebData(
+        string url,
+        IReadOnlyDictionary<string, string>? headers = null,
+        CancellationToken cancel = default)
+    {
+        if (!Uri.TryCreate(url.Trim(), UriKind.Absolute, out var current) || current.Scheme is not ("http" or "https"))
+            throw new Trouble(TroubleCode.Other, "请输入完整的 http 或 https 网址");
+        if (WebClipper.IsPrivateOrLoopbackHost(current.Host))
+            throw new Trouble(TroubleCode.NoPermission, "不允许抓取本机或内网地址");
+
+        var reqHeaders = HttpAsk.Table(
+            ("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Markio/2.0"),
+            ("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"),
+            ("Accept-Encoding", "identity"));
+        if (headers is not null)
+        {
+            foreach (var (k, v) in headers) reqHeaders[k] = v;
+        }
+
+        for (var hop = 0; hop < 5; hop++)
+        {
+            var reply = await sites.Wires.Plain.Send(new HttpAsk("GET", current, reqHeaders) { Patience = TimeSpan.FromSeconds(20) }, cancel).ConfigureAwait(false);
+            if (reply.Status is 301 or 302 or 303 or 307 or 308 && reply.Header("Location") is { Length: > 0 } loc)
+            {
+                if (!Uri.TryCreate(current, loc, out var next) || next.Scheme is not ("http" or "https"))
+                    return (reply.Status, reply.Headers, reply.Body);
+                if (WebClipper.IsPrivateOrLoopbackHost(next.Host))
+                    throw new Trouble(TroubleCode.NoPermission, "网页跳转到了本机或内网地址，已拦截");
+                current = next;
+                continue;
+            }
+            return (reply.Status, reply.Headers, reply.Body);
+        }
+        throw new Trouble(TroubleCode.BadServer, "网页跳转次数过多");
+    }
+
+    public Task<bool> ProbePicGo(ImageBedPicGoConfig config, CancellationToken cancel = default) =>
+        ImageBedClient.ProbePicGo(config, sites.Wires.Plain, cancel);
+
+    public Task<string> UploadToPicGo(byte[] imageData, ImageBedPicGoConfig config, CancellationToken cancel = default) =>
+        ImageBedClient.UploadToPicGo(imageData, config, sites.Wires.Plain, cancel);
+
+    public Task<(string PublicUrl, ImageBedVerifyDiagnostic Diagnostic)> UploadToS3ImageBed(
+        byte[] imageData,
+        ImageBedS3Config config,
+        CancellationToken cancel = default) =>
+        ImageBedClient.UploadToS3(imageData, config, sites.Wires.Plain, null, cancel);
 
     // 跟上外面的变化
 

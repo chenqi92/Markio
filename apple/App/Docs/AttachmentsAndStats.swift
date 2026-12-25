@@ -473,23 +473,23 @@ enum ShareAndSystemExport {
         case .plainText:
             Clipboard.put(CopyFormat.render(.plainText, markdown: source))
         case .wechat:
-            let inlineHtml = CopyFormat.render(.wechat, markdown: source)
-            let wrapped = "<meta charset=\"utf-8\">" + inlineHtml
+            let images = await Exporter.preloadLocalImages(in: source, editor: editor)
+            let article = NotePublisher.prepareWeChat(
+                markdown: source,
+                fallbackTitle: editor.card.name,
+                theme: .warmMagazine,
+                loadImageData: { images[$0] }
+            )
+            let wrapped = "<meta charset=\"utf-8\">" + article.html
             #if os(macOS)
             let board = Clip.board
             board.clearContents()
             board.setString(wrapped, forType: .html)
-            if let rich = NSAttributedString(html: Data(wrapped.utf8), documentAttributes: nil),
-               let rtf = rich.rtf(from: NSRange(location: 0, length: rich.length), documentAttributes: [:]) {
-                board.setData(rtf, forType: .rtf)
-                board.setString(rich.string, forType: .string)
-            } else {
-                board.setString(inlineHtml, forType: .string)
-            }
+            board.setString(article.plainText, forType: .string)
             #else
             UIPasteboard.general.setItems([[
                 UTType.html.identifier: Data(wrapped.utf8),
-                UTType.utf8PlainText.identifier: CopyFormat.render(.plainText, markdown: source),
+                UTType.utf8PlainText.identifier: article.plainText,
             ]])
             #endif
         }

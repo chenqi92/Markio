@@ -30,8 +30,11 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 
 /** 别的应用分享来的一份。还没挑放在哪里，什么都没写。 */
-class Gift(val title: String, val words: String, val files: List<Uri>, val type: String) {
-    val isEmpty get() = words.isBlank() && files.isEmpty()
+class Gift(val title: String, val words: String, val files: List<Uri>, val type: String, val html: String = "") {
+    val isEmpty get() = words.isBlank() && html.isBlank() && files.isEmpty()
+
+    val hasWebClipCandidate: Boolean
+        get() = html.isNotBlank() || words.trim().let { !it.contains('\n') && (it.startsWith("http://") || it.startsWith("https://")) }
 
     /** 挑好了，正在放。 */
     var isGoing by mutableStateOf(false)
@@ -40,14 +43,14 @@ class Gift(val title: String, val words: String, val files: List<Uri>, val type:
     val about get() = listOf(title, words.trim(), if (files.isEmpty()) "" else "${files.size} ${if (type.startsWith("image/")) "张图" else "个文件"}").filter { it.isNotEmpty() }.distinct().joinToString("\n")
 
     /** 被系统收走再回来，照这个样子记着。太长的系统不让记，只记得有过。 */
-    fun kept(): List<String> = if (words.length > MOST) listOf(LOST) else listOf(title, words, type) + files.map(Uri::toString)
+    fun kept(): List<String> = if (words.length + html.length > MOST) listOf(LOST) else listOf(title, words, type, html) + files.map(Uri::toString)
 
     companion object {
         private const val MOST = 100_000
         private const val LOST = "没留住"
 
         /** 没留住的是空的。 */
-        fun of(kept: List<String>) = if (kept.size < 3) null else Gift(kept[0], kept[1], kept.drop(3).map(Uri::parse), kept[2])
+        fun of(kept: List<String>) = if (kept.size < 4) null else Gift(kept[0], kept[1], kept.drop(4).map(Uri::parse), kept[2], kept[3])
     }
 }
 
@@ -57,9 +60,11 @@ fun Intent.toGift(): Gift? {
     if (action != Intent.ACTION_SEND && !isSeveral || flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return null
     return try {
         val words = if (isSeveral) getCharSequenceArrayListExtra(Intent.EXTRA_TEXT)?.joinToString("\n\n") ?: getCharSequenceExtra(Intent.EXTRA_TEXT) else getCharSequenceExtra(Intent.EXTRA_TEXT)
+        val html = getStringExtra(Intent.EXTRA_HTML_TEXT)
+            ?: clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.htmlText.orEmpty()
         val files = if (isSeveral) IntentCompat.getParcelableArrayListExtra(this, Intent.EXTRA_STREAM, Uri::class.java).orEmpty() else listOfNotNull(IntentCompat.getParcelableExtra(this, Intent.EXTRA_STREAM, Uri::class.java))
         // 只收系统转交的地址，说是文件路径的可能指着应用自己的东西。
-        Gift(getCharSequenceExtra(Intent.EXTRA_SUBJECT)?.toString()?.trim().orEmpty(), words?.toString().orEmpty(), files.filter { it.scheme == ContentResolver.SCHEME_CONTENT }.distinct(), type.orEmpty())
+        Gift(getCharSequenceExtra(Intent.EXTRA_SUBJECT)?.toString()?.trim().orEmpty(), words?.toString().orEmpty(), files.filter { it.scheme == ContentResolver.SCHEME_CONTENT }.distinct(), type.orEmpty(), html)
     } catch (_: RuntimeException) {
         // 塞了别的东西，拆不开。
         Gift("", "", emptyList(), "")

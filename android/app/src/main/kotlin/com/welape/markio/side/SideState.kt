@@ -35,6 +35,7 @@ class SideState(model: AppModel) {
 
     /** 窗口窄得要收在一边。 */
     var isNarrow by mutableStateOf(false); private set
+    var isShowingFeeds by mutableStateOf(false)
     val isOut get() = isShown && !isTucked
 
     fun fit(isNarrow: Boolean) {
@@ -44,9 +45,15 @@ class SideState(model: AppModel) {
     }
 
     fun show(view: View) {
+        isShowingFeeds = false
         this.view = view
         put(true)
         if (view == View.SEARCH) searching++
+    }
+
+    fun showFeeds() {
+        isShowingFeeds = true
+        put(true)
     }
 
     /** 露出来，或者收起来。窄的时候收起来只是眼前，不算以后都不要了。 */

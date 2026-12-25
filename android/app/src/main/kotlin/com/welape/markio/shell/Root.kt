@@ -16,6 +16,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -30,11 +31,18 @@ import com.welape.markio.design.look
 import com.welape.markio.docs.AttachmentsSheet
 import com.welape.markio.docs.CrossPlaceMoveDialog
 import com.welape.markio.docs.Errands
+import com.welape.markio.docs.FeedsSheet
+import com.welape.markio.docs.ImportUndoBanner
+import com.welape.markio.docs.ImportWizardSheet
 import com.welape.markio.docs.LibraryStatsSheet
 import com.welape.markio.docs.MonthlyCalendarSheet
+import com.welape.markio.docs.NoteGraphSheet
 import com.welape.markio.docs.PictureScreen
+import com.welape.markio.docs.PublishSheet
 import com.welape.markio.docs.QuickNoteSheet
+import com.welape.markio.docs.StaticSiteExportSheet
 import com.welape.markio.docs.TemplatePickerSheet
+import com.welape.markio.docs.WebClipSheet
 import com.welape.markio.editor.EditorScreen
 import com.welape.markio.library.DocID
 import com.welape.markio.library.FileNode
@@ -75,6 +83,9 @@ fun Root(model: AppModel) {
                 stage.over?.invoke()
             }
             Said(model)
+            model.lastImportUndo?.let { ticket ->
+                ImportUndoBanner(model, ticket, Modifier.align(Alignment.BottomCenter))
+            }
             model.quick?.let { start -> QuickOpen(model, start, Act.Hands(model, LocalActivity.current)) }
         }
     }
@@ -92,6 +103,12 @@ fun Root(model: AppModel) {
     if (model.showCalendar) MonthlyCalendarSheet(model) { model.showCalendar = false }
     if (model.showTemplatePicker) TemplatePickerSheet(model) { model.showTemplatePicker = false }
     if (model.showLibraryStats) LibraryStatsSheet(model) { model.showLibraryStats = false }
+    if (model.showImportSheet) ImportWizardSheet(model) { model.showImportSheet = false }
+    model.webClipInitialUrl?.let { initUrl -> WebClipSheet(model, initUrl) { model.webClipInitialUrl = null } }
+    if (model.showFeedsSheet) FeedsSheet(model) { model.showFeedsSheet = false }
+    model.publishingDoc?.let { pid -> PublishSheet(model, pid) { model.publishingDoc = null } }
+    model.siteExportScope?.let { sc -> StaticSiteExportSheet(model, sc) { model.siteExportScope = null } }
+    model.graphScope?.let { gs -> NoteGraphSheet(model, gs) { model.graphScope = null } }
     model.attachmentsPlace?.let { pid -> AttachmentsSheet(model, pid) { model.attachmentsPlace = null } }
     if (model.movingAcross.isNotEmpty()) CrossPlaceMoveDialog(model, model.movingAcross) { model.movingAcross = emptyList() }
     val context = LocalContext.current

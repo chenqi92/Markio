@@ -143,6 +143,19 @@ final class AppModel {
     var showsLibraryStats = false
     /// 随手记弹层（iOS / 快捷入口）。
     var showsQuickNoteSheet = false
+    /// 导入向导弹层与刚导完一批的底部“撤销”条。
+    var showsImportSheet = false
+    var lastImportUndo: ImportUndoTicket?
+    /// 网页剪藏弹层（空字串表示空白输入，非空表示带入待确认网址）。
+    var webClipInitialUrl: String?
+    /// 订阅阅读弹层（窄屏或命令直接唤起）。
+    var showsFeedsSheet = false
+    /// 公众号与多平台发布预览弹层。
+    var publishingDoc: DocID?
+    /// 静态网站文件夹导出披露弹层。
+    var siteExportScope: SiteExportScope?
+    /// 笔记关系图弹层（这一篇附近 1-3 层，或全库关系图）。
+    var graphScope: GraphScope?
 
     func toggleOutline(isNarrow: Bool) {
         if isNarrow {

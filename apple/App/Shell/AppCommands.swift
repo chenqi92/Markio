@@ -26,7 +26,11 @@ struct AppCommands: Commands {
             Divider()
             group(Array(Act.doc.prefix(2)))
         }
-        CommandGroup(replacing: .importExport) { group(Array(Act.doc[2...3])) }
+        CommandGroup(replacing: .importExport) {
+            group(Array(Act.doc[2...3]))
+            Divider()
+            group(Act.intake)
+        }
         CommandGroup(replacing: .printItem) { group(Array(Act.doc[4...])) }
         CommandGroup(after: .pasteboard) { group(Act.copies) }
         CommandGroup(replacing: .textEditing) { Menu("查找") { group(Act.find) } }

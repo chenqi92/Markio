@@ -93,6 +93,13 @@ class Act(val name: String, val key: Chord? = null, val need: Need = Need.Always
             Act("今日笔记", ctrl(KeyEvent.KEYCODE_D, isShift = true)) { it.model.today() },
             Act("日记月历…") { it.model.showCalendar = true },
             Act("写作统计…") { it.model.showLibraryStats = true },
+            Act("导入笔记…") { it.model.showImportSheet = true },
+            Act("剪藏网页…") { it.model.webClipInitialUrl = "" },
+            Act("订阅…") { hands ->
+                if (hands.model.isDesk && hands.model.hasFeedSubscriptions) hands.model.side.showFeeds()
+                else hands.model.showFeedsSheet = true
+            },
+            Act("关系图…") { it.model.graphScope = com.welape.markio.docs.GraphScope.Full },
             Act("打开文件…", ctrl(KeyEvent.KEYCODE_O)) { it.model.picking = "" },
             Act("打开文件夹…", ctrl(KeyEvent.KEYCODE_O, isShift = true)) { it.model.isPickingFolder = true },
             Act("关掉标签", ctrl(KeyEvent.KEYCODE_W), Need.Doc) { hands -> with(hands.model) { val now = doc; if (isDesk && now != null) closeTabs(setOf(now)) else back() } },
@@ -120,7 +127,11 @@ class Act(val name: String, val key: Chord? = null, val need: Need = Need.Always
             Act("另存为…", ctrl(KeyEvent.KEYCODE_S, isShift = true), Need.Editor) { hands -> hands.model.savingAs = hands.editor?.card?.file },
             Act("打印或存成 PDF", ctrl(KeyEvent.KEYCODE_E), Need.Modes) { hands -> hands.activity?.let { PagePrinter(hands.editor!!).print(it) } },
             Act("导出 PDF…", need = Need.Modes) { it.editor?.let { one -> it.model.exportingPdf = one.doc } },
+            Act("导出 Word (.docx)…", need = Need.Modes) { it.editor?.let { one -> it.model.exportingDocx = one.doc } },
+            Act("导出电子书 (.epub)…", need = Need.Modes) { it.editor?.let { one -> it.model.exportingEpub = one.doc } },
             Act("导出网页…", need = Need.Modes) { it.editor?.let { one -> it.model.exporting = one.doc } },
+            Act("发布预览…", need = Need.Modes) { it.editor?.let { one -> it.model.publishingDoc = one.doc } },
+            Act("这一篇附近的关系图…", need = Need.Modes) { it.editor?.let { one -> it.model.graphScope = com.welape.markio.docs.GraphScope.Neighborhood(one.doc) } },
             Act("中英文之间加空格", need = Need.Writing) { it.editor?.formatCjkSpacing() },
             Act("纯文字粘贴", ctrl(KeyEvent.KEYCODE_V, isShift = true), Need.Here) { hands ->
                 val act = hands.activity ?: return@Act

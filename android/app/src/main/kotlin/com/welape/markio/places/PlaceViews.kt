@@ -97,6 +97,10 @@ fun PlaceChoices(model: AppModel, place: Place, close: () -> Unit) {
     if (now.isNotEmpty()) Line(now, Use.Ink2)
     Choice("现在同步", Glyph.Sync) { close(); model.run { model.library.refresh(place.id) } }
     Choice("盘点附件…", Glyph.Paperclip) { close(); model.attachmentsPlace = place.id }
+    if (!place.isReadOnly) {
+        Choice("导入笔记…", Glyph.OpenFile) { close(); model.showImportSheet = true }
+    }
+    Choice("导出成网站…", Glyph.Globe) { close(); model.siteExportScope = com.welape.markio.docs.SiteExportScope.OfPlace(place.id) }
     if (place.origin.isRemote) {
         Choice("同步设置与记录…", Glyph.Filter) { close(); model.placing = PlaceTask.Settings(place) }
     } else {

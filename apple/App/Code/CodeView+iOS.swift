@@ -295,7 +295,7 @@ extension CodeView: UITextViewDelegate, @preconcurrency NSTextStorageDelegate, @
         let next = pastVeil(selection, from: lastPlace)
         lastPlace = next.location
         if next != selection { pick(next) }
-        editor.noteCaret()
+        editor.codeSelectionChanged()
         gutter?.redraw()
         redraw()
     }

@@ -159,6 +159,12 @@ private struct EditorBody: View {
         .sheet(isPresented: .init { editor.editingLink != nil } set: { if !$0 { editor.editingLink = nil } }) {
             if let link = editor.editingLink { LinkEditSheet(editor: editor, link: link) }
         }
+        .sheet(isPresented: $editor.showsTableGrid) {
+            TableGridPicker { r, c in
+                editor.showsTableGrid = false
+                editor.insertNewTable(rows: r, columns: c)
+            }
+        }
         .sheet(isPresented: $editor.showsQueryBuilder) {
             QueryBuilderSheet { block in
                 editor.press(.insert(block: block))
@@ -352,17 +358,17 @@ private struct EditorBody: View {
     }
 
     private func connect() {
-        editor.add = { extra in
+        editor.add = { [weak editor] extra in
             switch extra {
             case .picture: picking = true
             case .ink:
                 #if os(iOS)
-                seat.ink = InkPadModel(editor)
+                if let editor { seat.ink = InkPadModel(editor) }
                 #endif
             case .underline:
-                editor.toggleUnderlineTag()
+                editor?.toggleUnderlineTag()
             case .queryBuilder:
-                editor.showsQueryBuilder = true
+                editor?.showsQueryBuilder = true
             }
         }
         editor.follow = { goal in

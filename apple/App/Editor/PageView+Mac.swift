@@ -73,12 +73,27 @@ final class PageView: NSTextView, EditorSurface {
 
     func retire() {
         isRetired = true
+        hoverPreviewTask?.cancel()
+        hoverPreviewTask = nil
+        hoveredGoal = nil
+        if let hoverTracking { removeTrackingArea(hoverTracking) }
+        hoverTracking = nil
         if window == nil { empty() }
     }
 
     /// 新的那套排版，视图收掉以后系统自己还绕着圈攥着字、样子和画好的每一行，一篇十来兆。先清空，再把圈拆开。
     private func empty() {
+        hoverPreviewTask?.cancel()
+        hoverPreviewTask = nil
+        hoveredGoal = nil
+        if let hoverTracking { removeTrackingArea(hoverTracking) }
+        hoverTracking = nil
+        for area in trackingAreas { removeTrackingArea(area) }
+        NotificationCenter.default.removeObserver(self)
+        delegate = nil
         textStorage?.delegate = nil
+        textLayoutManager?.delegate = nil
+        marks.clearFlash()
         marks.set([], now: nil, skin: editor.page.skin)
         restyle { $0.setAttributedString(NSAttributedString()) }
         guard let manager = textLayoutManager else { return }
@@ -403,6 +418,8 @@ final class PageView: NSTextView, EditorSurface {
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         if let hoverTracking { removeTrackingArea(hoverTracking) }
+        hoverTracking = nil
+        guard !isRetired else { return }
         let area = NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self, userInfo: nil)
         addTrackingArea(area)
         hoverTracking = area

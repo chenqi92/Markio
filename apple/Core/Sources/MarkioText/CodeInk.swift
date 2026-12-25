@@ -114,60 +114,92 @@ extension CodeLanguage {
     /// 从头到尾认一遍，位置从 `text` 的开头数起。
     func tokens(of text: Units) -> [Token] {
         if shape == .diff { return Self.changes(in: text) }
+        let base = text.base, total = text.count
         var out: [Token] = [], at = 0
         // 标记语言里在不在尖括号里面，括号后面第一个字是标签名。
         var isInside = false, isTag = false
         let quotes = quotes.map { (sign: Array($0.0.utf16), spans: $0.spans) }, lines = line.map { Array($0.utf16) }
         let block = block.map { (Array($0.0.utf16), Array($0.1.utf16)) }
-        func has(_ sign: [UInt16], _ at: Int) -> Bool {
-            at + sign.count <= text.count && sign.indices.allSatisfy { text.base[at + $0] == sign[$0] }
+        let extraUnits = Array(extra.utf16)
+        func isExtra(_ unit: UInt16) -> Bool {
+            if extraUnits.isEmpty { return false }
+            for e in extraUnits where e == unit { return true }
+            return false
+        }
+        func has(_ sign: [UInt16], _ pos: Int) -> Bool {
+            let n = sign.count
+            guard pos + n <= total else { return false }
+            if n == 1 { return base[pos] == sign[0] }
+            if n == 2 { return base[pos] == sign[0] && base[pos + 1] == sign[1] }
+            for i in 0..<n where base[pos + i] != sign[i] { return false }
+            return true
         }
         func put(_ end: Int, _ ink: CodeInk) {
             out.append(Token(range: at..<end, ink: ink))
             at = end
         }
-        while at < text.count {
-            let unit = text.base[at]
+        let checkQuotes = shape != .markup
+        while at < total {
+            let unit = base[at]
             if isSpace(unit) || isNewline(unit) { at += 1; continue }
             if let block, has(block.0, at) {
                 var end = at + block.0.count
-                while end < text.count, !has(block.1, end) { end += 1 }
-                put(min(text.count, end + block.1.count), .comment)
+                while end < total, !has(block.1, end) { end += 1 }
+                put(min(total, end + block.1.count), .comment)
                 continue
             }
             // `#` 开头的注释前面要空着，不然网址、颜色里的也算进去了。
-            if let sign = lines.first(where: { has($0, at) }), sign.count > 1 && (at == 0 || text.base[at - 1] != u(":")) || sign.count == 1 && (at == 0 || isSpace(text.base[at - 1]) || isNewline(text.base[at - 1])) {
-                var end = at
-                while end < text.count, !isNewline(text.base[end]) { end += 1 }
-                put(end, .comment)
-                continue
-            }
-            if shape != .markup || isInside, let quote = quotes.first(where: { has($0.sign, at) }) {
-                let end = close(quote.sign, quote.spans, at, in: text)
-                // 冒号前面的是键，不是值。
-                var next = end
-                while next < text.count, isBlank(text.base[next]) { next += 1 }
-                put(end, shape == .data && next < text.count && text.base[next] == u(":") ? .name : .string)
-                continue
-            }
-            if shape == .markup {
-                if unit == u("<") {
-                    (isInside, isTag) = (true, true)
-                    at += at + 1 < text.count && text.base[at + 1] == u("/") ? 2 : 1
+            if !lines.isEmpty {
+                var matchedLine: [UInt16]?
+                for s in lines where has(s, at) { matchedLine = s; break }
+                if let sign = matchedLine,
+                   (sign.count > 1 && (at == 0 || base[at - 1] != 0x3A)) || (sign.count == 1 && (at == 0 || isSpace(base[at - 1]) || isNewline(base[at - 1]))) {
+                    var end = at
+                    while end < total, !isNewline(base[end]) { end += 1 }
+                    put(end, .comment)
                     continue
                 }
-                if unit == u(">") { isInside = false }
+            }
+            if checkQuotes || isInside {
+                var matchedQuote: (sign: [UInt16], spans: Bool)?
+                for q in quotes where has(q.sign, at) { matchedQuote = q; break }
+                if let quote = matchedQuote {
+                    let end = close(quote.sign, quote.spans, at, in: text)
+                    // 冒号前面的是键，不是值。
+                    var next = end
+                    while next < total, isBlank(base[next]) { next += 1 }
+                    put(end, shape == .data && next < total && base[next] == 0x3A ? .name : .string)
+                    continue
+                }
+            }
+            if shape == .markup {
+                if unit == 0x3C {
+                    (isInside, isTag) = (true, true)
+                    at += at + 1 < total && base[at + 1] == 0x2F ? 2 : 1
+                    continue
+                }
+                if unit == 0x3E { isInside = false }
                 if !isInside { at += 1; continue }
             }
             if isDigit(unit) {
-                var end = at
-                while end < text.count, isDigit(text.base[end]) || isWord(text.base[end]) || text.base[end] == u(".") && end + 1 < text.count && isDigit(text.base[end + 1]) { end += 1 }
+                var end = at + 1
+                while end < total {
+                    let c = base[end]
+                    if isDigit(c) || isWord(c) || (c == 0x2E && end + 1 < total && isDigit(base[end + 1])) {
+                        end += 1
+                    } else {
+                        break
+                    }
+                }
                 put(end, .number)
                 continue
             }
-            if isWord(unit) || extra.utf16.contains(unit) {
+            if isWord(unit) || isExtra(unit) {
                 var end = at + 1
-                while end < text.count, isWord(text.base[end]) || isDigit(text.base[end]) || extra.utf16.contains(text.base[end]) { end += 1 }
+                while end < total {
+                    let c = base[end]
+                    if isWord(c) || isDigit(c) || isExtra(c) { end += 1 } else { break }
+                }
                 if let ink = ink(of: text.string(at, end), upTo: end, in: text, isTag: isTag) { put(end, ink) } else { at = end }
                 isTag = false
                 continue
@@ -191,14 +223,31 @@ extension CodeLanguage {
 
     /// 引号到哪里收。没收的到行尾为止，能跨行的到最后。
     private func close(_ sign: [UInt16], _ spans: Bool, _ start: Int, in text: Units) -> Int {
-        var at = start + sign.count
-        while at < text.count {
-            if text.base[at] == u("\\") { at += 2; continue }
-            if !spans, isNewline(text.base[at]) { return at }
-            if at + sign.count <= text.count, sign.indices.allSatisfy({ text.base[at + $0] == sign[$0] }) { return at + sign.count }
+        let base = text.base, total = text.count, n = sign.count
+        var at = start + n
+        if n == 1 {
+            let q = sign[0]
+            while at < total {
+                let c = base[at]
+                if c == 0x5C { at += 2; continue }
+                if !spans && (c == 0x0A || c == 0x0D) { return at }
+                if c == q { return at + 1 }
+                at += 1
+            }
+            return total
+        }
+        while at < total {
+            let c = base[at]
+            if c == 0x5C { at += 2; continue }
+            if !spans, isNewline(c) { return at }
+            if at + n <= total {
+                var ok = true
+                for i in 0..<n where base[at + i] != sign[i] { ok = false; break }
+                if ok { return at + n }
+            }
             at += 1
         }
-        return text.count
+        return total
     }
 
     /// 改动对照：加的一行、减的一行、说明在哪里的一行。

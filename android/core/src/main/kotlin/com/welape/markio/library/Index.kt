@@ -81,7 +81,7 @@ internal class Index(private val file: File) : AutoCloseable {
         val key = old ?: db.lastID
         db.run("INSERT INTO words (rowid, names, body) VALUES (?, ?, ?)", key, names, folded(reading.blocks.map { it.text }).joinToString(WALL))
         reading.blocks.forEachIndexed { seq, it ->
-            db.run("INSERT INTO blocks VALUES (?, ?, ?, ?, ?, ?, ?)", key, seq, it.kind.code, it.range.start, it.range.end, it.text, reading.clean[seq])
+            db.run("INSERT INTO blocks VALUES (?, ?, ?, ?, ?, ?, ?, ?)", key, seq, it.kind.code, it.range.start, it.range.end, it.text, reading.clean[seq], reading.leads[seq])
         }
         for (link in reading.links) {
             db.run("INSERT INTO links VALUES (?, ?, ?, ?, ?, ?)", key, tail(link.target), link.target, link.label, link.range.start, link.range.end)
@@ -114,7 +114,7 @@ internal class Index(private val file: File) : AutoCloseable {
     }
 
     companion object {
-        private const val LAYOUT = 2
+        private const val LAYOUT = 3
 
         /** 隔开几段的记号，免得上一段的末尾和下一段的开头连成一个词。 */
         private const val WALL = " ¶ "
@@ -130,7 +130,7 @@ internal class Index(private val file: File) : AutoCloseable {
         private val SCHEMA = listOf(
             "CREATE TABLE docs (key INTEGER PRIMARY KEY, doc TEXT UNIQUE, place TEXT, state TEXT, names TEXT)",
             "CREATE INDEX docs_place ON docs (place)",
-            "CREATE TABLE blocks (doc INTEGER, seq INTEGER, kind TEXT, start INTEGER, end INTEGER, text TEXT, clean TEXT)",
+            "CREATE TABLE blocks (doc INTEGER, seq INTEGER, kind TEXT, start INTEGER, end INTEGER, text TEXT, clean TEXT, lead INTEGER)",
             "CREATE INDEX blocks_doc ON blocks (doc, seq)",
             "CREATE TABLE links (doc INTEGER, tail TEXT, target TEXT, label TEXT, start INTEGER, end INTEGER)",
             "CREATE INDEX links_doc ON links (doc)",

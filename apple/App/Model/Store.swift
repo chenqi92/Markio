@@ -189,7 +189,7 @@ final class Store {
     /// 第一次打开也有地方可写，不用先连什么。几个窗口一起来，只做一遍。
     func begin() async {
         if let beginning { return await beginning.value }
-        let work = Task {
+        let work = Task { [self] in
             do {
                 if await library.places.isEmpty {
                     let own = try await library.addOwn(name: "随手记")

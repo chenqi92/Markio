@@ -10,13 +10,19 @@ extension Editor {
     /// `range` 里哪几个字是什么颜色，没说的照平常的来。`text` 是屏幕上的那一份。
     func inks(in range: Range<Int>, of text: NSString) -> [(NSRange, Skin.Use)] {
         guard let language else {
+            guard isDoc else { return [] }
             guard draft.isPlain else { return draft.looks(in: range).flatMap(Self.inks) }
             // 太大的 Markdown 没有整篇解析，就这几屏单看。
             let part = Draft(text.substring(with: NSRange(range)))
             return part.looks(in: 0..<range.count).flatMap(Self.inks).map { (NSRange(location: $0.location + range.lowerBound, length: $0.length), $1) }
         }
         // 往前多看一段，跨行的注释、字符串才接得上。几兆字的一行不从头看，颜色偶尔认错。
-        let start = max(text.lineRange(for: NSRange(location: max(0, range.lowerBound - 20_000), length: 0)).location, range.lowerBound - 200_000)
+        let hereLine = text.lineRange(for: NSRange(location: min(range.lowerBound, max(0, text.length - 1)), length: 0))
+        let start = if hereLine.length > 8_000 {
+            max(hereLine.location, range.lowerBound - 4_096)
+        } else {
+            max(text.lineRange(for: NSRange(location: max(0, range.lowerBound - 20_000), length: 0)).location, range.lowerBound - 200_000)
+        }
         return SourceInk.runs(in: text.substring(with: NSRange(start..<range.upperBound)), as: language).compactMap { run in
             guard case let .ink(ink) = run.kind, run.range.upperBound + start > range.lowerBound else { return nil }
             return (NSRange(location: run.range.lowerBound + start, length: run.range.count), ink.use)

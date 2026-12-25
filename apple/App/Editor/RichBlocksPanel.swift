@@ -15,7 +15,11 @@ struct FrontMatterPropsBar: View {
     @State private var editingText = ""
 
     private var fields: [FrontMatter.Field] {
-        analyze(editor.draft.text).front?.fields ?? []
+        let raw = editor.draft.text
+        guard raw.hasPrefix("---\n") || raw.hasPrefix("---\r\n") else { return [] }
+        let ns = raw as NSString
+        let head = ns.length <= 16_384 ? raw : ns.substring(to: 16_384)
+        return analyze(head).front?.fields ?? []
     }
 
     var body: some View {
@@ -301,6 +305,18 @@ struct DocRichBlocksDeck: View {
 
     private func reloadRichBlocks() async {
         let docText = editor.draft.text
+        let ns = docText as NSString
+        let fullRange = NSRange(location: 0, length: ns.length)
+        let mayHaveEmbed = ns.range(of: "![[", options: [], range: fullRange).location != NSNotFound
+        let mayHaveQuery = ns.range(of: "```查询", options: [], range: fullRange).location != NSNotFound
+            || ns.range(of: "~~~查询", options: [], range: fullRange).location != NSNotFound
+            || ns.range(of: "```query", options: [.caseInsensitive], range: fullRange).location != NSNotFound
+            || ns.range(of: "~~~query", options: [.caseInsensitive], range: fullRange).location != NSNotFound
+        guard mayHaveEmbed || mayHaveQuery else {
+            if !embeds.isEmpty { embeds = [] }
+            if !queries.isEmpty { queries = [] }
+            return
+        }
         let about = analyze(docText)
         let place = editor.card.place
         let nearDocs = model.docs.filter { $0.place == place }
@@ -327,7 +343,6 @@ struct DocRichBlocksDeck: View {
         }
 
         // 2) ```查询 代码块
-        let ns = docText as NSString
         var outQueries: [(id: Int, source: String, eval: PropQuery.Evaluation)] = []
         let entries = nearDocs.map { PropQuery.DocEntry(path: $0.path, props: $0.props) }
         let todayStr = AppModel.day(.now)

@@ -918,7 +918,7 @@ private struct AddFeedSheet: View {
                     group: groupInput.trimmingCharacters(in: .whitespacesAndNewlines)
                 )
                 model.store.feedStore.addSubscription(sub)
-                _ = try? model.store.feedStore.applyFetchResponse(feedUrl: url.absoluteString, status: reply.status, headers: reply.headers, body: reply.body)
+                _ = model.store.feedStore.applyFetchResponse(feedUrl: url.absoluteString, status: reply.status, headers: reply.headers, body: reply.body)
                 model.store.syncFeedState()
                 dismiss()
                 return
@@ -940,7 +940,7 @@ private struct AddFeedSheet: View {
                     group: groupInput.trimmingCharacters(in: .whitespacesAndNewlines)
                 )
                 model.store.feedStore.addSubscription(sub)
-                _ = try? model.store.feedStore.applyFetchResponse(feedUrl: cand, status: cReply.status, headers: cReply.headers, body: cReply.body)
+                _ = model.store.feedStore.applyFetchResponse(feedUrl: cand, status: cReply.status, headers: cReply.headers, body: cReply.body)
                 model.store.syncFeedState()
                 dismiss()
                 return
@@ -2135,7 +2135,7 @@ extension Store {
             guard let url = URL(string: sub.feedUrl) else { continue }
             let cond = feedStore.conditionalHeaders(for: sub.feedUrl)
             if let reply = try? await library.fetchPublicWebData(url: url, headers: cond) {
-                _ = try? feedStore.applyFetchResponse(
+                _ = feedStore.applyFetchResponse(
                     feedUrl: sub.feedUrl,
                     status: reply.status,
                     headers: reply.headers,
@@ -2143,7 +2143,7 @@ extension Store {
                     now: .now
                 )
             } else {
-                _ = try? feedStore.applyFetchResponse(
+                _ = feedStore.applyFetchResponse(
                     feedUrl: sub.feedUrl,
                     status: 503,
                     headers: [:],

@@ -25,7 +25,11 @@ extension CodeView: CodeSurface {
 
     func begin(_ editor: Editor) {
         self.editor = editor
+        #if os(macOS)
+        syncLayoutDelegate()
+        #else
         layout.delegate = self
+        #endif
         own.delegate = self
         room.lineFragmentPadding = 0
         restyle(CodeStyle(skin: editor.page.skin, scale: editor.zoom, isWrapped: true))
@@ -65,11 +69,17 @@ extension CodeView: CodeSurface {
         guard isRetired, !isEmptied else { return }
         isEmptied = true
         (folds, pending, inked) = (Folds(), nil, 0..<0)
+        marks.clearFlash()
         marks.set([], now: nil, skin: style.skin)
         #if os(macOS)
         held = nil
         strip?.lay([], .clear)
+        for area in trackingAreas { removeTrackingArea(area) }
+        NotificationCenter.default.removeObserver(self)
         #endif
+        own.delegate = nil
+        layout.delegate = nil
+        delegate = nil
         rewrite { $0.setAttributedString(NSAttributedString()) }
     }
 
@@ -134,10 +144,15 @@ extension CodeView: CodeSurface {
     func ink(anew: Bool = false) {
         guard own.length > 0, sight.height > 0, !isComposing else { return }
         if anew { inked = 0..<0 }
-        let glyphs = layout.glyphRange(forBoundingRect: sight.insetBy(dx: 0, dy: -sight.height / 2), in: room), seen = layout.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
+        let probeAt = min(selection.location, own.length - 1)
+        let isLongLine = own.length > 8_000 && raw.lineRange(for: NSRange(location: max(0, probeAt), length: 0)).length > 8_000
+        let lookRect = isLongLine ? sight : sight.insetBy(dx: 0, dy: -sight.height / 2)
+        let glyphs = layout.glyphRange(forBoundingRect: lookRect, in: room), seen = layout.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
         // 平常照整行上，一行十万个字的只管看得见的这一截。
-        let line = raw.lineRange(for: seen), from = max(line.location, seen.location - 2000)
-        let range = NSRange(location: from, length: min(NSMaxRange(line), NSMaxRange(seen) + 2000) - from)
+        let line = raw.lineRange(for: seen)
+        let pad = line.length > 8_000 ? 128 : 2_000
+        let from = max(line.location, seen.location - pad)
+        let range = NSRange(location: from, length: min(NSMaxRange(line), NSMaxRange(seen) + pad) - from)
         guard range.length > 0, range.location < inked.lowerBound || NSMaxRange(range) > inked.upperBound else { return }
         let inks = editor.inks(in: Range(range)!, of: raw).map { (NSIntersectionRange($0, range), $1) }.filter { $0.0.length > 0 }
         paint(inks, in: range)
@@ -179,7 +194,38 @@ extension CodeView: CodeSurface {
 
     /// 光标在的这一行底色深一点。
     func washLine(_ origin: CGPoint, _ width: CGFloat) {
-        guard isFirst, held == nil, selection.length == 0, let box = lineBox(at: selection.location) else { return }
+        guard isFirst, held == nil, selection.length == 0 else { return }
+        let box: CGRect?
+        if raw.length > 4_000 {
+            let place = min(selection.location, raw.length - 1)
+            let line = raw.lineRange(for: NSRange(location: place, length: 0))
+            if line.length > 4_000 {
+                let visible = sight
+                let seenGlyphs = layout.glyphRange(forBoundingRect: visible, in: room)
+                let seenChars = layout.characterRange(forGlyphRange: seenGlyphs, actualGlyphRange: nil)
+                let overlap = NSIntersectionRange(line, seenChars)
+                if overlap.length == 0 {
+                    box = nil
+                } else {
+                    let topY: CGFloat = if line.location < seenChars.location {
+                        visible.minY
+                    } else {
+                        layout.lineFragmentRect(forGlyphAt: layout.glyphIndexForCharacter(at: line.location), effectiveRange: nil).minY
+                    }
+                    let bottomY: CGFloat = if NSMaxRange(line) > NSMaxRange(seenChars) {
+                        visible.maxY
+                    } else {
+                        layout.lineFragmentRect(forGlyphAt: layout.glyphIndexForCharacter(at: max(line.location, NSMaxRange(line) - 1)), effectiveRange: nil).maxY
+                    }
+                    box = bottomY > topY ? CGRect(x: 0, y: topY, width: width, height: bottomY - topY) : nil
+                }
+            } else {
+                box = lineBox(at: selection.location)
+            }
+        } else {
+            box = lineBox(at: selection.location)
+        }
+        guard let box else { return }
         style.skin.platformColor(.sunk).setFill()
         PlatformBezier(rect: CGRect(x: 0, y: box.minY + origin.y, width: width, height: box.height)).fill()
     }

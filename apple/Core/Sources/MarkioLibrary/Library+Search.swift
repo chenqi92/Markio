@@ -36,9 +36,9 @@ extension Library {
     /// 问索引。它坏了会自己重新建，`waiting` 是要等它建好再问一遍。
     func ask<T: Sendable>(waiting: Bool = false, _ work: @escaping @Sendable (Index) throws -> T) async throws -> T {
         let ask = { [index = records.index] in
-            // 查得久也不挡着别人开、存。
+            // 查得久也不挡着别人开、存；专用高优先级读队列避免被后台整库扫描任务挤在全局队列后面。
             try await withCheckedThrowingContinuation { done in
-                DispatchQueue.global(qos: .userInitiated).async { done.resume(with: Result { try work(index) }) }
+                index.readingQueue.async { done.resume(with: Result { try work(index) }) }
             }
         }
         do {
@@ -64,21 +64,45 @@ extension Library {
     /// 只在这几篇里找。先限定再取，别处写得再多也挤不掉。
     package func search(_ query: String, in place: Place.ID? = nil, within ids: Set<DocID>?, limit: Int) async throws -> [Found] {
         let words = query.split(whereSeparator: \.isWhitespace).map { Fold(String($0)) }.filter { !$0.isEmpty }
-        return try await ask { try $0.search(query, in: place, within: ids.map { ids in { ids.contains($0) } }, limit: limit) }.compactMap { hit in
-            guard let card = records.catalog.card(hit.doc) else { return nil }
-            guard let block = hit.block else { return Found(card: card, snippet: card.excerpt, marks: [], range: nil) }
-            let exact = exactMatchRange(in: card, block: block.range, words: words)
-            return Self.found(card, block, at: block.range, wordRange: exact)
+        let hits = try await ask { try $0.search(query, in: place, within: ids.map { ids in { ids.contains($0) } }, limit: limit) }
+        var decodedCache: [DocID: String?] = [:]
+        var out: [Found] = []
+        out.reserveCapacity(hits.count)
+        for hit in hits {
+            guard let card = records.catalog.card(hit.doc) else { continue }
+            guard let block = hit.block else {
+                out.append(Found(card: card, snippet: card.excerpt, marks: [], range: nil))
+                continue
+            }
+            let exact: Range<Int>?
+            if let lead = block.lead,
+               let first = block.marks.min(by: { $0.lowerBound < $1.lowerBound }) {
+                exact = (block.range.lowerBound + lead + first.lowerBound)..<(block.range.lowerBound + lead + first.upperBound)
+            } else {
+                let raw: String?
+                if let cached = decodedCache[card.id] {
+                    raw = cached
+                } else {
+                    let folder = try? self.folder(card.place)
+                    let path = card.path
+                    let loaded: String? = if let folder {
+                        try? await folder.run { try MarkioText.TextCodec.decode($0.read(path)).text }
+                    } else {
+                        nil
+                    }
+                    decodedCache[card.id] = loaded
+                    raw = loaded
+                }
+                exact = raw.flatMap { Self.exactMatchRange(in: $0, block: block.range, words: words) }
+            }
+            out.append(Self.found(card, block, at: block.range, wordRange: exact))
         }
+        return out
     }
 
     /// 把命中的那一段落回到原文里具体那几个字的 UTF-16 区间（跨过 `**` 等行内记号也能对准），不把整段都标亮。
-    private func exactMatchRange(in card: DocCard, block: Range<Int>, words: [Fold]) -> Range<Int>? {
-        guard !words.isEmpty,
-              let folder = try? self.folder(card.place),
-              let data = try? folder.read(card.path),
-              let raw = try? MarkioText.TextCodec.decode(data).text
-        else { return nil }
+    private static func exactMatchRange(in raw: String, block: Range<Int>, words: [Fold]) -> Range<Int>? {
+        guard !words.isEmpty else { return nil }
         let ns = raw as NSString
         let clamped = block.clamped(to: 0..<ns.length)
         guard !clamped.isEmpty else { return nil }

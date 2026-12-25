@@ -19,16 +19,35 @@ struct Fold {
     init(_ text: String) {
         letters.reserveCapacity(text.utf8.count / 3)
         var (at, last) = (0, Script.none)
+        @inline(__always) func accept(_ folded: Unicode.Scalar, _ start: Int, _ end: Int) {
+            let script = Script(folded)
+            if script == .mark { return }
+            if script != last, last != .none { letters.append(Letter(scalar: 0, start: start, end: start)) }
+            if script != .none { letters.append(Letter(scalar: folded.value, start: start, end: end)) }
+            last = script
+        }
         for scalar in text.unicodeScalars {
-            let end = at + (scalar.value > 0xffff ? 2 : 1)
+            let v = scalar.value
+            let end = at + (v > 0xffff ? 2 : 1)
             defer { at = end }
-            for folded in Self.fold(scalar) {
-                let script = Script(folded)
-                // 重音符号跟着前面的字，不打断它。
-                if script == .mark { continue }
-                if script != last, last != .none { letters.append(Letter(scalar: 0, start: at, end: at)) }
-                if script != .none { letters.append(Letter(scalar: folded.value, start: at, end: end)) }
-                last = script
+            if v < 0x80 {
+                let lowered = (v >= 0x41 && v <= 0x5a) ? Unicode.Scalar(v + 32)! : scalar
+                accept(lowered, at, end)
+            } else if (v >= 0x3400 && v <= 0x9fff) || (v >= 0x3041 && v <= 0x3096) || (v >= 0x30a1 && v <= 0x30fa) || (v >= 0xac00 && v <= 0xd7a3) {
+                if last != .dense, last != .none { letters.append(Letter(scalar: 0, start: at, end: at)) }
+                letters.append(Letter(scalar: v, start: at, end: end))
+                last = .dense
+            } else if (v >= 0x3000 && v <= 0x3002) || (v >= 0x3008 && v <= 0x3011) || (v >= 0x2018 && v <= 0x201d) || v == 0x2014 {
+                if last != .none { letters.append(Letter(scalar: 0, start: at, end: at)) }
+                last = .none
+            } else if v >= 0xff01 && v <= 0xff5e {
+                let half = v - 0xfee0
+                let lowered = Unicode.Scalar((half >= 0x41 && half <= 0x5a) ? half + 32 : half)!
+                accept(lowered, at, end)
+            } else {
+                for folded in Self.fold(scalar) {
+                    accept(folded, at, end)
+                }
             }
         }
         if letters.last?.scalar == 0 { letters.removeLast() }
@@ -37,7 +56,44 @@ struct Fold {
     var isEmpty: Bool { letters.isEmpty }
 
     /// 索引里存的样子：词和词用空格隔开。
-    var words: String { tokens(isQuery: false).joined(separator: " ") }
+    var words: String {
+        if letters.isEmpty { return "" }
+        var bytes = [UInt8]()
+        bytes.reserveCapacity(letters.count * 6)
+        @inline(__always) func appendScalar(_ v: UInt32) {
+            if let s = Unicode.Scalar(v) {
+                UTF8.encode(s) { bytes.append($0) }
+            }
+        }
+        @inline(__always) func sep() {
+            if !bytes.isEmpty { bytes.append(0x20) }
+        }
+        letters.withUnsafeBufferPointer { buf in
+            var i = 0
+            let n = buf.count
+            while i < n {
+                if buf[i].scalar == 0 { i += 1; continue }
+                var j = i + 1
+                while j < n && buf[j].scalar != 0 { j += 1 }
+                let firstVal = buf[i].scalar
+                let isDense = Unicode.Scalar(firstVal).map { Script($0) == .dense } ?? false
+                if !isDense {
+                    sep()
+                    let stop = min(j, i + 64)
+                    for k in i..<stop { appendScalar(buf[k].scalar) }
+                } else {
+                    let runLen = j - i
+                    for k in 0..<runLen {
+                        sep()
+                        appendScalar(buf[i + k].scalar)
+                        if k + 1 < runLen { appendScalar(buf[i + k + 1].scalar) }
+                    }
+                }
+                i = j + 1
+            }
+        }
+        return String(decoding: bytes, as: UTF8.self)
+    }
 
     /// 查的时候要连着出现的那几个词，最后一个只要开头对得上。
     var phrase: String { "\"\(tokens(isQuery: true).joined(separator: " "))\" *" }

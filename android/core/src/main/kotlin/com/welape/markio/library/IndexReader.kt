@@ -10,7 +10,7 @@ internal class IndexReader(private val db: Database) {
     /** 命中最多的那一段。只有名字对得上的没有。 */
     class Hit(val doc: DocID, val block: Passage?)
 
-    class Passage(val text: String, val range: Span, val marks: List<Span> = emptyList())
+    class Passage(val text: String, val range: Span, val marks: List<Span> = emptyList(), val lead: Int? = null)
 
     class Mention(val doc: DocID, val target: String, val range: Span, val block: Passage?)
 
@@ -39,14 +39,16 @@ internal class IndexReader(private val db: Database) {
             val count = marks.count { it.isNotEmpty() }
             if (count <= most) continue
             most = count
-            best = Passage(block.text, block.range, marks.flatten())
+            best = Passage(block.text, block.range, marks.flatten(), block.lead)
             if (count == words.size) break
         }
         return best
     }
 
     private fun passages(where: String, vararg values: Any?): List<Passage> =
-        db.rows("SELECT text, start, end FROM blocks $where", *values) { Passage(it.text(0), Span(it.int(1), it.int(2))) }
+        db.rows("SELECT text, start, end, lead FROM blocks $where", *values) {
+            Passage(it.text(0), Span(it.int(1), it.int(2)), emptyList(), if (it.isNull(3)) null else it.int(3))
+        }
 
     /** 索引里的一块。`clean` 是照整篇洗过的，没有要藏的是空的。 */
     class Bit(val text: String, val range: Span, val isHeading: Boolean, val clean: String? = null)
@@ -77,7 +79,7 @@ internal class IndexReader(private val db: Database) {
     }.filterNotNull().map { (mention, label, key) ->
         val range = mention.range
         val block = passages("WHERE doc = ? AND start <= ? AND end >= ? ORDER BY start DESC, seq DESC LIMIT 1", key, range.start, range.end).firstOrNull()
-        val marked = block?.let { Passage(it.text, it.range, Fold(it.text).ranges(Fold(label ?: mention.target)).take(1)) }
+        val marked = block?.let { Passage(it.text, it.range, Fold(it.text).ranges(Fold(label ?: mention.target)).take(1), it.lead) }
         Mention(mention.doc, mention.target, range, marked)
     }
 

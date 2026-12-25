@@ -24,11 +24,26 @@ public static class PageTyping
     ];
 
     private static readonly HashSet<string> SymmetricWrappers = ["*", "_", "~", "`", "=", "$"];
+    private static readonly HashSet<string> AlwaysTriggers =
+    [
+        "\"", "$",
+        "(", ")", "[", "]", "{", "}",
+        "（", "）", "《", "》", "「", "」", "『", "』", "【", "】", "〈", "〉",
+        "“", "”", "‘", "’",
+    ];
+
+    public static bool MayHandleTyping(string input, bool hasSelection, bool smartQuotes)
+    {
+        if (string.IsNullOrEmpty(input) || input.EnumerateRunes().Count() != 1) return false;
+        if (AlwaysTriggers.Contains(input)) return true;
+        if (input == "'") return smartQuotes || hasSelection;
+        return hasSelection && SymmetricWrappers.Contains(input);
+    }
 
     public static Outcome? Type(string input, string text, Span selection, bool smartQuotes = false)
     {
-        if (string.IsNullOrEmpty(input) || input.EnumerateRunes().Count() != 1) return null;
         if (selection.Start < 0 || selection.End > text.Length || selection.Start > selection.End) return null;
+        if (!MayHandleTyping(input, !selection.IsEmpty, smartQuotes)) return null;
 
         var zone = ContextZone(selection.Start, text);
         if (zone == Zone.Forbidden || IsEscapedByBackslash(text, selection.Start)) return null;
@@ -120,10 +135,10 @@ public static class PageTyping
         if (!selection.IsEmpty) return null;
         var caret = selection.Start;
         if (caret <= 0 || caret >= text.Length) return null;
-        if (ContextZone(caret, text) == Zone.Forbidden) return null;
         if (CharBefore(text, caret) is not { } before || CharAfter(text, caret) is not { } after) return null;
-        if (IsEscapedByBackslash(text, caret - before.Length)) return null;
         if (!DeletePairs.Contains(before + after)) return null;
+        if (IsEscapedByBackslash(text, caret - before.Length)) return null;
+        if (ContextZone(caret, text) == Zone.Forbidden) return null;
         return Replace(text, new Span(caret - before.Length, caret + after.Length), "", 0);
     }
 

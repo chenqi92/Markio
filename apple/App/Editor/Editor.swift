@@ -115,8 +115,9 @@ final class Editor: NSObject, Unfinished {
     var isExporting = false
     /// 点开看大图的图片目标。
     var viewingPicture: String?
-    /// 就地编辑链接弹层与插入查询构造器。
+    /// 就地编辑链接弹层、表格行列选择器与插入查询构造器。
     var editingLink: MarkioText.Link?
+    var showsTableGrid = false
     var showsQueryBuilder = false
     /// 桌面上双链悬停 0.4 秒后露出的小预览卡片。
     var hoveredWikiPreview: (title: String, body: String, goal: Goal, spot: CGPoint)?
@@ -211,7 +212,7 @@ final class Editor: NSObject, Unfinished {
     @ObservationIgnored private var filling: Task<Void, Never>?
     /// 正在照 `draft` 说的改，不用再报给它。
     @ObservationIgnored private var isOwn = false
-    @ObservationIgnored private var pending: Pending?
+    @ObservationIgnored var pending: Pending?
     /// 光标在放不下的表格里，那一行露着原文。
     @ObservationIgnored private var openAt = Editor.nowhere
     /// 刚打的字到哪里为止，和正在写的那个 `[[` 在哪里。
@@ -356,10 +357,21 @@ final class Editor: NSObject, Unfinished {
 
     func selectionChanged() {
         guard !isOwn else { return }
+        if kept?.waiting.contains(.page) == true, let sel = surface?.selection {
+            kept?.select = sel
+        }
         noteCaret()
         guard pending != nil else { return repaint() }
         // 输入法取消了，文字变了却没有再来说一声。等系统把手头的事做完再收。
         Task { if pending != nil { textChanged() } }
+    }
+
+    func codeSelectionChanged() {
+        guard !isOwn else { return }
+        if kept?.waiting.contains(.code) == true, let sel = code?.selection {
+            kept?.select = sel
+        }
+        noteCaret()
     }
 
     /// 改了名、挪了位置。

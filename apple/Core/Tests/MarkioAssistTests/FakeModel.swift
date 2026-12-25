@@ -57,7 +57,17 @@ final class FakeModel: @unchecked Sendable {
         Thread.detachNewThread { [weak self] in
             while true {
                 let client = accept(socket, nil, nil)
-                guard client >= 0, let own = self else { return }
+                if client < 0 {
+                    let err = errno
+                    if err == EINTR || err == ECONNABORTED {
+                        if self?.lock.withLock({ self?.isShut ?? true }) == false { continue }
+                    }
+                    return
+                }
+                guard let own = self else {
+                    close(client)
+                    return
+                }
                 #if canImport(Darwin)
                 var yes: Int32 = 1
                 setsockopt(client, SOL_SOCKET, SO_NOSIGPIPE, &yes, socklen_t(MemoryLayout<Int32>.size))
@@ -141,7 +151,14 @@ final class FakeModel: @unchecked Sendable {
             open += 1
             return (reply, all.count - 1)
         }
-        defer { lock.withLock { open -= 1 } }
+        var countedOpen = true
+        func markClosed() {
+            if countedOpen {
+                countedOpen = false
+                lock.withLock { open -= 1 }
+            }
+        }
+        defer { markClosed() }
         let answer = reply(request, at)
         let head = "HTTP/1.1 \(answer.status) X\r\n" + answer.headers.map { "\($0): \($1)\r\n" }.joined() + "transfer-encoding: chunked\r\nconnection: close\r\n\r\n"
         guard Self.write(Data(head.utf8), client) else { return }
@@ -150,10 +167,29 @@ final class FakeModel: @unchecked Sendable {
             guard Self.write(Data("\(String(chunk.count, radix: 16))\r\n".utf8) + chunk + Data("\r\n".utf8), client) else { return }
         }
         // 挂着，直到对面先走。
-        if answer.hangs { 
+        if answer.hangs {
             var byte: UInt8 = 0
-            while recv(client, &byte, 1, 0) > 0 {}
-        } else { _ = Self.write(Data("0\r\n\r\n".utf8), client) }
+            while true {
+                let n = recv(client, &byte, 1, 0)
+                if n > 0 { continue }
+                if n < 0 && errno == EINTR { continue }
+                break
+            }
+        } else {
+            _ = Self.write(Data("0\r\n\r\n".utf8), client)
+            markClosed()
+            // 先半关写端发 FIN，等对端读完 4xx/5xx 响应再 close，避免回环套接字触发 TCP RST。
+            _ = shutdown(client, Int32(SHUT_WR))
+            var timeout = timeval(tv_sec: 0, tv_usec: 200_000)
+            _ = setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+            var drain = [UInt8](repeating: 0, count: 512)
+            while true {
+                let n = recv(client, &drain, drain.count, 0)
+                if n > 0 { continue }
+                if n < 0 && errno == EINTR { continue }
+                break
+            }
+        }
     }
 
     private static func write(_ data: Data, _ client: Int32) -> Bool {
@@ -165,6 +201,7 @@ final class FakeModel: @unchecked Sendable {
                 #else
                 let sent = send(client, bytes.baseAddress! + at, bytes.count - at, Int32(MSG_NOSIGNAL))
                 #endif
+                if sent < 0 && errno == EINTR { continue }
                 if sent <= 0 { return false }
                 at += sent
             }
@@ -175,9 +212,12 @@ final class FakeModel: @unchecked Sendable {
     private static func read(_ client: Int32) -> Seen? {
         var (all, chunk) = (Data(), [UInt8](repeating: 0, count: 65_536))
         func more() -> Bool {
-            let got = recv(client, &chunk, chunk.count, 0)
-            if got > 0 { all.append(contentsOf: chunk[..<got]) }
-            return got > 0
+            while true {
+                let got = recv(client, &chunk, chunk.count, 0)
+                if got < 0 && errno == EINTR { continue }
+                if got > 0 { all.append(contentsOf: chunk[..<got]) }
+                return got > 0
+            }
         }
         let end = Data("\r\n\r\n".utf8)
         while all.range(of: end) == nil { if !more() { return nil } }

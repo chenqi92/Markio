@@ -11,7 +11,7 @@ internal sealed partial class SearchIndex(string file) : IDisposable
     public sealed record Entry(Shelf.Row Row, Reading Reading);
 
     /// <summary>改了切词的办法、什么算密钥，或者下面的结构，就要加一。</summary>
-    private const int Layout = 4;
+    private const int Layout = 5;
 
     /// <summary>
     /// 全文索引不另存一份原文，删的时候要交回当初写进去的字，所以 docs.names 和 blocks.text 要留着。sent 是照整篇洗过的，和 text 一样的空着。
@@ -19,7 +19,7 @@ internal sealed partial class SearchIndex(string file) : IDisposable
     private const string Schema = """
         CREATE TABLE docs (key INTEGER PRIMARY KEY, doc TEXT UNIQUE, place TEXT, state TEXT, names TEXT);
         CREATE INDEX docs_place ON docs (place);
-        CREATE TABLE blocks (doc INTEGER, seq INTEGER, start INTEGER, end INTEGER, text TEXT, sent TEXT);
+        CREATE TABLE blocks (doc INTEGER, seq INTEGER, start INTEGER, end INTEGER, text TEXT, sent TEXT, lead INTEGER);
         CREATE INDEX blocks_doc ON blocks (doc, seq);
         CREATE TABLE links (doc INTEGER, tail TEXT, target TEXT, label TEXT, start INTEGER, end INTEGER);
         CREATE INDEX links_doc ON links (doc);
@@ -154,7 +154,7 @@ internal sealed partial class SearchIndex(string file) : IDisposable
         db.Run("INSERT INTO words (rowid, names, body) VALUES (?1, ?2, ?3)", key, names, Body(reading.Blocks.Select(block => block.Text)));
         foreach (var (seq, block) in reading.Blocks.Index())
         {
-            db.Run("INSERT INTO blocks VALUES (?1, ?2, ?3, ?4, ?5, ?6)", key, seq, block.Range.Start, block.Range.End, block.Text, reading.Sent.GetValueOrDefault(seq));
+            db.Run("INSERT INTO blocks VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)", key, seq, block.Range.Start, block.Range.End, block.Text, reading.Sent.GetValueOrDefault(seq), reading.Leads.TryGetValue(seq, out var lead) ? lead : null);
         }
         foreach (var link in reading.Links)
         {

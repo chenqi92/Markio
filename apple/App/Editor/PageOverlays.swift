@@ -355,16 +355,57 @@ struct PageBlockChromeOverlay: View {
             currentTableBox = nil
             return
         }
-        let blocks = analyze(editor.draft.text).blocks
-        if let block = blocks.first(where: { place >= $0.range.lowerBound && place <= $0.range.upperBound }) {
-            currentBlockOffset = block.range.lowerBound
+        let text = editor.draft.text
+        let ns = text as NSString
+        let totalLen = ns.length
+        guard place >= 0, place <= totalLen else {
+            currentBlockBox = nil
+            currentTableBox = nil
+            return
+        }
+        // 大文档只截取光标附近的局部段落窗口分析，绝不在每次按键时扫整兆正文。
+        let windowStart: Int
+        let sliceText: String
+        if totalLen <= 32_768 {
+            windowStart = 0
+            sliceText = text
+        } else {
+            var from = max(0, place - 8_192)
+            if from > 0 {
+                let backSearch = ns.range(of: "\n\n", options: .backwards, range: NSRange(location: from, length: place - from))
+                if backSearch.location != NSNotFound {
+                    from = backSearch.location + backSearch.length
+                } else {
+                    from = ns.lineRange(for: NSRange(location: from, length: 0)).location
+                }
+            }
+            var to = min(totalLen, place + 8_192)
+            if to < totalLen {
+                let fwdSearch = ns.range(of: "\n\n", options: [], range: NSRange(location: place, length: to - place))
+                if fwdSearch.location != NSNotFound {
+                    to = fwdSearch.location
+                } else {
+                    let lr = ns.lineRange(for: NSRange(location: to, length: 0))
+                    to = lr.location + lr.length
+                }
+            }
+            if from > place { from = place }
+            if to < place { to = place }
+            windowStart = from
+            sliceText = ns.substring(with: NSRange(location: from, length: to - from))
+        }
+        let localPlace = place - windowStart
+        let blocks = analyze(sliceText).blocks
+        if let block = blocks.first(where: { localPlace >= $0.range.lowerBound && localPlace <= $0.range.upperBound }) {
+            let globalRange = (windowStart + block.range.lowerBound)..<(windowStart + block.range.upperBound)
+            currentBlockOffset = globalRange.lowerBound
             currentBlockKind = block.kind
-            currentBlockBox = editor.surface?.box(of: block.range)
+            currentBlockBox = editor.surface?.box(of: globalRange)
             currentTableBox = block.kind == .table ? currentBlockBox : nil
         } else {
             currentBlockOffset = place
             currentBlockKind = nil
-            currentBlockBox = editor.surface?.box(of: place..<min(editor.draft.text.utf16.count, place + 1))
+            currentBlockBox = editor.surface?.box(of: place..<min(totalLen, place + 1))
             currentTableBox = nil
         }
     }

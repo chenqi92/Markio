@@ -26,7 +26,6 @@ struct ShelfScreen: View {
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
                 Button("今天", systemImage: "calendar") { showsCalendar.toggle() }
-                    .popover(isPresented: $showsCalendar) { MonthlyCalendarPopover().environment(model) }
                 Button(showsTimeline ? "书架" : "时间线", systemImage: showsTimeline ? "books.vertical" : "calendar.day.timeline.left") {
                     Motion.run(Motion.list) { showsTimeline.toggle() }
                 }
@@ -73,6 +72,7 @@ struct ShelfScreen: View {
                 }
             }
         }
+        .sheet(isPresented: $showsCalendar) { MonthlyCalendarPopover().environment(model) }
         .sheet(item: $clash) { ClashScreen(copy: $0) }
     }
 

@@ -65,7 +65,6 @@ struct FormatTools: ToolbarContent {
     let editor: Editor
     let room: CGFloat
     let addPicture: () -> Void
-    @State private var showsTableGrid = false
 
     private static let items = FormatItem.words + FormatItem.blocks + FormatItem.inserts
 
@@ -75,14 +74,8 @@ struct FormatTools: ToolbarContent {
             Menu("标题", systemImage: "textformat.size") { ForEach(FormatItem.heading) { button($0) } }.menuIndicator(.hidden).help("标题").disabled(isOff)
             ForEach(Self.items.prefix(fits)) { item in
                 if item.name == "表格" {
-                    Button(item.name, systemImage: item.symbol) { showsTableGrid = true }
+                    Button(item.name, systemImage: item.symbol) { editor.showsTableGrid = true }
                         .help(item.name).disabled(isOff)
-                        .popover(isPresented: $showsTableGrid) {
-                            TableGridPicker { r, c in
-                                showsTableGrid = false
-                                editor.insertNewTable(rows: r, columns: c)
-                            }
-                        }
                 } else {
                     button(item)
                 }

@@ -26,14 +26,14 @@ final class Index: @unchecked Sendable {
     }
 
     /// 切词、分段的规则变了就加一，旧的扔掉重来。
-    private static let layout = 3
+    private static let layout = 4
 
     /// 全文索引不另存一份原文，删的时候要交回当初写进去的字，所以 `docs.names` 和 `blocks.text` 要留着。
     /// `blocks.clean` 是洗过的那一份，和原文一样的是空的。
     private static let schema = """
     CREATE TABLE docs (key INTEGER PRIMARY KEY, doc TEXT UNIQUE, place TEXT, state TEXT, names TEXT);
     CREATE INDEX docs_place ON docs (place);
-    CREATE TABLE blocks (doc INTEGER, seq INTEGER, kind TEXT, start INTEGER, end INTEGER, text TEXT, clean TEXT);
+    CREATE TABLE blocks (doc INTEGER, seq INTEGER, kind TEXT, start INTEGER, end INTEGER, text TEXT, clean TEXT, lead INTEGER);
     CREATE INDEX blocks_doc ON blocks (doc, seq);
     CREATE TABLE passages (doc INTEGER, title TEXT, section TEXT, first INTEGER, last INTEGER, start INTEGER, end INTEGER, size INTEGER);
     CREATE INDEX passages_doc ON passages (doc);
@@ -48,6 +48,7 @@ final class Index: @unchecked Sendable {
     """
 
     private let url: URL
+    let readingQueue = DispatchQueue(label: "markio.index.read", qos: .userInteractive)
     private let lock = NSLock()
     private var ends: Ends?
     private var resets = 0
@@ -113,14 +114,28 @@ final class Index: @unchecked Sendable {
         try db.run("INSERT INTO docs (key, doc, place, state, names) VALUES (?, ?, ?, ?, ?)", old, row.id, row.place, row.state, names)
         let key = old ?? db.lastID
         try db.run("INSERT INTO words (rowid, names, body) VALUES (?, ?, ?)", key, names, Self.body(reading.blocks.map(\.text)))
-        for (seq, block) in reading.blocks.enumerated() {
-            try db.run("INSERT INTO blocks VALUES (?, ?, ?, ?, ?, ?, ?)", key, seq, block.kind.rawValue, block.range.lowerBound, block.range.upperBound, block.text, reading.cleans[seq])
+        if !reading.blocks.isEmpty {
+            try db.batch("INSERT INTO blocks VALUES (?, ?, ?, ?, ?, ?, ?, ?)") { step in
+                for (seq, block) in reading.blocks.enumerated() {
+                    let leadValue: (any Storable)? = reading.leads[seq]
+                    try step([key, seq, block.kind.rawValue, block.range.lowerBound, block.range.upperBound, block.text, reading.cleans[seq], leadValue])
+                }
+            }
         }
-        for one in reading.passages(title: row.title ?? Paths.stem(row.path)) {
-            try db.run("INSERT INTO passages VALUES (?, ?, ?, ?, ?, ?, ?, ?)", key, one.about.title, one.about.section, one.blocks.lowerBound, one.blocks.upperBound, one.range.lowerBound, one.range.upperBound, one.about.length)
+        let allPassages = reading.passages(title: row.title ?? Paths.stem(row.path))
+        if !allPassages.isEmpty {
+            try db.batch("INSERT INTO passages VALUES (?, ?, ?, ?, ?, ?, ?, ?)") { step in
+                for one in allPassages {
+                    try step([key, one.about.title, one.about.section, one.blocks.lowerBound, one.blocks.upperBound, one.range.lowerBound, one.range.upperBound, one.about.length])
+                }
+            }
         }
-        for link in reading.links {
-            try db.run("INSERT INTO links VALUES (?, ?, ?, ?, ?, ?)", key, Self.tail(link.target), link.target, link.label, link.range.lowerBound, link.range.upperBound)
+        if !reading.links.isEmpty {
+            try db.batch("INSERT INTO links VALUES (?, ?, ?, ?, ?, ?)") { step in
+                for link in reading.links {
+                    try step([key, Self.tail(link.target), link.target, link.label, link.range.lowerBound, link.range.upperBound])
+                }
+            }
         }
         for tag in reading.tags {
             // `工作/周报` 也算 `工作`。
@@ -130,7 +145,11 @@ final class Index: @unchecked Sendable {
                 try db.run("INSERT OR IGNORE INTO tags VALUES (?, ?, ?)", key, Self.tagKey(name), name)
             }
         }
-        for todo in reading.todos { try db.run("INSERT INTO todos VALUES (?, ?, ?)", key, todo.mark, todo.text) }
+        if !reading.todos.isEmpty {
+            try db.batch("INSERT INTO todos VALUES (?, ?, ?)") { step in
+                for todo in reading.todos { try step([key, todo.mark, todo.text]) }
+            }
+        }
     }
 
     func remove(_ ids: [DocID]) throws {
@@ -173,6 +192,7 @@ final class Index: @unchecked Sendable {
         var text: String
         var marks: [Range<Int>] = []
         var range: Range<Int>
+        var lead: Int? = nil
     }
 
     /// 空格隔开的几个词都要有。名字对得上的排在前面。`scope` 是只要这几篇里的。
@@ -198,19 +218,18 @@ final class Index: @unchecked Sendable {
 
     private func best(of words: [Fold], in key: Int, _ db: Database) throws -> Passage? {
         var best: (count: Int, block: Passage)?
-        for block in try passages(of: key, db) {
-            let folded = Fold(block.text)
+        try db.scan("SELECT text, start, end, lead FROM blocks WHERE doc = ? ORDER BY seq", key) { row in
+            let text = row.text(0)
+            let folded = Fold(text)
             let marks = words.map(folded.ranges)
             let count = marks.count { !$0.isEmpty }
-            guard count > best?.count ?? 0 else { continue }
-            best = (count, Passage(text: block.text, marks: marks.flatMap(\.self), range: block.range))
-            if count == words.count { break }
+            if count > best?.count ?? 0 {
+                best = (count, Passage(text: text, marks: marks.flatMap(\.self), range: row.int(1)..<row.int(2), lead: row.maybeInt(3)))
+                if count == words.count { return false }
+            }
+            return true
         }
         return best?.block
-    }
-
-    private func passages(of key: Int, _ db: Database) throws -> [Passage] {
-        try db.rows("SELECT text, start, end FROM blocks WHERE doc = ? ORDER BY seq", key) { Passage(text: $0.text(0), range: $0.int(1)..<$0.int(2)) }
     }
 
     /// 问一句话，几段里有答案。

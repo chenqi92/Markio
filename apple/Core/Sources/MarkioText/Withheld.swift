@@ -21,6 +21,7 @@ public enum Withheld {
     }
 
     private struct Rule: @unchecked Sendable {
+        let name: String
         let pattern: NSRegularExpression
         let hide: Int
         let digit: Int, upper: Int, lower: Int
@@ -32,20 +33,70 @@ public enum Withheld {
     private static let columns = all.columns.map { $0.lowercased() }
     private static let rules = all.rules.map { one in
         Rule(
+            name: one.name,
             pattern: try! NSRegularExpression(pattern: one.pattern), hide: one.hide, digit: one.needs?["digit"] ?? 0, upper: one.needs?["upper"] ?? 0, lower: one.needs?["lower"] ?? 0,
             stop: Set((one.stop ?? "").utf16))
     }
+
+    private static let spokenSecretWords = ["密码", "口令", "密钥", "秘钥", "令牌", "授权码", "助记词", "恢复码"]
 
     /// 从前往后，互不重叠。
     public static func holes(in text: String) -> [Hole] { holes(in: text, Array(text.utf16), nil, canStop: true) }
 
     /// `about` 是已经看过的结构，省得再看一遍。`canStop` 是正要发出去：叫停了就当整篇都不能发，不会漏出去。建索引、存对话的要存下来，不能照叫停的算。
     package static func holes(in text: String, _ units: [UInt16], _ about: Analysis?, canStop: Bool) -> [Hole] {
-        var found = accounts(text, units, about) + columned(units)
+        // 一次线性扫过 UTF-16 缓冲，收集零漏报的前置特征，省去无密钥大文档在调试模式下的正则全篇回溯。
+        var hasDigit = false, hasPipe = false, hasEquals = false, hasAssign = false
+        var maxAsciiRun = 0
+        units.withUnsafeBufferPointer { buf in
+            var run = 0
+            for i in 0..<buf.count {
+                let u = buf[i]
+                if u >= 0x21 && u <= 0x7E {
+                    run &+= 1
+                    if run > maxAsciiRun { maxAsciiRun = run }
+                    if u >= 48 && u <= 57 { hasDigit = true }
+                    else if u == 124 { hasPipe = true }
+                    else if u == 61 { hasEquals = true; hasAssign = true }
+                    else if u == 58 { hasAssign = true }
+                } else {
+                    run = 0
+                    if u == 0xFF1A || u == 0xFF1D { hasAssign = true }
+                }
+            }
+        }
         // 从数组造的那一份，数位置不用从头数，长的一篇快得多。
         let own = String(utf16CodeUnits: units, count: units.count)
-        let hasDigit = units.contains { 48...57 ~= $0 }
+        let ns = own as NSString
+        let fullNSRange = NSRange(location: 0, length: units.count)
+        var found = accounts(text, units, about)
+        if hasPipe, columns.contains(where: { ns.range(of: $0, options: .caseInsensitive, range: fullNSRange).location != NSNotFound }) {
+            found += columned(units)
+        }
         for rule in rules where rule.digit == 0 || hasDigit {
+            switch rule.name {
+            case "私钥":
+                if ns.range(of: "PRIVATE KEY", options: [], range: fullNSRange).location == NSNotFound { continue }
+            case "看开头就认得":
+                if maxAsciiRun < 15 { continue }
+            case "网址里的密码":
+                if ns.range(of: "://", options: [], range: fullNSRange).location == NSNotFound { continue }
+            case "网址里的钥匙":
+                if !hasEquals { continue }
+            case "写明了是密码", "可能是密码":
+                if !hasAssign { continue }
+            case "请求头":
+                if ns.range(of: "bearer", options: .caseInsensitive, range: fullNSRange).location == NSNotFound,
+                   ns.range(of: "basic", options: .caseInsensitive, range: fullNSRange).location == NSNotFound { continue }
+            case "说出来的密码":
+                if !spokenSecretWords.contains(where: { ns.range(of: $0, options: [], range: fullNSRange).location != NSNotFound }) { continue }
+            case "表格里左右挨着的":
+                if !hasPipe { continue }
+            case "大小写和数字混着的一长串":
+                if maxAsciiRun < 32 { continue }
+            default:
+                break
+            }
             let (places, broken) = places(rule.pattern, hide: rule.hide, in: own, units.count, canStop: canStop)
             if canStop, Task.isCancelled { return units.isEmpty ? [] : [Hole(range: 0..<units.count, isAccount: false)] }
             if let broken, broken < units.count { found.append(Hole(range: broken..<units.count, isAccount: false)) }
@@ -78,7 +129,8 @@ public enum Withheld {
     /// 认出来的几处。`broken` 是认到这里地方用完了，后面有没有说不准：从这里往后都不发，宁可多藏，也不漏。
     static func places(_ pattern: NSRegularExpression, hide: Int, in text: String, _ count: Int, canStop: Bool = false) -> (places: [Range<Int>], broken: Int?) {
         var (out, last, broken) = ([Range<Int>](), 0, Int?.none)
-        pattern.enumerateMatches(in: text, options: [.reportProgress, .reportCompletion], range: NSRange(location: 0, length: count)) { match, flags, stop in
+        let opts: NSRegularExpression.MatchingOptions = canStop ? [.reportProgress, .reportCompletion] : [.reportCompletion]
+        pattern.enumerateMatches(in: text, options: opts, range: NSRange(location: 0, length: count)) { match, flags, stop in
             if canStop, Task.isCancelled { stop.pointee = true } else if let match {
                 last = NSMaxRange(match.range)
                 let at = match.range(at: hide)

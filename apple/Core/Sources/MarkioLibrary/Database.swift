@@ -156,7 +156,52 @@ final class Database: @unchecked Sendable {
         }
     }
 
+    /// 同一条写入语句连跑几千几万遍时只准备和加锁一次，省去调试态逐行拆箱与字典查找。
+    func batch(_ sql: String, _ feed: ((_ step: ([(any Storable)?]) throws -> Void) throws -> Void)) throws {
+        _ = try healing {
+            if depth == 0 { commits += 1 }
+            try lock.withLock {
+                let statement = try prepare(sql)
+                defer {
+                    sqlite3_reset(statement)
+                    sqlite3_clear_bindings(statement)
+                }
+                try feed { values in
+                    sqlite3_reset(statement)
+                    sqlite3_clear_bindings(statement)
+                    for (at, value) in values.enumerated() { value?.bind(to: statement, at: Int32(at + 1)) }
+                    let code = sqlite3_step(statement)
+                    guard code == SQLITE_DONE || code == SQLITE_ROW else { throw failure(code) }
+                }
+            }
+        }
+    }
+
     func rows<T>(_ sql: String, _ values: (any Storable)?..., map: (Row) throws -> T) throws -> [T] { try healing { try all(sql, values, map) } }
+
+    /// 按行流式读，返回 `false` 立即停在当前行，省去把整篇剩余段落全解出来。
+    func scan(_ sql: String, _ values: (any Storable)?..., body: (Row) throws -> Bool) throws {
+        try healing {
+            try lock.withLock {
+                let statement = try prepare(sql)
+                defer {
+                    sqlite3_reset(statement)
+                    sqlite3_clear_bindings(statement)
+                }
+                for (at, value) in values.enumerated() { value?.bind(to: statement, at: Int32(at + 1)) }
+                while true {
+                    switch sqlite3_step(statement) {
+                    case SQLITE_ROW:
+                        if try !body(Row(statement: statement)) { return }
+                    case SQLITE_DONE:
+                        return
+                    case let code:
+                        throw failure(code)
+                    }
+                }
+            }
+        }
+    }
 
     var lastID: Int { lock.withLock { Int(sqlite3_last_insert_rowid(handle)) } }
 
@@ -251,6 +296,7 @@ final class Database: @unchecked Sendable {
             return String(decoding: UnsafeBufferPointer(start: bytes, count: Int(sqlite3_column_bytes(statement, at))), as: UTF8.self)
         }
         func isNull(_ at: Int32) -> Bool { sqlite3_column_type(statement, at) == SQLITE_NULL }
+        func maybeInt(_ at: Int32) -> Int? { isNull(at) ? nil : int(at) }
         func date(_ at: Int32) -> Date? { isNull(at) ? nil : Date(timeIntervalSinceReferenceDate: real(at)) }
         func maybe(_ at: Int32) -> String? { isNull(at) ? nil : text(at) }
         func data(_ at: Int32) -> Data {

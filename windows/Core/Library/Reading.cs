@@ -39,6 +39,8 @@ internal sealed class Reading
 
     /// <summary>有密钥的那几块洗过以后的样子，照 <see cref="Blocks"/> 里的第几块记。</summary>
     public Dictionary<int, string> Sent { get; } = [];
+    /// <summary>正文未剥离行内记号时，<c>Block.Text</c> 在 <c>raw[Block.Range]</c> 里的起始偏移。</summary>
+    public Dictionary<int, int> Leads { get; } = [];
     public List<Mention> Links { get; } = [];
     public List<string> Tags { get; } = [];
     public List<Chore> Todos { get; } = [];
@@ -72,7 +74,12 @@ internal sealed class Reading
         }
         foreach (var block in about.Blocks)
         {
-            if (block.Kind != BlockKind.Credential && block.Text.Length > 0) Blocks.Add(block);
+            if (block.Kind != BlockKind.Credential && block.Text.Length > 0)
+            {
+                var idx = Blocks.Count;
+                Blocks.Add(block);
+                if (VerbatimLead(text, block) is { } lead) Leads[idx] = lead;
+            }
         }
         foreach (var link in about.Links)
         {
@@ -92,6 +99,27 @@ internal sealed class Reading
     /// <summary>原文里的这一段洗过以后去掉标记的字。没有要藏的就是空的。</summary>
     private static string? Washed(string text, Span range, IReadOnlyList<Hole> holes) =>
         Holes.Near(holes, range) < 0 ? null : string.Join('\n', Analysis.Analyze(Cleaned.Of(text, range, holes).Text).Blocks.Where(block => block.Kind != BlockKind.Credential && block.Text.Length > 0).Select(block => block.Text));
+
+    private static int? VerbatimLead(string raw, Block block)
+    {
+        if (block.Id is not null) return null;
+        var (start, end) = (block.Range.Start, block.Range.End);
+        if (start < 0 || end > raw.Length || end < start) return null;
+        var lead = (end - start) - block.Text.Length;
+        if (lead < 0) return null;
+        for (var i = start; i < start + lead; i++)
+        {
+            if (!IsBlockPrefixChar(raw[i])) return null;
+        }
+        return raw.AsSpan(start + lead, block.Text.Length).SequenceEqual(block.Text.AsSpan()) ? lead : null;
+    }
+
+    private static bool IsBlockPrefixChar(char ch) => ch switch
+    {
+        ' ' or '\t' or '#' or '-' or '*' or '+' or '>' or '.' or ')' or '[' or ']' or 'x' or 'X' => true,
+        >= '0' and <= '9' => true,
+        _ => false,
+    };
 
     /// <summary>原文里的这一段发出去是什么字。没有要藏的就是空的。</summary>
     public static string? Washed(string text, Span range) => Washed(text, range, Holes.In(text));

@@ -601,6 +601,9 @@ final class Talk {
     }
 
     func load(_ id: UUID) async {
+        for talk in store.talks.allObjects where talk !== self {
+            _ = await talk.filing?.value
+        }
         guard id != chat.id, let old = await mind.chats.open(id) else { return }
         leave()
         coming = nil

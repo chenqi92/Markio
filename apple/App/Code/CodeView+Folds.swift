@@ -123,6 +123,9 @@ extension CodeView {
 
     /// 这几段重新排：藏起来的露出来，或者反过来。
     private func renew(_ ranges: [Range<Int>]) {
+        #if os(macOS)
+        syncLayoutDelegate()
+        #endif
         for range in ranges {
             let range = NSRange(range.clamped(to: 0..<own.length))
             layout.invalidateGlyphs(forCharacterRange: range, changeInLength: 0, actualCharacterRange: nil)
@@ -214,7 +217,7 @@ extension CodeView {
     }
 
     func drawPills(_ origin: CGPoint) {
-        guard let seen = seenRange, !folds.veils.isEmpty else { return }
+        guard !folds.veils.isEmpty, let seen = seenRange else { return }
         for range in folds.veils where range.upperBound >= seen.lowerBound && range.lowerBound <= seen.upperBound {
             guard let box = pill(for: range)?.offsetBy(dx: origin.x, dy: origin.y) else { continue }
             style.skin.platformColor(.wash).setFill()

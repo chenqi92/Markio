@@ -38,6 +38,9 @@ internal class Reading(data: ByteArray) {
     /** 里面有不能发的那几块，照整篇洗过的样子。只看这一块认不出来：前面的“密码”、表头都在别的块里。 */
     var clean: Map<Int, String> = emptyMap()
         private set
+    /** 正文未剥离行内记号时，`block.text` 在 `raw[block.range]` 里的起始偏移，供搜索零读盘精准定位。 */
+    var leads: Map<Int, Int> = emptyMap()
+        private set
     var links: List<Mention> = emptyList()
         private set
     var tags: List<String> = emptyList()
@@ -70,6 +73,11 @@ internal class Reading(data: ByteArray) {
             }
         }
         blocks = about.blocks.filter { it.kind != Block.Kind.CREDENTIAL && it.text.isNotEmpty() }
+        val leadMap = HashMap<Int, Int>(blocks.size)
+        blocks.forEachIndexed { idx, block ->
+            verbatimLead(text, block)?.let { leadMap[idx] = it }
+        }
+        leads = leadMap
         val whole = Cleaned.Whole(text)
         clean = blocks.withIndex().filter { whole.hides(it.value.range) }.associate { it.index to whole.cut(it.value.range).text }
         links = about.links.filter { !it.isExternal && it.target.isNotEmpty() }.map { Mention(it.target, it.label, it.range) }
@@ -107,6 +115,25 @@ internal class Reading(data: ByteArray) {
         const val MOST_BYTES = 8 shl 20
         private const val LONGEST = 160
         private const val STOPS = "。！？!?；;"
+
+        private fun verbatimLead(raw: String, block: Block): Int? {
+            if (block.id != null) return null
+            val start = block.range.start
+            val end = block.range.end
+            if (start < 0 || end > raw.length || end < start) return null
+            val lead = (end - start) - block.text.length
+            if (lead < 0) return null
+            for (i in start until (start + lead)) {
+                if (!isBlockPrefixChar(raw[i])) return null
+            }
+            return if (raw.regionMatches(start + lead, block.text, 0, block.text.length)) lead else null
+        }
+
+        private fun isBlockPrefixChar(ch: Char): Boolean = when (ch) {
+            ' ', '\t', '#', '-', '*', '+', '>', '.', ')', '[', ']', 'x', 'X' -> true
+            in '0'..'9' -> true
+            else -> false
+        }
 
         /** 没起名字时拿什么当名字：标题，没有就是第一行的头一句。 */
         fun opener(text: String): String? {

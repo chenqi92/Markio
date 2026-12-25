@@ -24,6 +24,8 @@ struct Reading: Sendable {
     var blocks: [Block] = []
     /// 里面有密钥的那几块，洗过是什么样。发出去只用这一份。照整篇认的：光看一段，认不出是密钥。
     var cleans: [Int: String] = [:]
+    /// 未剥离行内记号时，`block.text` 在 `raw[block.range]` 里的起始 UTF-16 偏移，供搜索零读盘精准定位。
+    var leads: [Int: Int] = [:]
     /// 每一节的标题，`Block.section` 是第几个。
     var sections: [String] = []
     var links: [Mention] = []
@@ -39,7 +41,8 @@ struct Reading: Sendable {
     private mutating func take(_ text: String) {
         let about = analyze(text)
         title = about.title.flatMap { $0.allSatisfy(\.isWhitespace) ? nil : $0 }
-        words = text.count { !$0.isWhitespace }
+        let units = Array(text.utf16)
+        words = Self.fastWordCount(text, units: units)
         aliases = about.front?.aliases ?? []
         if let front = about.front {
             var dict: [String: FrontMatter.Value] = [:]
@@ -53,7 +56,12 @@ struct Reading: Sendable {
             else if case .raw(let c)? = dict["color"] { color = DocColor(tag: c) }
         }
         blocks = about.blocks.filter { $0.kind != .credential && !$0.text.isEmpty }
-        clean(text, about)
+        for (idx, block) in blocks.enumerated() {
+            if let lead = Self.verbatimLead(units: units, block: block) {
+                leads[idx] = lead
+            }
+        }
+        clean(text, units: units, about)
         sections = about.headings.map(\.text)
         links = about.links.filter { !$0.isExternal && !$0.target.isEmpty }.map { Mention(target: $0.target, label: $0.label, range: $0.range) }
         tags = about.tags.map(\.name)
@@ -61,8 +69,52 @@ struct Reading: Sendable {
         excerpt = opening()
     }
 
-    private mutating func clean(_ text: String, _ about: Analysis) {
-        let units = Array(text.utf16), holes = Withheld.holes(in: text, units, about, canStop: false)
+    private static func verbatimLead(units: [UInt16], block: Block) -> Int? {
+        if block.id != nil { return nil }
+        let start = block.range.lowerBound, end = block.range.upperBound
+        guard start >= 0, end <= units.count, end >= start else { return nil }
+        let textUnits = Array(block.text.utf16)
+        let lead = (end - start) - textUnits.count
+        guard lead >= 0 else { return nil }
+        for i in start..<(start + lead) {
+            if !isBlockPrefixChar(units[i]) { return nil }
+        }
+        return units[(start + lead)..<end].elementsEqual(textUnits) ? lead : nil
+    }
+
+    @inline(__always) private static func isBlockPrefixChar(_ u: UInt16) -> Bool {
+        switch u {
+        case 0x20, 0x09, 0x23, 0x2D, 0x2A, 0x2B, 0x3E, 0x2E, 0x29, 0x5B, 0x5D, 0x78, 0x58, 0x30...0x39:
+            return true
+        default:
+            return false
+        }
+    }
+
+    private static func fastWordCount(_ text: String, units: [UInt16]) -> Int {
+        let fast = units.withUnsafeBufferPointer { buf -> Int? in
+            var c = 0
+            for i in 0..<buf.count {
+                let u = buf[i]
+                if u <= 0x007F {
+                    if u != 0x20 && u != 0x0A && u != 0x0D && u != 0x09 && u != 0x0B && u != 0x0C {
+                        c &+= 1
+                    }
+                } else if (u >= 0x3001 && u <= 0x9FFF) || (u >= 0xFF01 && u <= 0xFF5E) {
+                    c &+= 1
+                } else if u == 0x3000 || u == 0x00A0 {
+                    continue
+                } else {
+                    return nil
+                }
+            }
+            return c
+        }
+        return fast ?? text.count { !$0.isWhitespace }
+    }
+
+    private mutating func clean(_ text: String, units: [UInt16], _ about: Analysis) {
+        let holes = Withheld.holes(in: text, units, about, canStop: false)
         if holes.isEmpty { return }
         for (at, block) in blocks.enumerated() {
             var (out, from, isHit) = ([UInt16](), block.range.lowerBound, false)

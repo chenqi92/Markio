@@ -3,9 +3,28 @@ import AppKit
 import MarkioText
 import SwiftUI
 
+final class FastLayoutLeveler: NSObject, NSLayoutManagerDelegate {
+    var lineHeight: CGFloat = 0
+    var base: CGFloat = 0
+    var isReady = false
+
+    func layoutManager(
+        _ layout: NSLayoutManager, shouldSetLineFragmentRect rect: UnsafeMutablePointer<NSRect>, lineFragmentUsedRect used: UnsafeMutablePointer<NSRect>,
+        baselineOffset: UnsafeMutablePointer<CGFloat>, in room: NSTextContainer, forGlyphRange glyphs: NSRange
+    ) -> Bool {
+        guard isReady else { return false }
+        rect.pointee.size.height = lineHeight
+        used.pointee.size.height = lineHeight
+        baselineOffset.pointee = base
+        return true
+    }
+}
+
 final class CodeView: NSTextView {
     var editor: Editor!
     private(set) var style: CodeStyle!
+    private var inkPalette: [Skin.Use: NSColor] = [:]
+    let fastLeveler = FastLayoutLeveler()
     /// 老的那套里，文字不归视图管，要有人拿着。
     let own: NSTextStorage
     /// 正在照编辑器说的改，不用再报回去。
@@ -68,9 +87,20 @@ final class CodeView: NSTextView {
 
     // MARK: 样子
 
+    func syncLayoutDelegate() {
+        guard !isEmptied else { return }
+        let target: (any NSLayoutManagerDelegate)? = folds.veils.isEmpty ? fastLeveler : self
+        if layoutManager?.delegate !== target {
+            layoutManager?.delegate = target
+        }
+    }
+
     func restyle(_ next: CodeStyle) {
         guard next != style else { return }
         style = next
+        inkPalette.removeAll(keepingCapacity: true)
+        (fastLeveler.lineHeight, fastLeveler.base, fastLeveler.isReady) = (next.lineHeight, next.base, true)
+        syncLayoutDelegate()
         (font, typingAttributes, insertionPointColor) = (next.font, next.plain, next.skin.platformColor(.accent))
         selectedTextAttributes = [.backgroundColor: next.skin.platformColor(.sel)]
         wrap()
@@ -89,9 +119,61 @@ final class CodeView: NSTextView {
 
     func redraw() { needsDisplay = true }
 
+    private func inkColor(_ use: Skin.Use) -> NSColor {
+        if let cached = inkPalette[use] { return cached }
+        let created = style.skin.platformColor(use)
+        inkPalette[use] = created
+        return created
+    }
+
     func paint(_ inks: [(NSRange, Skin.Use)], in range: NSRange) {
-        layoutManager?.removeTemporaryAttribute(.foregroundColor, forCharacterRange: range)
-        for (place, use) in inks { layoutManager?.addTemporaryAttribute(.foregroundColor, value: style.skin.platformColor(use), forCharacterRange: place) }
+        guard let lm = layoutManager, range.length > 0 else { return }
+        var isSortedDisjoint = true
+        var prevEnd = range.location
+        for (place, _) in inks {
+            if place.location < prevEnd || NSMaxRange(place) > NSMaxRange(range) {
+                isSortedDisjoint = false
+                break
+            }
+            prevEnd = NSMaxRange(place)
+        }
+        guard isSortedDisjoint else {
+            lm.removeTemporaryAttribute(.foregroundColor, forCharacterRange: range)
+            for (place, use) in inks {
+                lm.addTemporaryAttribute(.foregroundColor, value: inkColor(use), forCharacterRange: place)
+            }
+            return
+        }
+        func applySegment(_ seg: NSRange, _ color: NSColor?) {
+            guard seg.length > 0 else { return }
+            var at = seg.location
+            let end = NSMaxRange(seg)
+            var eff = NSRange()
+            while at < end {
+                let cur = lm.temporaryAttribute(.foregroundColor, atCharacterIndex: at, effectiveRange: &eff) as? NSColor
+                let stepEnd = min(end, max(at + 1, NSMaxRange(eff)))
+                if cur !== color && cur != color {
+                    let sub = NSRange(location: at, length: stepEnd - at)
+                    if let color {
+                        lm.addTemporaryAttribute(.foregroundColor, value: color, forCharacterRange: sub)
+                    } else {
+                        lm.removeTemporaryAttribute(.foregroundColor, forCharacterRange: sub)
+                    }
+                }
+                at = stepEnd
+            }
+        }
+        var cursor = range.location
+        for (place, use) in inks {
+            if place.location > cursor {
+                applySegment(NSRange(location: cursor, length: place.location - cursor), nil)
+            }
+            applySegment(place, inkColor(use))
+            cursor = NSMaxRange(place)
+        }
+        if cursor < NSMaxRange(range) {
+            applySegment(NSRange(location: cursor, length: NSMaxRange(range) - cursor), nil)
+        }
     }
 
     override func drawBackground(in rect: NSRect) {
@@ -218,7 +300,7 @@ extension CodeView: NSTextViewDelegate, @preconcurrency NSTextStorageDelegate, @
     func textViewDidChangeSelection(_ notification: Notification) {
         guard !isOwn else { return }
         letGo()
-        editor.noteCaret()
+        editor.codeSelectionChanged()
         redraw()
         gutter?.redraw()
     }

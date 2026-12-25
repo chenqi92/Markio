@@ -6,9 +6,11 @@ public enum PageTyping {
     public struct Outcome: Equatable, Sendable {
         public var text: String
         public var selection: Range<Int>
+        public var editRange: Range<Int>?
+        public var replacement: String?
 
-        public init(text: String, selection: Range<Int>) {
-            (self.text, self.selection) = (text, selection)
+        public init(text: String, selection: Range<Int>, editRange: Range<Int>? = nil, replacement: String? = nil) {
+            (self.text, self.selection, self.editRange, self.replacement) = (text, selection, editRange, replacement)
         }
     }
 
@@ -18,6 +20,15 @@ public enum PageTyping {
         ("“", "”"), ("‘", "’"),
     ]
 
+    private static let alwaysTriggers: Set<String> = {
+        var s = Set<String>(["\"", "$"])
+        for pair in bracketPairs {
+            s.insert(pair.open)
+            s.insert(pair.close)
+        }
+        return s
+    }()
+
     private static let deletePairs: Set<String> = [
         "()", "[]", "{}", "（）", "《》", "「」", "『』", "【】", "〈〉",
         "\"\"", "''", "“”", "‘’", "``", "$$",
@@ -25,9 +36,29 @@ public enum PageTyping {
 
     private static let symmetricWrappers: Set<String> = ["*", "_", "~", "`", "=", "$"]
 
+    /// 常数时间判断这次按键是否需要配对/包裹处理；普通字直接放行，绝不扫整篇文档。
+    public static func mayHandleTyping(_ input: String, hasSelection: Bool, smartQuotes: Bool) -> Bool {
+        guard input.count == 1 else { return false }
+        if alwaysTriggers.contains(input) { return true }
+        if input == "'" { return smartQuotes || hasSelection }
+        if hasSelection && symmetricWrappers.contains(input) { return true }
+        return false
+    }
+
+    /// 常数时间判断光标两侧是否恰好是一对可成对删掉的空括号/引号。
+    public static func mayHandleBackspace(in text: String, at caret: Int) -> Bool {
+        let ns = text as NSString
+        guard caret > 0, caret < ns.length else { return false }
+        let u0 = ns.character(at: caret - 1)
+        let u1 = ns.character(at: caret)
+        guard !(0xD800...0xDFFF).contains(u0), !(0xD800...0xDFFF).contains(u1) else { return false }
+        let pair = String(decoding: [u0, u1], as: UTF16.self)
+        return deletePairs.contains(pair)
+    }
+
     /// 打进一个字符 `input`（单个字）。不用帮忙时返回 `nil`，由编辑器照常规输入。
     public static func type(_ input: String, in text: String, selection: Range<Int>, smartQuotes: Bool = false) -> Outcome? {
-        guard input.count == 1 else { return nil }
+        guard mayHandleTyping(input, hasSelection: !selection.isEmpty, smartQuotes: smartQuotes) else { return nil }
         let units = Array(text.utf16)
         guard selection.lowerBound >= 0, selection.upperBound <= units.count else { return nil }
 
@@ -147,7 +178,7 @@ public enum PageTyping {
 
     /// 退格：光标夹在一对空的括号/引号中间时一起删掉；否则返回 `nil`。
     public static func backspace(in text: String, selection: Range<Int>) -> Outcome? {
-        guard selection.isEmpty else { return nil }
+        guard selection.isEmpty, mayHandleBackspace(in: text, at: selection.lowerBound) else { return nil }
         let units = Array(text.utf16)
         let caret = selection.lowerBound
         guard caret > 0, caret < units.count else { return nil }
@@ -354,7 +385,8 @@ public enum PageTyping {
         let selEnd = out.count
         out += close.utf16
         out += units[selection.upperBound...]
-        return Outcome(text: String(decoding: out, as: UTF16.self), selection: selStart..<selEnd)
+        let inner = String(decoding: units[selection], as: UTF16.self)
+        return Outcome(text: String(decoding: out, as: UTF16.self), selection: selStart..<selEnd, editRange: selection, replacement: open + inner + close)
     }
 
     private static func replace(_ units: [UInt16], range: Range<Int>, with inserted: String, cursorOffsetInInserted: Int) -> Outcome {
@@ -364,6 +396,6 @@ public enum PageTyping {
         out += inserted.utf16
         out += units[range.upperBound...]
         let caret = range.lowerBound + cursorOffsetInInserted
-        return Outcome(text: String(decoding: out, as: UTF16.self), selection: caret..<caret)
+        return Outcome(text: String(decoding: out, as: UTF16.self), selection: caret..<caret, editRange: range, replacement: inserted)
     }
 }

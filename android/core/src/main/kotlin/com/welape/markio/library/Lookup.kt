@@ -68,27 +68,34 @@ internal class Lookup(private val sites: Sites) {
 
     suspend fun search(query: String, limit: Int, place: PlaceID?): List<Found> {
         val words = query.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }.map(::Fold).filter { !it.isEmpty }
+        val decodedCache = HashMap<DocID, String?>()
         return ask { it.search(query, limit, place) }.mapNotNull { hit ->
             val card = catalog.card(hit.doc) ?: return@mapNotNull null
             hit.block?.let { block ->
-                val exact = exactMatchRange(card, block.range, words)
+                val exact = if (block.lead != null && block.marks.isNotEmpty()) {
+                    val first = block.marks.minBy { it.start }
+                    Span(block.range.start + block.lead + first.start, block.range.start + block.lead + first.end)
+                } else {
+                    val raw = if (decodedCache.containsKey(card.id)) {
+                        decodedCache[card.id]
+                    } else {
+                        val loaded = try {
+                            sites.folder(card.place).run { folder -> com.welape.markio.text.TextCodec.decode(folder.read(card.path)).text }
+                        } catch (_: Exception) {
+                            null
+                        }
+                        decodedCache[card.id] = loaded
+                        loaded
+                    }
+                    raw?.let { exactMatchRange(it, block.range, words) }
+                }
                 found(card, block, block.range, exact)
             } ?: Found(card, card.excerpt, emptyList(), null)
         }
     }
 
-    private fun exactMatchRange(card: DocCard, block: Span, words: List<Fold>): Span? {
+    private fun exactMatchRange(raw: String, block: Span, words: List<Fold>): Span? {
         if (words.isEmpty()) return null
-        val bytes = try {
-            sites.folder(card.place).read(card.path)
-        } catch (_: Exception) {
-            return null
-        }
-        val raw = try {
-            com.welape.markio.text.TextCodec.decode(bytes).text
-        } catch (_: Exception) {
-            return null
-        }
         val start = block.start.coerceIn(0, raw.length)
         val end = block.end.coerceIn(start, raw.length)
         if (start >= end) return null

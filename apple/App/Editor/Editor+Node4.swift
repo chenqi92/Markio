@@ -141,13 +141,20 @@ extension Editor {
 
     @discardableResult
     func handlePageTyping(_ input: String) -> Bool {
-        guard !isLocked, !isCoding, isDoc, !isComposing, admits(),
-              let sel = surface?.selection, let range = Range(sel)
+        guard !isLocked, !isCoding, isDoc, !isComposing,
+              let sel = surface?.selection,
+              PageTyping.mayHandleTyping(input, hasSelection: sel.length > 0, smartQuotes: Self.smartQuotesEnabled),
+              admits()
         else { return false }
         settle()
-        guard range.upperBound <= draft.text.utf16.count,
+        guard let currentSel = surface?.selection, let range = Range(currentSel),
+              range.upperBound <= draft.text.utf16.count,
               let outcome = PageTyping.type(input, in: draft.text, selection: range, smartQuotes: Self.smartQuotesEnabled)
         else { return false }
+        if let editRange = outcome.editRange, let replacement = outcome.replacement {
+            change(TextChange(edits: [TextEdit(range: editRange, text: replacement)], select: outcome.selection))
+            return true
+        }
         if outcome.text == draft.text {
             surface?.rewrite(select: NSRange(outcome.selection)) { _ in }
             noteCaret()
@@ -159,13 +166,23 @@ extension Editor {
 
     @discardableResult
     func handlePageBackspace() -> Bool {
-        guard !isLocked, !isCoding, isDoc, !isComposing, admits(),
-              let sel = surface?.selection, sel.length == 0, let range = Range(sel)
+        guard !isLocked, !isCoding, isDoc, !isComposing,
+              let sel = surface?.selection, sel.length == 0
         else { return false }
+        if pending == nil, !PageTyping.mayHandleBackspace(in: draft.text, at: sel.location) {
+            return false
+        }
+        guard admits() else { return false }
         settle()
-        guard range.upperBound <= draft.text.utf16.count,
+        guard let currentSel = surface?.selection, currentSel.length == 0, let range = Range(currentSel),
+              PageTyping.mayHandleBackspace(in: draft.text, at: range.lowerBound),
+              range.upperBound <= draft.text.utf16.count,
               let outcome = PageTyping.backspace(in: draft.text, selection: range)
         else { return false }
+        if let editRange = outcome.editRange, let replacement = outcome.replacement {
+            change(TextChange(edits: [TextEdit(range: editRange, text: replacement)], select: outcome.selection))
+            return true
+        }
         applyReplacedDocument(outcome.text, selection: outcome.selection)
         return true
     }

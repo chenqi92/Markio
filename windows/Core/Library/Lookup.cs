@@ -113,8 +113,17 @@ internal sealed class Lookup(Sites sites, Keeper keeper)
                 output.Add(new Found(card, card.Excerpt, [], null));
                 continue;
             }
-            if (!texts.TryGetValue(card.Id, out var raw)) texts[card.Id] = raw = await ReadDocText(card);
-            var exact = raw is null ? null : ExactMatchRange(raw, block, query);
+            Span? exact;
+            if (block.Lead is { } lead && block.Marks.Count > 0)
+            {
+                var first = block.Marks.OrderBy(it => it.Start).First();
+                exact = new Span(block.Range.Start + lead + first.Start, block.Range.Start + lead + first.End);
+            }
+            else
+            {
+                if (!texts.TryGetValue(card.Id, out var raw)) texts[card.Id] = raw = await ReadDocText(card);
+                exact = raw is null ? null : ExactMatchRange(raw, block, query);
+            }
             output.Add(FoundIn(card, block, block.Range, exact));
         }
         return output;

@@ -19,11 +19,26 @@ object PageTyping {
     )
 
     private val symmetricWrappers = setOf("*", "_", "~", "`", "=", "$")
+    private val alwaysTriggers: Set<String> = buildSet {
+        add("\"")
+        add("$")
+        for ((open, close) in bracketPairs) {
+            add(open)
+            add(close)
+        }
+    }
+
+    fun mayHandleTyping(input: String, hasSelection: Boolean, smartQuotes: Boolean): Boolean {
+        if (input.isEmpty() || input.codePointCount(0, input.length) != 1) return false
+        if (input in alwaysTriggers) return true
+        if (input == "'") return smartQuotes || hasSelection
+        return hasSelection && input in symmetricWrappers
+    }
 
     /** 打进一个字符 `input`（单个码位）。不用帮忙时返回 `null`，由编辑器照常规输入。 */
     fun type(input: String, text: String, selection: Span, smartQuotes: Boolean = false): Outcome? {
-        if (input.isEmpty() || input.codePointCount(0, input.length) != 1) return null
         if (selection.start < 0 || selection.end > text.length || selection.start > selection.end) return null
+        if (!mayHandleTyping(input, !selection.isEmpty, smartQuotes)) return null
 
         val zone = contextZone(selection.start, text)
         if (zone == Zone.Forbidden) return null
@@ -116,11 +131,11 @@ object PageTyping {
         if (!selection.isEmpty) return null
         val caret = selection.start
         if (caret <= 0 || caret >= text.length) return null
-        if (contextZone(caret, text) == Zone.Forbidden) return null
         val before = charBefore(text, caret) ?: return null
         val after = charAfter(text, caret) ?: return null
-        if (isEscapedByBackslash(text, caret - before.length)) return null
         if ((before + after) !in deletePairs) return null
+        if (isEscapedByBackslash(text, caret - before.length)) return null
+        if (contextZone(caret, text) == Zone.Forbidden) return null
         return replace(text, Span(caret - before.length, caret + after.length), "", 0)
     }
 

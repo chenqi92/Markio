@@ -181,7 +181,7 @@ struct RuleTests {
         let first = try await say(Prompt("改", scope: .all, usesTools: true), &chat, shelf, fake)
         #expect(first.end == .long && first.canGoOn && first.answer.isEmpty && fake.seen.count == 16)
         let turn = await finish(chat.more(first, AI.catalogue, shelf.library, to: try own(fake), ModelInfo(id: "m")))
-        let sent = try #require(fake.seen[16].json["messages"] as? [[String: Any]])
+        let sent = try #require(fake.seen.count > 16 ? fake.seen[16].json["messages"] as? [[String: Any]] : nil)
         // 最后一句是工具的结果，不另外添一句话，也没有空着的回答。
         #expect(sent.last?["role"] as? String == "tool" && sent.count { $0["role"] as? String == "user" } == 1)
         // 前面提议过的还算数，接着它往下改。

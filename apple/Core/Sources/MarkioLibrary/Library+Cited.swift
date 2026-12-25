@@ -29,16 +29,15 @@ extension Library {
     public func answers(_ question: String, in scope: Scope = .all, tagged tag: String? = nil, most: Int = 12) async throws -> (match: Sureness, found: [Cited]) {
         let wanted = try await wanted(scope, tag), flag = Flag()
         // 合不上的另一份、刚删掉的不算，多要几段补上。
+        let isIn = { @Sendable [catalog = records.catalog] (id: DocID) in catalog.card(id).map { $0.original == nil && wanted($0) } ?? false }
         let asked = Terms.of(question), hits = try await withTaskCancellationHandler {
-            try await ask { [catalog = records.catalog] index in
-                try index.answers(question, within: { id in catalog.card(id).map { $0.original == nil && wanted($0) } ?? false }, most: most, isOver: { flag.isOn })
-            }
+            try await ask { index in try index.answers(question, within: isIn, most: most, isOver: { flag.isOn }) }
         } onCancel: { flag.turnOn() }
         // 打分按两个字一块。只问一个字的对不上，照平常的搜索找，不然写过的也会说成没写过。
         if hits.isEmpty, !asked.isEmpty, asked.allSatisfy({ $0.unicodeScalars.count == 1 }) {
             let some = try await ask { [catalog = records.catalog] index in
-                try index.search(asked.sorted().joined(separator: " "), in: nil, limit: most * 4).compactMap { hit -> Cited? in
-                    guard let block = hit.block, let card = catalog.card(hit.doc), card.original == nil, wanted(card), let clean = try index.clean(of: hit.doc, at: block.range.lowerBound) else { return nil }
+                try index.search(asked.sorted().joined(separator: " "), in: nil, within: isIn, limit: most * 4).compactMap { hit -> Cited? in
+                    guard let block = hit.block, let card = catalog.card(hit.doc), let clean = try index.clean(of: hit.doc, at: block.range.lowerBound) else { return nil }
                     return Cited(card: card, section: "", text: block.text, clean: clean, range: block.range, score: 0, cover: 0)
                 }.prefix(most)
             }
@@ -62,13 +61,14 @@ extension Library {
     /// 只要哪几篇。
     package func wanted(_ scope: Scope, _ tag: String? = nil) async throws -> @Sendable (DocCard) -> Bool {
         let tagged: Set<DocID>? = if let tag { Set(try await ask { try $0.docs(tagged: tag) }) } else { nil }
+        let named: Set<DocID> = if case let .docs(ids) = scope { Set(ids) } else { [] }
         return { card in
             guard tagged?.contains(card.id) ?? true else { return false }
             return switch scope {
             case .all: true
             case let .place(place): card.place == place
             case let .folder(path, place): card.place == place && (path.isEmpty || card.path.hasPrefix(path + "/"))
-            case let .docs(ids): ids.contains(card.id)
+            case .docs: named.contains(card.id)
             }
         }
     }

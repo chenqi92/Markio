@@ -53,6 +53,9 @@ final class Hall {
         mind.change { $0.isGateOpen = false }
     }
 
+    /// 里面有能读全部笔记的令牌，拷出去也只留在这台电脑上。
+    func copySetup() { if let setup { Clipboard.putSecret(setup) } }
+
     /// 换一个令牌，填过旧的那些就进不来了。
     func renew() async {
         close()

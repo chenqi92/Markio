@@ -29,9 +29,6 @@ struct RootView: View {
         .environment(seat)
         .onChange(of: skin.id, initial: true) { model.join(seat, skin) }
         .onChange(of: isFront, initial: true) { if isFront || model.rank == 0 { model.store.raise(model) } }
-        #if os(macOS)
-        .background { WindowGrip { model.comeUp = $0 } closing: { model.store.lower(model) }.accessibilityHidden(true) }
-        #endif
         // 读到了才算打开过，这时候“最近打开”里才有它。
         .onChange(of: seat.editor(model.doc)?.doc) { Task { await model.store.loadMarks() } }
         #if os(iOS)
@@ -120,7 +117,18 @@ private struct PhoneTabs: View {
     }
 
     private func go(to path: [Step]) {
-        if !path.contains(where: { if case .doc = $0 { true } else { false } }) { model.doc = nil }
+        if !path.contains(where: { if case .doc = $0 { true } else { false } }), let doc = model.doc {
+            model.stepBack()
+            if model.doc != nil {
+                // 只收了卡片，还该在这一篇里。可是屏幕上已经退出去了，退完了再把它推回来。
+                model.doc = nil
+                Task {
+                    try? await Task.sleep(for: .milliseconds(400))
+                    if model.doc == nil { model.show(doc) }
+                }
+                return
+            }
+        }
         if path.isEmpty { return model.section = model.root }
         guard model.section == .all else { return }
         // 退了几层，就停在剩下的最里面那一层。

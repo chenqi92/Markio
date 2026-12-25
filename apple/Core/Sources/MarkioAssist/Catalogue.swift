@@ -1,4 +1,5 @@
 import Foundation
+import MarkioLibrary
 
 /// 能接的一家。数据来自 `ai/providers.json`，几端读同一份。
 public struct Provider: Identifiable, Hashable, Sendable, Decodable {
@@ -51,6 +52,13 @@ public struct Provider: Identifiable, Hashable, Sendable, Decodable {
         var base = base.trimmingCharacters(in: .whitespacesAndNewlines)
         while base.hasSuffix("/") { base.removeLast() }
         guard !base.isEmpty, let url = URL(string: base + tail), url.host()?.isEmpty == false else { return nil }
+        return url
+    }
+
+    /// 往外发的都从这里拿地址。最后看一眼能不能用：明文的公网地址到不了线上。
+    func open(_ tail: String) throws -> URL {
+        if let complaint { throw Trouble(.badServer, complaint) }
+        guard let url = url(tail) else { throw Trouble(.badServer, "地址写得不对") }
         return url
     }
 

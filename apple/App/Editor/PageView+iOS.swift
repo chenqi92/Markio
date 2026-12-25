@@ -10,6 +10,7 @@ final class PageView: UITextView, EditorSurface {
     private lazy var tap = UITapGestureRecognizer(target: self, action: #selector(tapped))
     /// 点下去之前，光标在哪里。
     private var before = NSRange()
+    private var seam = Seam()
 
     static func make(_ editor: Editor) -> PageView {
         // 不能用 `usingTextLayoutManager` 那个：它绕过子类，这里存的几样东西都是空的。不给容器，用的就是新的那套排版。
@@ -219,12 +220,19 @@ final class PageView: UITextView, EditorSurface {
     /// 打字、贴、删、输入法、换掉建议的词，都先问这一句。
     private var admits: Bool { editor?.admits(isComposing: markedTextRange != nil) ?? true }
 
+    /// 光标不停在换行的两个字符中间。
+    private func align() { if let next = outside(&seam) { selectedRange = next } }
+
     override func setMarkedText(_ text: String?, selectedRange: NSRange) {
-        if admits { super.setMarkedText(text, selectedRange: selectedRange) }
+        guard admits else { return }
+        align()
+        super.setMarkedText(text, selectedRange: selectedRange)
     }
 
     override func setAttributedMarkedText(_ text: NSAttributedString?, selectedRange: NSRange) {
-        if admits { super.setAttributedMarkedText(text, selectedRange: selectedRange) }
+        guard admits else { return }
+        align()
+        super.setAttributedMarkedText(text, selectedRange: selectedRange)
     }
 
     override func replace(_ range: UITextRange, withText text: String) {
@@ -236,6 +244,7 @@ final class PageView: UITextView, EditorSurface {
 
     override func insertText(_ text: String) {
         guard admits else { return }
+        align()
         if text == "\n", editor.choose(.accept) || editor.press(.enter) { return }
         if text == "\t", editor.choose(.accept) || editor.press(.tab) { return }
         super.insertText(text)
@@ -243,19 +252,19 @@ final class PageView: UITextView, EditorSurface {
 
     override func deleteBackward() {
         guard admits else { return }
-        if !editor.press(.backspace) { super.deleteBackward() }
+        align()
+        if editor.press(.backspace) { return }
+        grasp()
+        super.deleteBackward()
     }
 
     override var keyCommands: [UIKeyCommand]? {
         let indent = UIKeyCommand(input: "\t", modifierFlags: [], action: #selector(indent))
         let outdent = UIKeyCommand(input: "\t", modifierFlags: .shift, action: #selector(outdent))
         var own = [indent, outdent]
-        // 列着东西的时候才占用上下键和 esc。
-        if editor?.choices.isEmpty == false {
-            for key in [UIKeyCommand.inputUpArrow, UIKeyCommand.inputDownArrow, UIKeyCommand.inputEscape] {
-                own.append(UIKeyCommand(input: key, modifierFlags: [], action: #selector(choose)))
-            }
-        }
+        // 列着东西的时候才占用上下键和 esc，卡片开着的时候只占 esc。
+        let keys = editor?.choices.isEmpty == false ? [UIKeyCommand.inputUpArrow, UIKeyCommand.inputDownArrow, UIKeyCommand.inputEscape] : editor?.job != nil ? [UIKeyCommand.inputEscape] : []
+        for key in keys { own.append(UIKeyCommand(input: key, modifierFlags: [], action: #selector(choose))) }
         for command in own { command.wantsPriorityOverSystemBehavior = true }
         return (super.keyCommands ?? []) + own
     }
@@ -343,7 +352,10 @@ final class PageView: UITextView, EditorSurface {
 extension PageView: UITextViewDelegate, UIGestureRecognizerDelegate {
     func textViewDidChange(_ view: UITextView) { editor.textChanged() }
     func textView(_ view: UITextView, writingToolsIgnoredRangesInEnclosingRange range: NSRange) -> [NSValue] { editor.secrets.map { NSValue(range: NSRange($0)) } }
-    func textViewDidChangeSelection(_ view: UITextView) { editor.selectionChanged() }
+    func textViewDidChangeSelection(_ view: UITextView) {
+        align()
+        editor.selectionChanged()
+    }
     func scrollViewWillBeginDragging(_ view: UIScrollView) { editor.lead(.page) }
     func scrollViewDidScroll(_ view: UIScrollView) { editor?.scrolled(.page) }
 

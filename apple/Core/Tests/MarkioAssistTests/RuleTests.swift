@@ -211,6 +211,52 @@ struct RuleTests {
         #expect(chat.more(turn, AI.catalogue, shelf.library, to: try own(fake), ModelInfo(id: "小", context: 8000)).live.turn.sent.first?.words.contains("头一行水温") == true)
     }
 
+    private func size(_ seen: FakeModel.Seen?) -> Int { (seen?.json["messages"] as? [[String: Any]] ?? []).reduce(0) { $0 + Room.size($1["content"] as? String ?? "") } }
+
+    /// 这一问自己带着的正文，换成装得少的再重来，从头放到放得下为止，问的话一个字不少。换回装得多的，重新备料。
+    @Test func 换成装得少的重来这一问也放得下() async throws {
+        let shelf = try await Shelf([:]), fake = try FakeModel { _, _ in FakeModel.say("说了一半", stop: "length") }, long = "头一行水温。\n" + String(repeating: "水温八十五度。\n", count: 7000), id = DocID()
+        var chat = Chat(), prompt = Prompt("一共说了几遍？", carried: ["长"], materials: [Material(label: "长.md", text: Cleaned(cleaning: long))])
+        prompt.loads = [.doc(id, name: "长")]
+        let first = try await say(prompt, &chat, shelf, fake, context: 200_000)
+        #expect(first.missing == 0)
+        chat = try JSONDecoder().decode(Chat.self, from: JSONEncoder().encode(chat))
+        let small = ModelInfo(id: "小", context: 32_000), big = ModelInfo(id: "大", context: 200_000)
+        let turn = await finish(try #require(chat.again(chat.turns[0], AI.catalogue, shelf.library, to: own(fake), small)))
+        let last = try #require(fake.seen.last?.last)
+        #expect(size(fake.seen.last) <= 22_400 && size(fake.seen.last) > 20_000, "\(size(fake.seen.last))")
+        #expect(last.hasPrefix("《长.md》\n<笔记>\n头一行水温。") && last.hasSuffix("\n</笔记>\n\n一共说了几遍？"))
+        #expect(turn.missing > 0 && turn.missing + last.count { $0 == "温" } * 7 - Room.count(long) < 20)
+        // 同一个再来一遍，一个字不变。
+        let whole = chat.turns[0]
+        chat.turns = [turn]
+        _ = await finish(try #require(chat.again(turn, AI.catalogue, shelf.library, to: own(fake), small)))
+        #expect(fake.seen.last?.last == last)
+        #expect(chat.again(turn, AI.catalogue, shelf.library, to: try own(fake), big) == nil, "那时没放下的，现在放得下了")
+        chat.turns = [whole]
+        #expect(chat.again(whole, AI.catalogue, shelf.library, to: try own(fake), big) != nil)
+        // 接着说也放得下。
+        let more = chat.more(chat.turns[0], AI.catalogue, shelf.library, to: try own(fake), small)
+        #expect(more.live.turn.missing > 0)
+        let cut = await finish(more)
+        #expect(size(fake.seen.last) <= 22_400)
+        #expect(chat.again(cut, AI.catalogue, shelf.library, to: try own(fake), big) == nil)
+    }
+
+    /// 编了号的几段要么整段给，要么不给，编号还对得上。
+    @Test func 换成装得少的几段整段地去掉() async throws {
+        let notes = Dictionary(uniqueKeysWithValues: (1...8).map { ("第 \($0) 篇.md", "# 第 \($0) 篇\n\n水温说到第 \($0) 回：" + String(repeating: "龙井八十度，", count: 60) + "第 \($0) 回完。\n") })
+        let shelf = try await Shelf(notes), fake = try FakeModel { _, _ in FakeModel.say("八十度 [1]") }
+        var chat = Chat()
+        let first = try await say(Prompt("龙井水温说到第几回", scope: .all), &chat, shelf, fake)
+        #expect(first.cites.count > 4)
+        let turn = await finish(try #require(chat.again(first, AI.catalogue, shelf.library, to: own(fake), ModelInfo(id: "小", context: 2400)))), last = try #require(fake.seen.last?.last)
+        #expect(size(fake.seen.last) <= 1680 && !turn.cites.isEmpty && turn.cites.count < first.cites.count, "\(size(fake.seen.last))")
+        #expect(last.hasPrefix("从笔记里找到的几段：\n\n[1] ") && last.contains("只根据上面这几段回答") && last.hasSuffix("龙井水温说到第几回"))
+        #expect(last.matches(of: /第 \d+ 回：/).count == turn.cites.count && last.matches(of: /第 \d+ 回完。/).count == turn.cites.count)
+        for cite in turn.cites { #expect(last.contains("[\(cite.number)] \(cite.name).md")) }
+    }
+
     /// 前面用过工具的，单子还要给，不许用就写明白。硬要用的不算说完了。
     @Test(arguments: ["custom", "anthropic"]) func 不许再翻的写明白(_ name: String) async throws {
         let shelf = try await Shelf(["甲.md": "# 甲\n\n一\n"]), isPlain = name == "custom"
@@ -307,6 +353,25 @@ struct RuleTests {
         #expect(await chats.list().isEmpty)
         #expect(try Data(contentsOf: file.appendingPathExtension("bad")) == Data("{\"id\"".utf8) && !FileManager.default.fileExists(atPath: file.path(percentEncoded: false)))
         #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path(percentEncoded: false)).count == 1)
+    }
+
+    /// 问话里打的密码，存下来的、当名字的、写成笔记的都去掉。点的是哪一件事，照旧写名字。
+    @Test func 问话里的密码不存() async throws {
+        let shelf = try await Shelf([:]), chats = Chats(home: shelf.home), fake = try FakeModel { _, _ in FakeModel.say("写好了") }, secret = "tea-2026-home"
+        var chat = Chat()
+        let turn = try await say(Prompt("路由器密码：\(secret)，帮我写一段给客人的说明"), &chat, shelf, fake)
+        #expect(turn.question.contains(secret), "屏幕上照原话摆")
+        // 一个是备好了的，一个是没备好就停下的。
+        for (at, one) in [turn, Chat.Turn(question: "密码：\(secret) 是哪一个")].enumerated() {
+            let own = Chat(), now = try #require(try await chats.put(one, in: own)), data = try Data(contentsOf: shelf.home.appending(path: "chats/\(own.id.uuidString).json"))
+            #expect(!String(decoding: data, as: UTF8.self).contains(secret) && !now.title.contains(secret) && !now.note.contains(secret))
+            #expect(await Chats(home: shelf.home).open(own.id)?.turns[0].question == (at == 0 ? "路由器密码：［像是密钥，没有发送］，帮我写一段给客人的说明" : "密码：［像是密钥，没有发送］ 是哪一个"))
+        }
+        chat.id = UUID()
+        try await chats.save(chat)
+        #expect(await chats.list(secret).isEmpty)
+        let job = try #require(AI.catalogue.job("summary")), named = await finish(try await Chat().ready(Prompt(job.order(), name: "总结"), AI.catalogue, shelf.library, to: own(fake), ModelInfo(id: "m")))
+        #expect(named.kept.question == "总结")
     }
 
     @Test func 以前存的少了几样也读得出来() throws {

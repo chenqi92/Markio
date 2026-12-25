@@ -53,7 +53,7 @@ struct JobCard: View {
             Spacer(minLength: 0)
             if run.canCopy { icon("拷贝", "doc.on.doc", action: run.copy) }
             // 做完了下面有“不要”，不摆两个。
-            if run.isRunning || run.stage == .asking { icon("不要", "xmark", action: run.close) }
+            if run.isRunning || run.stage == .asking { icon("不要", "xmark", action: run.dismiss) }
         }
         .padding(.leading, 14).padding(.trailing, 6).padding(.top, 7).padding(.bottom, 3)
     }
@@ -67,6 +67,15 @@ struct JobCard: View {
         @Bindable var run = run
         return HStack(spacing: 8) {
             TextField("怎么改", text: $run.words).textFieldStyle(.plain).focused($isTyping).themed(.ui, Self.size).onSubmit { Press.once(run.order) }.accessibilityIdentifier("job-order")
+                #if os(macOS)
+                .onExitCommand(perform: run.dismiss)
+                #else
+                .onKeyPress(.escape) {
+                    run.dismiss()
+                    return .handled
+                }
+                #endif
+                .onChange(of: isTyping) { run.isTyping = isTyping }
             if !run.isRunning { Button("发", action: run.order).disabled(run.words.trimmingCharacters(in: .whitespaces).isEmpty).buttonStyle(.plain).themed(.ui, Self.size, weight: 600, .accent) }
         }
         .padding(.horizontal, 10).frame(minHeight: Self.tap + 4)
@@ -102,6 +111,7 @@ struct JobCard: View {
         case let .allowing(words), let .partial(words), let .failed(words): parts.append(words)
         default: break
         }
+        if run.hasDraft, let redo = run.redo { parts.append("没重来成：\(redo)") }
         if run.isLost { parts.append("原文改过了，找不到该换哪里") }
         if run.isMixed { parts.append("没发的几处对不上，只能拷贝") }
         if run.withheld > 0 { parts.append("没发 \(run.withheld) 处") }
@@ -110,7 +120,8 @@ struct JobCard: View {
     }
 
     @ViewBuilder private var foot: some View {
-        HStack(spacing: 8) {
+        // 放不下就换一行，几个字都得看得全。
+        Wrapped(spacing: 8) {
             switch run.stage {
             case .asking: EmptyView()
             case .allowing:
@@ -125,12 +136,12 @@ struct JobCard: View {
                     if run.canPlace { strong("放在后面", run.put) }
                     if run.canSwap { Button("换上", action: run.swap) }
                 }
+                if run.hasSpare { Button("用原来那份", action: run.takeBack) }
                 Button("重来", action: run.go)
-                Button("不要", action: run.close)
+                Button("不要", action: run.dismiss)
             }
-            Spacer(minLength: 0)
         }
-        .buttonStyle(.bordered).lineLimit(1)
+        .frame(maxWidth: .infinity, alignment: .leading).buttonStyle(.bordered).lineLimit(1)
         #if os(macOS)
         .controlSize(.regular)
         #endif
@@ -138,7 +149,7 @@ struct JobCard: View {
     }
 
     private func strong(_ name: String, _ action: @escaping () -> Void) -> some View {
-        StrongButton(name) { Press.once(action) }.keyboardShortcut(.return, modifiers: .command)
+        StrongButton(name) { Press.once(action) }.keyboardShortcut(run.isAside ? nil : KeyboardShortcut(.return, modifiers: .command))
     }
 }
 
@@ -147,7 +158,19 @@ struct MixedLine: View {
     let pieces: [Compare.Piece]
     @Environment(\.skin) private var skin
 
-    var body: some View { Text(marked).themed(.text, 15).lineSpacing(4).frame(maxWidth: .infinity, alignment: .leading) }
+    var body: some View { Text(marked).themed(.text, 15).lineSpacing(4).frame(maxWidth: .infinity, alignment: .leading).accessibilityLabel(Self.spoken(pieces)) }
+
+    /// 念出来的。眼睛靠红字和黄底分，耳朵要说出来哪些是删掉的、哪些是加上的。
+    static func spoken(_ pieces: [Compare.Piece]) -> String {
+        pieces.compactMap { piece in
+            if piece.text.allSatisfy(\.isWhitespace) { return nil }
+            return switch piece.sort {
+            case .kept: piece.text
+            case .gone: "删掉“\(piece.text)”"
+            case .new: "加上“\(piece.text)”"
+            }
+        }.joined(separator: "，")
+    }
 
     private var marked: AttributedString {
         pieces.reduce(into: AttributedString()) { out, piece in
@@ -187,9 +210,10 @@ struct JobLayer: View {
 
     /// 照写满时的高矮挑上面还是下面，不然写着写着会跳。
     private func top(_ spot: CGRect) -> CGFloat {
-        let full = most + 100
+        // 字放大以后，头和按钮比平常高得多，照真的来。
+        let full = max(most + 100, tall)
         if spot.maxY + 8 + full <= last { return max(least, spot.maxY + 8) }
-        if spot.minY - 8 - full >= least { return min(last, spot.minY - 8) - tall }
+        if spot.minY - 8 - full >= least { return max(least, min(last, spot.minY - 8) - tall) }
         return max(least, min(spot.maxY + 8, last - tall))
     }
 }

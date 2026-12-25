@@ -175,8 +175,8 @@ final class Index: @unchecked Sendable {
         var range: Range<Int>
     }
 
-    /// 空格隔开的几个词都要有。名字对得上的排在前面。
-    func search(_ query: String, in place: Place.ID?, limit: Int) throws -> [Hit] {
+    /// 空格隔开的几个词都要有。名字对得上的排在前面。`scope` 是只要这几篇里的。
+    func search(_ query: String, in place: Place.ID?, within scope: ((DocID) -> Bool)? = nil, limit: Int) throws -> [Hit] {
         let words = query.split(whereSeparator: \.isWhitespace).map { Fold(String($0)) }.filter { !$0.isEmpty }
         guard !words.isEmpty, limit > 0 else { return [] }
         let all = words.map(\.phrase).joined(separator: " AND ")
@@ -186,8 +186,8 @@ final class Index: @unchecked Sendable {
                 let hits = try db.rows("""
                 SELECT docs.key, docs.doc FROM words JOIN docs ON docs.key = words.rowid
                 WHERE words MATCH ?1 AND (?2 IS NULL OR docs.place = ?2) ORDER BY bm25(words, 10.0, 1.0) LIMIT ?3
-                """, match, place, limit) { (key: $0.int(0), doc: $0.text(1)) }
-                found += hits.filter { seen.insert($0.key).inserted }
+                """, match, place, scope == nil ? limit : -1) { (key: $0.int(0), doc: $0.text(1)) }
+                found += hits.filter { hit in (scope.map { UUID(uuidString: hit.doc).map($0) ?? false } ?? true) && seen.insert(hit.key).inserted }
             }
             return try found.prefix(limit).compactMap { key, doc in
                 guard let doc = UUID(uuidString: doc) else { return nil }
@@ -342,10 +342,13 @@ final class Index: @unchecked Sendable {
         }
     }
 
-    /// 每个标签有几篇。大小写不同的算一个，用写得最多的那种写法。
-    func tags() throws -> [TagCount] {
-        let all = try use(\.reading) { db in
-            try db.rows("SELECT key, name, COUNT(*) FROM tags GROUP BY key, name ORDER BY COUNT(*) DESC, name") { ($0.text(0), $0.text(1), $0.int(2)) }
+    /// 每个标签有几篇。大小写不同的算一个，用写得最多的那种写法。`scope` 是只数这几篇。
+    func tags(within scope: ((DocID) -> Bool)? = nil) throws -> [TagCount] {
+        let all = try use(\.reading) { db -> [(String, String, Int)] in
+            guard let scope else { return try db.rows("SELECT key, name, COUNT(*) FROM tags GROUP BY key, name ORDER BY COUNT(*) DESC, name") { ($0.text(0), $0.text(1), $0.int(2)) } }
+            let rows = try db.rows("SELECT tags.key, tags.name, docs.doc FROM tags JOIN docs ON docs.key = tags.doc") { (key: $0.text(0), name: $0.text(1), doc: UUID(uuidString: $0.text(2))) }
+            let groups = Dictionary(grouping: rows.filter { $0.doc.map(scope) ?? false }) { [$0.key, $0.name] }
+            return groups.map { ($0[0], $0[1], $1.count) }.sorted { ($1.2, $0.1) < ($0.2, $1.1) }
         }
         var (order, counts) = ([String](), [String: TagCount]())
         for (key, name, count) in all {

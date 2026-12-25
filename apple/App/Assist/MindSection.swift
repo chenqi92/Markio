@@ -20,6 +20,8 @@ struct MindSection: View {
     private enum Field { case key, base }
 
     private var provider: Provider? { mind.provider }
+    /// 选好了、又会换算的那一家。
+    private var ruler: Provider? { mind.isReady && provider?.canMeasure == true ? provider : nil }
 
     var body: some View {
         Section {
@@ -40,12 +42,13 @@ struct MindSection: View {
                     if let model = mind.model {
                         test(provider, model)
                         said
-                        if provider.canMeasure { NearRow(near: near, provider: provider, mind: mind) }
                     }
                 }
                 // 紧挨着刚按过的那一行。
                 if mind.model == nil || !mind.isReady { said }
             }
+            // 开着的总摆在这里：换到不会算的那一家、不用模型了，也关得掉、清得掉。
+            if near.isOn || ruler != nil { NearRow(near: near, provider: ruler, mind: mind) }
         } header: { Text("模型") }
         .listRowBackground(skin.color(.page))
         .onChange(of: mind.saved.provider, initial: true) { reset() }

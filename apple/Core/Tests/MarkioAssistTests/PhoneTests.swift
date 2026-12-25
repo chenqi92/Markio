@@ -61,6 +61,27 @@ struct PhoneTests {
         #expect(got.end == .failed && got.fault?.say == "密钥不对，或者没有权限" && fake.seen.count == 1)
     }
 
+    /// 明文的公网地址，哪一条路都到不了线上。
+    @Test func 明文的公网地址到门口就停() async throws {
+        let count = Locked(0), phone = Phone(Closed { count.change { $0 += 1 } }), own = try AI.provider("custom").at("http://example.com/v1")
+        let got = await take(phone.ask(Ask(own, model: "m", messages: [.user(Cleaned(cleaning: "你好"))]), key: "K"))
+        #expect(got.end == .failed && got.fault?.say == "这个地址要用 https")
+        for work in [{ _ = try await phone.models(own, key: "K", hides: AI.catalogue) }, { _ = try await phone.rulers(own, key: "K") }, { _ = try await phone.vectors([Cleaned(cleaning: "字")], own, model: "m", key: "K") }] as [() async throws -> Void] {
+            await #expect { try await work() } throws: { $0.localizedDescription == "这个地址要用 https" }
+        }
+        #expect(count.value == 0)
+    }
+
+    /// 数一数有没有人来，来了就说连不上。
+    private struct Closed: StreamTransport {
+        let hear: @Sendable () -> Void
+        init(_ hear: @escaping @Sendable () -> Void) { self.hear = hear }
+        func stream(_ request: HTTPRequest) async throws -> HTTPStream {
+            hear()
+            throw Trouble(.badServer, "真的去连了")
+        }
+    }
+
     @Test func 出来过字的一次都不再试() async throws {
         let fake = try FakeModel { _, _ in
             FakeModel.Answer(chunks: [FakeModel.line(["choices": [["index": 0, "delta": ["content": "半句"], "finish_reason": NSNull()]]]), FakeModel.line(["error": ["message": "x", "code": 429]])])

@@ -12,7 +12,9 @@ final class AnswerPage: NSObject {
     /// 能点的编号。
     @ObservationIgnored var numbers: Set<Int> = []
     /// 点了链接，或者点了编号：编号写成 `[3]`。
-    @ObservationIgnored var follow: (Goal) -> Void = { _ in }
+    @ObservationIgnored var follow: ((Goal) -> Void)?
+    /// 编号出自哪一篇。
+    @ObservationIgnored var source: (Int) -> String? = { _ in nil }
     @ObservationIgnored private var draft = Draft("")
     @ObservationIgnored private var ticket = 0
     /// 末尾的空行先不摆，不然一会儿高一会儿矮。
@@ -35,6 +37,24 @@ final class AnswerPage: NSObject {
         return Styler(page: page) { .init(target: $0, label: "") } diagram: { [weak self] source, isOpen in
             Diagrams.shared.state(source, skin: page.skin, size: page.size, isOpen: isOpen) { self?.redraw() }
         }
+    }
+
+    /// 能点的几处，给读屏的转着选：叫什么，点了去哪里。点不动的一处都没有。
+    var goals: [(name: String, act: () -> Void)] {
+        guard let follow else { return [] }
+        var (out, seen) = ([(name: String, act: () -> Void)](), Set<String>())
+        words.enumerateAttribute(.goal, in: NSRange(location: 0, length: words.length)) { value, range, _ in
+            guard let goal = value as? Goal, seen.insert(goal.target + "#" + (goal.anchor ?? "")).inserted else { return }
+            let own = words.mutableString.substring(with: range), number = goal.target.hasPrefix("[") ? Int(goal.target.dropFirst().dropLast()) : nil
+            out.append((number.map { "出处 \($0)" + (source($0).map { "：\($0)" } ?? "") } ?? Self.shown(own), { follow(goal) }))
+        }
+        return out
+    }
+
+    /// 链接露在外面的那几个字，记号不念。
+    private static func shown(_ words: String) -> String {
+        let label = words.wholeMatch(of: /\[\[(?:[^\]|]*\|)?([^\]]*)\]\]/)?.1 ?? words.wholeMatch(of: /\[(.*?)\]\(.*\)/)?.1
+        return label.map(String.init) ?? words
     }
 
     // MARK: 添
@@ -199,12 +219,22 @@ final class AnswerSheet: NSTextView {
 
     override func mouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
-        if event.clickCount == 1, let goal = textLayoutManager?.goal(at: point) { return owner?.follow(goal) ?? () }
+        if event.clickCount == 1, let goal = textLayoutManager?.goal(at: point) { return owner?.follow?(goal) ?? () }
         super.mouseDown(with: event)
     }
 
     override func cursorUpdate(with event: NSEvent) {
         if textLayoutManager?.goal(at: convert(event.locationInWindow, from: nil)) != nil { NSCursor.pointingHand.set() } else { super.cursorUpdate(with: event) }
+    }
+
+    /// 整段是一个，里面的链接、编号转着选。
+    override func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? {
+        owner?.goals.map { goal in
+            NSAccessibilityCustomAction(name: goal.name) {
+                goal.act()
+                return true
+            }
+        }
     }
 
     /// 自己不滚，交给外面的那一层。
@@ -266,7 +296,20 @@ final class AnswerSheet: UITextView {
         setNeedsLayout()
     }
 
-    @objc private func tapped() { if let goal = textLayoutManager?.goal(at: tap.location(in: self)) { owner?.follow(goal) } }
+    @objc private func tapped() { if let goal = textLayoutManager?.goal(at: tap.location(in: self)) { owner?.follow?(goal) } }
+
+    /// 整段是一个，里面的链接、编号转着选。
+    override var accessibilityCustomActions: [UIAccessibilityCustomAction]? {
+        get {
+            owner?.goals.map { goal in
+                UIAccessibilityCustomAction(name: goal.name) { _ in
+                    goal.act()
+                    return true
+                }
+            }
+        }
+        set {}
+    }
 
     override func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
         gesture === tap ? textLayoutManager?.goal(at: tap.location(in: self)) != nil : super.gestureRecognizerShouldBegin(gesture)

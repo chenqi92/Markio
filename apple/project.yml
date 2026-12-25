@@ -52,7 +52,7 @@ targets:
         UIFileSharingEnabled: true
         # 家里的 NAS 常常只有 http。填这种地址时，界面会说清楚密码没有加密。
         NSAppTransportSecurity: { NSAllowsArbitraryLoads: true }
-        NSLocalNetworkUsageDescription: 连接你家里或公司网络里的 WebDAV、S3 存储，读写放在那里的文档。
+        NSLocalNetworkUsageDescription: 连接你家里或公司网络里的存储和模型：读写放在那里的文档，把你问的话和带上的笔记发给你填的那台机器。
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.welape.markio

@@ -10,6 +10,16 @@ final class Database: @unchecked Sendable {
     struct Failure: Error {
         var code: Int32
         var message: String
+        /// 给人看的。系统的原话是英文，常见的几种换成人话。
+        var say: String {
+            switch code & 0xff {
+            case SQLITE_FULL: "没有空间了"
+            case SQLITE_CANTOPEN, SQLITE_PERM, SQLITE_READONLY, SQLITE_IOERR: "文件读写不了"
+            case SQLITE_BUSY, SQLITE_LOCKED: "正被别的占着"
+            case SQLITE_CORRUPT, SQLITE_NOTADB: "文件坏了"
+            default: message
+            }
+        }
         /// 文件坏了，只能扔掉重来。
         var isBroken: Bool { code & 0xff == SQLITE_CORRUPT || code & 0xff == SQLITE_NOTADB }
         /// 过一会儿自己会好的，重新建也没用。

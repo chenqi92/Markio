@@ -16,6 +16,8 @@ final class Seat {
     /// 还有人要看。读的时候已经关掉、删掉了的，不用再读，也不用说打不开。
     @ObservationIgnored private var isWanted: (DocID) -> Bool = { _ in true }
     private var editors: [DocID: Editor] = [:]
+    /// 在书架里见过的。后来不见了，就是在别处删掉了；一直没见过的是单独打开的，不算。
+    @ObservationIgnored private var listed: Set<DocID> = []
     /// 几层界面正拿着它。换的那一下，新的来了旧的还没走，或者反过来。
     @ObservationIgnored private var users: [DocID: Int] = [:]
     @ObservationIgnored private var closing: [DocID: Task<Void, Never>] = [:]
@@ -49,6 +51,7 @@ final class Seat {
         last?.wantsKeys = false
         heir = nil
         if let old { release(old) }
+        sweep()
         guard let doc else { return }
         if let ready = editors[doc] {
             if hasKeys { ready.wantsKeys = true }
@@ -95,15 +98,28 @@ final class Seat {
     /// 和窗口接上：留着哪几篇，标签关了收哪一篇。
     func join(_ model: AppModel) {
         // 正看着的那一篇总留着。没有标签的窗口里，界面还没来得及说“拿着了”，也不能把它收走。
-        isKept = { [weak model] in model?.tabs[$0] != nil || model?.doc == $0 }
-        isWanted = isKept
+        isWanted = { [weak model] in model?.tabs[$0] != nil || model?.doc == $0 }
+        // 替人写着的、写好还没放进去的也留着，去看别的一篇再回来还在。
+        isKept = { [weak self, isWanted] in isWanted($0) || self?.editors[$0]?.job?.isPending == true }
         model.tabs.onClose = { [weak self] in self?.drop($0) }
+        model.editing = { [weak self] in self?.editor($0) }
         model.stance = { [weak self] in self?.editors[$0]?.stance }
         model.here = { [weak self, weak model] in self?.editor(model?.doc)?.selection?.location ?? 0 }
     }
 
-    /// 改了名、挪了位置的，正开着的也要知道。
-    func follow(_ card: (DocID) -> DocCard?) { for editor in editors.values { if let card = card(editor.doc) { editor.follow(card) } } }
+    /// 改了名、挪了位置的，正开着的也要知道。那一篇没了的，替它写着的一起收掉。
+    func follow(_ card: (DocID) -> DocCard?) {
+        for editor in editors.values {
+            if let card = card(editor.doc) {
+                editor.follow(card)
+                listed.insert(editor.doc)
+            } else if listed.remove(editor.doc) != nil { editor.job?.close() }
+        }
+        sweep()
+    }
+
+    /// 为了没放进去的那几个字留着的，用掉了、不要了，就收走。
+    private func sweep() { for doc in editors.keys where users[doc] ?? 0 == 0 && !isKept(doc) { release(doc) } }
 
     private func reuse(_ doc: DocID) -> Editor? {
         guard let editor = editors[doc] else { return nil }

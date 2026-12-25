@@ -28,6 +28,7 @@ struct AssistPanel: View {
             } else {
                 turns
                 if talk.isUnsaved { unsaved }
+                if let card = talk.stored { stored(card) }
                 if mind.isReady { Composer(talk: talk) }
             }
         }
@@ -47,6 +48,16 @@ struct AssistPanel: View {
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 16).padding(.vertical, 6).accessibilityElement(children: .contain).accessibilityIdentifier("unsaved")
+    }
+
+    /// 存成的那一篇叫什么、在哪里。
+    private func stored(_ card: DocCard) -> some View {
+        HStack(spacing: 10) {
+            Text("“\(card.name)”存在“\(card.folder.isEmpty ? model.place(card.place)?.name ?? "" : card.folder)”里").themed(.ui, Assist.size - 1, .ink2).lineLimit(2)
+            Button("去看") { talk.visit(card) }.buttonStyle(.bordered).controlSize(.small)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 16).padding(.vertical, 6).accessibilityElement(children: .contain).accessibilityIdentifier("stored")
     }
 
     // MARK: 上面一排
@@ -119,6 +130,7 @@ struct AssistPanel: View {
                     ForEach(talk.turns) { showing in
                         TurnView(showing: showing, talk: talk, isLast: showing.id == talk.turns.last?.id) { goal in talk.follow(goal) { openURL($0) } }
                     }
+                    if let next = talk.next { Text("说完接着：\(next.name)").themed(.ui, Assist.size - 1, .ink2).accessibilityIdentifier("next") }
                     if talk.turns.count > 1, !talk.isBusy { Text("一共 \(talk.chat.usage.words)").themed(.ui, Assist.size - 2, .ink3).monospacedDigit() }
                 }
                 .padding(.horizontal, 16).padding(.vertical, 18)
@@ -161,7 +173,6 @@ extension Usage {
 /// 还没说话的时候：能替人做的几件事。
 private struct Starters: View {
     let talk: Talk
-    @Environment(AppModel.self) private var model
     @Environment(\.skin) private var skin
 
     var body: some View {
@@ -169,7 +180,7 @@ private struct Starters: View {
             if let editor = talk.editor {
                 LazyVStack(alignment: .leading, spacing: 1) {
                     ForEach(editor.jobs) { job in
-                        Button { start(job, editor) } label: {
+                        Button { talk.begin(job, in: editor) } label: {
                             HStack(spacing: 11) {
                                 Image(systemName: job.symbol).font(.system(size: Assist.size)).foregroundStyle(skin.color(.ink2)).frame(width: 22)
                                 Text(job.name).themed(.ui, Assist.size)
@@ -184,12 +195,6 @@ private struct Starters: View {
             }
         }
         .frame(maxHeight: .infinity)
-    }
-
-    private func start(_ job: Job, _ editor: Editor) {
-        // 手机上它盖着正文，卡片在正文那边。
-        if !model.isDesk, !(job.on == .page && job.put == .show) { talk.close() }
-        editor.start(job)
     }
 }
 
@@ -215,7 +220,7 @@ private struct TurnView: View {
                 }
                 .themed(.ui, Assist.size - 1, .ink2)
             }
-            if showing.hasWords { AnswerView(page: showing.page).onAppear { showing.page.follow = follow } }
+            if showing.hasWords { AnswerView(page: showing.page).onAppear { (showing.page.follow, showing.page.source) = (follow, talk.source) } }
             if !turn.proposals.isEmpty { Proposals(showing: showing, talk: talk) }
             if !showing.isLive { ending }
         }
@@ -258,7 +263,7 @@ private struct TurnView: View {
         if let redo = showing.redo {
             HStack(spacing: 8) {
                 if redo.isEmpty { ProgressView().controlSize(.small) }
-                small(redo.isEmpty ? "重来" : "没成：\(redo)", redo.isEmpty ? .ink2 : .bad).fixedSize(horizontal: false, vertical: true)
+                small(redo.isEmpty ? "重来" : (turn.canGoOn ? "没成：" : "没重来成：") + redo, redo.isEmpty ? .ink2 : .bad).fixedSize(horizontal: false, vertical: true)
                 if showing.next != nil, isLast, !talk.isBusy { Button("接着说") { talk.goOn(showing) }.buttonStyle(.bordered).controlSize(.small) }
             }
             .accessibilityElement(children: .contain).accessibilityIdentifier("redo")
@@ -278,8 +283,8 @@ private struct TurnView: View {
             if showing.hasWords {
                 Group {
                     AssistIcon(name: "拷贝", symbol: "doc.on.doc", size: Assist.size - 1) { talk.copy(showing) }
-                    if talk.editor?.isLocked == false { AssistIcon(name: "放到光标处", symbol: "text.insert", size: Assist.size - 1) { talk.insert(showing) } }
-                    AssistIcon(name: "存成新的一篇", symbol: "square.and.arrow.down", size: Assist.size - 1) { Task { await talk.keep(showing) } }
+                    if talk.editor?.isLocked == false { AssistIcon(name: "放到光标处", symbol: talk.hasPlaced(showing) ? "checkmark" : "text.insert", size: Assist.size - 1) { talk.insert(showing) } }
+                    AssistIcon(name: "存成新的一篇", symbol: talk.just.contains(.saved(showing.id)) ? "checkmark" : "square.and.arrow.down", size: Assist.size - 1) { Task { await talk.keep(showing) } }
                     if isLast, !talk.isBusy, turn.end == .done { AssistIcon(name: "重来", symbol: "arrow.clockwise", size: Assist.size - 1) { talk.again(showing) } }
                 }
                 .padding(.leading, -((Assist.tap - Assist.size) / 2 - 1)).padding(.trailing, (Assist.tap - Assist.size) / 2 - 1)
@@ -322,7 +327,7 @@ private struct Proposals: View {
         VStack(alignment: .leading, spacing: 10) {
             ForEach(showing.turn.proposals) { ProposalCard(one: $0, showing: showing, talk: talk, isBusy: showing.isLive || showing.isWriting) }
             if !showing.isLive, waiting.count > 1 || showing.canUndo {
-                HStack(spacing: 8) {
+                Wrapped(spacing: 8) {
                     if waiting.count > 1 { Button("全部写进去") { Task { await talk.write(Set(waiting.map(\.id)), in: showing) } } }
                     if showing.canUndo { Button("撤销") { Task { await talk.undo(showing) } } }
                 }
@@ -377,6 +382,7 @@ private struct ProposalCard: View {
                 case .waiting:
                     StrongButton("写进去") { Task { await talk.write([one.id], in: showing) } }
                     Button("不要") { Task { await talk.drop(one.id, in: showing) } }.buttonStyle(.bordered)
+                case .writing: Text("正在写").themed(.ui, Assist.size - 1, .ink2)
                 case .written: Label("写进去了", systemImage: "checkmark").themed(.ui, Assist.size - 1, .ok)
                 case .dropped: Text("没要").themed(.ui, Assist.size - 1, .ink2)
                 case let .failed(why): Text(why).themed(.ui, Assist.size - 1, .bad)

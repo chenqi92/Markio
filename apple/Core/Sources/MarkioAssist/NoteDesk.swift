@@ -9,6 +9,8 @@ public final class NoteDesk: ToolDesk {
     private let library: Library
     private let scope: Scope
     private let tag: String?
+    /// 另外带上的几篇，在不在那一片里都翻得到。
+    private let also: Set<DocID>
     /// 能不能提议改动。给别的软件用的时候不能。
     private let canWrite: Bool
     private let room: Locked<Room>
@@ -18,8 +20,8 @@ public final class NoteDesk: ToolDesk {
     /// 一次最多给这么多。
     private static let most = 12_000
 
-    public init(_ library: Library, in scope: Scope = .all, tagged tag: String? = nil, canWrite: Bool = true, context: Int? = nil, planned: [Suggestion] = []) {
-        (self.library, self.scope, self.tag, self.canWrite, self.planned) = (library, scope, tag, canWrite, Locked(planned))
+    public init(_ library: Library, in scope: Scope = .all, tagged tag: String? = nil, also: Set<DocID> = [], canWrite: Bool = true, context: Int? = nil, planned: [Suggestion] = []) {
+        (self.library, self.scope, self.tag, self.also, self.canWrite, self.planned) = (library, scope, tag, also, canWrite, Locked(planned))
         room = Locked(Room(context: context))
     }
 
@@ -35,7 +37,7 @@ public final class NoteDesk: ToolDesk {
             (said, isError, proposal) = (missing == 0 ? kept : .joined([kept, Cleaned(cleaning: "\n\n已经读了很多，后面放不下了，先拿手上的回答。")]), false, done.proposal)
             step.say = done.say
         } catch {
-            (said, isError) = (Cleaned(cleaning: error is CancellationError ? "停下了，没有做" : (error as? Trouble)?.message ?? error.localizedDescription), true)
+            (said, isError) = (Cleaned(keeping: error is CancellationError ? "停下了，没有做" : (error as? Trouble)?.message ?? error.localizedDescription), true)
         }
         (step.isDone, step.isError) = (true, isError)
         tell(step)
@@ -93,13 +95,23 @@ public final class NoteDesk: ToolDesk {
         return places.count > 1 ? (places.first { $0.id == place }?.name ?? "") + "/" + path : path
     }
 
-    private func isWanted() async throws -> @Sendable (DocCard) -> Bool { try await library.wanted(scope, tag) }
+    /// 翻得到的那几篇。
+    private func reach() async throws -> [DocCard] {
+        let isWanted = try await library.wanted(scope, tag)
+        return try await library.docs().filter { isWanted($0) || also.contains($0.id) }
+    }
+
+    /// 翻得到的那几处来源。整个库都翻得到的时候，空着的也算。
+    private func sites(_ cards: [DocCard]) async -> [Place] {
+        let places = await library.places, own = Set(cards.map(\.place))
+        return scope == .all && tag == nil ? places : places.filter { own.contains($0.id) }
+    }
 
     /// 照它写的找到那一篇。写成双链、不带扩展名、只写名字的都认。
     private func find(_ written: String) async throws -> DocCard {
         var path = written.trimmingCharacters(in: CharacterSet(charactersIn: "[]《》“” \n/"))
         if let bar = path.firstIndex(where: { $0 == "|" || $0 == "#" }) { path = String(path[..<bar]) }
-        let isWanted = try await isWanted(), cards = try await library.docs().filter(isWanted), places = await library.places
+        let cards = try await reach(), places = await library.places
         func same(_ card: DocCard, _ path: String) -> Bool { card.path == path || card.path == path + ".md" }
         var found = cards.filter { same($0, path) }
         if found.isEmpty, let slash = path.firstIndex(of: "/"), let place = places.first(where: { $0.name == path[..<slash] }) {
@@ -116,29 +128,27 @@ public final class NoteDesk: ToolDesk {
         }
     }
 
-    /// 文件夹在哪一处。空的是最外面。
-    private func folder(_ written: String) async throws -> (place: Place.ID?, path: String) {
+    /// 文件夹在哪一处。空的是最外面。`cards` 是翻得到的那几篇，别处的就说没有。
+    private func folder(_ written: String, _ cards: [DocCard]) async throws -> (place: Place.ID?, path: String) {
         let path = written.trimmingCharacters(in: CharacterSet(charactersIn: " /\n")), places = await library.places
         if path.isEmpty { return (places.count == 1 ? places[0].id : nil, "") }
         let first = path.prefix { $0 != "/" }
-        if places.count > 1, let place = places.first(where: { $0.name == first }) { return (place.id, String(path.dropFirst(first.count + 1))) }
-        if let card = try await library.docs().first(where: { $0.path.hasPrefix(path + "/") }) { return (card.place, path) }
+        if places.count > 1, let place = await sites(cards).first(where: { $0.name == first }) { return (place.id, String(path.dropFirst(first.count + 1))) }
+        if let card = cards.first(where: { $0.path.hasPrefix(path + "/") }) { return (card.place, path) }
         throw Trouble(.notFound, "没有“\(written)”这个文件夹")
     }
 
     // MARK: 只读的
 
     private func search(_ query: String, _ folder: String?, _ tag: String?) async throws -> Done {
-        let isWanted = try await isWanted()
-        var within = scope, inside: @Sendable (DocCard) -> Bool = { _ in true }
-        if let folder, !folder.isEmpty, case let (place?, path) = try await self.folder(folder) {
-            inside = { $0.place == place && (path.isEmpty || $0.path.hasPrefix(path + "/")) }
-            if case .all = scope { within = .folder(path, in: place) }
-        }
+        var cards = try await reach()
+        if let folder, !folder.isEmpty, case let (place?, path) = try await self.folder(folder, cards) { cards.removeAll { !($0.place == place && (path.isEmpty || $0.path.hasPrefix(path + "/"))) } }
+        // 先定下是哪几篇再找，别处写得再多也挤不掉这里的。
+        let ids = cards.map(\.id)
         // 先按段打分，一段都没有再照字面找。
-        var found = try await library.answers(query, in: within, tagged: tag, most: 40).found.filter { isWanted($0.card) && inside($0.card) }.prefix(8).map { ($0.card, $0.section, Cleaned.stored($0.clean), $0.range) }
+        var found = try await library.answers(query, in: .docs(ids), tagged: tag, most: 8).found.map { ($0.card, $0.section, Cleaned.stored($0.clean), $0.range) }
         if found.isEmpty, tag == nil {
-            let hits = try await library.search(query, limit: 40).filter { isWanted($0.card) && inside($0.card) }.prefix(8)
+            let hits = try await library.search(query, within: Set(ids), limit: 8)
             found = try await library.cleaned(hits).compactMap { hit, clean in hit.range.map { (hit.card, "", Self.around(query, Cleaned.stored(clean)), $0) } }
         }
         guard !found.isEmpty else { return Done(said: Cleaned(cleaning: "没有找到。换个说法再试，或者就是没写过。"), say: "找“\(query)”，没有找到") }
@@ -179,11 +189,10 @@ public final class NoteDesk: ToolDesk {
     }
 
     private func list(_ folder: String) async throws -> Done {
-        let (place, path) = try await self.folder(folder), isWanted = try await isWanted(), cards = try await library.docs().filter(isWanted)
-        let places = await library.places
+        let cards = try await reach(), (place, path) = try await self.folder(folder, cards)
         guard let place else {
             // 几处来源，先说有哪几处。
-            let names = places.map { place in "\(place.name)/（\(cards.count { $0.place == place.id }) 篇）" }
+            let names = await sites(cards).map { place in "\(place.name)/（\(cards.count { $0.place == place.id }) 篇）" }
             return Done(said: Cleaned(cleaning: names.joined(separator: "\n")), say: "看了有哪几处笔记")
         }
         let lead = path.isEmpty ? "" : path + "/", inside = cards.filter { $0.place == place && $0.path.hasPrefix(lead) }
@@ -198,14 +207,14 @@ public final class NoteDesk: ToolDesk {
     }
 
     private func tags() async throws -> Done {
-        let all = try await library.tags()
+        let isWhole = scope == .all && tag == nil, all = try await isWhole ? library.tags() : library.tags(within: Set(reach().map(\.id)))
         return Done(said: Cleaned(cleaning: all.isEmpty ? "一个标签都没有" : all.prefix(500).map { "#\($0.name) \($0.count)" }.joined(separator: "\n")), say: "看了有哪些标签")
     }
 
     private func tasks(_ folder: String) async throws -> Done {
-        let isWanted = try await isWanted(), (place, path) = try await self.folder(folder), most = 200
+        let cards = try await reach(), ids = Set(cards.map(\.id)), (place, path) = try await self.folder(folder, cards), most = 200
         let all = try await library.todos().filter { todo in
-            isWanted(todo.card) && (place == nil || todo.card.place == place) && (path.isEmpty || todo.card.path.hasPrefix(path + "/"))
+            ids.contains(todo.card.id) && (place == nil || todo.card.place == place) && (path.isEmpty || todo.card.path.hasPrefix(path + "/"))
         }
         var (lines, texts) = ([Cleaned](), [DocID: (sieve: Sieve, lines: LineIndex)]())
         for todo in all.prefix(most) {

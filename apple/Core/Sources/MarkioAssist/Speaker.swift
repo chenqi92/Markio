@@ -8,12 +8,11 @@ enum Speaker {
         case .anthropic: "/v1/messages"
         case .openai: "/chat/completions"
         }
-        guard let url = ask.provider.url(tail) else { throw Trouble(.badServer, "模型的地址写得不对") }
         let body = switch ask.provider.wire {
         case .anthropic: anthropic(ask)
         case .openai: openai(ask)
         }
-        return HTTPRequest(method: "POST", url: url, headers: headers(ask.provider, key), body: body.data)
+        return HTTPRequest(method: "POST", url: try ask.provider.open(tail), headers: headers(ask.provider, key), body: body.data)
     }
 
     static func headers(_ provider: Provider, _ key: String?) -> [String: String] {

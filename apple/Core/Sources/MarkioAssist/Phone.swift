@@ -89,8 +89,7 @@ public struct Phone: Sendable {
     }
 
     private func models(_ provider: Provider, key: String?, hides: [String]) async throws -> [ModelInfo] {
-        guard let first = Roll.url(provider) else { throw Fault("地址写得不对") }
-        var (out, next, seen) = ([ModelInfo](), URL?.some(first), Set<String>())
+        var (out, next, seen) = ([ModelInfo](), URL?.some(try Roll.url(provider)), Set<String>())
         for _ in 0..<20 {
             guard let url = next else { break }
             let body = try await patiently(HTTPRequest(method: "GET", url: url, headers: Speaker.headers(provider, key)))
@@ -136,7 +135,7 @@ public struct Phone: Sendable {
         } catch where answer.status == 200 && !(error is Fault) {
             // 已经答应了的，断在半路也不再要一遍。
             try Task.checkCancellation()
-            throw (error as? Trouble)?.code == .slow ? Fault.slow : Fault("连接断了")
+            throw (error as? Trouble)?.code == .slow ? Fault.slow : Fault.cut
         }
         return HTTPReply(status: answer.status, headers: answer.headers, body: body)
     }

@@ -3,7 +3,7 @@ import SwiftUI
 
 @main
 struct MarkioApp: App {
-    @State private var opened = Result { try Store.open() }
+    @State private var opened: Result<Store, any Error>
     @AppStorage("skin") private var skin = Skin.first
     @AppStorage("shade") private var shade = Shade.auto
     #if os(macOS)
@@ -11,6 +11,15 @@ struct MarkioApp: App {
     #else
     @Environment(\.scenePhase) private var phase
     #endif
+
+    init() {
+        #if os(macOS)
+        // 已经有一份开着，资料库归它管，这一份马上就退。
+        _opened = State(initialValue: Twin.elder == nil ? Result { try Store.open() } : .failure(CancellationError()))
+        #else
+        _opened = State(initialValue: Result { try Store.open() })
+        #endif
+    }
 
     var body: some Scene {
         WindowGroup(id: "main") {
@@ -57,6 +66,7 @@ struct MarkioApp: App {
             content(store)
                 .themed(with: Skin.named(skin), shade: shade)
                 .task { await store.begin() }
+        case .failure(is CancellationError): Color.clear
         case let .failure(error):
             ContentUnavailableView("资料库打不开", systemImage: "exclamationmark.triangle", description: Text(error.localizedDescription))
         }

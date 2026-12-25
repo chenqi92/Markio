@@ -34,7 +34,7 @@ The assistant is off until you choose a provider and a model in settings. Until 
 - the text you selected, or the note, open tabs or notes you attached. The attached items are listed next to the question before you send it. When a note is too long, only part of it is sent and Markio tells you how much was left out;
 - when you ask about a folder, a tag or the whole library: the passages that match your question best, with the names of the notes they come from;
 - when you allow the assistant to look things up by itself: what it searches for and reads, limited to the folder, tag or library you attached. Each step is shown while it happens;
-- only if you turn on finding notes by meaning, which is off by default: the text of all your notes, in small passages, and later the passages you change. This has its own confirmation; allowing questions to an address does not allow this. The provider returns numbers, and those are stored on your device. Sending stops when you choose another provider or none, and turning the feature off deletes the numbers;
+- only if you turn on finding notes by meaning, which is off by default: the text of all your notes, in small passages, and later the passages you change. This has its own confirmation; allowing questions to an address does not allow this. The provider returns numbers, and those are stored on your device. Sending stops when you press stop, or when you choose another provider or none; after a change of provider it does not start again until you have confirmed again. Turning the feature off deletes the numbers;
 - the name of the model, and your API key for that provider, which the provider needs to accept the request;
 - fetching the list of models sends only your key, and the test button sends only a short greeting.
 
@@ -42,7 +42,7 @@ As with any connection, the provider also sees your IP address. What it keeps an
 
 **What is never sent.** Account and password blocks in your notes are removed before anything leaves your device, and so are long strings that look like keys or tokens. Markio tells you how many places were left out. This check looks for known patterns, so a password written in the middle of an ordinary sentence may not be recognised. Handwriting, images and attachments, history snapshots, the recycle bin, the search index, your sync passwords and keys for other providers are not sent either.
 
-**What is kept on your device.** Conversations are stored on this device until you delete them, together with the text that was sent with each question, so that you can ask again. The parts that were left out are not in that text. Conversations are not synced and not sent anywhere except as described above. API keys are stored in the operating system keychain or credential store, on this device only. Markio writes neither questions, answers nor keys to its logs.
+**What is kept on your device.** Conversations are stored on this device until you delete them, together with the text that was sent with each question, so that you can ask again. The parts that were left out are not in that text, and passwords recognised in your own question are left out of what is stored too. Conversations are not synced and not sent anywhere except as described above. What you had typed but not yet sent, and what was attached, is kept the same way so that a window can come back as you left it. Conversations, those numbers and the addresses you confirmed are left out of cloud backups. API keys are stored in the operating system keychain or credential store, on this device only. Markio writes neither questions, answers nor keys to its logs.
 
 **Changes to your notes.** The assistant cannot change a note by itself. It shows its suggestion, and nothing is written until you accept it. Accepted changes can be undone.
 
@@ -100,7 +100,7 @@ Markio 包含一些可选集成，只有在你配置或主动使用时才会运�
 - 你选中的字，或者你带上的那一篇、开着的几篇、另外挑的笔记。带了什么，发之前就列在问题旁边。太长的只发一部分，没发多少会写明；
 - 问的是一个文件夹、一个标签或者整个库时：和问题最相关的几段原文，以及它们出自哪几篇；
 - 你允许助手自己查找时：它搜的词和读到的内容，不超出你带上的那个文件夹、标签或者库。每一步都写在界面上；
-- 只有你打开了“意思相近的也找得到”（默认关着）：全部笔记的文字，一小段一小段地发，以后改了哪段再发哪段。这一项单独问你，答应过往那个地址提问的不算。对方回的是一串数，存在你的设备上。换了一家或者选了不用，就停止发送；关掉这一项，那些数就删掉；
+- 只有你打开了“意思相近的也找得到”（默认关着）：全部笔记的文字，一小段一小段地发，以后改了哪段再发哪段。这一项单独问你，答应过往那个地址提问的不算。对方回的是一串数，存在你的设备上。按了停、换了一家或者选了不用，就停止发送；换过一家的，要重新问过你才会再发；关掉这一项，那些数就删掉；
 - 模型的名字，以及你在这一家的 API Key，对方要凭它才肯答；
 - 拉取模型名单只带密钥，“试一下”只发一句问候。
 
@@ -108,7 +108,7 @@ Markio 包含一些可选集成，只有在你配置或主动使用时才会运�
 
 **什么永远不发。** 笔记里的账号和密码块在离开设备之前就去掉，像密钥、令牌的长串也去掉，去掉了几处会写明。这一步认的是固定的样子，混在普通句子里的密码不一定认得出来。手写、图片和附件、历史快照、回收站、搜索索引、同步用的密码、别家的密钥也都不发。
 
-**留在设备上的。** 对话存在这台设备上，直到你删掉，每一句当时带着发出去的文字也一起存着，方便你再问一遍，那些文字里没发出去的几处不会存；对话不同步，除了上面说的以外不发到任何地方。API Key 存在操作系统的钥匙串或凭据库里，只在这台设备上。问题、回答和密钥都不写进日志。
+**留在设备上的。** 对话存在这台设备上，直到你删掉，每一句当时带着发出去的文字也一起存着，方便你再问一遍，那些文字里没发出去的几处不会存，你自己打在问题里、认得出来的密码也不会存；对话不同步，除了上面说的以外不发到任何地方。打了还没发的话、当时带着什么，也这样存着，窗口再打开时照原样放回来。对话、换算出来的那些数、你点过头的地址，都不进云备份。API Key 存在操作系统的钥匙串或凭据库里，只在这台设备上。问题、回答和密钥都不写进日志。
 
 **改你的笔记。** 助手自己改不了笔记。它只给出建议，你点了才写进去，写进去的能撤销。
 

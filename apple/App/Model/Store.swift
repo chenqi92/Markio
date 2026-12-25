@@ -32,6 +32,8 @@ final class Store {
     private(set) var waiting: [@MainActor (AppModel) async -> Void] = []
     /// 开着的窗口，几个都在。
     @ObservationIgnored let windows = NSHashTable<AppModel>.weakObjects()
+    /// 每个窗口里的助手。窗口关了还没存好的，也还在。
+    @ObservationIgnored let talks = NSHashTable<Talk>.weakObjects()
     /// 由哪个窗口来记开着什么。
     @ObservationIgnored weak var keeper: AppModel?
     @ObservationIgnored private var raised = 0
@@ -43,11 +45,15 @@ final class Store {
         windows.add(window)
     }
 
-    /// 这个主窗口关了：记下最后的样子，以后不再交给它做事，也不由它来记。
+    /// 这个窗口关了：正往外发的都停下。主窗口还要记下最后的样子，以后不再交给它做事，也不由它来记。
     func lower(_ window: AppModel) {
-        guard window.rank > 0 else { return }
+        window.talk.shut()
+        for case let one as Editor in unfinished.allObjects where one.model === window { one.job?.close() }
+        let isMain = window.rank > 0
         window.rank = 0
         Task {
+            await window.talk.note()
+            guard isMain else { return }
             await window.note()
             window.isRestored = false
             if keeper === window { keeper = nil }
@@ -102,11 +108,14 @@ final class Store {
         hearing = Task { [weak self] in
             for await event in events { await self?.hear(event) }
         }
-        online = Task { [library] in
+        online = Task { [library, near] in
             var last: NWPath?
             // 网断了又通、换了一个网，不等下一趟，马上接着传。
             for await path in NWPathMonitor() {
-                if last != nil, path != last, path.status == .satisfied { await library.wake() }
+                if last != nil, path != last, path.status == .satisfied {
+                    await library.wake()
+                    near.wake()
+                }
                 last = path
             }
         }

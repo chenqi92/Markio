@@ -141,9 +141,9 @@ public actor Nearness {
 extension Phone {
     /// 每一段换算成一串数，一段对一串。
     func vectors(_ texts: [Cleaned], _ provider: Provider, model: String, key: String?) async throws -> [[Float]] {
-        guard provider.canMeasure, let url = provider.url("/embeddings") else { throw Fault("这一家没有这个功能") }
+        guard provider.canMeasure else { throw Fault("这一家没有这个功能") }
         let body: JSON = ["model": .text(model), "input": .list(texts.map { .text($0.text) }), "encoding_format": "float"]
-        let reply = try await patiently(HTTPRequest(method: "POST", url: url, headers: Speaker.headers(provider, key), body: body.data))
+        let reply = try await patiently(HTTPRequest(method: "POST", url: provider.open("/embeddings"), headers: Speaker.headers(provider, key), body: body.data))
         let rows = (reply["data"]?.list ?? []).enumerated().map { ($1["index"]?.int ?? $0, ($1["embedding"]?.list ?? []).compactMap(\.real)) }.sorted { $0.0 < $1.0 }.map(\.1)
         guard rows.count == texts.count, let long = rows.first?.count, long > 0, rows.allSatisfy({ $0.count == long }) else { throw Fault("对面回的数不对") }
         return rows

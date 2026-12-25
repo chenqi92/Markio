@@ -25,7 +25,7 @@ struct HallSection: View {
                         .accessibilityIdentifier("hall-setup")
                     HStack(spacing: 12) {
                         Button(isCopied ? "拷好了" : "拷贝") {
-                            if let setup = hall.setup { Clipboard.put(setup) }
+                            hall.copySetup()
                             isCopied = true
                         }
                         .accessibilityIdentifier("hall-copy")

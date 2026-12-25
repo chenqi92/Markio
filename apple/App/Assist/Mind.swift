@@ -20,8 +20,12 @@ final class Mind {
         var usesTools = false
         /// 意思相近也找得到，用的是哪个模型。
         var nearness: String?
-        /// 整个库的字当初是答应发到哪里的。和聊天的那一次分开算。
+        /// 整个库的字当初是答应发到哪里的。和聊天的那一次分开算。空的是换过一家，要重新问。
         var nearAt: String?
+        /// 是哪一家换算的，换走了也说得出来。
+        var nearBy: String?
+        /// 人按了停，重开以后也不自己接着算。
+        var isNearHeld = false
         /// 给别的软件查笔记的那个口子，和它在哪个端口。
         var isGateOpen = false
         var port: Int?
@@ -34,7 +38,7 @@ final class Mind {
             func take<T: Decodable>(_ key: CodingKeys, _ usual: T) -> T { (try? box.decodeIfPresent(T.self, forKey: key)) ?? usual }
             (provider, models, bases, allowed) = (take(.provider, nil), take(.models, [:]), take(.bases, [:]), take(.allowed, []))
             (language, usesTools, isGateOpen, port) = (take(.language, "英文"), take(.usesTools, false), take(.isGateOpen, false), take(.port, nil))
-            (nearness, nearAt) = (take(.nearness, nil), take(.nearAt, nil))
+            (nearness, nearAt, nearBy, isNearHeld) = (take(.nearness, nil), take(.nearAt, nil), take(.nearBy, nil), take(.isNearHeld, false))
         }
     }
 
@@ -55,6 +59,7 @@ final class Mind {
     /// 拉来的名单，这次打开期间记着。换了地址就是另一份。
     private(set) var rolls: [String: [ModelInfo]] = [:]
     @ObservationIgnored let chats: Chats
+    @ObservationIgnored let stands: Stands
     @ObservationIgnored let phone: Phone
     @ObservationIgnored let secrets: any SecretStore
     @ObservationIgnored private let file: URL
@@ -66,8 +71,9 @@ final class Mind {
     @ObservationIgnored private var claimed: Set<UUID> = []
 
     init(home: URL, secrets: any SecretStore, phone: Phone = Phone()) {
-        file = home.appending(path: "assist.json")
-        (self.secrets, self.phone, chats) = (secrets, phone, Chats(home: home))
+        let den = Den.open(home)
+        file = den.appending(path: "assist.json")
+        (self.secrets, self.phone, chats, stands) = (secrets, phone, Chats(home: den), Stands(den: den))
         saved = (try? JSONDecoder().decode(Saved.self, from: Data(contentsOf: file))) ?? Saved()
         lookForKeys(catalogue.providers.compactMap { provider($0.id) })
     }
@@ -86,11 +92,14 @@ final class Mind {
     var provider: Provider? { provider(saved.provider) }
     var model: ModelInfo? { saved.provider.flatMap { saved.models[$0] } }
 
-    /// 填好了，能问了。
-    var isReady: Bool {
-        guard let provider, model != nil, provider.complaint == nil else { return false }
-        return provider.isKeyless || hasKey(provider)
+    /// 还差什么才能问。空的就是填好了。
+    var complaint: String? {
+        guard let provider, model != nil else { return "先选一个模型" }
+        return provider.complaint ?? (provider.isKeyless || hasKey(provider) ? nil : "没有密钥")
     }
+
+    /// 填好了，能问了。
+    var isReady: Bool { complaint == nil }
 
     func hasKey(_ provider: Provider) -> Bool { keyed.contains(provider.secretName) }
 

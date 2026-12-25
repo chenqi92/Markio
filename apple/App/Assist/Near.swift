@@ -13,21 +13,27 @@ final class Near {
     @ObservationIgnored private let library: Library
     @ObservationIgnored private let mind: Mind
     @ObservationIgnored private var work: Task<Void, Never>?
-    /// 因为换走了才停的，换回来接着算。
-    @ObservationIgnored private var isAway = false
     /// 正在算，这中间又变过。
     @ObservationIgnored private var isAtWork = false
     @ObservationIgnored private var isStale = false
     @ObservationIgnored private var turn = 0
+    /// 上一趟没算完是因为什么：过一会儿自己会好的，还是密钥、余额、存不下这些要人来的。
+    private enum Halt { case passing, stuck }
+    @ObservationIgnored private var halt: Halt?
     /// 变了以后等多久没动静再跟。
     @ObservationIgnored var calm = Duration.seconds(20)
 
     init(home: URL, _ library: Library, _ mind: Mind) {
-        (own, self.library, self.mind) = (Nearness(home: home), library, mind)
+        (own, self.library, self.mind) = (Nearness(home: Den.open(home)), library, mind)
+        if isOn { state = isLapsed ? .failed(Self.gone) : mind.saved.isNearHeld ? .stopped : .off }
         mind.moved = { [weak self] in self?.check() }
     }
 
     var isOn: Bool { mind.saved.nearness != nil }
+    /// 开着，可是换过一家，答应过的不算了。
+    var isLapsed: Bool { isOn && mind.saved.nearAt == nil }
+    /// 是哪一家换算的。
+    var maker: String? { mind.catalogue.provider(mind.saved.nearBy)?.name }
 
     /// 现在这一家还是不是当初换算的那一家。换了家就不能接着用，也不能不问一声就全发过去。
     private var target: (provider: Provider, model: String)? {
@@ -39,36 +45,47 @@ final class Near {
 
     func turnOn(_ model: String) {
         guard let provider = mind.provider else { return }
-        mind.change { ($0.nearness, $0.nearAt) = (model, provider.origin) }
-        isAway = false
+        mind.change { ($0.nearness, $0.nearAt, $0.nearBy, $0.isNearHeld) = (model, provider.origin, provider.id, false) }
         run(after: .zero)
     }
 
+    /// 停下了，接着算。
+    func resume() {
+        mind.change { $0.isNearHeld = false }
+        run(after: .zero)
+    }
+
+    /// 网回来了、切回应用了：停在连不上、对面忙的，接着算。
+    func wake() { if halt == .passing, isOn, !isLapsed, !mind.saved.isNearHeld, !isAtWork { run(after: .zero) } }
+
     func turnOff() {
         work?.cancel()
-        mind.change { ($0.nearness, $0.nearAt) = (nil, nil) }
+        mind.change { ($0.nearness, $0.nearAt, $0.nearBy, $0.isNearHeld) = (nil, nil, nil, false) }
         state = .off
         Task { await own.clear() }
     }
 
-    /// 不用了、换了一家、换了地址，正发着的马上停。
+    /// 不用了、换了一家、换了地址，正发着的马上停。换回来也要重新问过才接着算，算好的留着。
     private func check() {
-        guard isOn else { return }
-        if target == nil {
-            work?.cancel()
-            (isAway, state) = (true, mind.provider == nil ? .stopped : .failed(Self.gone))
-        } else if isAway {
-            isAway = false
-            run(after: calm)
+        guard isOn, !isLapsed else { return }
+        guard target == nil else {
+            // 密钥换过了，再试一次。
+            if halt == .stuck {
+                halt = nil
+                follow()
+            }
+            return
         }
+        work?.cancel()
+        mind.change { $0.nearAt = nil }
+        state = .failed(Self.gone)
     }
 
     private static let gone = "换了一家，要重新打开"
 
     /// 笔记变了，过一会儿跟上。一直在写就一直等；已经在算的不打断，算完再跟一次，不然一直在写的人等不到头一遍。
     func follow() {
-        guard isOn else { return }
-        if case .stopped = state { return }
+        guard isOn, !isLapsed, !mind.saved.isNearHeld, halt != .stuck else { return }
         if isAtWork { isStale = true } else { run(after: calm) }
     }
 
@@ -84,23 +101,30 @@ final class Near {
             guard !Task.isCancelled, isOn else { return }
             isAtWork = true
             await build()
-            if isStale, turn == self.turn, !Task.isCancelled, isOn { run(after: calm) }
+            if isStale, turn == self.turn, !Task.isCancelled, isOn, halt != .stuck { run(after: calm) }
         }
     }
 
     private func build() async {
-        guard let target else { return state = .failed(Self.gone) }
+        guard let target else { return state = .failed(isLapsed ? Self.gone : mind.complaint ?? Self.gone) }
+        halt = nil
         do {
-            try await own.build(library, mind.phone, target.provider, model: target.model, key: mind.key(for: target.provider)) { [weak self] now, all in
-                Task { @MainActor in if let self, self.isOn, now < all { self.state = .working(now, all) } }
+            try await own.build(library, mind.phone, target.provider, model: target.model, key: mind.key(for: target.provider)) { [weak self, turn] now, all in
+                // 晚到的一声不算：也许已经停了、换了一趟。
+                Task { @MainActor in if let self, turn == self.turn, self.isAtWork, self.isOn, !self.isLapsed, !self.mind.saved.isNearHeld, now < all { self.state = .working(now, all) } }
             }
             let count = await own.count()
             if !Task.isCancelled, isOn { state = .idle(count) }
-        } catch { if !Task.isCancelled, isOn { state = .failed(error.localizedDescription) } }
+        } catch {
+            guard !Task.isCancelled, isOn else { return }
+            let isPassing = (error as? Fault)?.isPassing ?? ![.unsaved, .noPermission].contains((error as? Trouble)?.code)
+            (halt, state) = (isPassing ? .passing : .stuck, .failed(error.localizedDescription))
+        }
     }
 
     func stop() {
         work?.cancel()
+        mind.change { $0.isNearHeld = true }
         state = .stopped
     }
 
@@ -122,7 +146,8 @@ final class Near {
 /// 设置里的那一行。
 struct NearRow: View {
     let near: Near
-    let provider: Provider
+    /// 现在选的这一家能算才有。没有的时候只能关掉。
+    let provider: Provider?
     let mind: Mind
     @Environment(\.skin) private var skin
     @State private var isAsking = false
@@ -130,9 +155,10 @@ struct NearRow: View {
 
     var body: some View {
         Toggle("意思相近的也找得到", isOn: .init { near.isOn } set: { if $0 { isAsking = true } else { near.turnOff() } }).accessibilityIdentifier("near")
-            .confirmationDialog(Near.warning(provider), isPresented: $isAsking, titleVisibility: .visible) { Button("挑一个模型…") { isPicking = true } }
-            .sheet(isPresented: $isPicking) { ModelPicker(provider: provider, mind: mind, near: near) }
+            .confirmationDialog(provider.map(Near.warning) ?? "", isPresented: $isAsking, titleVisibility: .visible) { Button("挑一个模型…") { isPicking = true } }
+            .sheet(isPresented: $isPicking) { if let provider { ModelPicker(provider: provider, mind: mind, near: near) } }
         switch near.state {
+        case .failed where provider == nil: Text("停下了" + (near.maker.map { "，之前用的是 \($0)" } ?? "")).foregroundStyle(skin.color(.ink2)).fixedSize(horizontal: false, vertical: true)
         case .off: EmptyView()
         case let .idle(count): Text("\(count) 篇都好了").foregroundStyle(skin.color(.ink2))
         case let .working(now, all):
@@ -150,7 +176,7 @@ struct NearRow: View {
         HStack(spacing: 10) {
             Text(words).foregroundStyle(skin.color(use)).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
-            Button("接着算") { near.run(after: .zero) }.buttonStyle(.borderless)
+            if near.isLapsed { Button("重新打开") { isAsking = true }.buttonStyle(.borderless) } else { Button("接着算") { near.resume() }.buttonStyle(.borderless) }
         }
     }
 }

@@ -46,6 +46,8 @@ struct DocWindow: View {
         .environment(seat)
         .windowed(model)
         .onChange(of: skin.id, initial: true) { model.join(seat, skin) }
+        // 只有一篇的不归管着记的那个窗口管，助手停在哪里自己放回来。
+        .task(id: model.isLoaded) { if model.isLoaded { await model.talk.restore() } }
         .task(id: Named(doc: model.doc, path: model.doc.flatMap(model.known)?.path, turn: model.store.turn)) {
             await model.follow()
             seat.follow(model.known)
@@ -81,10 +83,55 @@ extension DocWindow {
     private struct Named: Equatable { var doc: DocID?, path: String?, turn: Int }
 }
 
+#if os(iOS)
+/// 平板上关掉一个窗口、系统在后台收走一个窗口，都要知道。
+struct WindowGrip: UIViewRepresentable {
+    let closing: @MainActor () -> Void
+
+    final class Grip: UIView {
+        var closing: @MainActor () -> Void = {}
+        private weak var scene: UIWindowScene?
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            guard let now = window?.windowScene, now !== scene else { return }
+            scene = now
+            // 窗口没了的时候，这一层界面也许先撤掉了，不靠它自己来听。
+            let ear = Ear()
+            ear.own = NotificationCenter.default.addObserver(forName: UIScene.didDisconnectNotification, object: now, queue: .main) { [closing] _ in
+                MainActor.assumeIsolated {
+                    closing()
+                    ear.drop()
+                }
+            }
+        }
+    }
+
+    /// 听一次就放手。
+    @MainActor
+    private final class Ear {
+        var own: (any NSObjectProtocol)?
+
+        func drop() {
+            if let own { NotificationCenter.default.removeObserver(own) }
+            own = nil
+        }
+    }
+
+    func makeUIView(context: Context) -> Grip {
+        let grip = Grip()
+        grip.closing = closing
+        return grip
+    }
+
+    func updateUIView(_ grip: Grip, context: Context) { grip.closing = closing }
+}
+#endif
+
 #if os(macOS)
 /// 摸得到装着这一层的窗口：双击来的文件交给它时先拿到前面来，关掉的时候知道。
 struct WindowGrip: NSViewRepresentable {
-    let give: (@escaping () -> Void) -> Void
+    let give: (Grip) -> Void
     let closing: () -> Void
 
     final class Grip: NSView {
@@ -108,7 +155,7 @@ struct WindowGrip: NSViewRepresentable {
 
     func makeNSView(context: Context) -> Grip {
         let grip = Grip()
-        give { [weak grip] in grip?.comeUp() }
+        give(grip)
         return grip
     }
 
@@ -133,13 +180,15 @@ extension View {
 
 private struct Windowed: ViewModifier {
     @Bindable var model: AppModel
+    /// 系统替每个窗口留着的名字，收走再回来还是它。
+    @SceneStorage("window") private var mark = ""
     @Environment(\.scenePhase) private var phase
     @Environment(\.openWindow) private var openWindow
     private let errands = Errands.shared
 
     func body(content: Content) -> some View {
         content
-            .tellingTrouble(model, isOn: !model.isSetting && (model.isDesk || !model.talk.isOpen))
+            .tellingTrouble(model, isOn: !model.isSetting && !model.talk.isPage)
             .placing(model, isOn: !model.isSetting)
             .namingBook(model)
             .fileImporter(isPresented: $model.isPicking, allowedContentTypes: Self.types) { picked in
@@ -160,7 +209,20 @@ private struct Windowed: ViewModifier {
             #endif
             .sheet(item: $model.retitling) { RetitleSheet(ask: $0).environment(model) }
             .sheet(item: $model.handing) { HandoffSheet(ask: $0).environment(model) }
-            .onAppear { model.store.windows.add(model) }
+            .onAppear {
+                // 没有名字的、和别的窗口撞了名字的，用新的。
+                if mark.isEmpty || model.store.windows.allObjects.contains(where: { $0 !== model && $0.mark == mark }) { mark = model.mark } else { model.mark = mark }
+                model.store.windows.add(model)
+            }
+            #if os(macOS)
+            .background {
+                WindowGrip { grip in
+                    (model.grip, model.comeUp) = (grip, { [weak grip] in grip?.comeUp() })
+                } closing: { model.store.lower(model) }.accessibilityHidden(true)
+            }
+            #else
+            .background { WindowGrip { model.store.lower(model) }.accessibilityHidden(true) }
+            #endif
             .onChange(of: errands.next, initial: true) { Task { await run() } }
             // 别的软件可能刚改过直接打开的那几篇。
             .onChange(of: phase) { if phase == .active { Task { await model.library.lookAgain() } } }
@@ -214,6 +276,31 @@ extension UTType {
 }
 
 #if os(macOS)
+/// 先开着的另一份应用。两份写同一个文件夹会互相盖掉，在一份里关了的口子，另一份还开着。
+@MainActor
+enum Twin {
+    static let elder: NSRunningApplication? = {
+        #if DEBUG
+        // 测试各用各的资料。
+        if ProcessInfo.processInfo.environment["MARKIO_HOME"] != nil { return nil }
+        #endif
+        guard let id = Bundle.main.bundleIdentifier else { return nil }
+        let all = NSRunningApplication.runningApplications(withBundleIdentifier: id).filter { !$0.isTerminated }
+        let own = getpid(), eldest = Twin.first(of: all.map { (id: $0.processIdentifier, began: $0.launchDate) }, and: own)
+        return eldest == own ? nil : all.first { $0.processIdentifier == eldest }
+    }()
+
+    /// 最先开的是哪一个。说不清什么时候开的，编号小的算先。
+    static func first(of all: [(id: pid_t, began: Date?)], and own: pid_t) -> pid_t {
+        let others = all.filter { $0.id != own }, mine = all.first { $0.id == own }?.began
+        func isBefore(_ one: (id: pid_t, began: Date?), _ other: (id: pid_t, began: Date?)) -> Bool {
+            guard let a = one.began?.timeIntervalSinceReferenceDate, let b = other.began?.timeIntervalSinceReferenceDate, a != b else { return one.id < other.id }
+            return a < b
+        }
+        return (others + [(own, mine)]).min(by: isBefore)?.id ?? own
+    }
+}
+
 /// 访达里双击的、拖到程序坞图标上的，从这里来。
 @MainActor
 final class Opener: NSObject, NSApplicationDelegate {
@@ -262,6 +349,15 @@ final class Opener: NSObject, NSApplicationDelegate {
 
     func applicationDidBecomeActive(_ notification: Notification) {
         Task { await store?.library.wake() }
+        store?.near.wake()
+    }
+
+    /// 已经有一份开着：把它拿到前面来，要打开的交给它，自己不留。
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        guard let elder = Twin.elder else { return }
+        elder.activate()
+        guard !waiting.isEmpty, let place = elder.bundleURL else { exit(0) }
+        NSWorkspace.shared.open(waiting, withApplicationAt: place, configuration: .init()) { _, _ in exit(0) }
     }
 
     /// 去用别的软件了，攒着的这时候推。

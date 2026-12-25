@@ -1,6 +1,15 @@
 import Foundation
 import MarkioLibrary
 
+/// 问的那一刻带着的一样，和对话一起存，重来照着它备。没洗过的整篇不在里面，只记着是哪一篇。
+public enum Load: Hashable, Sendable, Codable {
+    case doc(DocID, name: String)
+    /// 选中的一段，洗过的那一份。`label` 是出自哪里。
+    case part(Cleaned, label: String)
+    /// 在一大片里找。
+    case wide(Scope, tag: String?)
+}
+
 /// 一段对话。存在本机，不同步。
 public struct Chat: Identifiable, Hashable, Sendable, Codable {
     /// 问了一句，和它答的。
@@ -10,6 +19,8 @@ public struct Chat: Identifiable, Hashable, Sendable, Codable {
         public var question: String
         /// 带着什么，标签上的名字。
         public var carried: [String] = []
+        /// 带着的那几样是什么。空的是以前存的，没有记。
+        public var loads: [Load]?
         /// 没发出去的几处。
         public var withheld = 0
         /// 太长没给它看的多少字。
@@ -35,6 +46,8 @@ public struct Chat: Identifiable, Hashable, Sendable, Codable {
         var asked: Cleaned?
         /// 带过哪几样东西。
         var stamps: [String] = []
+        /// 备料的时候最多放得下多少。
+        var space: Int?
         /// 前面带过、这一句里没再带的那几样。前面的放不下了，这一句里要补上。
         var leans: [String] = []
         /// 只许在哪里翻，接着说的时候也一样。
@@ -54,6 +67,24 @@ public struct Chat: Identifiable, Hashable, Sendable, Codable {
         public var canGoOn: Bool { [.long, .pause, .tool].contains(end) && !told.isEmpty }
         /// 说出来过点什么。
         public var hasWords: Bool { !answer.isEmpty || !proposals.isEmpty }
+
+        /// 存下来的、当名字的、写进笔记的样子：问话里打的密码也去掉。
+        public var kept: Self {
+            var out = self
+            if let asked { if asked.count > 0 { out.question = asked.text } } else { out.question = Cleaned(keeping: question).text }
+            return out
+        }
+
+        /// 重新备料时照着的几样。以前存的只认得出单独带着的一大片，别的说不清，是空的。
+        public var packed: [Load]? { loads ?? (carried.isEmpty ? [] : carried.count == 1 ? scope.map { [.wide($0, tag: tag)] } : nil) }
+
+        /// 说到一半先存下的样子：再也没说完的话，读回来就是连接断了，能重来。
+        public var half: Self {
+            var out = self
+            (out.end, out.trouble) = (.cut, nil)
+            for at in out.steps.indices where !out.steps[at].isDone { (out.steps[at].isDone, out.steps[at].isError) = (true, true) }
+            return out
+        }
     }
 
     public var id = UUID()
@@ -118,16 +149,23 @@ extension Chat.Turn {
         (steps, proposals, cites, usage) = (try take(.steps, []), try take(.proposals, []), try take(.cites, []), try take(.usage, Usage()))
         (end, trouble) = (try take(.end, .done), try box.decodeIfPresent(String.self, forKey: .trouble))
         (sent, asked, stamps, leans) = (try take(.sent, []), try box.decodeIfPresent(Cleaned.self, forKey: .asked), try take(.stamps, []), try take(.leans, []))
+        space = try box.decodeIfPresent(Int.self, forKey: .space)
         (scope, tag, usesTools) = (try box.decodeIfPresent(Scope.self, forKey: .scope), try box.decodeIfPresent(String.self, forKey: .tag), try take(.usesTools, false))
+        // 读不懂的当成没有记，不能猜。
+        loads = try? box.decodeIfPresent([Load].self, forKey: .loads)
+        // 写到一半没了的，不知道写进去没有，不能再点一次。
+        for at in proposals.indices where proposals[at].state == .writing { proposals[at].state = .failed("上次写到一半，先看看那一篇") }
     }
 }
 
-/// 存着的全部对话，一个一个文件，在 `home/chats` 里。几个窗口共用一份。
+/// 存着的全部对话，一个一个文件，在 `chats` 里。几个窗口共用一份。
 public actor Chats {
     private let folder: URL
     private var known: [UUID: Chat]?
     /// 删掉的。正说着的那一段删了，停下来的时候不能又存回去。
     private var gone: Set<UUID> = []
+    /// 还在说的几轮，和它们说之前的样子。盘上先存着半截，别的窗口来看，看到的还是说之前的。
+    private var halves: [UUID: Chat.Turn?] = [:]
 
     public init(home: URL) { folder = home.appending(path: "chats", directoryHint: .isDirectory) }
 
@@ -160,10 +198,29 @@ public actor Chats {
             .map { ChatCard(id: $0.id, title: $0.title, modified: $0.modified) }
     }
 
-    public func open(_ id: UUID) -> Chat? { all()[id] }
+    public func open(_ id: UUID) -> Chat? { all()[id].map(whole) }
+
+    /// 刚打开应用时只要这一段：别的还没读过，就不为它都读一遍。
+    public func peek(_ id: UUID) -> Chat? {
+        if known != nil || gone.contains(id) { return open(id) }
+        return (try? Data(contentsOf: file(id))).flatMap { try? JSONDecoder().decode(Chat.self, from: $0) }
+    }
+
+    private func whole(_ chat: Chat) -> Chat {
+        guard !halves.isEmpty else { return chat }
+        var out = chat
+        out.turns = chat.turns.compactMap { halves[$0.id] ?? $0 }
+        return out
+    }
+
+    public func save(_ chat: Chat) throws {
+        var chat = chat
+        chat.turns = chat.turns.map(\.kept)
+        try write(chat)
+    }
 
     /// 没说过话的不存。
-    public func save(_ chat: Chat) throws {
+    private func write(_ chat: Chat) throws {
         guard !chat.turns.isEmpty, !gone.contains(chat.id) else { return }
         // 先记着：没存进去的，再试的时候还拿得出来。
         var all = all()
@@ -173,18 +230,20 @@ public actor Chats {
         try Self.keep(try JSONEncoder().encode(chat), at: file(chat.id))
     }
 
-    /// 只改这一轮，别的窗口在同一段对话里添的都留着。`old` 是重来时换掉的那一轮。返回合好的，删掉了的是空的。
-    public func put(_ turn: Chat.Turn, in own: Chat, instead old: UUID? = nil) throws -> Chat? {
+    /// 只改这一轮，别的窗口在同一段对话里添的都留着。`old` 是重来时换掉的那一轮，`isHalf` 是还没说完、先存下的。返回合好的，删掉了的是空的。
+    public func put(_ turn: Chat.Turn, in own: Chat, instead old: UUID? = nil, isHalf: Bool = false) throws -> Chat? {
         guard !gone.contains(own.id) else { return nil }
-        var chat = all()[own.id] ?? own
-        if let at = chat.turns.firstIndex(where: { $0.id == turn.id }) ?? chat.turns.firstIndex(where: { $0.id == old }) { chat.turns[at] = turn } else { chat.turns.append(turn) }
+        var (chat, turn) = (all()[own.id] ?? own, turn.kept)
+        let at = chat.turns.firstIndex { $0.id == turn.id } ?? chat.turns.firstIndex { $0.id == old }
+        if !isHalf { halves[turn.id] = nil } else if halves[turn.id] == nil { halves.updateValue(at.map { chat.turns[$0] }, forKey: turn.id) }
+        if let at { chat.turns[at] = turn } else { chat.turns.append(turn) }
         chat.modified = .now
-        try save(chat)
-        return chat
+        try write(chat)
+        return whole(chat)
     }
 
     /// 没存进去的再存一次。
-    public func save(_ id: UUID) throws { if let chat = all()[id] { try save(chat) } }
+    public func save(_ id: UUID) throws { if let chat = all()[id] { try write(chat) } }
 
     /// 先写在旁边、落了盘，再换上去。断电了，旧的新的总有一份在。
     private static func keep(_ data: Data, at url: URL) throws {
@@ -205,7 +264,7 @@ public actor Chats {
         guard var chat = all()[id] else { return }
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         chat.name = name.isEmpty ? nil : name
-        try save(chat)
+        try write(chat)
     }
 
     public func delete(_ id: UUID) throws {

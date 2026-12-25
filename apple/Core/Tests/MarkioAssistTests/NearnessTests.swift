@@ -83,6 +83,23 @@ import Testing
         #expect(!FileManager.default.fileExists(atPath: shelf.home.appending(path: "vectors.db").path(percentEncoded: false)))
     }
 
+    /// 存不下的用人话说；过一会儿自己会好的，和要人来的，分得开。
+    @Test func 存不下的说人话() async throws {
+        let shelf = try await Shelf(Self.notes), fake = try Self.fake(), file = shelf.home.appending(path: "near/vectors.db")
+        // 该放文件的地方是一个装着东西的文件夹，删不掉。
+        try FileManager.default.createDirectory(at: file.appending(path: "里面"), withIntermediateDirectories: true)
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: file.path(percentEncoded: false))
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: file.path(percentEncoded: false)) }
+        let near = Nearness(home: file.deletingLastPathComponent())
+        do {
+            try await near.build(shelf.library, Phone(), provider(fake), model: "m", key: nil)
+            Issue.record("该存不下")
+        } catch { #expect(error.localizedDescription == "意思相近的没存下：文件读写不了" && (error as? Trouble)?.code == .unsaved) }
+        #expect(Database.Failure(code: 13, message: "database or disk is full").say == "没有空间了")
+        #expect([0, 408, 429, 500, 503, 529].allSatisfy { Fault(status: $0, tries: 2).isPassing } && ![400, 401, 402, 403, 404, 413].contains { Fault(status: $0).isPassing })
+        #expect(Fault.slow.isPassing && Fault.cut.isPassing && !Fault(status: 429, body: Data(#"{"error":{"code":"insufficient_quota","message":"x"}}"#.utf8)).isPassing)
+    }
+
     @Test func 对面不会的说清楚() async throws {
         let shelf = try await Shelf(Self.notes), fake = try FakeModel { _, _ in FakeModel.json(["error": ["message": "no"]], status: 404) }, near = Nearness(home: shelf.home)
         await #expect(throws: Fault.self) { try await near.build(shelf.library, Phone(), provider(fake), model: "m", key: nil) }

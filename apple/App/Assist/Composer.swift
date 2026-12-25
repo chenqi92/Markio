@@ -14,6 +14,7 @@ struct Composer: View {
         @Bindable var talk = talk
         VStack(alignment: .leading, spacing: 8) {
             if let asking = talk.asking { consent(asking) }
+            if talk.hasLost { Text("选中的那几个字没有带上").themed(.ui, Assist.size - 1.5, .ink2).accessibilityIdentifier("lost") }
             Wrapped(spacing: 6) {
                 ForEach(talk.carries.filter { talk.name($0) != nil }, id: \.self) { one in chip(one, talk.name(one) ?? "") }
                 CarryMenu(talk: talk, isAdding: $isAdding)
@@ -29,7 +30,7 @@ struct Composer: View {
                 if talk.isBusy {
                     button("停", "stop.fill", action: talk.stop)
                 } else {
-                    button("发", "arrow.up") { Press.once(send) }.disabled(!talk.canSend).keyboardShortcut(.return, modifiers: .command)
+                    button("发", "arrow.up") { Press.once(send) }.disabled(!talk.canSend).keyboardShortcut(isTyping ? KeyboardShortcut(.return, modifiers: .command) : nil)
                 }
             }
             .padding(.leading, 12).padding(.trailing, 5).padding(.vertical, 3)
@@ -37,7 +38,11 @@ struct Composer: View {
             .overlay { shape.strokeBorder(skin.color(isTyping ? .accent : .line), lineWidth: isTyping ? 1.5 : 1) }
         }
         .padding(12)
-        .onChange(of: talk.asks, initial: true) { focus() }
+        // 照上次的样子开着的，没人叫它，光标还留在正文里。
+        .onChange(of: talk.asks, initial: true) { if talk.asks > 0 { focus() } }
+        // 正文里的卡片也挂着 ⌘ 回车，光标在这里的时候归这里。
+        .onChange(of: isTyping, initial: true) { talk.isTyping = isTyping }
+        .onDisappear { talk.isTyping = false }
         .sheet(isPresented: $isAdding) { DocPicker { talk.carry(.doc($0)) } }
     }
 

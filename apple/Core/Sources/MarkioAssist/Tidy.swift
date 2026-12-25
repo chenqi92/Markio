@@ -26,6 +26,9 @@ public enum Tidy {
         return out.firstIndex(where: \.isNewline).map { String(out[out.index(after: $0)...]) } ?? ""
     }
 
+    /// 它一开口就换了行，或者整个包在围栏里：不是接着上一行说的。
+    public static func isBroken(_ text: String) -> Bool { text.prefix(while: \.isWhitespace).contains(where: \.isNewline) || trimmed(text) != unfenced(trimmed(text), "") }
+
     private static func trimmed(_ text: String) -> String {
         // 开头只去掉空行，头一行自己的缩进留着。
         var rest = text[...]

@@ -7,6 +7,8 @@ public struct Fault: Error, Hashable, Sendable {
     public var more: String?
     /// 等几秒自己再试一次。空的是不试。
     var wait: Double?
+    /// 等一会儿自己会好的：连不上、对面忙。密钥、余额、太长的不算，要人来。
+    public internal(set) var isPassing = false
     /// 是嫌这一份不好，换短一点的也许就收。账户的毛病不算。
     var isPicky = false
 
@@ -42,6 +44,7 @@ public struct Fault: Error, Hashable, Sendable {
         default: (say, more) = ("它不认这个请求", message)
         }
         isPicky = [400, 413, 422].contains(status) && say != Self.poor && !Self.isLocked(code, message)
+        isPassing = wait != nil || [408, 501].contains(status) || status > 504
         guard wait != nil, tries < Self.tries else { return }
         let asked = after.flatMap(Self.seconds) ?? [1, 3][tries]
         if asked <= Self.longest { self.wait = asked }
@@ -58,9 +61,15 @@ public struct Fault: Error, Hashable, Sendable {
     }
 
     /// 等太久了。请求已经送到，再发一遍多半还是等，还要多算一次。
-    static let slow = Fault("等了很久，它没有回应")
+    static let slow = passing("等了很久，它没有回应"), cut = passing("连接断了")
     /// 地址少写了一截，对面拿首页来答。
     static let page = Fault("这个地址回的是网页，不是接口")
+
+    private static func passing(_ say: String) -> Fault {
+        var out = Fault(say)
+        out.isPassing = true
+        return out
+    }
 
     private static func isPoor(_ code: String, _ message: String?) -> Bool {
         ["insufficient_quota", "billing", "arrear"].contains(where: code.lowercased().contains) || ["insufficient balance", "credit balance", "arrear", "余额", "欠费"].contains { message?.lowercased().contains($0) == true }

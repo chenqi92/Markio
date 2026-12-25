@@ -48,22 +48,6 @@ final class RuleTests: AssistCase {
         editor.settle()
     }
 
-    /// 按一下 ⌘ 回车。`isHeld` 是按住不放接着来的那一下。返回有没有哪个按钮认了它。
-    @discardableResult
-    private func press(_ window: NSWindow, isHeld: Bool = false) async throws -> Bool {
-        try await Task.sleep(for: .milliseconds(250))
-        let event = try XCTUnwrap(NSEvent.keyEvent(
-            with: .keyDown, location: .zero, modifierFlags: .command, timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, characters: "\r", charactersIgnoringModifiers: "\r",
-            isARepeat: isHeld, keyCode: 36))
-        // 要从系统的队里走一遍，`currentEvent` 才是它。
-        NSApp.postEvent(event, atStart: true)
-        let own = try XCTUnwrap(NSApp.nextEvent(matching: .keyDown, until: .distantPast, inMode: .default, dequeue: true))
-        XCTAssertEqual(NSApp.currentEvent?.isARepeat, isHeld)
-        let isTaken = window.performKeyEquivalent(with: own)
-        try await Task.sleep(for: .milliseconds(150))
-        return isTaken
-    }
-
     // MARK: 换进笔记
 
     /// 太长没给它看全的，不能拿半截的结果换掉整段；回车也不会变成放在后面。
@@ -80,6 +64,73 @@ final class RuleTests: AssistCase {
         try await press(window)
         XCTAssertEqual(editor.draft.text, before)
         XCTAssertNotNil(editor.job)
+    }
+
+    /// 重来、换一种语言以后，也还是没给它看全，照样说出来。
+    func test重来以后还是没看全() async throws {
+        let line = "先把茶叶放进壶里，再倒水。\n", all = String(repeating: line, count: 300)
+        let (fake, _, model, editor) = try await ready("长.md", "# 长\n\n" + all) { _, _ in FakeModel.say("改好的。") }
+        model.store.mind.change { $0.models["ollama"] = ModelInfo(id: "小的", context: 2000) }
+        let run = try run("polish", String(all.dropLast()), editor)
+        try await until { run.stage == .done }
+        let missing = run.missing
+        XCTAssertGreaterThan(missing, 0)
+        run.go()
+        try await until { run.stage == .done && fake.seen.count == 2 }
+        XCTAssertEqual(run.missing, missing)
+        XCTAssertFalse(run.canSwap)
+        XCTAssertEqual(fake.seen[1].last, fake.seen[0].last)
+        // 前面添了字，也还是人选的那一整段。
+        try type("前面添了一句。\n\n", at: 0, editor)
+        run.go()
+        try await until { run.stage == .done && fake.seen.count == 3 }
+        XCTAssertEqual(run.missing, missing)
+        XCTAssertEqual(fake.seen[2].last, fake.seen[0].last)
+        let next = try self.run("translate", String(all.dropLast()), editor)
+        try await until { next.stage == .done }
+        let left = next.missing
+        XCTAssertGreaterThan(left, 0)
+        next.speak("日文")
+        try await until { next.stage == .done && fake.seen.count == 5 }
+        XCTAssertEqual(next.missing, left)
+    }
+
+    /// 光标在右边那一栏的输入框里，⌘ 回车是发那一句，不是点正文里的卡片。
+    func test在输入框里按回车不碰卡片() async throws {
+        let (fake, window, model, editor) = try await ready { _, _ in FakeModel.say("新的。") }, before = editor.draft.text
+        let run = try run("polish", Self.old, editor)
+        try await until { run.stage == .done }
+        try await ask("另外问一句", window, model)
+        try await press(window)
+        XCTAssertEqual(editor.draft.text, before)
+        XCTAssertTrue(editor.job === run)
+        try await finished(model)
+        XCTAssertEqual(model.talk.turns.map(\.turn.question), ["另外问一句"])
+        XCTAssertEqual(fake.seen.count, 2)
+        // 回到正文里，还是换上。
+        window.makeFirstResponder(editor.surface as? PageView)
+        try await press(window)
+        XCTAssertEqual(editor.draft.text, before.replacingOccurrences(of: Self.old, with: "新的。"))
+    }
+
+    func test在输入框里按回车不替人点头() async throws {
+        let (fake, window, model, editor) = try await ready(isKnown: false) { _, _ in FakeModel.say("新的。") }, mind = model.store.mind
+        let run = try run("polish", Self.old, editor)
+        guard case .allowing = run.stage else { return XCTFail("\(run.stage)") }
+        try await ask("另外问一句", window, model)
+        try await press(window)
+        XCTAssertFalse(mind.isAllowed(try XCTUnwrap(mind.provider)))
+        XCTAssertTrue(fake.seen.isEmpty)
+        guard case .allowing = run.stage else { return XCTFail("\(run.stage)") }
+        XCTAssertNotNil(model.talk.asking, "问的是那一句能不能发")
+    }
+
+    /// 光标放进输入框，打一句。
+    private func ask(_ words: String, _ window: NSWindow, _ model: AppModel) async throws {
+        model.talk.open()
+        try await until { (window.firstResponder as? NSTextView)?.isFieldEditor == true }
+        try XCTUnwrap(window.firstResponder as? NSTextView).insertText(words, replacementRange: NSRange(location: NSNotFound, length: 0))
+        try await until { model.talk.words == words }
     }
 
     /// 断在半路、太长、不肯答的，只能拷贝或者重来。
@@ -220,6 +271,29 @@ final class RuleTests: AssistCase {
         XCTAssertEqual(next.draft.text, "```py\na = 1\nprint(a)\n```\n后\n")
     }
 
+    /// 光标在哪里就从哪里接着写：不粘住上一句，不进标题，不多一个空的列表项，代码里换得了行。
+    func test续写接得上() async throws {
+        let cases = [
+            ("The water is hot.⏐\n", " Then pour it.", "The water is hot. Then pour it.\n"), ("Hot water,⏐\n", "then tea.", "Hot water, then tea.\n"), ("# 春游⏐\n", "\n\n四月的风还有点凉。", "# 春游\n\n四月的风还有点凉。\n"),
+            ("- 买茶\n- ⏐\n", "- 洗壶\n- 擦桌子", "- 买茶\n- 洗壶\n- 擦桌子\n"), ("```py\na = 1⏐\n```\n", "\nprint(a)", "```py\na = 1\nprint(a)\n```\n"), ("# 春游\n\n⏐\n", "四月的风还有点凉。", "# 春游\n\n四月的风还有点凉。\n"),
+        ]
+        let (_, _, model, _) = try await ready { _, at in FakeModel.say(cases[at].1) }
+        for (at, (marked, _, want)) in cases.enumerated() {
+            let place = (marked as NSString).range(of: "⏐").location
+            try put(["续 \(at).md": marked.replacing("⏐", with: "")])
+            try await model.refresh()
+            let editor = try await open("续 \(at).md", model)
+            editor.surface?.rewrite(select: NSRange(location: place, length: 0)) { _ in }
+            editor.start(try job("continue"))
+            let run = try XCTUnwrap(editor.job)
+            try await until { run.stage == .done }
+            run.put()
+            XCTAssertEqual(editor.draft.text, want, marked)
+            editor.undoManager.undo()
+            XCTAssertEqual(editor.draft.text, marked.replacing("⏐", with: ""), "一步退回来")
+        }
+    }
+
     /// 自己写的要求里也有密码的，算在“没发几处”里，换上的时候放得回去。
     func test要求里的密码也说没发() async throws {
         let (fake, _, _, editor) = try await ready("家.md", "登录方式：短信\n") { _, _ in FakeModel.say("登录方式：短信，密码 ［像是密钥，没有发送］") }
@@ -280,7 +354,8 @@ final class RuleTests: AssistCase {
         try await until { !next.isRunning }
         replace("前面添了一句。", "", editor)
         next.go()
-        XCTAssertEqual(next.stage, .failed("原来那一段没有了"))
+        XCTAssertEqual(next.redo, "原来那一段没有了")
+        XCTAssertEqual(next.said, "好", "写好的那份还在")
         XCTAssertEqual(fake.seen.count, count + 1)
     }
 
@@ -317,6 +392,69 @@ final class RuleTests: AssistCase {
             XCTAssertFalse(Cleaned(cleaning: long + "\n密码：abc12345\n").text.contains("abc12345"), piece)
             XCTAssertLessThan((ContinuousClock.now - start) / .seconds(1), 8, piece)
         }
+    }
+
+    /// 卡片还开着，地址改成了明文的公网：不问，也不发。
+    func test卡片也看地址能不能用() async throws {
+        let (fake, _, model, editor) = try await ready { _, _ in FakeModel.say("新的。") }, mind = model.store.mind
+        var run = try run("polish", Self.old, editor)
+        try await until { run.stage == .done }
+        mind.setBase("http://api.example.com/v1", for: "ollama")
+        run.go()
+        XCTAssertEqual(run.redo, "这个地址要用 https")
+        XCTAssertTrue(run.canSwap, "写好的那份还在")
+        // 没有写好的，正等着点头的时候改的地址，也一样。
+        run.close()
+        mind.setBase(fake.base, for: "ollama")
+        mind.change { $0.allowed = [] }
+        run = try self.run("polish", Self.old, editor)
+        guard case .allowing = run.stage else { return XCTFail("\(run.stage)") }
+        mind.setBase("http://api.example.com/v1", for: "ollama")
+        run.allow()
+        XCTAssertEqual(run.stage, .failed("这个地址要用 https"))
+        XCTAssertEqual(fake.seen.count, 1)
+        XCTAssertFalse(mind.isAllowed(try XCTUnwrap(mind.provider)))
+    }
+
+    /// 写好了还没点的，重来没成就放回来；换语言没成的，语言也一起换回来。
+    func test卡片重来没成写好的还在() async throws {
+        let (fake, _, model, editor) = try await ready { _, at in
+            switch at {
+            case 0: FakeModel.say("The first meeting of March.")
+            case 1: FakeModel.json([:], status: 401)
+            case 2: FakeModel.Answer(chunks: [], hangs: true)
+            default: FakeModel.say("三月の最初の例会。")
+            }
+        }, mind = model.store.mind, run = try run("translate", Self.old, editor)
+        try await until { run.stage == .done }
+        run.speak("日文")
+        XCTAssertTrue(run.isRunning)
+        try await until { !run.isRunning }
+        XCTAssertEqual(run.redo, "密钥不对，或者没有权限")
+        XCTAssertEqual(run.page.text, "The first meeting of March.")
+        XCTAssertEqual(run.language, "英文")
+        XCTAssertTrue(run.canPlace)
+        run.go()
+        try await until { fake.active == 1 }
+        // 等的时候前面写了字，放回来的那份还找得到原处。
+        try type("前面添了一句。\n\n", at: 0, editor)
+        run.stop()
+        try await until { !run.isRunning }
+        XCTAssertEqual(run.redo, "停下了")
+        XCTAssertTrue(run.canPlace)
+        // 没点头的也一样。
+        mind.change { $0.allowed = [] }
+        run.go()
+        guard case .allowing = run.stage else { return XCTFail("\(run.stage)") }
+        run.decline()
+        XCTAssertTrue(run.canPlace && editor.job === run)
+        run.go()
+        run.allow()
+        try await until { run.stage == .done && fake.seen.count == 4 }
+        XCTAssertNil(run.redo)
+        XCTAssertEqual(run.said, "三月の最初の例会。")
+        run.put()
+        XCTAssertTrue(editor.draft.text.contains(Self.old + "\n\n三月の最初の例会。\n\n## 结论"), editor.draft.text)
     }
 
     /// 答应过聊天的，不算答应过把整个库发出去；换了地址两样都要重来。
@@ -366,7 +504,7 @@ final class RuleTests: AssistCase {
         near.turnOn("换算的")
         try await until { fake.active == 1 }
         model.store.mind.choose(provider: nil)
-        XCTAssertEqual(near.state, .stopped)
+        XCTAssertEqual(near.state, .failed("换了一家，要重新打开"))
         try await until { fake.active == 0 }
         near.follow()
         near.run(after: .zero)
@@ -558,7 +696,7 @@ final class RuleTests: AssistCase {
 
     /// 存不进去要说，能再试。
     func test没存进去看得见() async throws {
-        let (_, _, model, _) = try await ready { _, _ in FakeModel.say("好") }, talk = model.talk, folder = root.appending(path: "home/chats")
+        let (_, _, model, _) = try await ready { _, _ in FakeModel.say("好") }, talk = model.talk, folder = root.appending(path: "home/assist/chats")
         try? FileManager.default.removeItem(at: folder)
         try Data().write(to: folder)
         talk.open()
@@ -571,7 +709,7 @@ final class RuleTests: AssistCase {
         try FileManager.default.removeItem(at: folder)
         await talk.saveAgain()
         XCTAssertFalse(talk.isUnsaved)
-        let kept = await Chats(home: root.appending(path: "home")).open(talk.chat.id)
+        let kept = await Chats(home: root.appending(path: "home/assist")).open(talk.chat.id)
         XCTAssertEqual(kept?.turns.map(\.answer), ["好"])
     }
 

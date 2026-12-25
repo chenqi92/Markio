@@ -47,7 +47,7 @@ struct Reading: Sendable {
     }
 
     private mutating func clean(_ text: String, _ about: Analysis) {
-        let units = Array(text.utf16), holes = Withheld.holes(in: text, units, about)
+        let units = Array(text.utf16), holes = Withheld.holes(in: text, units, about, canStop: false)
         if holes.isEmpty { return }
         for (at, block) in blocks.enumerated() {
             var (out, from, isHit) = ([UInt16](), block.range.lowerBound, false)

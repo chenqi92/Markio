@@ -214,6 +214,59 @@ struct ChatTests {
         #expect(await Chats(home: shelf.home).list().isEmpty)
     }
 
+    /// 带着的几样跟着存：是哪一篇、在哪一片里找，选中的只有洗过的那一份。
+    @Test func 带着什么一起存下() throws {
+        var chat = Chat(), turn = Chat.Turn(question: "问", carried: ["茶", "选中的 9 字", "整个库"]), id = DocID()
+        let text = "前面\n\n密码：abcd1234，记好。\n", clean = Cleaned(cleaning: text, 4..<text.utf16.count)
+        turn.loads = [.doc(id, name: "茶"), .part(clean, label: "家.md（选中的一段）"), .wide(.all, tag: "茶")]
+        chat.turns = [turn]
+        let data = try JSONEncoder().encode(chat), read = try JSONDecoder().decode(Chat.self, from: data).turns[0]
+        #expect(read.loads == turn.loads && read.packed == turn.loads)
+        #expect(!String(decoding: data, as: UTF8.self).contains("abcd1234"))
+        // 以前存的没有这一样：单独一大片的认得出来，别的说不清。
+        func old(_ change: (inout Chat.Turn) -> Void) -> [Load]? {
+            var one = Chat.Turn(question: "问", carried: ["旅行"])
+            change(&one)
+            return one.packed
+        }
+        id = DocID()
+        #expect(old { $0.carried = [] } == [])
+        #expect(old { _ in } == nil)
+        #expect(old { $0.scope = .folder("旅行", in: id) } == [.wide(.folder("旅行", in: id), tag: nil)])
+        #expect(old { ($0.scope, $0.carried) = (.all, ["整个库", "茶"]) } == nil)
+        // 读不懂的也当成没有记，别的照旧。
+        let odd = String(decoding: data, as: UTF8.self).replacing("\"wide\"", with: "\"以后才有的\"")
+        let half = try JSONDecoder().decode(Chat.self, from: Data(odd.utf8)).turns[0]
+        #expect(half.loads == nil && half.question == "问" && half.carried == turn.carried)
+    }
+
+    /// 说到一半先存下的，别的窗口来看还是说之前的；重开以后照连接断了摆。写到一半的不能再点。
+    @Test func 半截的先存下() async throws {
+        let shelf = try await Shelf([:]), chats = Chats(home: shelf.home)
+        var chat = Chat(), turn = Chat.Turn(question: "头一句"), old = Chat.Turn(question: "以前的")
+        old.answer = "旧的"
+        (turn.answer, turn.steps) = ("说了一半", [Step(id: "1", say: "在读", isDone: false)])
+        turn.proposals = [Proposal(label: "甲", change: Suggestion(place: shelf.place, path: "甲.md", kind: .append("加")))]
+        turn.proposals[0].state = .writing
+        chat.turns = [old]
+        try await chats.save(chat)
+        #expect(try await chats.put(turn.half, in: chat, isHalf: true)?.turns.map(\.question) == ["以前的"])
+        #expect(await chats.open(chat.id)?.turns.map(\.question) == ["以前的"])
+        let read = try #require(await Chats(home: shelf.home).open(chat.id)?.turns.last)
+        #expect(read.answer == "说了一半" && read.end == .cut && read.steps.allSatisfy(\.isDone))
+        #expect(await Chats(home: shelf.home).peek(chat.id)?.turns.last == read)
+        #expect(await Chats(home: shelf.home).peek(UUID()) == nil)
+        #expect(await chats.peek(chat.id)?.turns.map(\.question) == ["以前的"])
+        #expect(read.proposals[0].state == .failed("上次写到一半，先看看那一篇"))
+        // 重来的说到一半，看到的还是旧的那一句。
+        var again = Chat.Turn(question: "以前的")
+        again.answer = "新的一半"
+        #expect(try await chats.put(again.half, in: chat, instead: old.id, isHalf: true)?.turns.map(\.answer) == ["旧的"])
+        #expect(try await chats.put(again, in: chat, instead: old.id)?.turns.map(\.answer) == ["新的一半"])
+        #expect(try await chats.put(turn, in: chat)?.turns.map(\.answer) == ["新的一半", "说了一半"])
+        #expect(await chats.open(chat.id)?.turns.last?.proposals[0].state == .writing)
+    }
+
     // MARK: 自己翻
 
     @Test func 自己翻笔记再答() async throws {

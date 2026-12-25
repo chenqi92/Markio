@@ -133,6 +133,7 @@ extension CodeView {
     override func doCommand(by selector: Selector) {
         if held != nil, let action = Self.steps[selector], act(action) { return }
         if held == nil, !folds.veils.isEmpty, hop(selector) { return }
+        if selector == #selector(cancelOperation(_:)), editor.choose(.cancel) { return }
         super.doCommand(by: selector)
     }
 

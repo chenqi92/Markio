@@ -24,10 +24,11 @@ public struct Cleaned: Hashable, Sendable {
     public init(cleaning text: String, _ range: Range<Int>) { self = Held(text, range).cleaned }
 
     /// 从索引里拿出来的，建索引时照整篇洗过。再洗一遍，里面换掉过的几处也算数。
-    static func stored(_ text: String) -> Cleaned {
-        let own = Cleaned(cleaning: text)
-        return Cleaned(own.text, count: withheld(in: own.text))
-    }
+    static func stored(_ text: String) -> Cleaned { stored(Cleaned(cleaning: text)) }
+    private static func stored(_ own: Cleaned) -> Cleaned { Cleaned(own.text, count: withheld(in: own.text)) }
+
+    /// 要存下来的。叫停了也从头认完：半路停下的整段都算不能发，存下来就再也找不回原样了。
+    public init(keeping text: String, _ range: Range<Int>? = nil) { self = Held(Sieve(text, canStop: false), range ?? 0..<text.utf16.count, false).cleaned }
 
     /// 几段干净的接在一起还是干净的。
     static func joined(_ parts: [Cleaned], by separator: String = "") -> Cleaned {
@@ -39,6 +40,8 @@ public struct Cleaned: Hashable, Sendable {
     func prefix(_ units: Int) -> Cleaned { Cleaned(String(decoding: Array(text.utf16.prefix(units)), as: UTF16.self), count: count) }
     func suffix(_ units: Int) -> Cleaned { Cleaned(String(decoding: Array(text.utf16.suffix(units)), as: UTF16.self), count: count) }
 
+    func part(_ range: Range<Int>) -> Cleaned { prefix(range.upperBound).suffix(range.count) }
+
     /// 两头的空白去掉。
     var trimmed: Cleaned { Cleaned(text.trimmingCharacters(in: .whitespacesAndNewlines), count: count) }
 
@@ -47,7 +50,7 @@ public struct Cleaned: Hashable, Sendable {
 
 /// 存下来的对话再读出来，也要重新洗一遍。
 extension Cleaned: Codable {
-    public init(from decoder: any Decoder) throws { self = .stored(try decoder.singleValueContainer().decode(String.self)) }
+    public init(from decoder: any Decoder) throws { self = .stored(Cleaned(keeping: try decoder.singleValueContainer().decode(String.self))) }
 
     public func encode(to encoder: any Encoder) throws {
         var box = encoder.singleValueContainer()
@@ -60,9 +63,9 @@ struct Sieve: Sendable {
     let units: [UInt16]
     fileprivate let holes: [Withheld.Hole]
 
-    init(_ text: String) {
+    init(_ text: String, canStop: Bool = true) {
         units = Array(text.utf16)
-        holes = Withheld.holes(in: text, units, nil)
+        holes = Withheld.holes(in: text, units, nil, canStop: canStop)
     }
 
     func cleaned(_ range: Range<Int>) -> Cleaned { Held(self, range, false).cleaned }

@@ -16,7 +16,10 @@ import SwiftUI
 
 /// 说给用读屏的人听。写了好一会儿的，写完了要说一声。
 @MainActor enum Spoken {
-    static func say(_ words: String) { if !words.isEmpty { AccessibilityNotification.Announcement(words).post() } }
+    /// 念出去的那一下。测试里换成自己的，听听说了什么。
+    static var out: (String) -> Void = { AccessibilityNotification.Announcement($0).post() }
+
+    static func say(_ words: String) { if !words.isEmpty { out(words) } }
 }
 
 /// 最要紧的那个按钮。上面的字跟着主题，浅的底上不会还是白字。

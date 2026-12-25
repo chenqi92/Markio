@@ -64,13 +64,42 @@ final class AssistLookTests: AssistCase {
 
     func testCardLight() async throws { try await card("native", isDark: false) }
     func testCardDark() async throws { try await card("native", isDark: true) }
+    /// 重来没成，写好的那份还在。
+    func testCardRedo() async throws {
+        try put(Self.notes)
+        let fake = try FakeModel { _, at in at == 0 ? FakeModel.say("三月的头一次例会定下来三件事，大家都同意，没有别的意见。") : FakeModel.json([:], status: 401) }
+        let (window, model) = try await start(fake), editor = try await open("项目/会议纪要.md", model)
+        select("三月的头一次例会，定下来了几件事情，大家都没有什么意见。", in: editor)
+        editor.start(try job("polish"))
+        let run = try XCTUnwrap(editor.job)
+        try await until { run.stage == .done }
+        run.go()
+        try await until { run.redo != nil }
+        XCTAssertTrue(run.canSwap)
+        try await shoot(window, "助手-改写-重来没成")
+    }
+
+    /// 存好了、正说着又叫它做的，两行字摆在哪里。
+    func testNext() async throws {
+        try put(Self.notes)
+        let fake = try FakeModel { _, _ in FakeModel.say("水温八十度左右最合适，太烫了会苦。", step: 1, pause: 0.12) }, (window, model) = try await start(fake), editor = try await open("茶/绿茶.md", model)
+        model.talk.open()
+        model.talk.words = "泡绿茶用多少度的水？"
+        model.talk.send()
+        try await until { model.talk.turns.last?.hasWords == true }
+        editor.start(try job("summary"))
+        try await shoot(window, "助手-说完接着")
+    }
+
     func testCardInk() async throws { try await card("ink", isDark: true) }
 
-    /// 设置里的那几行：选好了模型，口子开着。
+    /// 设置里的那几行：选好了模型，口子开着，意思相近的那一样换过一家。
     private func settings(_ skin: String, isDark: Bool) async throws {
         try put(Self.notes)
         let fake = try FakeModel { _, _ in FakeModel.say("好") }, (_, model) = try await start(fake, skin, isDark: isDark)
         await model.store.hall.open()
+        model.store.near.turnOn("换算的")
+        for id in [nil, "ollama"] { model.store.mind.choose(provider: id) }
         addTeardownBlock { @MainActor in model.store.hall.close() }
         let window = NSWindow(contentViewController: NSHostingController(rootView: SettingsScreen().environment(model).themed(with: .named(skin), shade: isDark ? .dark : .light)))
         window.isReleasedWhenClosed = false

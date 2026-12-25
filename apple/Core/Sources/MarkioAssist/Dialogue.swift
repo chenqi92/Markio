@@ -11,7 +11,8 @@ public struct Step: Hashable, Sendable, Codable, Identifiable {
 
 /// 模型提议的一处改动。只是一张单子，人点了才写。
 public struct Proposal: Hashable, Sendable, Codable, Identifiable {
-    public enum State: Hashable, Sendable, Codable { case waiting, written, dropped, failed(String) }
+    /// `writing` 是点过了、正往笔记里写。写之前先存下，中途没了也不会再写一遍。
+    public enum State: Hashable, Sendable, Codable { case waiting, writing, written, dropped, failed(String) }
 
     public var id: UUID
     /// 给人看的路径。

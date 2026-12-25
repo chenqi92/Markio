@@ -20,6 +20,7 @@ final class CodeView: UITextView {
     /// 这一篇已经收掉了；字也放掉了。
     var isRetired = false, isEmptied = false
     private var lastPlace = 0
+    private var seam = Seam()
     private var wide: CGFloat = 0
     /// 上一次排的时候停在哪里，宽窄变了要翻回来。
     private var last = Perch()
@@ -224,12 +225,19 @@ final class CodeView: UITextView {
     /// 打字、贴、删、输入法、换掉建议的词，都先问这一句。
     private var admits: Bool { editor?.admits(isComposing: markedTextRange != nil) ?? true }
 
+    /// 光标不停在换行的两个字符中间。
+    private func align() { if let next = outside(&seam) { selectedRange = next } }
+
     override func setMarkedText(_ text: String?, selectedRange: NSRange) {
-        if admits { super.setMarkedText(text, selectedRange: selectedRange) }
+        guard admits else { return }
+        align()
+        super.setMarkedText(text, selectedRange: selectedRange)
     }
 
     override func setAttributedMarkedText(_ text: NSAttributedString?, selectedRange: NSRange) {
-        if admits { super.setAttributedMarkedText(text, selectedRange: selectedRange) }
+        guard admits else { return }
+        align()
+        super.setAttributedMarkedText(text, selectedRange: selectedRange)
     }
 
     override func replace(_ range: UITextRange, withText text: String) {
@@ -239,10 +247,26 @@ final class CodeView: UITextView {
     override func cut(_ sender: Any?) { if admits { super.cut(sender) } }
     override func delete(_ sender: Any?) { if admits { super.delete(sender) } }
 
-    override func deleteBackward() { if admits { super.deleteBackward() } }
+    /// 卡片开着的时候才占用 esc。
+    override var keyCommands: [UIKeyCommand]? {
+        guard editor?.job != nil else { return super.keyCommands }
+        let esc = UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(dropCard))
+        esc.wantsPriorityOverSystemBehavior = true
+        return (super.keyCommands ?? []) + [esc]
+    }
+
+    @objc private func dropCard() { _ = editor.choose(.cancel) }
+
+    override func deleteBackward() {
+        guard admits else { return }
+        align()
+        grasp()
+        super.deleteBackward()
+    }
 
     override func insertText(_ text: String) {
         guard admits else { return }
+        align()
         let isDone = switch text {
         case "\n": act(.enter)
         case "\t": act(.tab)
@@ -267,6 +291,7 @@ extension CodeView: UITextViewDelegate, @preconcurrency NSTextStorageDelegate, @
 
     func textViewDidChangeSelection(_ view: UITextView) {
         guard !isOwn else { return }
+        align()
         let next = pastVeil(selection, from: lastPlace)
         lastPlace = next.location
         if next != selection { pick(next) }

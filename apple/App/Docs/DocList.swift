@@ -195,6 +195,15 @@ enum Clipboard {
         UIPasteboard.general.string = text
         #endif
     }
+
+    #if os(macOS)
+    /// 不跟着接力跑到别的设备上，也叫剪贴板软件别记下来。
+    static func putSecret(_ text: String) {
+        Clip.board.prepareForNewContents(with: .currentHostOnly)
+        Clip.board.setString(text, forType: .string)
+        Clip.board.setString("", forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"))
+    }
+    #endif
 }
 
 private struct Bringing: ViewModifier {

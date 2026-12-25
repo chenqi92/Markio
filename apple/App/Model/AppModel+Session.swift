@@ -34,9 +34,11 @@ extension AppModel {
     func restore() async {
         guard !isAlone, !isRestored else { return }
         isRestored = true
-        guard store.keeper == nil else { return }
+        guard store.keeper == nil else { return await talk.restore() }
         store.keeper = self
         defer { store.isRestored = true }
+        // 先放好助手带着什么，再打开上次那一篇，点掉过的不会又带上。
+        await talk.restore(isKeeper: true)
         guard let last = await library.lastSession() else {
             // 头一回用，来源不多就先展开。
             if places.count <= 3 { for place in places { side.tree.set(Where(place: place.id, path: ""), true) } }

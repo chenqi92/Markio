@@ -20,7 +20,7 @@ struct DeskView: View {
             NavigationStack {
                 VStack(spacing: 0) {
                     TabStrip()
-                    DeskBody().frame(maxWidth: .infinity, maxHeight: .infinity).modifier(Beside(talk: model.talk))
+                    DeskBody().frame(maxWidth: .infinity, maxHeight: .infinity).modifier(Beside(talk: model.talk, side: model.side))
                     StatusBar()
                 }
                 .background(skin.color(.bar).ignoresSafeArea())

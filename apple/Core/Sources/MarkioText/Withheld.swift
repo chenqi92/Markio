@@ -37,17 +37,17 @@ public enum Withheld {
     }
 
     /// 从前往后，互不重叠。
-    public static func holes(in text: String) -> [Hole] { holes(in: text, Array(text.utf16), nil) }
+    public static func holes(in text: String) -> [Hole] { holes(in: text, Array(text.utf16), nil, canStop: true) }
 
-    /// `about` 是已经看过的结构，省得再看一遍。没有给的是正要发出去：叫停了就当整篇都不能发，不会漏出去。建索引的要存下来，不能照叫停的算。
-    package static func holes(in text: String, _ units: [UInt16], _ about: Analysis?) -> [Hole] {
+    /// `about` 是已经看过的结构，省得再看一遍。`canStop` 是正要发出去：叫停了就当整篇都不能发，不会漏出去。建索引、存对话的要存下来，不能照叫停的算。
+    package static func holes(in text: String, _ units: [UInt16], _ about: Analysis?, canStop: Bool) -> [Hole] {
         var found = accounts(text, units, about) + columned(units)
         // 从数组造的那一份，数位置不用从头数，长的一篇快得多。
         let own = String(utf16CodeUnits: units, count: units.count)
         let hasDigit = units.contains { 48...57 ~= $0 }
         for rule in rules where rule.digit == 0 || hasDigit {
-            let (places, broken) = places(rule.pattern, hide: rule.hide, in: own, units.count, canStop: about == nil)
-            if about == nil, Task.isCancelled { return units.isEmpty ? [] : [Hole(range: 0..<units.count, isAccount: false)] }
+            let (places, broken) = places(rule.pattern, hide: rule.hide, in: own, units.count, canStop: canStop)
+            if canStop, Task.isCancelled { return units.isEmpty ? [] : [Hole(range: 0..<units.count, isAccount: false)] }
             if let broken, broken < units.count { found.append(Hole(range: broken..<units.count, isAccount: false)) }
             for range in places {
                 if range.upperBound < units.count, rule.stop.contains(units[range.upperBound]) { continue }

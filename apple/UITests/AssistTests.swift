@@ -160,6 +160,93 @@ final class AssistTests: XCTestCase {
         shoot("换上了")
     }
 
+    /// 头一次要点头的，点了再往下走。
+    private func grant(_ job: XCUIElement) { if job.buttons["发"].firstMatch.exists { job.buttons["发"].firstMatch.tap() } }
+
+    private func openCard() -> XCUIElement {
+        openGreen()
+        // 点在哪一行都行，打几个字，光标就在有字的一段里。
+        page.tap()
+        page.typeText("水温要说得再清楚一点。")
+        openTalk()
+        tap("改写")
+        let job = find("job")
+        XCTAssertTrue(job.waitForExistence(timeout: 6))
+        grant(job)
+        XCTAssertTrue(job.buttons["换上"].firstMatch.waitForExistence(timeout: 15))
+        sleep(1)
+        return job
+    }
+
+    /// 写好了还没点，从边上一划、点返回，先收卡片，再点才退出去。
+    func testBack() throws {
+        guard !isPad else { throw XCTSkip("平板上有标签") }
+        let job = openCard()
+        XCTAssertEqual(app.keyboards.count, 0, "从那一页里叫它改，键盘不冒出来")
+        shoot("返回-卡片")
+        let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.004, dy: 0.4))
+        edge.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.4)))
+        sleep(1)
+        XCTAssertTrue(job.exists && page.exists, "一划不能把它划没了")
+        tap("返回")
+        XCTAssertTrue(job.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(page.exists)
+        shoot("返回-收了卡片")
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(page.waitForNonExistence(timeout: 5))
+    }
+
+    /// 字调到最大，卡片底下几个钮上的字也看得全。
+    func testLargest() throws {
+        app.terminate()
+        app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+        app.launch()
+        XCTAssertTrue(app.staticTexts["从这里开始"].firstMatch.waitForExistence(timeout: 15))
+        let job = openCard()
+        shoot("字最大-写好了")
+        for name in ["换上", "放在后面", "重来", "不要"] {
+            let button = job.buttons[name].firstMatch
+            XCTAssertTrue(button.isHittable, name)
+            XCTAssertGreaterThan(button.frame.width, CGFloat(name.count) * 30, name)
+        }
+    }
+
+    /// 手机上存成新的一篇不跳走，说一声存在哪里；写好的卡片还在，要走先问一句。
+    func testStored() throws {
+        guard !isPad else { throw XCTSkip("平板上直接打开") }
+        openGreen()
+        openTalk()
+        let say = find("say")
+        XCTAssertTrue(say.waitForExistence(timeout: 6))
+        say.tap()
+        say.typeText("水温多少？")
+        tap("发")
+        if find("consent").waitForExistence(timeout: 3) { find("consent").buttons["发"].firstMatch.tap() }
+        XCTAssertTrue(find("usage").waitForExistence(timeout: 15))
+        tap("存成新的一篇")
+        XCTAssertTrue(find("stored").waitForExistence(timeout: 5))
+        shoot("存好了")
+        tap("收起")
+        XCTAssertTrue(page.waitForExistence(timeout: 5))
+        XCTAssertTrue((page.value as? String ?? "").contains("绿茶不发酵"))
+    }
+
+    /// 那一栏开着，去正文里选几个字，回来“带上”里就有。
+    func testCarrySelected() throws {
+        guard isPad else { throw XCTSkip("手机上它盖着正文") }
+        openGreen()
+        openTalk()
+        XCTAssertTrue(find("say").waitForExistence(timeout: 6))
+        page.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0)).withOffset(CGVector(dx: 120, dy: 190)).doubleTap()
+        sleep(1)
+        find("carry").tap()
+        XCTAssertTrue(app.buttons["选中的"].firstMatch.waitForExistence(timeout: 5))
+        shoot("带上选中的")
+        app.buttons["选中的"].firstMatch.tap()
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH '不带 选中的'")).firstMatch.waitForExistence(timeout: 5))
+        shoot("带上了选中的")
+    }
+
     /// 它自己翻笔记，提议改一处，看了再写。
     func testPropose() throws {
         openGreen()

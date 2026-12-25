@@ -64,34 +64,45 @@ struct CleanTests {
         #expect(String(decoding: try JSONEncoder().encode(read), as: UTF8.self).contains("abcd") == false)
     }
 
+    /// 这条线程自己算了多久。别的测试抢着处理器的时候，墙上的钟走得快，量出来的不是它慢。
+    private static func spent(_ work: () -> Void) -> Duration {
+        func now() -> Duration {
+            var at = timespec()
+            clock_gettime(CLOCK_THREAD_CPUTIME_ID, &at)
+            return .seconds(at.tv_sec) + .nanoseconds(at.tv_nsec)
+        }
+        let start = now()
+        work()
+        return now() - start
+    }
+
     @Test func 几十万字的一行不会卡住() {
-        let clock = ContinuousClock()
         let long = String(repeating: "abcdefghij", count: 60_000) + " 密码：abcd1234"
         var count = 0
-        let took = clock.measure { count = Cleaned(cleaning: long).count }
+        let took = Self.spent { count = Cleaned(cleaning: long).count }
         #expect(count == 1)
         #expect(took < .seconds(4))
     }
 
     /// 一行上百万字，图写在字里的就是这样。认的时候地方用完了是不作声的，后面的密码就漏了。
     @Test(arguments: [("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJ", 1_000_000), ("password=", 400_000), ("密码 a ", 400_000), ("token:\"", 400_000)]) func 一百万字的一行后面的密码也认得(_ piece: String, _ count: Int) {
-        let long = String(repeating: piece, count: count / piece.count), clock = ContinuousClock()
+        let long = String(repeating: piece, count: count / piece.count)
         var text = ""
-        let took = clock.measure { text = Cleaned(cleaning: long + " 密码：def67890\n密码：abc12345\n").text }
+        let took = Self.spent { text = Cleaned(cleaning: long + " 密码：def67890\n密码：abc12345\n").text }
         #expect(!text.contains("abc12345") && !text.contains("def67890"))
         #expect(took < .seconds(20), "\(piece) 用了 \(took)")
         if ProcessInfo.processInfo.environment["MEASURE"] != nil { print("用时 洗一行 \(long.count) 字的 \(piece.prefix(12))：\(took)") }
     }
 
     @Test func 没收尾的和一大片空白很快就认完() {
-        let clock = ContinuousClock(), long = String(repeating: "Ab1", count: 100_000)
+        let long = String(repeating: "Ab1", count: 100_000)
         for (text, kept) in [
             ("password: \"\(long)\n密码：abc12345\n", "password: ［像是密钥"), ("密码" + String(repeating: " ", count: 20_000) + "\n密码：abc12345\n", "密码" + String(repeating: " ", count: 20_000)),
             ("password: a" + String(repeating: " ", count: 20_000) + "b" + String(repeating: " ", count: 20_000) + "c\n密码：abc12345\n", "password: a"),
             ("-----BEGIN PRIVATE KEY-----\n\(long)\n密码：abc12345\n", "［像是密钥"),
         ] {
             var out = ""
-            let took = clock.measure { out = Cleaned(cleaning: text).text }
+            let took = Self.spent { out = Cleaned(cleaning: text).text }
             #expect(!out.contains("abc12345") && !out.contains(long))
             #expect(out.contains(kept), "\(text.prefix(12)) 成了 \(out.replacing("  ", with: "").prefix(60).debugDescription)")
             #expect(took < .seconds(10), "\(text.prefix(12)) 用了 \(took)")
@@ -126,6 +137,20 @@ struct CleanTests {
         #expect(text.text.hasSuffix(last.text) && last.text.hasPrefix("第 ") && before > 0)
         var big = Room(context: 1_000_000)
         #expect(big.fit(text).missing == 0)
+    }
+
+    /// 正要发出去的，叫停了就整段都不发；要存下来的、读回来的，叫停了也还是原样，不然以后重来的就是一片“没有发送”。
+    @Test func 叫停的时候存下来的还是原样() async throws {
+        let text = "水温八十度，密码：abcd1234", data = try JSONEncoder().encode(["水温八十度"])
+        let work = Task {
+            while !Task.isCancelled { await Task.yield() }
+            return (Cleaned(cleaning: text), Cleaned(keeping: text), Cleaned(keeping: text, 0..<5), try JSONDecoder().decode([Cleaned].self, from: data))
+        }
+        work.cancel()
+        let (sent, kept, part, read) = try await work.value
+        #expect(!sent.text.contains("水温") && !sent.text.contains("abcd1234"))
+        #expect(kept.text == "水温八十度，密码：［像是密钥，没有发送］" && kept.count == 1)
+        #expect(part.text == "水温八十度" && read.map(\.text) == ["水温八十度"])
     }
 
     @Test func 地址能不能用() throws {

@@ -24,7 +24,18 @@ package final class Vectors: Sendable {
 
     package init(_ url: URL) throws {
         self.url = url
-        db = try .disposable(url, layout: 2, schema: Self.schema)
+        db = try Self.plain { try .disposable(url, layout: 2, schema: Self.schema) }
+    }
+
+    /// 出错了说人话。
+    private static func plain<T>(_ work: () throws -> T) throws -> T {
+        do { return try work() } catch let failure as Database.Failure { throw Trouble(.unsaved, "意思相近的没存下：\(failure.say)") }
+    }
+
+    private func change(_ work: () throws -> Void) throws { try Self.plain { try db.transaction(work) } }
+
+    private func rows<T>(_ sql: String, _ value: (any Storable)? = nil, map: (Database.Row) throws -> T) throws -> [T] {
+        try Self.plain { if let value { try db.rows(sql, value, map: map) } else { try db.rows(sql, map: map) } }
     }
 
     package func close() { db.close() }
@@ -32,30 +43,30 @@ package final class Vectors: Sendable {
 
     /// 是哪个模型换算的。换了就全部重来。
     package func use(_ model: String) throws {
-        if try db.rows("SELECT value FROM about WHERE name = 'model'", map: { $0.text(0) }).first == model { return }
-        try db.transaction {
+        if try rows("SELECT value FROM about WHERE name = 'model'", map: { $0.text(0) }).first == model { return }
+        try change {
             for table in ["about", "docs", "spots", "vectors"] { try db.run("DELETE FROM \(table)") }
             try db.run("INSERT INTO about VALUES ('model', ?)", model)
         }
     }
 
     package func states() throws -> [DocID: String] {
-        Dictionary(try db.rows("SELECT doc, state FROM docs") { (UUID(uuidString: $0.text(0)), $0.text(1)) }.compactMap { id, state in id.map { ($0, state) } }) { $1 }
+        Dictionary(try rows("SELECT doc, state FROM docs") { (UUID(uuidString: $0.text(0)), $0.text(1)) }.compactMap { id, state in id.map { ($0, state) } }) { $1 }
     }
 
     /// 哪几个指纹还没换算过。
     package func missing(_ marks: some Sequence<String>) throws -> Set<String> {
-        try Set(marks).filter { try db.rows("SELECT 1 FROM vectors WHERE mark = ?", $0) { _ in true }.isEmpty }
+        try Set(marks).filter { try rows("SELECT 1 FROM vectors WHERE mark = ?", $0) { _ in true }.isEmpty }
     }
 
     /// 空的一串是对面不收这一段，记下来不再问。
     package func keep(_ values: [(mark: String, value: [Float])]) throws {
-        try db.transaction { for (mark, value) in values { let small = Self.shrunk(value); try db.run("INSERT OR REPLACE INTO vectors VALUES (?, ?, ?)", mark, small.most, small.bytes) } }
+        try change { for (mark, value) in values { let small = Self.shrunk(value); try db.run("INSERT OR REPLACE INTO vectors VALUES (?, ?, ?)", mark, small.most, small.bytes) } }
     }
 
     /// 这一篇的几段都换算好了，一起换上。
     package func put(_ doc: DocID, _ state: String, _ spots: [Spot]) throws {
-        try db.transaction {
+        try change {
             try drop(doc)
             try db.run("INSERT INTO docs (doc, state) VALUES (?, ?)", doc, state)
             let key = db.lastID
@@ -63,7 +74,7 @@ package final class Vectors: Sendable {
         }
     }
 
-    package func remove(_ docs: some Sequence<DocID>) throws { try db.transaction { for doc in docs { try drop(doc) } } }
+    package func remove(_ docs: some Sequence<DocID>) throws { try change { for doc in docs { try drop(doc) } } }
 
     private func drop(_ doc: DocID) throws {
         guard let key = try db.rows("SELECT key FROM docs WHERE doc = ?", doc, map: { $0.int(0) }).first else { return }
@@ -72,15 +83,15 @@ package final class Vectors: Sendable {
     }
 
     /// 没有哪一段还用着的，扔掉。
-    package func sweep() throws { try db.run("DELETE FROM vectors WHERE mark NOT IN (SELECT mark FROM spots)") }
+    package func sweep() throws { try change { try db.run("DELETE FROM vectors WHERE mark NOT IN (SELECT mark FROM spots)") } }
 
     /// 最像的几段，从像到不像。`floor` 是比大多数段落都像得多，才算是在说这件事。
     package func near(_ value: [Float], within: (DocID) -> Bool, most: Int) throws -> [(doc: DocID, range: Range<Int>, score: Double)] {
         let asked = Self.unit(value)
         guard !asked.isEmpty else { return [] }
-        let docs = Dictionary(uniqueKeysWithValues: try db.rows("SELECT key, doc FROM docs") { ($0.int(0), UUID(uuidString: $0.text(1))) }.compactMap { key, doc in doc.flatMap { within($0) ? (key, $0) : nil } })
+        let docs = Dictionary(uniqueKeysWithValues: try rows("SELECT key, doc FROM docs") { ($0.int(0), UUID(uuidString: $0.text(1))) }.compactMap { key, doc in doc.flatMap { within($0) ? (key, $0) : nil } })
         var (count, sum, squares) = (0, 0.0, 0.0), best: [(doc: DocID, range: Range<Int>, score: Double)] = []
-        _ = try db.rows("SELECT spots.doc, start, end, most, value FROM spots JOIN vectors USING (mark) WHERE most > 0") { row in
+        _ = try rows("SELECT spots.doc, start, end, most, value FROM spots JOIN vectors USING (mark) WHERE most > 0") { row in
             let score = row.bytes(4) { Self.dot(asked, $0) } * row.real(3)
             (count, sum, squares) = (count + 1, sum + score, squares + score * score)
             guard let doc = docs[row.int(0)], best.count < most || score > best[best.count - 1].score else { return }

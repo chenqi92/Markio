@@ -65,6 +65,7 @@ final class Finding {
         work?.cancel()
         (hits, at, scope, failure) = ([], nil, nil, nil)
         editor.mark([], now: nil)
+        editor.job?.mark()
         editor.grab()
     }
 

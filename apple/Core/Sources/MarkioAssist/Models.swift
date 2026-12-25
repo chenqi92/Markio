@@ -13,10 +13,10 @@ public struct ModelInfo: Identifiable, Hashable, Sendable, Codable {
 
 /// 名单从对方拉，不写死任何名字。
 enum Roll {
-    static func url(_ provider: Provider) -> URL? {
+    static func url(_ provider: Provider) throws -> URL {
         switch provider.wire {
-        case .anthropic: provider.url("/v1/models?limit=1000")
-        case .openai: provider.url("/models")
+        case .anthropic: try provider.open("/v1/models?limit=1000")
+        case .openai: try provider.open("/models")
         }
     }
 
@@ -34,7 +34,7 @@ enum Roll {
         // 新的在前。没说哪天的照对面给的先后。
         let sorted = found.enumerated().sorted { ($1.element.made, $0.offset) < ($0.element.made, $1.offset) }.map(\.element.model)
         var next: URL?
-        if body["has_more"]?.flag == true, let last = body["last_id"]?.string, let first = url(provider), var parts = URLComponents(url: first, resolvingAgainstBaseURL: false) {
+        if body["has_more"]?.flag == true, let last = body["last_id"]?.string, let first = try? url(provider), var parts = URLComponents(url: first, resolvingAgainstBaseURL: false) {
             parts.queryItems = (parts.queryItems ?? []) + [URLQueryItem(name: "after_id", value: last)]
             next = parts.url
         }

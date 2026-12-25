@@ -278,7 +278,7 @@ extension Library {
 
     public func history(of id: DocID) async throws -> [OldVersion] {
         do { return try records.history.versions(of: id) } catch let failure as Database.Failure {
-            throw Trouble(.unreadable, "以前的版本读不出来：\(failure.message)")
+            throw Trouble(.unreadable, "以前的版本读不出来：\(failure.say)")
         }
     }
 

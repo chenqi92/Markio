@@ -2,7 +2,7 @@ import SwiftUI
 
 /// 盖在文字上面、标出找到的地方的一层。只画看得见的，几万处也不慢。
 final class Marks: PlatformView {
-    private var ranges: [Range<Int>] = []
+    private(set) var ranges: [Range<Int>] = []
     private var now: Int?
     private var boxes: [(box: CGRect, isNow: Bool)] = []
     private var skin: Skin?

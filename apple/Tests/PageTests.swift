@@ -290,6 +290,89 @@ final class PageTests: XCTestCase {
         XCTAssertNil(editor.trouble)
     }
 
+    // MARK: 换行是两个字符的
+
+    /// 方向键走的那一下，系统自己的。
+    private func step(_ view: UITextView, _ name: String) throws {
+        let action = NSSelectorFromString(name)
+        guard view.responds(to: action) else { throw XCTSkip("系统没有 \(name)") }
+        typealias Move = @convention(c) (AnyObject, Selector, Bool, AnyObject?) -> Unmanaged<AnyObject>?
+        _ = unsafeBitCast(view.method(for: action), to: Move.self)(view, action, false, nil)
+    }
+
+    /// 左右走不停在换行的两个字符中间。从那里打的字，存好以后不把一行断成两行。
+    func testArrowsStepOverTheWholeNewline() async throws {
+        let text = "第一行\r\n第二行\r\n", (editor, view) = try await open(text)
+        view.selectedRange = NSRange(location: 3, length: 0)
+        try step(view, "_moveRight:withHistory:")
+        XCTAssertEqual(view.selectedRange, NSRange(location: 5, length: 0))
+        try step(view, "_moveLeft:withHistory:")
+        XCTAssertEqual(view.selectedRange, NSRange(location: 3, length: 0))
+        // 不是从隔壁走过来的，算在这一行的末尾。
+        view.selectedRange = NSRange(location: 0, length: 0)
+        view.selectedRange = NSRange(location: 4, length: 0)
+        view.insertText("hao")
+        await editor.save()
+        var saved = try await onDisk(editor)
+        XCTAssertEqual(saved, "第一行hao\r\n第二行\r\n")
+        // 拼音也一样。
+        view.selectedRange = NSRange(location: 0, length: 0)
+        view.selectedRange = NSRange(location: 7, length: 0)
+        view.setMarkedText("ni", selectedRange: NSRange(location: 2, length: 0))
+        view.setMarkedText("你", selectedRange: NSRange(location: 1, length: 0))
+        view.unmarkText()
+        await editor.save()
+        saved = try await onDisk(editor)
+        XCTAssertEqual(saved, "第一行hao你\r\n第二行\r\n")
+        // 在下一行的开头退格，两行并成一行，不剩半个换行。
+        view.selectedRange = NSRange(location: (view.textStorage.string as NSString).range(of: "第二行").location, length: 0)
+        view.deleteBackward()
+        await editor.save()
+        saved = try await onDisk(editor)
+        XCTAssertEqual(saved, "第一行hao你第二行\r\n")
+        XCTAssertEqual(editor.draft.text, view.textStorage.string)
+    }
+
+    /// 源码那一面也一样。
+    func testArrowsStepOverTheWholeNewlineInSource() async throws {
+        let (editor, _) = try await open("第一行\r\n第二行\r\n"), code = CodeView.make(editor), host = window.rootViewController!.view!
+        code.frame = host.bounds
+        host.addSubview(code)
+        host.layoutIfNeeded()
+        editor.turn(to: .code)
+        XCTAssert(code.becomeFirstResponder())
+        code.selectedRange = NSRange(location: 3, length: 0)
+        try step(code, "_moveRight:withHistory:")
+        XCTAssertEqual(code.selectedRange.location, 5)
+        try step(code, "_moveLeft:withHistory:")
+        XCTAssertEqual(code.selectedRange.location, 3)
+        code.selectedRange = NSRange(location: 0, length: 0)
+        code.selectedRange = NSRange(location: 4, length: 0)
+        code.insertText("hao")
+        await editor.save()
+        var saved = try await onDisk(editor)
+        XCTAssertEqual(saved, "第一行hao\r\n第二行\r\n")
+        code.selectedRange = NSRange(location: 8, length: 0)
+        code.deleteBackward()
+        await editor.save()
+        saved = try await onDisk(editor)
+        XCTAssertEqual(saved, "第一行hao第二行\r\n")
+    }
+
+    /// 选着字往外伸也不停在中间；一个字一个字的换行不受影响。
+    func testSeam() {
+        let text = "第一行\r\n第二行\r\n" as NSString
+        for (was, now, want) in [(3..<3, 4..<4, 5..<5), (5..<5, 4..<4, 3..<3), (0..<0, 4..<4, 3..<3), (1..<3, 1..<4, 1..<5), (5..<7, 4..<7, 3..<7), (3..<3, 3..<4, 3..<5), (5..<5, 4..<5, 3..<5), (1..<5, 1..<4, 1..<3), (7..<7, 8..<8, 8..<8), (8..<8, 9..<9, 10..<10)] {
+            var seam = Seam()
+            _ = seam.settle(NSRange(was), in: text)
+            XCTAssertEqual(seam.settle(NSRange(now), in: text), NSRange(want), "\(was) 到 \(now)")
+        }
+        var seam = Seam()
+        XCTAssertEqual(seam.settle(NSRange(location: 4, length: 0), in: "第一行\n第二行\n"), NSRange(location: 4, length: 0))
+    }
+
+    private func onDisk(_ editor: Editor) async throws -> String { String(decoding: try Data(contentsOf: await model.library.url(of: editor.doc)), as: UTF8.self) }
+
     // MARK: 连哪一篇
 
     func testLinkNamesAreOfferedOnlyWhileTyping() async throws {

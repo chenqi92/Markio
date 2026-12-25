@@ -133,7 +133,7 @@ struct CaseTests {
     @Test func 名单() throws {
         for (name, one) in try AI.cases("models.json", "provider url body out next") {
             let provider = try AI.provider(one["provider"]?.string)
-            #expect(Roll.url(provider)?.absoluteString == one["url"]?.string, "\(name)")
+            #expect((try? Roll.url(provider))?.absoluteString == one["url"]?.string, "\(name)")
             let page = Roll.read(try #require(one["body"]), provider, hides: AI.catalogue.hides)
             let got = page.models.map { JSON.list([.text($0.id), .text($0.name), $0.context.map(JSON.int) ?? .null]) }
             #expect(got == one["out"]?.list, "\(name)")

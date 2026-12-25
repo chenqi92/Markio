@@ -35,6 +35,7 @@ final class FakeModel: @unchecked Sendable {
     private var all: [Seen] = []
     private var reply: @Sendable (Seen, Int) -> Answer
     private var open = 0
+    private var isShut = false
 
     /// 第几次来的、来的是什么，答什么。
     init(_ reply: @escaping @Sendable (Seen, Int) -> Answer) throws {
@@ -68,7 +69,13 @@ final class FakeModel: @unchecked Sendable {
 
     deinit { stop() }
 
+    /// 只关一次。那个号码也许已经是别人的了，再关就把别的测试刚开的口子关掉。
     func stop() {
+        let wasShut = lock.withLock {
+            defer { isShut = true }
+            return isShut
+        }
+        if wasShut { return }
         shutdown(socket, Int32(SHUT_RDWR))
         close(socket)
     }

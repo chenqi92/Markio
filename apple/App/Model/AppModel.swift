@@ -70,6 +70,12 @@ final class AppModel {
     @ObservationIgnored var rank = 0
     /// 把这个窗口拿到最前面来，由窗口自己给。
     @ObservationIgnored var comeUp: () -> Void = {}
+    #if os(macOS)
+    /// 摸得到这个窗口的一小块。
+    @ObservationIgnored weak var grip: NSView?
+    #endif
+    /// 这个窗口叫什么，重开以后还是它，助手停在哪里照着放。由窗口自己给。
+    @ObservationIgnored var mark = UUID().uuidString
     /// 上次开着的放回来过了，从这以后才记。
     @ObservationIgnored var isRestored = false
     /// 正在树里、搜索里一个一个点着看，光标留在那边。
@@ -105,6 +111,8 @@ final class AppModel {
     /// 开着快速打开那个框。
     var quick: QuickOpen.Ask?
     @ObservationIgnored var noting: Task<Void, Never>?
+    /// 这个窗口里开着的那一篇。别的窗口也许开着同一篇，不是这一个。由拿着编辑器的那一层给。
+    @ObservationIgnored var editing: (DocID) -> Editor? = { _ in nil }
     /// 正开着的那一篇停在哪里、用哪种看法，由拿着编辑器的那一层给。
     @ObservationIgnored var stance: (DocID) -> Editor.Stance? = { _ in nil }
     /// 要关的这几个标签里有没存的字，等人说存不存。
@@ -238,10 +246,15 @@ final class AppModel {
     /// 这里的日历上是哪一天。
     static func day(_ date: Date, _ zone: TimeZone = .current) -> String { date.formatted(Date.ISO8601FormatStyle(timeZone: zone).year().month().day().dateSeparator(.dash)) }
 
-    func create(in place: Place.ID, folder: String, name: String, text: String) async {
+    /// 新建一篇，不打开它。
+    func add(in place: Place.ID, folder: String, name: String, text: String) async -> DocCard? {
         let card = await attempt { try await library.create(in: place, folder: folder, name: name, text: text) }
         await attempt { try await refresh() }
-        guard let card else { return }
+        return card
+    }
+
+    func create(in place: Place.ID, folder: String, name: String, text: String) async {
+        guard let card = await add(in: place, folder: folder, name: name, text: text) else { return }
         fresh = card.id
         show(card.id)
     }
@@ -274,6 +287,12 @@ final class AppModel {
             remember(card)
         }
         if heading == AnyHashable(goal) { land(id, spot, isPassing) }
+    }
+
+    /// 退一步：卡片开着就先收卡片，正写着的先停下，写出来的字还摆着。没有卡片了，才退出这一篇。
+    func stepBack() {
+        guard !isDesk, let run = doc.flatMap(editing)?.job else { return doc = nil }
+        if run.isRunning { run.stop() } else { run.dismiss() }
     }
 
     private func land(_ id: DocID, _ spot: Spot?, _ isPassing: Bool) {
@@ -340,6 +359,8 @@ final class AppModel {
             keepView(id)
         }
         let isHere = doc.map(ids.contains) ?? false
+        // 那一篇没了，替它写着的也不要了。
+        if isForgetting { for id in ids { editing(id)?.job?.close() } }
         isForgetting ? tabs.forget(ids) : tabs.close(ids)
         // 回到上一个看着的，都关完了就是书架。
         if isHere { (isBrowsing, doc) = (false, tabs.used.first) }

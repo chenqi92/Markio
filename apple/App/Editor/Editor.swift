@@ -672,7 +672,7 @@ final class Editor: NSObject, Unfinished {
     func choose(_ step: ChoiceStep) -> Bool {
         guard !choices.isEmpty else {
             guard step == .cancel, let job else { return false }
-            job.close()
+            job.dismiss()
             return true
         }
         switch step {
@@ -781,6 +781,12 @@ final class Editor: NSObject, Unfinished {
             if mode != .code { surface?.flash(range) }
             if mode != .page { code?.flash(range) }
         }
+    }
+
+    /// 翻到刚放进去的这一处亮一下，光标不动。
+    func glance(at range: Range<Int>) {
+        bring(range)
+        flash(range)
     }
 
     /// 翻到这一处，光标也过去。

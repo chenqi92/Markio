@@ -209,6 +209,223 @@ final class AssistTests: XCTestCase {
         try await until { fake.active == 0 }
     }
 
+    /// 切到别的应用，也许就回不来了：问的、已经写出来的、打了一半的都在盘上。
+    func test切走以前先存好() async throws {
+        let half = FakeModel.line(["choices": [["index": 0, "delta": ["content": "一二三四"], "finish_reason": NSNull()]]])
+        let (_, model, _, _) = try await start { _, _ in FakeModel.Answer(chunks: [half], hangs: true) }, talk = model.talk, home = root.appending(path: "home")
+        talk.open()
+        talk.drop(.here)
+        talk.words = "说长一点"
+        talk.send()
+        try await until { talk.turns.last?.hasWords == true }
+        talk.words = "下一句的一半"
+        model.store.goAway()
+        var turn: Chat.Turn?, stand: Stand?
+        for _ in 0..<200 where turn?.answer != "一二三四" || stand?.words != "下一句的一半" {
+            try await Task.sleep(for: .milliseconds(20))
+            let mind = Mind(home: home, secrets: Pocket())
+            turn = await mind.chats.open(talk.chat.id)?.turns.last
+            stand = await mind.stands.stand(of: [model.mark])
+        }
+        XCTAssertEqual(turn?.question, "说长一点")
+        XCTAssertEqual(turn?.answer, "一二三四")
+        XCTAssertEqual(turn?.end, .cut)
+        XCTAssertEqual(stand, Stand(isOpen: true, chat: talk.chat.id, words: "下一句的一半", carries: []))
+        model.store.comeBack()
+        XCTAssertTrue(talk.isBusy, "存一下，不打断它")
+        talk.stop()
+        try await until { !talk.isBusy && talk.filed > 0 }
+        // 这个窗口被收走了，再开一次还是它。
+        let next = AppModel(model.store)
+        next.mark = model.mark
+        next.isDesk = model.isDesk
+        await next.restore()
+        XCTAssertEqual(next.talk.carries, [])
+        XCTAssertEqual(next.talk.words, "下一句的一半")
+        try await until { next.talk.turns.map(\.turn.question) == ["说长一点"] }
+        // 手机上它盖住一整页，一打开不先看见它。
+        XCTAssertEqual(next.talk.isOpen, model.isDesk)
+    }
+
+    // MARK: 手机上一次只看一篇
+
+    /// 手机上才有的几样，平板上不跑。
+    private func onPhone(_ model: AppModel) throws { if model.isDesk { throw XCTSkip("平板上有标签，那一栏也不盖着正文") } }
+
+    private func rewrite(_ editor: Editor) async throws -> JobRun {
+        try select(Self.old, editor)
+        editor.start(try job("polish"))
+        let run = try XCTUnwrap(editor.job)
+        try await until { run.stage == .done }
+        return run
+    }
+
+    private func ask(_ words: String, _ talk: Talk) async throws -> Showing {
+        let count = talk.turns.count
+        talk.words = words
+        talk.send()
+        try await until { !talk.isBusy && talk.turns.count == count + 1 }
+        return try XCTUnwrap(talk.turns.last)
+    }
+
+    /// 切走以后，系统给的那一会儿等正写着的写完再还，不用重来再付一遍。
+    func test切走了也听它说完() async throws {
+        let (_, model, editor, _) = try await start { _, _ in FakeModel.say("一二三四五六七八九十一二三四五六七八九十", step: 1, pause: 0.12) }, talk = model.talk
+        talk.words = "数一数"
+        talk.send()
+        try await until { talk.turns.last?.hasWords == true }
+        await model.store.goAway().value
+        XCTAssertFalse(talk.isBusy)
+        XCTAssertEqual(talk.turns.last?.turn.end, .done)
+        let mind = Mind(home: root.appending(path: "home"), secrets: Pocket()), kept = await mind.chats.open(talk.chat.id)
+        XCTAssertEqual(kept?.turns.last?.answer, "一二三四五六七八九十一二三四五六七八九十")
+        model.store.comeBack()
+        // 卡片也一样。
+        try select(Self.old, editor)
+        editor.start(try job("polish"))
+        let run = try XCTUnwrap(editor.job)
+        try await until { run.hasWords }
+        await model.store.goAway().value
+        XCTAssertEqual(run.stage, .done)
+        // 回来了就不再占着。
+        model.store.comeBack()
+        run.go()
+        try await until { run.hasWords }
+        let away = model.store.goAway(), start = ContinuousClock.now
+        model.store.comeBack()
+        await away.value
+        XCTAssertLessThan((ContinuousClock.now - start) / .seconds(1), 1.5)
+        XCTAssertTrue(run.isRunning)
+        run.close()
+    }
+
+    /// 这一篇摆在哪一摞里。
+    private func rail(_ editor: Editor) throws -> UINavigationController {
+        let page = try XCTUnwrap(editor.surface as? UIResponder)
+        return try XCTUnwrap(sequence(first: page) { $0.next }.lazy.compactMap { $0 as? UINavigationController }.first)
+    }
+
+    /// 返回先收卡片，正写着的先停下，再退才回书架。
+    func test返回先收卡片() async throws {
+        let (fake, model, editor, _) = try await start { _, at in FakeModel.say(Self.new, step: 2, pause: at == 1 ? 0.15 : 0) }, doc = editor.doc
+        try onPhone(model)
+        let run = try await rewrite(editor), nav = try rail(editor)
+        try await until { nav.topViewController?.navigationItem.hidesBackButton == true }
+        // 系统自己退出去的也一样：收了卡片，还回到这一篇。
+        nav.popViewController(animated: false)
+        try await until { editor.job == nil }
+        XCTAssertFalse(run.isRunning)
+        try await Task.sleep(for: .seconds(2))
+        XCTAssertEqual(model.doc, doc)
+        XCTAssertTrue(model.talk.editor === editor)
+        XCTAssertEqual(try rail(editor).viewControllers.count, 2, "屏幕上也还是这一篇")
+        XCTAssertNotNil((editor.surface as? PageView)?.window)
+        try select(Self.old, editor)
+        editor.start(try job("polish"))
+        let next = try XCTUnwrap(editor.job)
+        try await until { next.hasWords }
+        model.stepBack()
+        try await until { !next.isRunning && fake.active == 0 }
+        XCTAssertEqual(next.stage, .partial("停下了"))
+        XCTAssertTrue(editor.job === next && model.doc == doc)
+        model.stepBack()
+        XCTAssertTrue(editor.job == nil && model.doc == doc)
+        try await until { nav.topViewController?.navigationItem.hidesBackButton == false }
+        model.stepBack()
+        XCTAssertNil(model.doc)
+    }
+
+    /// 写好了还没放进去，点编号去看别的一篇，再回来还在。用掉以后才收走。
+    func test去看别的再回来卡片还在() async throws {
+        let (_, model, editor, _) = try await start { seen, _ in FakeModel.say(seen.last.contains("改得更通顺") ? Self.new : "八十度左右 [1]。") }, talk = model.talk
+        try onPhone(model)
+        let run = try await rewrite(editor)
+        talk.open()
+        talk.drop(.here)
+        talk.carry(.library)
+        _ = try await ask("绿茶水温多少合适？", talk)
+        talk.follow(Goal(target: "[1]", anchor: nil, isExternal: false)) { _ in }
+        try await until { model.talk.editor?.card.path == "绿茶.md" }
+        XCTAssertFalse(talk.isOpen)
+        try await Task.sleep(for: .seconds(2.5))
+        model.show(editor.doc)
+        try await until { model.talk.editor?.card.path == "会议纪要.md" && model.talk.editor?.surface != nil }
+        XCTAssertTrue(model.talk.editor === editor && editor.job === run && run.stage == .done)
+        run.swap()
+        XCTAssertTrue(editor.draft.text.contains(Self.new))
+        model.doc = nil
+        try await until { model.editing(editor.doc) == nil }
+    }
+
+    /// 放进去以后让开，看得见放在哪里。存成新的一篇不跳走，“这一篇”还是原来那一篇。
+    func test手机上放好就让开存好不跳走() async throws {
+        let (_, model, editor, _) = try await start { _, _ in FakeModel.say("放进来的。") }, talk = model.talk, count = model.docs.count
+        try onPhone(model)
+        talk.open()
+        let showing = try await ask("问一句", talk)
+        await talk.keep(showing)
+        await talk.keep(showing)
+        XCTAssertEqual(model.doc, editor.doc)
+        XCTAssertEqual(model.docs.count, count + 1)
+        XCTAssertEqual(talk.stored?.name, "问一句")
+        XCTAssertTrue(talk.isOpen)
+        talk.insert(showing)
+        XCTAssertFalse(talk.isOpen)
+        XCTAssertTrue(editor.draft.text.contains("放进来的。"))
+    }
+
+    /// 从那一页里点“改写”，键盘不该又从正文里冒出来。
+    func test从那一页里叫它改不冒键盘() async throws {
+        let (_, model, editor, _) = try await start { _, _ in FakeModel.say(Self.new) }, talk = model.talk, page = try XCTUnwrap(editor.surface as? PageView)
+        try onPhone(model)
+        XCTAssertTrue(page.becomeFirstResponder())
+        try await Task.sleep(for: .milliseconds(500))
+        talk.open()
+        try await Task.sleep(for: .seconds(1))
+        talk.begin(try job("polish"), in: editor)
+        try await until { editor.job != nil }
+        try await Task.sleep(for: .seconds(2))
+        XCTAssertFalse(page.isFirstResponder)
+        XCTAssertFalse(talk.isOpen)
+        XCTAssertNotNil(editor.job)
+    }
+
+    /// 接着键盘的，esc 收得掉卡片，上下键还是走光标。
+    func test按esc收卡片() async throws {
+        let (_, _, editor, _) = try await start { _, _ in FakeModel.say(Self.new) }, page = try XCTUnwrap(editor.surface as? PageView)
+        func keys(_ view: UIView) -> [String] { (view.keyCommands ?? []).compactMap(\.input).filter { [UIKeyCommand.inputEscape, UIKeyCommand.inputUpArrow, UIKeyCommand.inputDownArrow].contains($0) } }
+        XCTAssertEqual(keys(page), [])
+        _ = try await rewrite(editor)
+        XCTAssertEqual(keys(page), [UIKeyCommand.inputEscape])
+        editor.turn(to: .code)
+        try await until { editor.code != nil }
+        let code = try XCTUnwrap(editor.code as? CodeView), esc = try XCTUnwrap(code.keyCommands?.first { $0.input == UIKeyCommand.inputEscape }?.action)
+        code.perform(esc)
+        XCTAssertNil(editor.job)
+        XCTAssertEqual(keys(code), [])
+    }
+
+    /// 回答里的编号，读屏转着选得到，选了就跳过去。
+    func test回答里的编号读屏点得到() async throws {
+        let (_, model, _, _) = try await start { _, _ in FakeModel.say("八十度左右 [1]，再说一遍 [1]。") }, talk = model.talk
+        talk.open()
+        talk.drop(.here)
+        talk.carry(.library)
+        let showing = try await ask("绿茶水温多少合适？", talk)
+        try await until { showing.page.height > 10 }
+        let actions = showing.page.sheet.accessibilityCustomActions ?? []
+        XCTAssertEqual(actions.map(\.name), ["出处 1：绿茶"])
+        let one = try XCTUnwrap(actions.first)
+        XCTAssertEqual(one.actionHandler?(one), true)
+        try await until { model.talk.editor?.card.path == "绿茶.md" }
+    }
+
+    /// 系统问能不能连家里的网，要说到模型。
+    func test问本地网络的那句话说到模型() {
+        let words = Bundle.main.object(forInfoDictionaryKey: "NSLocalNetworkUsageDescription") as? String ?? ""
+        XCTAssertTrue(words.contains("模型") && words.contains("发给"), words)
+    }
+
     func test像问话的先摆原文() async throws {
         let (_, model, _, _) = try await start { _, _ in FakeModel.say("") }, quotes = Quotes()
         await quotes.look("绿茶水温多少合适？", in: .all, model)

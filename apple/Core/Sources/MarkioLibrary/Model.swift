@@ -241,6 +241,8 @@ public struct Trouble: LocalizedError, Hashable, Sendable {
         case unencodable
         /// 人自己不要了。
         case cancelled
+        /// 这台设备上存不下。
+        case unsaved
     }
 
     public var code: Code

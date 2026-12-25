@@ -98,6 +98,9 @@ class AssistCase: XCTestCase {
             fake?.stop()
         }
         try await until { model.isDesk && store.isRestored && !store.trees.isEmpty && store.trees.values.allSatisfy { !$0.isPartial } }
+        // 放进去的几篇都列进来了，后面才找得到。
+        let count = FileManager.default.enumerator(at: root.appending(path: "资料"), includingPropertiesForKeys: nil)?.count { ($0 as? URL)?.pathExtension == "md" } ?? 0
+        try await until { store.docs.count >= count }
         return (window, model)
     }
 
@@ -126,6 +129,22 @@ class AssistCase: XCTestCase {
     /// 说完了没有。
     func finished(_ model: AppModel, _ count: Int = 1) async throws {
         try await until { !model.talk.isBusy && model.talk.turns.count == count && !(model.talk.turns.last?.isLive ?? true) }
+    }
+
+    /// 按一下 ⌘ 回车。`isHeld` 是按住不放接着来的那一下。返回有没有哪个按钮认了它。
+    @discardableResult
+    func press(_ window: NSWindow, isHeld: Bool = false) async throws -> Bool {
+        try await Task.sleep(for: .milliseconds(250))
+        let event = try XCTUnwrap(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: .command, timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, characters: "\r", charactersIgnoringModifiers: "\r",
+            isARepeat: isHeld, keyCode: 36))
+        // 要从系统的队里走一遍，`currentEvent` 才是它。
+        NSApp.postEvent(event, atStart: true)
+        let own = try XCTUnwrap(NSApp.nextEvent(matching: .keyDown, until: .distantPast, inMode: .default, dequeue: true))
+        XCTAssertEqual(NSApp.currentEvent?.isARepeat, isHeld)
+        let isTaken = window.performKeyEquivalent(with: own)
+        try await Task.sleep(for: .milliseconds(150))
+        return isTaken
     }
 
     func job(_ id: String) throws -> Job { try XCTUnwrap(Mind.catalogue.job(id)) }

@@ -46,7 +46,7 @@ extension Library {
             guard records.index.takeEmptied() else { return found }
         } catch let failure as Database.Failure {
             _ = records.index.takeEmptied()
-            if !waiting { throw Trouble(.other, "搜索暂时用不了：\(failure.message)") }
+            if !waiting { throw Trouble(.other, "搜索暂时用不了：\(failure.say)") }
         }
         let places = places.map(\.id)
         if waiting {
@@ -54,13 +54,16 @@ extension Library {
         } else {
             for place in places { Task { try? await self.survey(place) } }
         }
-        do { return try await ask() } catch let failure as Database.Failure { throw Trouble(.other, "搜索暂时用不了：\(failure.message)") }
+        do { return try await ask() } catch let failure as Database.Failure { throw Trouble(.other, "搜索暂时用不了：\(failure.say)") }
     }
 
     // MARK: 查
 
-    public func search(_ query: String, in place: Place.ID? = nil, limit: Int = 50) async throws -> [Found] {
-        try await ask { try $0.search(query, in: place, limit: limit) }.compactMap { hit in
+    public func search(_ query: String, in place: Place.ID? = nil, limit: Int = 50) async throws -> [Found] { try await search(query, in: place, within: nil, limit: limit) }
+
+    /// 只在这几篇里找。先限定再取，别处写得再多也挤不掉。
+    package func search(_ query: String, in place: Place.ID? = nil, within ids: Set<DocID>?, limit: Int) async throws -> [Found] {
+        try await ask { try $0.search(query, in: place, within: ids.map { ids in { ids.contains($0) } }, limit: limit) }.compactMap { hit in
             guard let card = records.catalog.card(hit.doc) else { return nil }
             guard let block = hit.block else { return Found(card: card, snippet: card.excerpt, marks: [], range: nil) }
             return Self.found(card, block, at: block.range)
@@ -90,6 +93,9 @@ extension Library {
     }
 
     public func tags() async throws -> [TagCount] { try await ask { try $0.tags() } }
+
+    /// 只数这几篇里的。
+    package func tags(within ids: Set<DocID>) async throws -> [TagCount] { try await ask { try $0.tags { ids.contains($0) } } }
 
     public func docs(tagged tag: String) async throws -> [DocCard] {
         let ids = Set(try await ask { try $0.docs(tagged: tag) })

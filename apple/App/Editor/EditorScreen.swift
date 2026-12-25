@@ -144,6 +144,11 @@ private struct EditorBody: View {
             (model.historyOf, editor.showsHistory) = (nil, true)
         }
         .toolbar { tools }
+        #if os(iOS)
+        // 卡片开着的时候，从边上一划就退出去会丢掉它。换成自己的钮，头一下只收卡片。
+        .navigationBarBackButtonHidden(holdsBack)
+        .toolbar { if holdsBack { ToolbarItem(placement: .topBarLeading) { Button("返回", systemImage: "chevron.backward", action: model.stepBack).tint(skin.color(.ink)) } } }
+        #endif
         .sheet(isPresented: $editor.showsHistory) { HistoryScreen(editor: editor) }
         .confirmationDialog("导出", isPresented: $editor.isExporting, titleVisibility: .visible) {
             ForEach(Export.allCases) { kind in Button(kind.name) { Task { await Exporter.export(editor, as: kind) } } }
@@ -165,6 +170,10 @@ private struct EditorBody: View {
         .renaming($renaming)
         .focusedSceneValue(\.editor, editor)
     }
+
+    #if os(iOS)
+    private var holdsBack: Bool { isNarrow && !model.isAlone && editor.job != nil }
+    #endif
 
     /// 翻到哪里、看不看以前的版本。换了一篇也要再看一眼。
     private struct Errand: Equatable {

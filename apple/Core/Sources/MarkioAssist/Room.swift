@@ -8,6 +8,8 @@ public struct Room: Hashable, Sendable {
     /// 名单里说了装得下多少的，用它的七成；没说的按六万。
     public init(context: Int?) { left = context.map { max(1000, $0 * 7 / 10) } ?? 60_000 }
 
+    init(left: Int) { self.left = max(0, left) }
+
     /// 估字数：一个汉字算一个，四个西文字母算一个。
     public static func size(_ text: String) -> Int {
         var (wide, narrow) = (0, 0)

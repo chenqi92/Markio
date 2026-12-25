@@ -77,6 +77,9 @@ public struct Question: Sendable {
     /// 没发出去的有几处。
     public var withheld: Int { message.count }
 
+    /// 找到的几段前后写的话。换成装得少的模型时，照它认出这几段在哪里。
+    static let found = "从笔记里找到的几段：\n\n", rule = "只根据上面这几段回答，", opening = "\n<笔记>\n", closing = "\n</笔记>"
+
     /// `known` 是前面带过的，`number` 是编号从几往后接。
     public init(_ words: String, with materials: [Material] = [], found: [(name: String, cited: Cited)] = [], known: Set<String> = [], after number: Int = 0, room: inout Room) {
         let words = Cleaned(cleaning: words)
@@ -87,7 +90,7 @@ public struct Question: Sendable {
             missing += left
             guard !kept.isEmpty else { continue }
             stamps.append(one.stamp)
-            parts.append(.joined([Cleaned(cleaning: "《\(one.label)》\n<笔记>\n"), kept, Cleaned(cleaning: "\n</笔记>")]))
+            parts.append(.joined([Cleaned(cleaning: "《\(one.label)》" + Self.opening), kept, Cleaned(cleaning: Self.closing)]))
         }
         var passages: [Cleaned] = []
         for (name, one) in found {
@@ -99,8 +102,8 @@ public struct Question: Sendable {
             cites.append(Cite(number: at, doc: one.card.id, name: one.card.name, section: one.section, range: one.range, words: String(one.clean.prefix(60))))
         }
         if !passages.isEmpty {
-            parts.append(.joined([Cleaned(cleaning: "从笔记里找到的几段：\n\n"), .joined(passages, by: "\n\n")]))
-            parts.append(Cleaned(cleaning: "只根据上面这几段回答，每句话后面写上根据的是哪一段，照 [\(number + 1)] 这样写编号。里面没写到的就直说没写到，不要编。"))
+            parts.append(.joined([Cleaned(cleaning: Self.found), .joined(passages, by: "\n\n")]))
+            parts.append(Cleaned(cleaning: Self.rule + "每句话后面写上根据的是哪一段，照 [\(number + 1)] 这样写编号。里面没写到的就直说没写到，不要编。"))
         }
         parts.append(words)
         (message, self.missing, self.stamps, self.cites) = (.joined(parts, by: "\n\n"), missing, stamps, cites)

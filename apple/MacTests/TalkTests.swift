@@ -354,7 +354,7 @@ final class TalkTests: AssistCase {
         XCTAssertNil(try pocket.secret(for: "ai:custom"))
         _ = try await mind.roll(own)
         XCTAssertEqual(fake.seen.last?.headers["authorization"], "Bearer only-for-tests")
-        try await until { FileManager.default.fileExists(atPath: self.root.appending(path: "home/assist.json").path) }
+        try await until { FileManager.default.fileExists(atPath: self.root.appending(path: "home/assist/assist.json").path) }
         let files = FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.isRegularFileKey])?.compactMap { $0 as? URL } ?? []
         for file in files { if let data = try? Data(contentsOf: file) { XCTAssertNil(data.range(of: Data("only-for-tests".utf8)), file.lastPathComponent) } }
         // 换了一个地址，原来的密钥不跟过去，不用等，马上就不认。
@@ -406,7 +406,7 @@ final class TalkTests: AssistCase {
         try await until { near.state == .failed("换了一家，要重新打开") }
         XCTAssertTrue(other.seen.isEmpty)
         near.turnOff()
-        let file = root.appending(path: "home/vectors.db")
+        let file = root.appending(path: "home/assist/vectors.db")
         try await until { !FileManager.default.fileExists(atPath: file.path) }
     }
 
@@ -529,6 +529,26 @@ final class TalkTests: AssistCase {
         try await move(to: (view.documentView?.frame.height ?? 0) - view.documentVisibleRect.height)
         page.append(piece)
         try await until { isAtEnd() }
+    }
+
+    /// 跟着往下的那一步慢了半拍，不算人翻走了；真往上翻了才停，翻回底下又跟着。
+    func test慢半拍不算人翻走() {
+        let start = Glimpse(top: 100, tall: 600, room: 500)
+        var now = start, isAtEnd = true
+        func go(_ top: CGFloat, _ tall: CGFloat) -> Bool {
+            let next = Glimpse(top: top, tall: tall, room: 500)
+            (isAtEnd, now) = (next.follows(after: now, isAtEnd), next)
+            return isAtEnd
+        }
+        XCTAssertTrue(go(100, 700))
+        XCTAssertTrue(go(140, 700), "才走到半路")
+        XCTAssertTrue(go(140, 800))
+        XCTAssertTrue(go(300, 800))
+        XCTAssertFalse(go(200, 800), "人往上翻了")
+        XCTAssertFalse(go(200, 900))
+        XCTAssertFalse(go(250, 900), "往回翻了一点，还没到底")
+        XCTAssertTrue(go(390, 900))
+        XCTAssertTrue(go(390, 1000))
     }
 
     /// 连摆上屏一起算。

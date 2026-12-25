@@ -52,6 +52,18 @@ import Testing
     }
 }
 
+#if os(macOS) || os(Linux)
+extension RealCloud { @Suite("随机模拟") struct CloudSimulationTests {
+    @Test(arguments: [true, false]) func 网盘三台设备随机同步(_ isOne: Bool) async {
+        await SimulationTests.play(losesBooks: true, days: 30, seeds: SimulationTests.few) { _ in FakeCloud(isOne: isOne) }
+    }
+
+    @Test(arguments: [true, false]) func 网盘记录没坏过(_ isOne: Bool) async {
+        await SimulationTests.play(days: 30, seeds: SimulationTests.few) { _ in FakeCloud(isOne: isOne) }
+    }
+}}
+#endif
+
 #if os(Linux)
 extension RealGit { @Suite("随机模拟") struct GitSimulationTests {
     /// 三台设备，四十轮，对面是真的 git。

@@ -58,11 +58,20 @@ struct SignIn: Sendable {
         }
     }
 
-    /// 拿续期令牌换一套新的。
-    func renew(_ old: Grant) async throws -> Grant {
+    /// 拿续期令牌换一套新的。`host` 是只要这一台 SharePoint 的，空的是换接口用的。
+    func renew(_ old: Grant, host: String? = nil) async throws -> Grant {
         guard let service = Services.find(old.serviceID), let refresh = old.inside.refresh else { throw Tokens.expired() }
-        let body = try await ask(service.token, Tokens.refresh(old.inside.app, refresh))
-        return try Tokens.read(body, at: time, service.id, old.inside.app, before: old)
+        let scope: String? = if let host {
+            Tokens.site(host)
+        } else if service.id == "onedrive" || service.id == Services.china.id {
+            service.scope
+        } else {
+            nil
+        }
+        let body = try await ask(service.token, Tokens.refresh(old.inside.app, refresh, scope: scope))
+        let at = time
+        if let host { return try Tokens.site(body, at: at, host, old) }
+        return try Tokens.read(body, at: at, service.id, old.inside.app, before: old)
     }
 
     private func ask(_ address: String, _ form: String) async throws -> Data {

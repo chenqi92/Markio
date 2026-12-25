@@ -86,12 +86,14 @@ extension GitRemote {
         try lock.withLock { basket[Exact(full(path))] = Staged(id: nil, mode: try same(full(path), version).mode) }
     }
 
-    func move(_ from: String, to: String, _ version: RemoteVersion, _: RemoteTraits) async throws {
+    @discardableResult
+    func move(_ from: String, to: String, _ version: RemoteVersion, _: RemoteTraits) async throws -> RemoteVersion {
         try lock.withLock {
             let there = try same(full(from), version)
             try checkRoom(full(to))
             basket[Exact(full(from))] = Staged(id: nil, mode: there.mode)
             basket[Exact(full(to))] = Staged(id: there.id, mode: there.mode)
+            return version
         }
     }
 

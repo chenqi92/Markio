@@ -67,6 +67,12 @@ struct CaseTests {
         } else {
             server.put("黄酒", "Tea.md")
         }
+        let first = try await rig.sync()
+        if isKnown {
+            // 说好的只有这一篇，它在本地没了就是全没了：多写了一篇不算答过，人答了才往下走。
+            #expect(first.held == ["tea.md"])
+            #expect(try await rig.sync(approving: true).held == ["tea.md"])
+        }
         try await rig.sync()
         let before = server.requests.count
         let report = try await rig.sync()

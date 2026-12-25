@@ -64,7 +64,8 @@ final class Ledger: Sendable {
         """)
         // 后来才有的。不改结构的版本号：旧版本的应用照样打得开。
         for table in ["leaving (path TEXT PRIMARY KEY)", "trees (id TEXT PRIMARY KEY, data BLOB)", "strays (path TEXT PRIMARY KEY, hash TEXT)", "moves (path TEXT PRIMARY KEY, now TEXT)", "heavy (path TEXT PRIMARY KEY, hash TEXT)",
-                      "pushes (id TEXT, since TEXT, at REAL, path TEXT, there TEXT, hash TEXT, tag TEXT, size INTEGER, old TEXT)"] {
+                      "pushes (id TEXT, since TEXT, at REAL, path TEXT, there TEXT, hash TEXT, tag TEXT, size INTEGER, old TEXT)",
+                      "things (id TEXT PRIMARY KEY, up TEXT, name TEXT, kind INTEGER, etag TEXT, ctag TEXT, hash TEXT, size INTEGER, modified REAL, why TEXT)"] {
             try db.run("CREATE TABLE IF NOT EXISTS \(table)")
         }
         // 挪一夹几千篇，每一篇都要问一句它是从哪里挪来的。
@@ -91,7 +92,7 @@ final class Ledger: Sendable {
     func belong(to identity: String) throws {
         if try fact("identity") == identity { return }
         try db.transaction {
-            for table in ["bases", "sent", "texts", "allowed", "leaving", "facts", "trees", "strays", "moves", "heavy", "pushes"] { try db.run("DELETE FROM \(table)") }
+            for table in ["bases", "sent", "texts", "allowed", "leaving", "facts", "trees", "strays", "moves", "heavy", "pushes", "things"] { try db.run("DELETE FROM \(table)") }
             try setFact("identity", identity)
         }
     }
@@ -129,6 +130,19 @@ final class Ledger: Sendable {
     func forget(_ path: String) throws {
         try db.transaction {
             for table in ["bases", "sent", "allowed", "leaving", "moves"] { try db.run("DELETE FROM \(table) WHERE path = ?", key(path)) }
+        }
+    }
+
+    /// 名字只改了大小写写法的，记录还是原来那一份。
+    func respell(_ all: [(old: String, now: String, there: String)]) throws {
+        try db.transaction {
+            for (old, now, there) in all {
+                let (oldKey, nowKey) = (key(old), key(now))
+                try db.run("UPDATE OR REPLACE bases SET path = ?, there = ? WHERE path = ?", nowKey, there, oldKey)
+                for table in ["sent", "allowed", "leaving", "moves"] {
+                    try db.run("UPDATE OR REPLACE \(table) SET path = ? WHERE path = ?", nowKey, oldKey)
+                }
+            }
         }
     }
 
@@ -320,6 +334,41 @@ final class Ledger: Sendable {
             let known = Set(try db.rows("SELECT id FROM trees") { $0.text(0) })
             for id in known where all[id] == nil { try db.run("DELETE FROM trees WHERE id = ?", id) }
             for (id, data) in all where !known.contains(id) { try db.run("INSERT INTO trees VALUES (?, ?)", id, data) }
+        }
+    }
+
+    /// 问到了哪里的标记，和下面那张表总是一起换。
+    static let markerFact = "marker"
+
+    /// 网盘上那个文件夹里有什么，照编号放。
+    func things() throws -> [String: Thing] {
+        let all = try db.rows("SELECT id, up, name, kind, etag, ctag, hash, size, modified, why FROM things") { row in
+            Thing(
+                id: row.text(0),
+                up: row.maybe(1),
+                name: row.text(2),
+                kind: Thing.Sort(rawValue: row.int(3)) ?? .odd,
+                eTag: row.maybe(4),
+                cTag: row.maybe(5),
+                hash: row.maybe(6),
+                size: row.int(7),
+                modified: row.date(8),
+                why: row.maybe(9)
+            )
+        }
+        return Dictionary(all.map { ($0.id, $0) }) { $1 }
+    }
+
+    func setThings(_ changed: [Thing], gone: [String], marker: String) throws {
+        try db.transaction {
+            for id in gone { try db.run("DELETE FROM things WHERE id = ?", id) }
+            for one in changed {
+                try db.run(
+                    "INSERT OR REPLACE INTO things VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    one.id, one.up, one.name, one.kind.rawValue, one.eTag, one.cTag, one.hash, one.size, one.modified, one.why
+                )
+            }
+            try setFact(Self.markerFact, marker)
         }
     }
 

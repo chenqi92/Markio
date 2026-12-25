@@ -27,6 +27,13 @@ package enum Paths {
     }
 
     /// 是不是正经的相对路径。点开头的归系统和同步用，不许碰。
+    package static func isSound(_ path: String) -> Bool {
+        if path.isEmpty { return false }
+        return path.split(separator: "/", omittingEmptySubsequences: false).allSatisfy { part in
+            !part.isEmpty && !Skipped.hides(String(part)) && part.utf8.count <= 255 && !part.unicodeScalars.contains { $0.value < 32 || $0.value == 127 }
+        }
+    }
+
     package static func check(_ path: String) throws(Trouble) -> String {
         let parts = path.split(separator: "/", omittingEmptySubsequences: false)
         let isSound = parts.allSatisfy { part in

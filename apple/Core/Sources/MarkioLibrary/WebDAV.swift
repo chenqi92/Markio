@@ -265,12 +265,14 @@ final class WebDAV: Remote {
         guard reply.isDone, reply.status != 207 else { throw reply.refusal("删“\(path)”") }
     }
 
-    func move(_ from: String, to: String, _ version: RemoteVersion, _ traits: RemoteTraits) async throws {
+    @discardableResult
+    func move(_ from: String, to: String, _ version: RemoteVersion, _ traits: RemoteTraits) async throws -> RemoteVersion {
         try await makeFolder(Paths.folder(to))
         try await check(from, is: version)
         if !traits.guardsNewMove { try await check(to, is: nil) }
         let reply = try await send("MOVE", url(from), ["Destination": url(to).absoluteString, "Overwrite": "F"])
         guard reply.isDone, reply.status != 207 else { throw reply.refusal("给“\(from)”换名字") }
+        return .unknown
     }
 }
 

@@ -56,6 +56,12 @@ final class Engine: Sendable {
     /// 攒着推的才有。
     let batch: (any Batching)?
     let pushing: Pushing
+    let state = NSLock()
+    nonisolated(unsafe) private var looked: RemoteTraits?
+    nonisolated(unsafe) var turn = 0
+    nonisolated(unsafe) var full: Fullness?
+
+    var ear: (any Listening)? { remote as? any Listening }
 
     init(
         folder: Folder, remote: any Remote, ledger: Ledger, device: String, writes: Bool = true, width: Int = 4, gap: TimeInterval = 0, most: Int = 32 << 20,
@@ -71,7 +77,8 @@ final class Engine: Sendable {
     /// `isHolding` 是这一趟只把对面的取进来，本地的先不动对面；`pause` 是这么多秒之内刚写过的先不传，多半是别的程序正写着。攒着推的才用得上。
     func run(isHolding: Bool = false, pause: TimeInterval = 0) async throws -> Report {
         try ledger.belong(to: remote.identity)
-        try batch?.use(ledger)
+        try remote.use(ledger, isWriting: writes)
+        state.withLock { turn += 1 }
         pushing.begin()
         defer { pushing.begin() }
         if batch != nil { try pushing.recall(ledger) }
@@ -104,14 +111,27 @@ final class Engine: Sendable {
         }
     }
 
+    /// 人点了再试一次：也许刚腾出地方，也许服务器肯收大的了。
+    func retry() throws {
+        state.withLock { full = nil }
+        try ledger.lighten()
+        pushing.rested()
+        later.clear()
+    }
+
     private func connect() async throws -> RemoteTraits {
+        if let ready = state.withLock({ looked }) { return ready }
         if let traits = try ledger.traits() {
             remote.recall(traits)
             return traits
         }
         let traits = try await remote.probe(writing: writes)
         // 只读时没试过写，以后能写了要重新试。Git 会什么是定好的，不用。
-        if writes || batch != nil { try ledger.setTraits(traits) }
+        if writes || batch != nil {
+            try ledger.setTraits(traits)
+        } else if remote.isExact {
+            state.withLock { looked = traits }
+        }
         return traits
     }
 
@@ -120,12 +140,13 @@ final class Engine: Sendable {
     private func pass(_ traits: RemoteTraits, _ isHolding: Bool, _ pause: TimeInterval, isLast: Bool, _ report: inout Report) async throws -> Set<String> {
         let local = try await folder.run { try $0.list() }
         let there = try await remote.list(), pending = try await recount()
+        let bases = try respelled(ledger.bases(), local, there)
         let hashes = try await hash(local)
-        var pass = Pass(traits: traits, sent: try ledger.sent(), leaving: try ledger.leaving(), heavy: batch == nil ? [:] : try ledger.heavy(), hashes: hashes)
+        var pass = Pass(traits: traits, sent: try ledger.sent(), leaving: try ledger.leaving(), heavy: try ledger.heavy(), hashes: hashes)
         (pass.isHolding, pass.pause, pass.allowed, pass.pending) = (isHolding || report.refused != nil, pause, try ledger.allowed(), pending)
         report.isWaiting = false
-        report.untouched = batch == nil ? [] : there.unseen.map { .init(path: $0.key, why: $0.value) }.sorted { $0.path < $1.path }
-        let items = pair(try ledger.bases(), local, there, &pass, &report)
+        report.untouched = (batch != nil || there.isWhole) ? there.unseen.map { .init(path: $0.key, why: $0.value) }.sorted { $0.path < $1.path } : []
+        let items = pair(bases, local, there, &pass, &report)
         let again = try await go(items, &pass, isLast, &report)
         try ledger.settle()
         return again
@@ -157,7 +178,7 @@ final class Engine: Sendable {
         var again = try await followRenames(&items, &pass, &report)
         // 仓库里写明了不要的，新的不传。早就在里面的、从里面挪过去的照常。
         if batch != nil { items.removeAll { [pass] in $0.base == nil && $0.remote == nil && isIgnored($0, pass) } }
-        findTwins(items, &pass)
+        await findTwins(items, &pass)
         report.held = try holdBack(items, pass)
         pass.held = Set(report.held)
         if !again.isEmpty { report.didWork = true }
@@ -195,9 +216,9 @@ final class Engine: Sendable {
             }
             // 没有要取的就没有推过，不能说自己的都推完了。
             if stage == .reading, isTurning { pushing.take(owes: stuck != nil || report.isWaiting) }
-            if stage == .leaving {
+            if stage == (batch != nil ? .leaving : .removing) {
                 let clashing = (stages[.taking] ?? []).filter { $0.local != nil && $0.hash != $0.base?.hash }
-                try await keepUnsent(own, items, again, report, &pass, late: resting + clashing + (isShaky ? stages[.sending] ?? [] : []))
+                try await keepUnsent(own, items, &again, report, &pass, late: resting + clashing + (isShaky ? stages[.sending] ?? [] : []))
                 pass.isPausing = pass.pause > 0 && report.isWaiting
             }
             // 推不上去的，剩下的重看一趟再说。
@@ -299,12 +320,14 @@ final class Engine: Sendable {
                 case is Folder.Changed, Refused.changed?: again.insert(done.failed)
                 case let error?:
                     let path = done.failed
-                    let trouble = (error as? Refused)?.trouble ?? Trouble.of(error, "“\(Paths.name(path))”")
+                    let trouble = Trouble.of(error, "“\(Paths.name(path))”")
                     report.troubles[path] = trouble.message
+                    // 对面让整处都歇一会儿，接着问只会歇得更久。
+                    if trouble.code == .busy { report.stopped = trouble }
                     // 一个大文件取太久，不等于网断了。
                     offline += trouble.code == .offline || trouble.code == .slow && stage != .taking ? 1 : 0
                     // 连着几次连不上，继续下去只会更糟。
-                    if trouble.code == .badCredentials || offline >= 3 { report.stopped = trouble }
+                    if trouble.code == .badCredentials || offline >= 3 { report.stopped = report.stopped ?? trouble }
                 }
             }
         }

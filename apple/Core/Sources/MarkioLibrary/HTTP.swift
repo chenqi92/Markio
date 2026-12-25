@@ -143,7 +143,7 @@ extension HTTPReply {
         case 413: Trouble(.tooLarge, "\(doing)：文件太大，服务器不收")
         case 423: Trouble(.other, "\(doing)：正被别的程序占着，过一会儿再试")
         case 429: Trouble(.offline, "\(doing)：问得太勤，服务器让歇一会儿")
-        case 507: Trouble(.other, "\(doing)：服务器上没有空间了")
+        case 507: Trouble(.full, "\(doing)：服务器上没有空间了")
         case 500...: Trouble(.badServer, "\(doing)：服务器出错了（\(status)）")
         default: Trouble(.badServer, "\(doing)：服务器的回应看不懂（\(status)）")
         }

@@ -115,7 +115,7 @@ final class RealServer: FakeServer {
 
     /// 模拟里几台设备轮着走，每台一次只能有一个请求。
     func remote(over transport: any Transport) -> any Remote {
-        guard case let .webdav(address, user) = origin else { return origin.remote(secret: secret, transport: transport)! }
+        guard case let .webdav(address, user) = origin else { return try! origin.remote(secret: secret, transport: transport)! }
         return WebDAV(address: address, user: user, password: secret, transport: transport, width: 1)
     }
 

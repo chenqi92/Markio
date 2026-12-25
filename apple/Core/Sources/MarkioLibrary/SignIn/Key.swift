@@ -6,9 +6,10 @@ final class Key: @unchecked Sendable, CustomStringConvertible, CustomReflectable
     private let typed: String
     private let signIn: SignIn
     private var grant: Grant?
-    private var renewing: Task<String, any Error>?
+    private var renewing: (host: String?, task: Task<Bool, any Error>)?
     /// 换到了新的，还没存进钥匙串。旧的已经作废，丢了就要重新登录，所以先留着，存好才用。
     private var isUnsaved = false
+    private var unsavedHost: String?
     /// 换到了新的，存到哪几处去。还没定下是哪一处来源的时候没有。
     private var homes: [String: any SecretStore] = [:]
 
@@ -19,6 +20,12 @@ final class Key: @unchecked Sendable, CustomStringConvertible, CustomReflectable
 
     /// 登录的是哪一家。人自己填的是空的。
     var serviceID: String? { lock.withLock { grant?.serviceID } }
+
+    /// 登录的是谁，对面给的编号。人自己填的、对面没说的是空的。
+    var account: String? { lock.withLock { grant?.inside.account } }
+
+    /// 说过不带令牌不行的那台 SharePoint。没有就是空的。
+    var host: String? { lock.withLock { grant?.inside.site?.host } }
 
     var isGrant: Bool { serviceID != nil }
 
@@ -45,38 +52,53 @@ final class Key: @unchecked Sendable, CustomStringConvertible, CustomReflectable
     // MARK: 用
 
     /// 这会儿能用的。快到期的先换好。
-    func ready() async throws -> String {
-        let (now, spare, turn) = lock.withLock { () -> (String?, String?, Task<String, any Error>?) in
-            guard let inside = grant?.inside else { return (typed, nil, nil) }
-            let time = Int(signIn.now().timeIntervalSince1970)
-            if renewing == nil, !isUnsaved, !Tokens.isDue(inside.until, at: time) || inside.refresh == nil { return (inside.access, nil, nil) }
-            return (nil, !isUnsaved && inside.until.map { $0 > time } == true ? inside.access : nil, join())
-        }
-        guard let turn else { return now ?? "" }
-        do { return try await Self.wait(turn) } catch let trouble as Trouble where trouble.isAway || trouble.code == .badServer {
-            // 没换成，旧的还有几分钟，先用着。
-            guard let spare else { throw trouble }
-            return spare
-        }
-    }
+    func ready() async throws -> String { try await take(host: nil, refused: nil) ?? typed }
 
     /// 对面不认 `refused`：换一次，或者用别人刚换好的。没得换就是空的。
-    func again(_ refused: String) async throws -> String? {
-        let (now, turn) = lock.withLock { () -> (String?, Task<String, any Error>?) in
-            guard let inside = grant?.inside else { return (nil, nil) }
-            if renewing == nil, !isUnsaved {
-                if inside.access != refused { return (inside.access, nil) }
-                if inside.refresh == nil { return (nil, nil) }
+    func again(_ refused: String) async throws -> String? { try await take(host: nil, refused: refused) }
+
+    /// 只给那一台 SharePoint 用的。没得换就是空的。`host` 要先查过就是这个账号的盘在的那一台。
+    func forHost(_ host: String, refused: String?) async throws -> String? { try await take(host: host, refused: refused) }
+
+    private func take(host: String?, refused: String?) async throws -> String? {
+        var isDone = false
+        while true {
+            let (now, spare, turn) = lock.withLock { () -> (String??, String?, (host: String?, task: Task<Bool, any Error>)?) in
+                guard let inside = grant?.inside else { return (.some(nil), nil, nil) }
+                let time = Int(signIn.now().timeIntervalSince1970)
+                let (access, until): (String?, Int?) = if let host {
+                    if let site = inside.site, site.host == host { (site.access, site.until) } else { (nil, nil) }
+                } else {
+                    (inside.access, inside.until)
+                }
+                if renewing == nil, !isUnsaved {
+                    if let access, isDone || (access != refused && !Tokens.isDue(until, at: time)) {
+                        return (.some(access), nil, nil)
+                    }
+                    if inside.refresh == nil {
+                        return (.some(refused == nil ? access : nil), nil, nil)
+                    }
+                }
+                let spare = (refused == nil && !isUnsaved && until.map { $0 > time } == true) ? access : nil
+                return (nil, spare, join(host))
             }
-            return (nil, join())
+            if let now { return now }
+            guard let turn else { return nil }
+            do {
+                isDone = try await Self.wait(turn.task) && turn.host == host
+            } catch let trouble as Trouble where spare != nil && (trouble.isAway || trouble.code == .badServer) {
+                // 没换成，旧的还有几分钟，先用着。
+                return spare
+            } catch where turn.host != host && !Task.isCancelled {
+                // 没换成的是另外那一张，和这里要的没有关系。
+                isDone = false
+            }
         }
-        guard let turn else { return now }
-        return try await Self.wait(turn)
     }
 
     /// 正在换的那一次有了结果、新的存好了，最多等 `limit`。没有在换的马上就好。
     func settled(within limit: Duration) async {
-        guard let turn = lock.withLock({ renewing }) else { return }
+        guard let turn = lock.withLock({ renewing?.task }) else { return }
         await withTaskGroup(of: Void.self) { group in
             group.addTask { _ = try? await Self.wait(turn) }
             group.addTask { try? await Task.sleep(for: limit) }
@@ -86,8 +108,8 @@ final class Key: @unchecked Sendable, CustomStringConvertible, CustomReflectable
     }
 
     /// 等着的人可以不等了，换的那一趟不停。
-    private static func wait(_ turn: Task<String, any Error>) async throws -> String {
-        let (answers, tell) = AsyncThrowingStream.makeStream(of: String.self)
+    private static func wait(_ turn: Task<Bool, any Error>) async throws -> Bool {
+        let (answers, tell) = AsyncThrowingStream.makeStream(of: Bool.self)
         let bridge = Task {
             do {
                 tell.yield(try await turn.value)
@@ -100,26 +122,30 @@ final class Key: @unchecked Sendable, CustomStringConvertible, CustomReflectable
     }
 
     /// 锁着的时候叫。
-    private func join() -> Task<String, any Error> {
+    private func join(_ host: String?) -> (host: String?, task: Task<Bool, any Error>) {
         if let renewing { return renewing }
         // 开始换了就换到底，等的人走了也不停：对面一换，旧的两个都作废，回音不能丢。
-        let turn = Task { try await renew() }
+        let target = isUnsaved ? unsavedHost : host
+        let turn = (host: target, task: Task { try await renew(target) })
         renewing = turn
         return turn
     }
 
-    private func renew() async throws -> String {
+    private func renew(_ host: String?) async throws -> Bool {
         do {
+            var isFresh = false
             if let old = lock.withLock({ isUnsaved ? nil : grant }) {
-                let fresh = try await signIn.renew(old)
-                lock.withLock { (grant, isUnsaved) = (fresh, true) }
+                isFresh = true
+                let fresh = try await signIn.renew(old, host: host)
+                lock.withLock { (grant, isUnsaved, unsavedHost) = (fresh, true, host) }
             }
             return try lock.withLock {
                 // 先存好再用。
                 let secret = grant?.secret ?? typed
+                let flushed = unsavedHost
                 for (name, store) in homes { try store.set(secret, for: name) }
-                (isUnsaved, renewing) = (false, nil)
-                return grant?.inside.access ?? typed
+                (isUnsaved, unsavedHost, renewing) = (false, nil, nil)
+                return isFresh || flushed == host
             }
         } catch {
             lock.withLock { renewing = nil }

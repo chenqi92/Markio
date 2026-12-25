@@ -2,6 +2,13 @@ import Foundation
 
 /// 登录换来的。当密码交给 `addRemote`、`reconnect` 就行，不要显示、不要记下来。
 public struct Grant: Sendable, Equatable, CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
+    /// 只给那一台 SharePoint 用的令牌。
+    struct Site: Codable, Equatable, Sendable {
+        var host: String
+        var access: String
+        var until: Int?
+    }
+
     /// 存进钥匙串的样子。
     struct Shape: Codable, Equatable, Sendable {
         var service: String
@@ -10,6 +17,8 @@ public struct Grant: Sendable, Equatable, CustomStringConvertible, CustomDebugSt
         var refresh: String?
         /// 到什么时候，1970 年以来的秒数。没说的是空的。
         var until: Int?
+        var account: String?
+        var site: Site?
     }
 
     let inside: Shape
@@ -110,14 +119,68 @@ enum Tokens {
         form([("client_id", app), ("grant_type", "authorization_code"), ("code", code), ("redirect_uri", back), ("code_verifier", verifier)])
     }
 
-    static func refresh(_ app: String, _ refresh: String) -> String { form([("client_id", app), ("grant_type", "refresh_token"), ("refresh_token", refresh)]) }
+    /// `scope` 是微软续期时要说清楚续哪些权限，别家的不写。
+    static func refresh(_ app: String, _ refresh: String, scope: String? = nil) -> String {
+        var fields = [("client_id", app), ("grant_type", "refresh_token"), ("refresh_token", refresh)]
+        if let scope { fields.append(("scope", scope)) }
+        return form(fields)
+    }
 
     /// 换回来的令牌。`before` 是续之前的，没给新的续期令牌就接着用它的。
     static func read(_ body: Data, at now: Int, _ service: String, _ app: String, before: Grant? = nil) throws(Trouble) -> Grant {
         let answer = try answer(body)
         guard let access = answer["access_token"], !access.isEmpty else { throw expired(answer["error"]) }
         let refresh = answer["refresh_token"].flatMap { $0.isEmpty ? nil : $0 } ?? before?.inside.refresh
-        return Grant(.init(service: service, app: app, access: access, refresh: refresh, until: number(answer["expires_in"]).map { now + $0 }))
+        let account = answer["account_id"].flatMap { $0.isEmpty ? nil : $0 } ?? before?.inside.account
+        return Grant(.init(
+            service: service, app: app, access: access, refresh: refresh,
+            until: number(answer["expires_in"]).map { now + $0 },
+            account: account, site: before?.inside.site
+        ))
+    }
+
+    /// 要一台 SharePoint 的令牌时写的权限：登记时勾了哪些就是哪些。一次只能要一台主机的。
+    static func site(_ host: String) -> String { "https://\(host)/.default offline_access" }
+
+    /// 换回来的是一台 SharePoint 的：接口用的那一张不动，新的续期令牌接过来。
+    static func site(_ body: Data, at now: Int, _ host: String, _ before: Grant) throws(Trouble) -> Grant {
+        let answer = try answer(body)
+        guard let access = answer["access_token"], !access.isEmpty else {
+            throw denied(answer["error"], isConsent: isConsent(body, answer))
+        }
+        let refresh = answer["refresh_token"].flatMap { $0.isEmpty ? nil : $0 } ?? before.inside.refresh
+        var next = before.inside
+        next.refresh = refresh
+        next.site = Grant.Site(host: host, access: access, until: number(answer["expires_in"]).map { now + $0 })
+        return Grant(next)
+    }
+
+    /// 没换来那台 SharePoint 的令牌。写明了没人同意的、登记时没勾的，重新登录也没用；续期令牌不认了（改过密码、到了头）、要人再验一次的，重新登录就好。
+    private static func denied(_ error: String?, isConsent: Bool) -> Trouble {
+        switch error {
+        case nil: Trouble(.badServer, "登录的服务器回的看不懂")
+        case "server_error"?, "temporarily_unavailable"?: expired(error)
+        case "invalid_grant"? where !isConsent, "interaction_required"? where !isConsent: expired(error)
+        default: barred
+        }
+    }
+
+    /// 不许写那台 SharePoint：登记时没勾、管理员没同意。
+    static let barred = Trouble(.badCredentials, "这个单位账号要先允许 Markio 写 SharePoint")
+
+    /// 令牌、密码只给原来那一家，换了地方不跟过去。
+    static let elsewhere = Trouble(.badCredentials, "换了地方，要重新登录")
+
+    /// 说的是没有人同意过。细的那个原因不一定给，编号、说明里也写着。
+    private static func isConsent(_ body: Data, _ answer: [String: String]) -> Bool {
+        if answer["suberror"] == "consent_required" || answer["error_description"]?.hasPrefix("AADSTS65001") == true {
+            return true
+        }
+        guard let codes = try? CloudJSON.maybe(body)?.array("error_codes") else { return false }
+        return codes.contains { item in
+            guard !CloudJSON.isBool(item), let num = item as? NSNumber else { return false }
+            return num.intValue == 65001
+        }
     }
 
     private static func number(_ text: String?) -> Int? {
@@ -128,7 +191,11 @@ enum Tokens {
     /// 回应里第一层的几样。原文、出错的位置都不往外带。
     private static func answer(_ body: Data) throws(Trouble) -> [String: String] {
         guard let page = try? JSONSerialization.jsonObject(with: body) as? [String: Any] else { throw Trouble(.badServer, "登录的服务器回的看不懂") }
-        return page.compactMapValues { $0 as? String ?? ($0 as? NSNumber)?.stringValue }
+        return page.compactMapValues { item in
+            if let str = item as? String { return str }
+            if !CloudJSON.isBool(item), let num = item as? NSNumber { return num.stringValue }
+            return nil
+        }
     }
 
     /// 不到五分钟就到期，该先换了。不知道什么时候到期的，等它说不行再换。

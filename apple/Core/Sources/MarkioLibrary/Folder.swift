@@ -529,6 +529,7 @@ extension Trouble {
     /// 系统的错误换成能给人看的一句。
     static func of(_ error: any Error, _ what: String) -> Trouble {
         if let trouble = error as? Trouble { return trouble }
+        if let refused = error as? Refused { return refused.trouble }
         let ns = error as NSError
         let below = ns.userInfo[NSUnderlyingErrorKey] as? NSError
         let posix = [ns, below].compactMap { $0 }.first { $0.domain == NSPOSIXErrorDomain }.map { Int32($0.code) }

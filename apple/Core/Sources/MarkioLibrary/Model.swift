@@ -10,9 +10,48 @@ public struct Place: Identifiable, Hashable, Codable, Sendable {
         case webdav(address: URL, user: String)
         case s3(endpoint: URL, region: String, bucket: String, prefix: String, keyID: String)
         case git(Git)
+        case onedrive(OneDrive)
+        case dropbox(Dropbox)
+
+        /// 和别处同步着的，不只是这台设备上的一个文件夹。
+        public var isRemote: Bool { self != .folder }
 
         /// 写的先攒着，停笔一会儿再一起推的。
         public var isBatched: Bool { if case .git = self { true } else { false } }
+
+        /// 用不用得上登录换来的令牌。别的只会把它当成密码送出去。
+        public var takesGrant: Bool {
+            switch self {
+            case .git, .onedrive, .dropbox: true
+            case .folder, .webdav, .s3: false
+            }
+        }
+    }
+
+    /// OneDrive 里的一个文件夹。都空着的是整个盘，拿它去 `folders(in:secret:)` 往里挑。
+    public struct OneDrive: Hashable, Codable, Sendable {
+        /// 文件夹的编号，改了名、挪了地方也还是它。不给人看。
+        public var id: String
+        /// 在盘里的位置，给人看的。
+        public var path: String
+        /// 世纪互联的那一种，登录用 `Services.china`。
+        public var isChina: Bool
+
+        public init(id: String = "", path: String = "", isChina: Bool = false) {
+            (self.id, self.path, self.isChina) = (id, path, isChina)
+        }
+    }
+
+    /// Dropbox 里的一个文件夹。
+    public struct Dropbox: Hashable, Codable, Sendable {
+        /// 像 `/笔记`，空的是整个。
+        public var path: String
+        /// 是谁的，连上以后补上。
+        public var account: String
+
+        public init(path: String = "", account: String = "") {
+            (self.path, self.account) = (path, account)
+        }
     }
 
     /// Git 仓库里的一条分支。
@@ -60,6 +99,10 @@ public struct PlaceStatus: Hashable, Sendable {
     public var held: [String] = []
     /// 对面不让写了（受保护的分支这类），它的原话。这时只收不发，点了再试才接着发。
     public var refused: String?
+    /// 对面让歇一会儿（`busy`），到这个时候自己再试。
+    public var until: Date?
+    /// 还要歇几秒，一秒跳一次。不在歇着的是空的。
+    public var left: Int?
     /// 对面有、这里不碰的，不算没同步成。
     public var untouched: [Untouched] = []
 
@@ -76,11 +119,30 @@ public struct PlaceStatus: Hashable, Sendable {
 
     public init() {}
 
+    /// 还要歇几秒，不在歇着的是空的。到点了、还没开始试的那一下是零。
+    public func seconds(_ now: Date = .now) -> Int? {
+        guard let until else { return nil }
+        let gap = ceil(until.timeIntervalSince(now))
+        if gap < 0 { return 0 }
+        if gap > Double(Int.max) { return Int.max }
+        return Int(gap)
+    }
+
+    /// 没同步成的原因，照这一刻说：还要歇几秒是一直在变的。
+    public func why(_ now: Date = .now) -> String? {
+        switch seconds(now) {
+        case nil: trouble?.message
+        case 0?: "正要再试"
+        case let left?: "过 \(left) 秒再试"
+        }
+    }
+
     /// 要不要人来管。密码不对、文件夹没了，等多久都好不了；连不上的多半过一会儿自己就好，一整天都没好才说。
     public func needsYou(_ now: Date = .now) -> Bool {
         switch trouble?.code {
         case .badCredentials, .notFound, .noPermission: true
         case .offline, .slow, .badServer: lastSynced.map { now.timeIntervalSince($0) > 86_400 } ?? true
+        case .busy: lastSynced.map { now.timeIntervalSince($0) > 86_400 } ?? false
         default: false
         }
     }
@@ -224,6 +286,16 @@ public enum LibraryEvent: Sendable, Equatable {
     case incoming(doc: DocID)
 }
 
+/// 网盘里的一级文件夹，挑好了拿 `origin` 去 `addRemote`。
+public struct CloudFolder: Hashable, Sendable {
+    public var name: String
+    public var origin: Place.Origin
+
+    public init(name: String, origin: Place.Origin) {
+        (self.name, self.origin) = (name, origin)
+    }
+}
+
 /// 连接之前看一眼的仓库。
 public struct GitRepo: Sendable, Equatable {
     /// 补全了的：没写分支的，写上了默认的那一条。
@@ -237,6 +309,10 @@ public struct GitRepo: Sendable, Equatable {
 public struct Trouble: LocalizedError, Hashable, Sendable {
     public enum Code: String, Hashable, Sendable {
         case notFound, exists, invalidName, noPermission, readOnly, offline, slow, badCredentials, badServer, tooLarge, unreadable, other
+        /// 对面让歇一会儿，到点自己再试。
+        case busy
+        /// 对面没有空间了。
+        case full
         /// 有字存不进这种编码。
         case unencodable
         /// 人自己不要了。
@@ -247,9 +323,13 @@ public struct Trouble: LocalizedError, Hashable, Sendable {
 
     public var code: Code
     public var message: String
+    /// 对面说还要歇多久。
+    public var wait: TimeInterval?
     public var errorDescription: String? { message }
 
-    public init(_ code: Code, _ message: String) { (self.code, self.message) = (code, message) }
+    public init(_ code: Code, _ message: String, wait: TimeInterval? = nil) {
+        (self.code, self.message, self.wait) = (code, message, wait)
+    }
 
     /// 对面够不着，不是哪个文件的事。
     var isAway: Bool { code == .offline || code == .slow }

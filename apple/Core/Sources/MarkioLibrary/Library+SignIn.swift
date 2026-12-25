@@ -18,6 +18,43 @@ extension Library {
         do { return try await GitRemote(repo, key(for: secret), transport).survey() } catch let refused as Refused { throw refused.trouble }
     }
 
+    /// 连上之前一层一层点着挑文件夹。挑进下一层时把那一层的 `CloudFolder.origin` 再给过来；挑好了拿它去 `addRemote`。
+    public func folders(in origin: Place.Origin, secret: String) async throws -> [CloudFolder] {
+        try await browse(origin, key(for: secret)) { try await $0.folders() }
+    }
+
+    public func makeFolder(_ name: String, in origin: Place.Origin, secret: String) async throws -> CloudFolder {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return try await browse(origin, key(for: secret)) { try await $0.makeFolder(trimmed) }
+    }
+
+    /// 已经连着的来源，拿存着的凭据去挑文件夹。
+    public func folders(in origin: Place.Origin, place: Place.ID) async throws -> [CloudFolder] {
+        try await browse(origin, try keyFor(place)) { try await $0.folders() }
+    }
+
+    public func makeFolder(_ name: String, in origin: Place.Origin, place: Place.ID) async throws -> CloudFolder {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return try await browse(origin, try keyFor(place)) { try await $0.makeFolder(trimmed) }
+    }
+
+    private func keyFor(_ place: Place.ID) throws -> Key {
+        guard let about = places.first(where: { $0.id == place }) else { throw Self.unknown }
+        guard let ready = try key(of: place) else { throw Trouble(.badCredentials, "这台设备上没有“\(about.name)”的密码") }
+        return ready
+    }
+
+    private func browse<T: Sendable>(_ origin: Place.Origin, _ key: Key, _ work: (any Browsing) async throws -> T) async throws -> T {
+        do {
+            guard let browser = try remote(origin, key) as? any Browsing else {
+                throw Trouble(.other, "这种来源不能点着挑文件夹")
+            }
+            return try await work(browser)
+        } catch let refused as Refused {
+            throw refused.trouble
+        }
+    }
+
     /// 同一次登录只有一个在用：看仓库、连上、两处来源用同一份的，都是它。令牌换一次旧的就作废，各换各的，先换的那一份就丢了。
     func key(for secret: String) -> Key {
         let fresh = Key(secret, office)

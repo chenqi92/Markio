@@ -9,6 +9,8 @@ struct RemoteVersion: Equatable, Sendable {
     var modified: Date?
     /// 内容再变，标记一定跟着变。只有时间和大小、又是十秒内写的，不敢这么说。
     var isSettled = false
+    /// 对面算好的内容散列，信得过的才给：和 `Remote.hash(of:)` 算的一样就不用取。只在这一趟里用，不进账本。
+    var hash: String? = nil
 
     /// 说不清是哪一版，下次一定要读出来比。
     static let unknown = RemoteVersion()
@@ -31,8 +33,22 @@ struct RemoteListing: Sendable {
     var files: [RemoteFile] = []
     /// 没列成的文件夹、说不清的文件。那里面的不能当成没有了。
     var unseen: [String: String] = [:]
+    /// 该看的都看到了，`unseen` 里只有说好不碰的：链接、快捷方式、名字放不下的。
+    var isWhole = false
+    /// 名字只差大小写的是同一个。
+    var isCaseBlind = false
 
-    func why(_ path: String) -> String? { unseen.first { path == $0.key || path.hasPrefix($0.key + "/") }?.value }
+    func why(_ path: String) -> String? {
+        if !isCaseBlind {
+            return unseen.first { $0.key.isEmpty || path == $0.key || path.hasPrefix($0.key + "/") }?.value
+        }
+        let target = path.precomposedStringWithCanonicalMapping.uppercased()
+        return unseen.first { key, _ in
+            if key.isEmpty { return true }
+            let hidden = key.precomposedStringWithCanonicalMapping.uppercased()
+            return target == hidden || target.hasPrefix(hidden + "/")
+        }?.value
+    }
 }
 
 /// 对面会什么，连接时实测出来的。
@@ -90,12 +106,34 @@ protocol Remote: Sendable {
     /// `over` 是要盖掉的那一版，空的是新建。报 `Refused` 以外的错时，写成没写成都有可能。
     func write(_ data: Data, to path: String, over old: RemoteVersion?, _ traits: RemoteTraits) async throws -> RemoteVersion
     func remove(_ path: String, _ version: RemoteVersion, _ traits: RemoteTraits) async throws
-    func move(_ from: String, to: String, _ version: RemoteVersion, _ traits: RemoteTraits) async throws
+    @discardableResult
+    func move(_ from: String, to: String, _ version: RemoteVersion, _ traits: RemoteTraits) async throws -> RemoteVersion
+    /// 目录、问到了哪里这些记在账本里，下次不用从头问。
+    func use(_ ledger: Ledger, isWriting: Bool) throws
+    /// 文件要么整个在，要么不在，取来的也核对过：不会有只传了一半的。
+    var isExact: Bool { get }
+    /// 两个位置上的标记一样，就是同一份内容：挪过地方的不用取也认得出。
+    var hasOwnTags: Bool { get }
+    /// 名字只差大小写的，放不下两个。
+    var isCaseBlind: Bool { get }
+    /// 文件夹那一段照对面已经有的大小写写。
+    func spell(_ path: String) -> String
+    /// 这个文件不能传的原因，不用读内容就知道。
+    func objection(_ path: String, _ size: Int) -> Trouble?
+    /// 照对面的办法算出来的散列。不会算的是空的。
+    func hash(of data: Data) -> String?
 }
 
 extension Remote {
     func recall(_: RemoteTraits) {}
     var settled: Place.Origin? { nil }
+    func use(_: Ledger, isWriting _: Bool) throws {}
+    var isExact: Bool { false }
+    var hasOwnTags: Bool { false }
+    var isCaseBlind: Bool { false }
+    func spell(_ path: String) -> String { path }
+    func objection(_: String, _: Int) -> Trouble? { nil }
+    func hash(of _: Data) -> String? { nil }
 }
 
 /// 攒着的那一种。`write`、`remove`、`move` 只放进篮子，版本当场就知道；`submit` 才真的写过去，要么全成，要么一样都没动。
@@ -125,11 +163,17 @@ protocol Batching: Remote {
     func accept() throws
 }
 
+extension Batching {
+    var isExact: Bool { true }
+    var hasOwnTags: Bool { true }
+    func use(_ ledger: Ledger, isWriting _: Bool) throws { try use(ledger) }
+}
+
 extension Place.Origin {
     /// 本机的、“文件”里的没有另一头。
     var server: URL? {
         switch self {
-        case .folder: nil
+        case .folder, .onedrive, .dropbox: nil
         case let .webdav(address, _): address
         case let .s3(endpoint, _, _, _, _): endpoint
         case let .git(repo): URL(string: repo.address)
@@ -139,22 +183,24 @@ extension Place.Origin {
     /// 是不是同一种来源。不是的，原来的密码不能跟过去。
     func isLike(_ other: Place.Origin) -> Bool {
         switch (self, other) {
-        case (.folder, .folder), (.webdav, .webdav), (.s3, .s3), (.git, .git): true
+        case (.folder, .folder), (.webdav, .webdav), (.s3, .s3), (.git, .git), (.onedrive, .onedrive), (.dropbox, .dropbox): true
         default: false
         }
     }
 
-    /// 用不用得上登录换来的令牌。别的只会把它当成密码送出去。
-    var takesGrant: Bool { if case .git = self { true } else { false } }
-
     /// `key` 是令牌要换的，同一次登录得一直用同一个。
-    func remote(secret: String, transport: any Transport, key: Key? = nil) -> (any Remote)? {
+    func remote(secret: String, transport: any Transport, key: Key? = nil) throws -> (any Remote)? {
         switch self {
-        case .folder: nil
-        case let .git(repo): GitRemote(repo, key ?? Key(secret, SignIn(transport: transport)), transport)
-        case let .webdav(address, user): WebDAV(address: address, user: user, password: secret, transport: transport)
+        case .folder: return nil
+        case let .git(repo): return GitRemote(repo, key ?? Key(secret, SignIn(transport: transport)), transport)
+        case let .onedrive(one): return OneDrive(one, key ?? Key(secret, SignIn(transport: transport)), transport)
+        case let .dropbox(box): return Dropbox(box, key ?? Key(secret, SignIn(transport: transport)), transport)
+        case let .webdav(address, user):
+            if Grant(secret: secret) != nil { throw Tokens.elsewhere }
+            return WebDAV(address: address, user: user, password: secret, transport: transport)
         case let .s3(endpoint, region, bucket, prefix, keyID):
-            S3(endpoint: endpoint, region: region, bucket: bucket, prefix: prefix, keyID: keyID, secret: secret, transport: transport)
+            if Grant(secret: secret) != nil { throw Tokens.elsewhere }
+            return S3(endpoint: endpoint, region: region, bucket: bucket, prefix: prefix, keyID: keyID, secret: secret, transport: transport)
         }
     }
 }

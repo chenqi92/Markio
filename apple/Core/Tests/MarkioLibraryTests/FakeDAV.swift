@@ -16,6 +16,7 @@ enum Fault: Sendable {
     /// 声称一切正常，却说里面什么都没有。
     case emptyList
     case status(Int)
+    case slow(Int, Int)
 }
 
 /// 进程里的 WebDAV 服务器。脾气可以调：认不认版本条件、给不给标记、能不能换名字。

@@ -6,21 +6,28 @@ import Testing
 @Suite struct SyncCaseTests {
     static let home = URL(filePath: #filePath).appending(path: "../../../../../../sync").standardizedFileURL
     /// 一个文件归谁跑。名单照磁盘上的来：多出来一个没有人跑的，这一条就不过。
-    private static let runners: [String: @Sendable (Part) throws -> Void] = ["git.json": git, "ignore.json": ignore, "login.json": login, "push.json": push]
-    /// 步骤二才接的网盘用例。写明在这里，不是悄悄漏掉的。
-    private static let later: Set<String> = ["dropbox.json", "names.json", "onedrive.json", "pause.json", "scenes.json", "sharepoint.json"]
+    private static let runners: [String: @Sendable (Part) throws -> Void] = [
+        "dropbox.json": { try DriveCases.run($0, isOne: false) },
+        "git.json": git,
+        "ignore.json": ignore,
+        "login.json": login,
+        "names.json": DriveCases.names,
+        "onedrive.json": { try DriveCases.run($0, isOne: true) },
+        "pause.json": DriveCases.pause,
+        "push.json": push,
+        "scenes.json": SceneTests.check,
+        "sharepoint.json": { try DriveCases.run($0, isOne: true) },
+    ]
     private static var files: [String] { ((try? FileManager.default.contentsOfDirectory(atPath: home.appending(path: "cases").path)) ?? []).filter { $0.hasSuffix(".json") }.sorted() }
 
     @Test func 每个文件都有人跑() {
-        #expect(Set(Self.files) == Set(Self.runners.keys).union(Self.later))
+        #expect(Set(Self.files) == Set(Self.runners.keys))
     }
 
     @Test(arguments: runners.keys.sorted()) func 共用的用例(_ file: String) throws {
         let run = try #require(Self.runners[file])
         try run(try Part.read("cases/\(file)"))
     }
-
-    @Test(.disabled("步骤二：接 OneDrive、Dropbox 的时候跑"), arguments: later.sorted()) func 步骤二才跑的(_ file: String) { Issue.record("\(file)") }
 
     @Test func 名单和共用的那一份一字不差() throws {
         let data = try Data(contentsOf: Self.home.appending(path: "services.json"))
@@ -345,7 +352,14 @@ struct Part: @unchecked Sendable {
     func maybe(_ name: String) -> String? { all[name] as? String }
     func text(_ name: String) throws -> String { try get(name, String.self) }
     func number(_ name: String) throws -> Int { try get(name, Int.self) }
-    func real(_ name: String) throws -> Double { try Double(number(name)) }
+    func real(_ name: String) throws -> Double {
+        if let int = all[name] as? Int { return Double(int) }
+        if let double = all[name] as? Double { return double }
+        guard let num = all[name] as? NSNumber, !CloudJSON.isBool(num) else {
+            throw Odd(description: "\(name) 不是数：\(all.keys.sorted())")
+        }
+        return num.doubleValue
+    }
     func flag(_ name: String) throws -> Bool { try get(name, Bool.self) }
     func texts(_ name: String) throws -> [String] { try get(name, [String].self) }
     func list(_ name: String) throws -> [Any] { try get(name, [Any].self) }

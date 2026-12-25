@@ -152,18 +152,39 @@ extension Engine {
     }
 
     /// 新的那一份没推上去的，原来那份先不删。`late` 是还没轮到推的，等它们推了再删。
-    func keepUnsent(_ leaving: [Item], _ items: [Item], _ again: Set<String>, _ report: Report, _ pass: inout Pass, late: [Item]) async throws {
-        if report.troubles.isEmpty, again.isEmpty, late.isEmpty { return }
+    func keepUnsent(_ leaving: [Item], _ items: [Item], _ again: inout Set<String>, _ report: Report, _ pass: inout Pass, late: [Item]) async throws {
         // 挪过去盖掉了原来就有的一篇，也算新的那一份。
-        let stuck = items.filter { $0.local != nil && $0.hash != $0.base?.hash && (report.troubles[$0.path] != nil || again.contains($0.path)) } + late, fresh = stuck.filter { $0.base == nil }
-        if stuck.isEmpty { return }
-        let waiting = Set(late.map(\.path))
+        let failed = items.filter { $0.local != nil && $0.hash != $0.base?.hash && (report.troubles[$0.path] != nil || again.contains($0.path)) }
+        let stuck = failed + pass.unread + late
+        let fresh = stuck.filter { $0.base == nil }
         let moves = try ledger.moves()
+        if stuck.isEmpty, moves.isEmpty { return }
+        let waiting = Set(late.map(\.path))
+        let defaultWhy = batch == nil ? "没传上去" : "推不上去"
+        var known = [(old: String, now: String)]()
         for old in leaving where old.base != nil && old.local == nil && old.remote != nil && pass.kept[old.path] == nil {
-            var now = moves[old.path].flatMap { there in stuck.first { $0.path == there } } ?? stuck.first { $0.hash == old.base?.hash }
+            if let there = moves[old.path], pass.hides(there) {
+                pass.kept[old.path] = (there, batch == nil ? defaultWhy : Self.blind)
+                continue
+            }
+            var now = moves[old.path].flatMap { there in stuck.first { $0.path == there } } ?? stuck.first { $0.hash == old.base?.hash && $0.hash != Self.empty }
             if now == nil { now = try await firstLike(old, fresh.filter { Paths.name($0.path) == Paths.name(old.path) }, pass) }
-            if now == nil, !pass.allowed.contains(old.path), Paths.isDoc(old.path) { now = try await firstLike(old, fresh.filter { Paths.isDoc($0.path) }, pass, isStrict: true) }
-            if let now { pass.kept[old.path] = (now.path, waiting.contains(now.path) ? "" : "推不上去") }
+            if now == nil, !pass.allowed.contains(old.path), Paths.isDoc(old.path) {
+                now = try await firstLike(old, fresh.filter { $0.hash != nil && Paths.isDoc($0.path) }, pass, isStrict: true)
+            }
+            if now == nil, !pass.allowed.contains(old.path) {
+                now = fresh.first { $0.hash == nil && $0.size > 0 && $0.size == old.base?.version.size }
+            }
+            guard let now else { continue }
+            if batch == nil, moves[old.path] == nil { known.append((old.path, now.path)) }
+            // 对面不分大小写，名字只差大小写的挡着新的那一份：先删才放得进去，删完马上再来一趟。
+            if batch == nil, now.base == nil, Self.blind(old.path) == Self.blind(now.path), remote.isCaseBlind || again.contains(now.path) {
+                again.insert(now.path)
+                continue
+            }
+            pass.kept[old.path] = (now.path, waiting.contains(now.path) ? "" : (batch != nil && now.hash == nil ? Self.blind : defaultWhy))
         }
+        // 认出来了就记下，后来改得面目全非也还是它。
+        if !known.isEmpty { try ledger.move(known) }
     }
 }

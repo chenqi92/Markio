@@ -36,7 +36,24 @@ public enum Services {
         try! JSONDecoder().decode(Page.self, from: Data(serviceList.utf8)).services
     }()
 
-    public static func find(_ id: String?) -> Service? { all.first { $0.id == id } }
+    /// 世纪互联的 OneDrive：登录、接口的地址都是另外的，应用也要在那边另外登记，两边的令牌不通用。
+    public static let china: Service = {
+        let base = all.first { $0.id == "onedrive" }!
+        return Service(
+            id: "onedrive-cn",
+            name: "OneDrive（世纪互联）",
+            app: "",
+            token: "https://login.chinacloudapi.cn/common/oauth2/v2.0/token",
+            scope: "https://microsoftgraph.chinacloudapi.cn/Files.ReadWrite offline_access",
+            register: URL(string: "https://portal.azure.cn")!,
+            authorize: "https://login.chinacloudapi.cn/common/oauth2/v2.0/authorize",
+            device: base.device,
+            extra: base.extra,
+            redirects: base.redirects
+        )
+    }()
+
+    public static func find(_ id: String?) -> Service? { id == china.id ? china : all.first { $0.id == id } }
 
     /// 这个仓库所在的那一家能不能直接登录。不能的让人填令牌。
     public static func of(_ repo: Place.Git) -> Service? {

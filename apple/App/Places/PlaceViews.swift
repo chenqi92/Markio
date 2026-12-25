@@ -9,6 +9,8 @@ extension Place {
         case .webdav: "externaldrive.connected.to.line.below"
         case .s3: "cylinder.split.1x2"
         case .git: "arrow.triangle.branch"
+        case .onedrive: "icloud"
+        case .dropbox: "shippingbox"
         }
     }
 
@@ -18,6 +20,8 @@ extension Place {
         case .webdav: "WebDAV"
         case .s3: "S3"
         case .git: "Git"
+        case let .onedrive(one): one.isChina ? "OneDrive（世纪互联）" : "OneDrive"
+        case .dropbox: "Dropbox"
         }
     }
 }
@@ -66,7 +70,7 @@ struct PlaceMenu: View {
         let status = model.status[place.id]
         Section {
             Button("现在同步", systemImage: "arrow.triangle.2.circlepath") { Task { await sync() } }
-            if !place.origin.isBatched {
+            if !place.origin.takesGrant {
                 Button(place.origin == .folder ? "重新选文件夹…" : "改地址和密码…", systemImage: place.origin == .folder ? "folder.badge.gearshape" : "key") { model.placing = .mend(place) }
             }
             Button("改名", systemImage: "pencil") { model.placing = .rename(place) }
@@ -148,7 +152,7 @@ private struct Placing: ViewModifier {
             case .webdav: Form(isS3: false, place: place)
             case .s3: Form(isS3: true, place: place)
             // 连接页还没有，菜单上也先不给。
-            case .git: nil
+            case .git, .onedrive, .dropbox: nil
             }
         default: nil
         }

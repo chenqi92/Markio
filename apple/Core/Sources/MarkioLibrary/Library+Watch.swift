@@ -6,13 +6,17 @@ extension Library {
     public func refresh(_ place: Place.ID, byHand: Bool = true) async throws {
         try await survey(place)
         guard isRemote(place) else { return }
-        if byHand, isBatched(place) {
-            // 太大、服务器没收的，人点了就再试一次。歇着的也马上试。
-            try ledger(place)?.lighten()
-            try forgetOverfull(place)
-            sites[place]?.engine?.pushing.rested()
-            sites[place]?.engine?.later.clear()
-            hurry(place)
+        if byHand {
+            // 太大、放不下没收的，人点了就再试一次。歇着的也马上试。
+            if let engine = sites[place]?.engine {
+                try engine.retry()
+            } else {
+                try ledger(place)?.lighten()
+            }
+            if isBatched(place) {
+                try forgetOverfull(place)
+                hurry(place)
+            }
         }
         try await sync(place)
     }
@@ -162,20 +166,32 @@ extension Library {
             let unsent = report.refused == nil && owes(place) ? max(left, 1) : left
             update(place) { status in
                 (status.held, status.refused, status.untouched, status.trouble) = (report.held, report.refused, report.untouched, report.stopped ?? Self.trouble(report))
-                if report.stopped == nil { (status.lastSynced, status.unsent) = (.now, unsent) }
+                if report.stopped == nil {
+                    (status.lastSynced, status.unsent, status.until, status.left) = (.now, unsent, nil, nil)
+                }
             }
             if let stopped = report.stopped { throw stopped }
+            sites[place]?.ticking?.cancel()
+            sites[place]?.ticking = nil
             try? sites[place]?.ledger?.setFact("synced", String(Date.now.timeIntervalSinceReferenceDate))
             recheck(place)
         } catch let error where !(error is CancellationError) {
-            let trouble = (error as? Refused)?.trouble ?? Trouble.of(error, "同步")
+            let trouble = Trouble.of(error, "同步")
+            let until = trouble.wait.map { Date.now.addingTimeInterval($0) }
             if wasDirty { sites[place]?.isDirty = true }
             if isBatched(place), trouble.code == .tooLarge {
                 sites[place]?.isOverfull = true
                 try? sites[place]?.ledger?.setFact(Engine.overfull, trouble.message)
             }
             let unsent = await unsent(place)
-            update(place) { ($0.trouble, $0.unsent) = (trouble, unsent) }
+            update(place) {
+                ($0.trouble, $0.unsent, $0.until) = (trouble, unsent, until)
+                if until == nil { $0.left = nil }
+            }
+            if let wait = trouble.wait {
+                tick(place)
+                resume(place, after: wait)
+            }
             throw trouble
         } catch {
             // 半路停下的，写过的也许还没传。
@@ -218,7 +234,7 @@ extension Library {
         if let ready = sites[place]?.engine { return ready }
         guard let about = places.first(where: { $0.id == place }), let ledger = try ledger(place) else { throw Self.unknown }
         guard let key = try key(of: place) else { throw Trouble(.badCredentials, "这台设备上没有“\(about.name)”的密码") }
-        guard let remote = about.origin.remote(secret: key.secret, transport: transport, key: key) else { throw Self.unknown }
+        guard let remote = try about.origin.remote(secret: key.secret, transport: transport, key: key) else { throw Self.unknown }
         let engine = Engine(
             folder: try folder(place), remote: remote, ledger: ledger, device: device, writes: !about.isReadOnly, gap: pace.gap.seconds,
             keep: { [records] path, old in records.keep(old, at: path, in: place) },
@@ -242,12 +258,18 @@ extension Library {
         sites[place]?.minding.append(look)
         if isRemote(place) {
             _ = try? ledger(place)
+            hark(place)
             let sync = Task { [weak self, pace] in
                 var pause = pace.sync
                 while !Task.isCancelled, let isDone = await self?.isDone({ try await $0.sync(place) }) {
-                    // 连不上就越等越久，别一直敲门。
-                    pause = isDone ? pace.sync : min(pause * 2, pace.sync * 15)
+                    // 连不上就越等越久，别一直敲门。对面让歇一会儿的不算连不上，到点了自有人去试。
+                    let isBusy = await self?.isBusy(place) == true
+                    pause = isDone || isBusy ? pace.sync : min(pause * 2, pace.sync * 15)
                     try? await Task.sleep(for: pause)
+                    let since = ContinuousClock.now
+                    while !Task.isCancelled, await self?.isHearing(place) == true, ContinuousClock.now - since + pause < pace.whole {
+                        try? await Task.sleep(for: pace.sync)
+                    }
                 }
             }
             sites[place]?.minding.append(sync)
@@ -281,6 +303,102 @@ extension Library {
     private func lookAgain(_ place: Place.ID) async {
         sites[place]?.recheck = nil
         try? await sync(place)
+    }
+
+    private func isBusy(_ place: Place.ID) -> Bool { sites[place]?.status.trouble?.code == .busy }
+    private func isHearing(_ place: Place.ID) -> Bool { sites[place]?.isHearing == true }
+
+    /// 还要歇几秒，一秒说一次，看得见的窗口才数。
+    private func tick(_ place: Place.ID) {
+        guard sites[place] != nil else { return }
+        sites[place]?.ticking?.cancel()
+        sites[place]?.ticking = Task { [weak self] in
+            while !Task.isCancelled, let left = await self?.tickOnce(place) {
+                if left == 0 { return }
+                try? await Task.sleep(for: .seconds(1))
+            }
+        }
+    }
+
+    private func tickOnce(_ place: Place.ID) -> Int? {
+        guard let left = sites[place]?.status.seconds() else { return nil }
+        if isFront, !isAway { update(place) { $0.left = left } }
+        return left
+    }
+
+    /// 歇够了接着来。
+    private func resume(_ place: Place.ID, after wait: TimeInterval) {
+        guard isStarted else { return }
+        sites[place]?.resume?.cancel()
+        sites[place]?.resume = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(wait + 0.05))
+            if !Task.isCancelled { await self?.resumeNow(place) }
+        }
+    }
+
+    private func resumeNow(_ place: Place.ID) async {
+        sites[place]?.resume = nil
+        try? await sync(place)
+    }
+
+    func deafen(_ place: Place.ID) {
+        sites[place]?.listening?.cancel()
+        sites[place]?.listening = nil
+        sites[place]?.isHearing = false
+    }
+
+    /// 挂着等对面说变了，一变就同步，不用等到下一次去看。只有会这样说的来源才有。
+    func hark(_ place: Place.ID) {
+        guard isStarted, isFront, !isAway, sites[place]?.listening == nil,
+              let origin = places.first(where: { $0.id == place })?.origin
+        else { return }
+        guard case .dropbox = origin else { return }
+        let longest = pace.sync * 5
+        let shortest = Duration.milliseconds(500)
+        sites[place]?.listening = Task { [weak self, pace] in
+            var pause = Duration.zero
+            if let until = await self?.listenAgain(of: place) {
+                let left = until - ContinuousClock.now
+                if left > .zero { try? await Task.sleep(for: left) }
+            }
+            while !Task.isCancelled, let self {
+                let began = ContinuousClock.now
+                do {
+                    guard let ear = await self.readyEar(of: place) else {
+                        pause = max(pace.settle, shortest)
+                        try? await Task.sleep(for: pause)
+                        continue
+                    }
+                    let (hasChanged, rest) = try await ear.listen()
+                    await self.heard(place, rest: rest, isOn: true)
+                    let isSteady = ContinuousClock.now - began > pace.steady
+                    let isDone = if hasChanged { await self.isDone { try await $0.sync(place) } } else { true }
+                    pause = isDone && (!hasChanged || isSteady) ? .zero : max(pause * 2, shortest)
+                    pause = max(min(pause, isDone ? pace.sync : longest), .seconds(rest))
+                } catch is CancellationError {
+                    return
+                } catch let trouble as Trouble {
+                    await self.heard(place, rest: nil, isOn: false)
+                    pause = trouble.wait.map { .seconds($0) } ?? min(max(pause * 2, max(pace.settle, shortest)), longest)
+                } catch {
+                    await self.heard(place, rest: nil, isOn: false)
+                    pause = min(max(pause * 2, max(pace.settle, shortest)), longest)
+                }
+                try? await Task.sleep(for: pause)
+            }
+        }
+    }
+
+    private func listenAgain(of place: Place.ID) -> ContinuousClock.Instant? { sites[place]?.listenAgain }
+
+    private func readyEar(of place: Place.ID) -> (any Listening)? {
+        guard let site = sites[place], !site.isStuck, let ear = site.engine?.ear, ear.isReady else { return nil }
+        return ear
+    }
+
+    private func heard(_ place: Place.ID, rest: TimeInterval?, isOn: Bool) {
+        if let rest { sites[place]?.listenAgain = .now + .seconds(rest) }
+        sites[place]?.isHearing = isOn
     }
 
     /// 应用里刚写过，过一会儿同步出去。

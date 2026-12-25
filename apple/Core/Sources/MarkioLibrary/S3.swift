@@ -193,7 +193,10 @@ final class S3: Remote {
     }
 
     /// S3 没有换名字这回事，引擎会先写新的再删旧的。
-    func move(_: String, to _: String, _: RemoteVersion, _: RemoteTraits) async throws { throw Refused.no(Trouble(.other, "S3 不能直接换名字")) }
+    @discardableResult
+    func move(_: String, to _: String, _: RemoteVersion, _: RemoteTraits) async throws -> RemoteVersion {
+        throw Refused.no(Trouble(.other, "S3 不能直接换名字"))
+    }
 
     // MARK: 试
 

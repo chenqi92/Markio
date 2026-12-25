@@ -197,28 +197,51 @@ extension Engine {
 
     /// 对面那一版的内容。本地、账本里正好有一样的，就不用去取。
     func fetch(_ item: Item, _ file: RemoteFile, _ pass: Pass) async throws -> (Data, RemoteVersion) {
-        guard let same = await ready(item, file, pass) else {
-            guard batch != nil, !Paths.isDoc(file.path) else { return try await remote.read(file.path, listed: file.version) }
-            if let why = later.why(file, now()) { throw why }
-            do { return try await remote.read(file.path, listed: file.version) } catch let trouble as Trouble {
-                // 大的老是断在半路，也不能一分钟从头取一遍。
-                later.failed(file, trouble, now(), most: 900)
-                throw trouble
+        if let same = await ready(item, file, pass) {
+            let isVerified = if batch != nil || item.base == nil {
+                true
+            } else {
+                (try await remote.look(file.path))?.same(as: file.version) == true
+            }
+            if isVerified {
+                var version = file.version
+                version.size = same.count
+                return (same, version)
             }
         }
-        var version = file.version
-        version.size = same.count
-        return (same, version)
+        guard batch != nil, !Paths.isDoc(file.path) else { return try await remote.read(file.path, listed: file.version) }
+        if let why = later.why(file, now()) { throw why }
+        do { return try await remote.read(file.path, listed: file.version) } catch let trouble as Trouble {
+            // 大的老是断在半路，也不能一分钟从头取一遍。
+            later.failed(file, trouble, now(), most: 900)
+            throw trouble
+        }
     }
 
     private func ready(_ item: Item, _ file: RemoteFile, _ pass: Pass) async -> Data? {
-        guard let batch, let tag = file.version.tag else { return nil }
-        // 本地没动过的就是说好的那一版，对面既然不是它，不用再算。
-        var places = [String]()
-        if let local = item.local, item.hash != nil, item.hash != item.base?.hash { places.append(local) }
-        if let twin = pass.twins[tag] { places.append(twin) }
-        for one in pass.sent[item.path] ?? [] { if let mine = (try? ledger.text(one.mine)) ?? nil, batch.tag(of: mine) == tag { return mine } }
-        for place in places { if let data = try? await folder.run({ try $0.read(place) }), batch.tag(of: data) == tag { return data } }
+        if let batch, let tag = file.version.tag {
+            // 本地没动过的就是说好的那一版，对面既然不是它，不用再算。
+            var places = [String]()
+            if let local = item.local, item.hash != nil, item.hash != item.base?.hash { places.append(local) }
+            if let twin = pass.twins[tag] { places.append(twin) }
+            for one in pass.sent[item.path] ?? [] { if let mine = (try? ledger.text(one.mine)) ?? nil, batch.tag(of: mine) == tag { return mine } }
+            for place in places { if let data = try? await folder.run({ try $0.read(place) }), batch.tag(of: data) == tag { return data } }
+            return nil
+        }
+        guard let wanted = file.version.hash else { return nil }
+        let size = file.version.size
+        func matches(_ data: Data) -> Bool { (size < 0 || data.count == size) && remote.hash(of: data) == wanted }
+        if let local = item.local, item.hash != nil, item.hash != item.base?.hash,
+           let data = try? await folder.run({ try $0.read(local) }), matches(data) {
+            return data
+        }
+        for one in pass.sent[item.path] ?? [] {
+            if let mine = (try? ledger.text(one.mine)) ?? nil, matches(mine) { return mine }
+        }
+        if let twin = pass.twins[wanted],
+           let data = try? await folder.run({ try $0.read(twin) }), matches(data) {
+            return data
+        }
         return nil
     }
 
@@ -242,9 +265,24 @@ extension Engine {
     }
 
     /// 对面和本地都是说好的那一版的，内容就在手边：对面抄了一份、挪了一夹，不用再取。
-    func findTwins(_ items: [Item], _ pass: inout Pass) {
-        guard batch != nil else { return }
-        for item in items { if let base = item.base, let tag = base.version.tag, let local = item.local, item.hash == base.hash, pass.twins[tag] == nil { pass.twins[tag] = local } }
+    func findTwins(_ items: [Item], _ pass: inout Pass) async {
+        if batch != nil {
+            for item in items { if let base = item.base, let tag = base.version.tag, let local = item.local, item.hash == base.hash, pass.twins[tag] == nil { pass.twins[tag] = local } }
+            return
+        }
+        let sizes = Set(items.compactMap { $0.base == nil && $0.local == nil && $0.remote?.version.hash != nil ? $0.remote?.version.size : nil })
+        if sizes.isEmpty { return }
+        for item in items {
+            guard let base = item.base, let local = item.local, item.hash == base.hash, sizes.contains(item.size) else { continue }
+            let hash: String? = if let file = item.remote, base.isAt(file) {
+                file.version.hash
+            } else if let data = try? await folder.run({ try $0.read(local) }) {
+                remote.hash(of: data)
+            } else {
+                nil
+            }
+            if let hash, pass.twins[hash] == nil { pass.twins[hash] = local }
+        }
     }
 
     // MARK: 推

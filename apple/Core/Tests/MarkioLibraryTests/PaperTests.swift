@@ -21,11 +21,14 @@ import MarkioText
         #expect(again.card.id == opened.card.id && again.version == version)
         #expect(try await desk.paths() == ["茶.md"])
         #expect(try await desk.library.search("port").isEmpty)
-        #expect(try await desk.library.url(of: opened.card.id) == desk.folder.file("配置/config.yaml"))
+        #expect(try await desk.library.url(of: opened.card.id).standardizedFileURL == desk.folder.file("配置/config.yaml").standardizedFileURL)
         // 关掉应用、目录丢了，都还是同一个。
-        try FileManager.default.removeItem(at: desk.home.file("catalog.sqlite"))
+        for name in ["catalog.sqlite", "catalog.sqlite-wal", "catalog.sqlite-shm"] {
+            try? FileManager.default.removeItem(at: desk.home.file(name))
+        }
         let next = try Library(home: desk.home.url, device: "书房", secrets: Secrets())
         #expect(try await next.open(path: "配置/config.yaml", in: desk.place).card.id == opened.card.id)
+        withExtendedLifetime(desk) {}
     }
 
     @Test func 文档从路径打开还是那一篇() async throws {

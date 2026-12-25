@@ -24,6 +24,10 @@ public actor Library {
         var pause: Duration = .seconds(30)
         /// 两次推送至少隔这么久。
         var gap: Duration = .seconds(15)
+        /// 挂着等的，挂了这么久才说变了，是真的有人在改。
+        var steady: Duration = .seconds(10)
+        /// 对面会说哪里变了的，隔这么久还是要全看一遍。
+        var whole: Duration = .seconds(300)
     }
 
     /// 一处来源正在用的东西。
@@ -39,6 +43,16 @@ public actor Library {
         var minding: [Task<Void, Never>] = []
         var waiting: Task<Void, Never>?
         var recheck: Task<Void, Never>?
+        /// 对面让歇一会儿，到点了再试的那一次。
+        var resume: Task<Void, Never>?
+        /// 挂着等对面说变了的那一条。
+        var listening: Task<Void, Never>?
+        /// 挂得好好的，对面一变就会说，不用隔一会儿就自己去看。
+        var isHearing = false
+        /// 一秒一秒地数还要歇多久的。
+        var ticking: Task<Void, Never>?
+        /// 它自己说过歇一会儿再挂的，到什么时候。
+        var listenAgain: ContinuousClock.Instant?
         /// 应用里写过、还没传出去。
         var isDirty = false
         /// 写过的正在传。传完之前也不能当成没事了。
@@ -88,6 +102,8 @@ public actor Library {
     var woken: ContinuousClock.Instant?
     /// 应用在后台，文件夹先不看着了。
     var isAway = false
+    /// 有窗口看得见。都看不见以后不再挂着等。
+    var isFront = true
     /// 正在换地方的，这会儿不同步也不看。
     var moving: Set<Place.ID> = []
     /// 登录换来的，照拿来时的样子找正用着的那一个。
@@ -210,7 +226,7 @@ public actor Library {
         return made
     }
 
-    private func identity(_ origin: Place.Origin) -> String? { origin.remote(secret: "", transport: transport)?.identity }
+    private func identity(_ origin: Place.Origin) -> String? { (try? origin.remote(secret: "", transport: transport))?.identity }
 
     private func checkFree(_ remote: any Remote, but own: Place.ID? = nil) throws {
         if let there = places.first(where: { $0.id != own && identity($0.origin) == remote.identity }) { throw Trouble(.exists, "已经连着了，就是“\(there.name)”") }
@@ -218,10 +234,10 @@ public actor Library {
 
     func remote(_ origin: Place.Origin, _ key: Key) throws -> any Remote {
         // 登录换来的只给发它的那一家，不能当成 WebDAV、S3 的密码送出去。
-        if key.isGrant, !origin.takesGrant { throw Trouble(.badCredentials, "换了地方，要重新登录") }
-        guard let remote = origin.remote(secret: key.secret, transport: transport, key: key) else { throw Trouble(.badServer, "没有填服务器地址") }
+        if key.isGrant, !origin.takesGrant { throw Tokens.elsewhere }
+        guard let remote = try origin.remote(secret: key.secret, transport: transport, key: key) else { throw Trouble(.badServer, "没有填服务器地址") }
         // 名单是明文存的，密码只能进钥匙串。仓库的地址里写着的，自己会拿掉。
-        if !origin.isBatched, let address = origin.server, address.user() != nil || address.password() != nil { throw Trouble(.badServer, "账号和密码不要写在地址里，请单独填") }
+        if !origin.takesGrant, let address = origin.server, address.user() != nil || address.password() != nil { throw Trouble(.badServer, "账号和密码不要写在地址里，请单独填") }
         return remote
     }
 
@@ -264,7 +280,7 @@ public actor Library {
         guard var now = sites[place] else { throw Self.unknown }
         try work(&now)
         (now.folder, now.engine, now.isSurveyed, now.isOverfull) = (nil, nil, false, false)
-        (now.status.trouble, now.status.refused) = (nil, nil)
+        (now.status.trouble, now.status.refused, now.status.until, now.status.left) = (nil, nil, nil, nil)
         sites[place] = now
         hub.docsChanged(place)
     }
@@ -321,11 +337,23 @@ public actor Library {
             sites[id]?.minding = []
             sites[id]?.waiting = nil
             sites[id]?.recheck = nil
+            sites[id]?.resume = nil
+            sites[id]?.listening = nil
+            sites[id]?.ticking = nil
+            sites[id]?.isHearing = false
             #if canImport(Darwin)
             sites[id]?.watch = nil
             #endif
         }
         for site in all.values { await rest(site) }
+    }
+
+    /// 有窗口看得见，就挂着等对面说变了；都看不见了就不挂，隔一会儿看一次的照旧。
+    public func front(_ isFront: Bool) {
+        self.isFront = isFront
+        for place in places {
+            if isFront { hark(place.id) } else { deafen(place.id) }
+        }
     }
 
     /// 应用到后台去了：放开文件夹，别的应用要动同一个文件时不用等我们。手上的同步照样做完。
@@ -406,6 +434,11 @@ public actor Library {
     private func release(_ place: Place.ID) {
         sites[place]?.minding.forEach { $0.cancel() }
         sites[place]?.minding = []
+        deafen(place)
+        sites[place]?.resume?.cancel()
+        sites[place]?.resume = nil
+        sites[place]?.ticking?.cancel()
+        sites[place]?.ticking = nil
         #if canImport(Darwin)
         sites[place]?.watch?.stop()
         sites[place]?.watch = nil
@@ -472,7 +505,7 @@ public actor Library {
     }
 
     private func rest(_ site: Site) async {
-        let tasks = site.minding + [site.waiting, site.recheck].compactMap(\.self)
+        let tasks = site.minding + [site.waiting, site.recheck, site.resume, site.listening, site.ticking].compactMap(\.self)
         tasks.forEach { $0.cancel() }
         #if canImport(Darwin)
         site.watch?.stop()

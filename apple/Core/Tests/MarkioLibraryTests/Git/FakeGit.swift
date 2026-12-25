@@ -15,7 +15,7 @@ enum FakeHost {
     static let missing: Comment = "没有给 MARKIO_FAKE（sync/fake 编出来的程序），跳过"
 
     static let program: String? = {
-        #if os(Linux)
+        #if os(macOS) || os(Linux)
         ProcessInfo.processInfo.environment["MARKIO_FAKE"].flatMap { FileManager.default.isExecutableFile(atPath: $0) ? $0 : nil }
         #else
         nil
@@ -24,7 +24,7 @@ enum FakeHost {
 
     static var isHere: Bool { program != nil }
 
-    #if os(Linux)
+    #if os(macOS) || os(Linux)
     /// 子进程用系统自己的库，不用测试带来的那一套。
     static let environment: [String: String] = ProcessInfo.processInfo.environment.filter { $0.key != "LD_LIBRARY_PATH" && !$0.key.hasPrefix("GIT_") }
 
@@ -34,7 +34,11 @@ enum FakeHost {
         let (process, output) = (Process(), Pipe())
         process.executableURL = URL(filePath: "/bin/sh")
         // 跑测试的一没，它跟着停，自己的东西也收走。
-        process.arguments = ["-c", "\"$0\" -at 127.0.0.1:0 -root \"$1\" 2>/dev/null & p=$!; while grep -q \"^State:.[^ZX]\" /proc/$2/status 2>/dev/null; do sleep 1; done; kill $p; wait $p; rm -rf \"$1\"", program!, root.path, "\(getpid())"]
+        process.arguments = [
+            "-c",
+            "\"$0\" -at 127.0.0.1:0 -root \"$1\" 2>/dev/null & p=$!; while ( [ -e /proc/$2/status ] && grep -q \"^State:.[^ZX]\" /proc/$2/status 2>/dev/null ) || ( [ ! -e /proc ] && kill -0 \"$2\" 2>/dev/null ); do sleep 1; done; kill $p 2>/dev/null; wait $p 2>/dev/null; rm -rf \"$1\"",
+            program!, root.path, "\(getpid())",
+        ]
         // 输出都不能跟着测试的走，不然外面等着读完的人一直等不到头。
         (process.environment, process.standardInput, process.standardOutput, process.standardError) = (environment, FileHandle.nullDevice, output, FileHandle.nullDevice)
         try! process.run()
@@ -46,11 +50,27 @@ enum FakeHost {
 
     static var at: String { host.at }
     static var root: URL { host.root }
+
+    /// 不占着并发用的那几个线程等：回应由系统自己的队列送来。
+    static func post(_ address: String, _ body: Data = Data()) -> Data {
+        var request = URLRequest(url: URL(string: address)!)
+        (request.httpMethod, request.httpBody) = ("POST", body)
+        let (done, answer) = (DispatchSemaphore(value: 0), Box(Data()))
+        URLSession.shared.dataTask(with: request) { data, _, _ in
+            answer.change { $0 = data ?? Data() }
+            done.signal()
+        }.resume()
+        done.wait()
+        return answer.value
+    }
     #endif
 }
 
 /// 对着真的 git 的几组。一次只跑一条：每一步都要起几个进程，几十条一起上，别的测试会等到超时。
 @Suite(.serialized, .enabled(if: FakeHost.isHere, FakeHost.missing)) enum RealGit {}
+
+/// 对着假的 OneDrive、Dropbox（`sync/fake`）的几组。
+@Suite(.serialized, .enabled(if: FakeHost.isHere, FakeHost.missing)) enum RealCloud {}
 
 /// 没写明的时候，仓库用哪种散列。
 enum GitFormats { @TaskLocal static var now = "sha1" }
@@ -180,6 +200,7 @@ final class FakeGit: FakeServer, @unchecked Sendable {
             return try give(whole)
         case .emptyList: return try give(HTTPReply(status: 200, headers: [:], body: Data("0000".utf8)))
         case let .status(code): return HTTPReply(status: code, headers: [:])
+        case let .slow(seconds, code): return HTTPReply(status: code, headers: ["retry-after": "\(seconds)"])
         }
     }
 
@@ -294,6 +315,22 @@ final class FakeGit: FakeServer, @unchecked Sendable {
     }
 }
 
+/// 两台都有同样的五篇，对面也是。
+func five(_ format: String = GitFormats.now, patience: TimeInterval = 60) async throws -> (server: FakeGit, one: Rig, two: Rig) {
+    let server = FakeGit(format, patience: patience), one = Rig(server), two = Rig(server, name: "手机")
+    try one.put(Dictionary(uniqueKeysWithValues: (0..<5).map { ("\($0).md", words($0 * 10..<$0 * 10 + 7)) }))
+    try await one.fine()
+    try await two.fine()
+    server.forgetRequests()
+    return (server, one, two)
+}
+
+func same(_ server: FakeGit, _ devices: Rig..., at: SourceLocation = #_sourceLocation) {
+    for device in devices { #expect(device.disk.all() == server.all, sourceLocation: at) }
+    server.check(at)
+}
+#endif
+
 /// 中间插一手的那根线。
 struct Meddler: Transport {
     let server: any Transport
@@ -340,19 +377,3 @@ extension Rig {
 
     func ledger() throws -> Ledger { try Ledger(books.file("同步.sqlite")) }
 }
-
-/// 两台都有同样的五篇，对面也是。
-func five(_ format: String = GitFormats.now, patience: TimeInterval = 60) async throws -> (server: FakeGit, one: Rig, two: Rig) {
-    let server = FakeGit(format, patience: patience), one = Rig(server), two = Rig(server, name: "手机")
-    try one.put(Dictionary(uniqueKeysWithValues: (0..<5).map { ("\($0).md", words($0 * 10..<$0 * 10 + 7)) }))
-    try await one.fine()
-    try await two.fine()
-    server.forgetRequests()
-    return (server, one, two)
-}
-
-func same(_ server: FakeGit, _ devices: Rig..., at: SourceLocation = #_sourceLocation) {
-    for device in devices { #expect(device.disk.all() == server.all, sourceLocation: at) }
-    server.check(at)
-}
-#endif

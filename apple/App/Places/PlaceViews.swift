@@ -70,9 +70,13 @@ struct PlaceMenu: View {
         let status = model.status[place.id]
         Section {
             Button("现在同步", systemImage: "arrow.triangle.2.circlepath") { Task { await sync() } }
-            if !place.origin.takesGrant {
-                Button(place.origin == .folder ? "重新选文件夹…" : "改地址和密码…", systemImage: place.origin == .folder ? "folder.badge.gearshape" : "key") { model.placing = .mend(place) }
+            if place.origin.isRemote {
+                Button("同步设置与记录…", systemImage: "slider.horizontal.3") { model.placing = .settings(place) }
             }
+            Button(
+                place.origin == .folder ? "重新选文件夹…" : (place.origin.takesGrant ? "改文件夹或重新登录…" : "改地址和密码…"),
+                systemImage: place.origin == .folder ? "folder.badge.gearshape" : "key"
+            ) { model.placing = .mend(place) }
             Button("改名", systemImage: "pencil") { model.placing = .rename(place) }
             Toggle("只看不改", systemImage: "lock", isOn: .init { place.isReadOnly } set: { only in Task { await model.setReadOnly(only, place.id) } })
         } header: {
@@ -85,7 +89,8 @@ struct PlaceMenu: View {
     private func line(_ status: PlaceStatus) -> String? {
         if let work = status.work { return "正在同步，\(work.done) / \(work.total)" }
         let unsent = status.unsent > 0 ? "还有 \(status.unsent) 个没传" : nil
-        let parts = [status.trouble?.message, status.lastSynced.map { "上次同步：" + $0.short }, unsent].compactMap(\.self)
+        let later = status.later > 0 ? "还有 \(status.later) 个附件没取" : nil
+        let parts = [status.why(), status.lastSynced.map { "上次同步：" + $0.short }, unsent, later].compactMap(\.self)
         return parts.isEmpty ? nil : parts.joined(separator: "\n")
     }
 
@@ -97,9 +102,12 @@ struct PlaceMenu: View {
 
 /// 来源的事，要弹窗才做得完的。
 enum PlaceTask: Equatable {
-    case folder, webdav, s3
-    /// 重新选文件夹，或者改地址和密码。
+    case folder
+    case connect(RemoteKind)
+    /// 重新选文件夹，或者改地址和密码、重新登录、核对新证书。
     case mend(Place)
+    /// 每处来源自己的同步设置与记录。
+    case settings(Place)
     case rename(Place)
     /// 还有几个文件没传上去。
     case leave(Place, Int)
@@ -115,8 +123,10 @@ struct AddPlaceMenu<Label: View>: View {
     var body: some View {
         Menu {
             Button("打开文件夹", systemImage: "folder") { model.placing = .folder }
-            Button("WebDAV", systemImage: "externaldrive.connected.to.line.below") { model.placing = .webdav }
-            Button("S3", systemImage: "cylinder.split.1x2") { model.placing = .s3 }
+            Divider()
+            ForEach(RemoteKind.allCases) { item in
+                Button(item.title, systemImage: item.symbol) { model.placing = .connect(item) }
+            }
         } label: { label }
         .menuIndicator(.hidden)
     }
@@ -136,26 +146,43 @@ private struct Placing: ViewModifier {
         .init { task.map(isIt) ?? false } set: { if !$0, let task = model.placing, isIt(task) { model.placing = nil } }
     }
 
-    private struct Form: Identifiable {
-        var isS3: Bool
+    private struct FormItem: Identifiable {
+        var kind: RemoteKind
         var place: Place?
-        var id: String { "\(isS3) \(place?.id.uuidString ?? "")" }
+        var id: String { "\(kind.rawValue) \(place?.id.uuidString ?? "")" }
     }
 
-    private var form: Form? {
+    private struct CertMendItem: Identifiable {
+        var place: Place
+        var question: CertificateQuestion
+        var id: String { "\(place.id.uuidString) \(question.now.fingerprint)" }
+    }
+
+    private var certMend: CertMendItem? {
+        guard case let .mend(place) = task,
+              let question = model.status[place.id]?.certificate
+        else { return nil }
+        return CertMendItem(place: place, question: question)
+    }
+
+    private var form: FormItem? {
         switch task {
-        case .webdav: Form(isS3: false)
-        case .s3: Form(isS3: true)
+        case let .connect(kind):
+            FormItem(kind: kind)
         case let .mend(place):
-            switch place.origin {
-            case .folder: nil
-            case .webdav: Form(isS3: false, place: place)
-            case .s3: Form(isS3: true, place: place)
-            // 连接页还没有，菜单上也先不给。
-            case .git, .onedrive, .dropbox: nil
+            if place.origin == .folder || model.status[place.id]?.certificate != nil {
+                nil
+            } else {
+                FormItem(kind: RemoteKind.of(place.origin), place: place)
             }
-        default: nil
+        default:
+            nil
         }
+    }
+
+    private var settingsPlace: Place? {
+        if case let .settings(place) = task { return place }
+        return nil
     }
 
     func body(content: Content) -> some View {
@@ -166,7 +193,15 @@ private struct Placing: ViewModifier {
                     Task { [mending] in await take(picked, for: mending) }
                 }
             }
-            .sheet(item: .init { form } set: { if $0 == nil { model.placing = nil } }) { RemoteForm(isS3: $0.isS3, mending: $0.place) }
+            .sheet(item: .init { form } set: { if $0 == nil { model.placing = nil } }) {
+                ConnectSheet(initialKind: $0.kind, mending: $0.place)
+            }
+            .sheet(item: .init { certMend } set: { if $0 == nil { model.placing = nil } }) {
+                CertificateSheet(question: $0.question, place: $0.place.id)
+            }
+            .sheet(item: .init { settingsPlace } set: { if $0 == nil { model.placing = nil } }) {
+                PlaceSettingsSheet(placeID: $0.id)
+            }
             .alert("改名", isPresented: shows { if case .rename = $0 { true } else { false } }, presenting: task) { task in
                 if case let .rename(place) = task {
                     TextField("名字", text: $name)
@@ -226,128 +261,6 @@ private struct Placing: ViewModifier {
 
 extension View {
     func placing(_ model: AppModel, isOn: Bool = true) -> some View { modifier(Placing(model: model, isOn: isOn)) }
-}
-
-/// 连一个 WebDAV 或者 S3，或者给连着的换地址、换密码。连得上才算数，连不上就说清楚差在哪里。
-struct RemoteForm: View {
-    let isS3: Bool
-    var mending: Place?
-    @Environment(AppModel.self) private var model
-    @Environment(\.skin) private var skin
-    @Environment(\.dismiss) private var dismiss
-    @State private var name = ""
-    @State private var address = ""
-    @State private var user = ""
-    @State private var secret = ""
-    @State private var region = "us-east-1"
-    @State private var bucket = ""
-    @State private var prefix = ""
-    @State private var trouble: String?
-    @State private var trying: Task<Void, Never>?
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                Group {
-                    Section {
-                        if mending == nil { TextField("名字", text: $name) }
-                        TextField(isS3 ? "服务地址" : "地址，如 https://nas.local/dav/笔记", text: $address).plainInput(isAddress: true)
-                    }
-                    Section {
-                        if isS3 {
-                            TextField("桶", text: $bucket).plainInput()
-                            TextField("文件夹（可不填）", text: $prefix).plainInput()
-                            TextField("区域", text: $region).plainInput()
-                        }
-                        TextField(isS3 ? "Access Key" : "用户名", text: $user).plainInput()
-                        SecureField((isS3 ? "Secret Key" : "密码") + (keepsSecret ? "（空着就不改）" : ""), text: $secret)
-                    }
-                    if isPlain { Label("这个地址没有加密，密码会被同一网络里的人看到", systemImage: "lock.open") }
-                    if let trouble { Label(trouble, systemImage: "exclamationmark.triangle").foregroundStyle(skin.color(.bad)) }
-                }
-                .listRowBackground(skin.color(.page))
-            }
-            .formStyle(.grouped)
-            .listPaper(skin)
-            .disabled(trying != nil)
-            .navigationTitle(mending?.name ?? (isS3 ? "S3" : "WebDAV"))
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消", role: .cancel) { trying?.cancel(); dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    if trying != nil { ProgressView() } else { Button("连接") { connect() }.disabled(origin == nil || secret.isEmpty && !keepsSecret) }
-                }
-            }
-        }
-        .onAppear(perform: fill)
-        #if os(macOS)
-        .frame(width: 460, height: 420)
-        #endif
-    }
-
-    /// 原来填的都摆上，只有密码空着。
-    private func fill() {
-        guard address.isEmpty else { return }
-        switch mending?.origin {
-        case let .webdav(url, name): (address, user) = (url.absoluteString.removingPercentEncoding ?? url.absoluteString, name)
-        case let .s3(url, area, box, folder, key): (address, region, bucket, prefix, user) = (url.absoluteString, area, box, folder, key)
-        default: break
-        }
-    }
-
-    private var url: URL? {
-        let text = address.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return nil }
-        let url = URL(string: text.contains("://") ? text : "https://" + text)
-        return url?.host() == nil ? nil : url
-    }
-
-    private var isPlain: Bool { url?.scheme == "http" }
-
-    /// 存着的那个还能用。没存着，或者已经知道不对，就得重新填。
-    private var keepsSecret: Bool { mending.map { model.status[$0.id]?.trouble?.code != .badCredentials } ?? false }
-
-    private var origin: Place.Origin? {
-        guard let url, !user.isEmpty else { return nil }
-        guard isS3 else { return .webdav(address: url, user: user) }
-        return bucket.isEmpty ? nil : .s3(endpoint: url, region: region, bucket: bucket, prefix: prefix, keyID: user)
-    }
-
-    private func connect() {
-        guard let origin else { return }
-        trouble = nil
-        trying = Task {
-            do {
-                if let mending {
-                    try await model.library.reconnect(mending.id, origin: origin, secret: secret.isEmpty ? nil : secret)
-                } else {
-                    let label = name.isEmpty ? (isS3 ? bucket : url?.host() ?? "WebDAV") : name
-                    _ = try await model.library.addRemote(name: label, origin: origin, secret: secret)
-                }
-                await model.attempt { try await model.refresh() }
-                dismiss()
-            } catch is CancellationError {
-            } catch {
-                trouble = error.localizedDescription
-            }
-            trying = nil
-        }
-    }
-}
-
-private extension View {
-    /// 填地址、用户名这些，别自作主张改大小写。
-    func plainInput(isAddress: Bool = false) -> some View {
-        #if os(iOS)
-        textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(isAddress ? .URL : .asciiCapable)
-        #else
-        autocorrectionDisabled()
-        #endif
-    }
 }
 
 /// 对面一下少了一大批，删不删由人定。

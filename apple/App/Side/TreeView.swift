@@ -347,7 +347,7 @@ private struct TreeRow: View {
         case let .place(place, isOpen): line(depth: 0, isOpen: isOpen, symbol: place.symbol, name: place.name) { PlaceMark(status: model.status[place.id]) }
         case let .file(node, _, depth, isOpen):
             line(depth: depth, isOpen: node.kind == .folder ? isOpen : nil, symbol: TreeSymbol.of(node.kind), name: node.name) {
-                if node.isAway { Image(systemName: "icloud.and.arrow.down").font(.system(size: 11)).foregroundStyle(ink2).accessibilityLabel("还没下载") }
+                if node.isAway || node.isLater { Image(systemName: "icloud.and.arrow.down").font(.system(size: 11)).foregroundStyle(ink2).accessibilityLabel("还没下载") }
             }
         case let .fresh(depth): line(depth: depth, isOpen: nil, symbol: naming?.isFolder == true ? "folder" : "doc.text", name: "")
         }

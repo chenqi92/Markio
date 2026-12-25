@@ -92,7 +92,7 @@ struct FilesScreen: View {
     private func file(_ node: FileNode, in place: Place.ID, isFirst: Bool) -> some View {
         let own = Where(place: place, path: node.path)
         return row(TreeSymbol.of(node.kind), node.name, isFolder: node.kind == .folder) {
-            if node.isAway { Image(systemName: "icloud.and.arrow.down").font(.system(size: 13)).foregroundStyle(skin.color(.ink3)).accessibilityLabel("还没下载") }
+            if node.isAway || node.isLater { Image(systemName: "icloud.and.arrow.down").font(.system(size: 13)).foregroundStyle(skin.color(.ink3)).accessibilityLabel("还没下载") }
             if node.kind != .folder { Text(node.modified.short).font(skin.digits(13)).foregroundStyle(skin.color(.ink3)).lineLimit(1) }
         } act: {
             if node.kind == .folder { model.inside = .folder(own) } else { Task { await model.open(own) } }

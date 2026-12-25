@@ -107,6 +107,11 @@ struct DocList: View {
         .bringing(into: goal)
         .screenTitle(model.title(of: section))
         .toolbar {
+            if case let .place(id) = section, let place = model.place(id), place.origin.isRemote {
+                ToolbarItem(placement: .primaryAction) {
+                    Button("同步设置", systemImage: "slider.horizontal.3") { model.placing = .settings(place) }
+                }
+            }
             if model.room(in: section) != nil {
                 ToolbarItem(placement: .primaryAction) { Button("新建", systemImage: "plus") { Task { await model.newDoc() } } }
             }

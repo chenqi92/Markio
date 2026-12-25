@@ -222,7 +222,7 @@ class Sweep(private val model: AppModel) {
         files = found.groupBy { it.card.id }.values.mapNotNull { some ->
             val own = Where(some[0].card.place, some[0].card.path)
             if (ask.reach is Reach.OfFolder && !own.isInside(ask.reach.own)) return@mapNotNull null
-            File(own, some[0].card.id, some.mapIndexed { at, one -> Line("${own.key}:$at", one.range, one.snippet, one.marks, null) }, null)
+            File(own, some[0].card.id, some.mapIndexed { at, one -> Line("${own.key}:$at", one.jumpRange, one.snippet, one.marks, null) }, null)
         }
     }
 

@@ -3,10 +3,6 @@ package com.welape.markio.shell
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -28,6 +24,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.welape.markio.aide.AideSheets
 import com.welape.markio.aide.Panel
+import com.welape.markio.design.Motion
 import com.welape.markio.design.Use
 import com.welape.markio.design.look
 import com.welape.markio.docs.Errands
@@ -66,7 +63,7 @@ fun Root(model: AppModel) {
                 Under(stage.over != null) {
                     if (width < 600.dp) {
                         Under(model.aide.isOpen) { Phone(model, pages, editor) }
-                        AnimatedVisibility(model.aide.isOpen, enter = slideInVertically { it / 6 } + fadeIn(), exit = slideOutVertically { it / 6 } + fadeOut()) { Panel(model, isPage = true, Modifier.fillMaxSize()) }
+                        AnimatedVisibility(model.aide.isOpen, enter = Motion.enterVertical(divisor = 6), exit = Motion.exitVertical(divisor = 6)) { Panel(model, isPage = true, Modifier.fillMaxSize()) }
                     } else Desk(model, width, pages, editor)
                 }
                 stage.over?.invoke()

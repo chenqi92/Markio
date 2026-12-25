@@ -2,13 +2,6 @@ package com.welape.markio.shell
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
@@ -19,6 +12,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.welape.markio.design.Motion
 import com.welape.markio.library.DocID
 import com.welape.markio.model.AppModel
 import com.welape.markio.model.AppModel.Section
@@ -30,15 +24,18 @@ fun Phone(model: AppModel, pages: @Composable (Section) -> Unit, editor: @Compos
         Step(model.section, model.doc), Modifier.fillMaxSize(), contentKey = { it.doc ?: it.section },
         transitionSpec = {
             val way = targetState.depth.compareTo(initialState.depth)
-            if (way == 0) fadeIn() togetherWith fadeOut()
-            else (slideInHorizontally { it / 4 * way } + fadeIn()) togetherWith (slideOutHorizontally { -it / 4 * way } + fadeOut())
+            val isCoverZoom = initialState.doc == null && targetState.doc == null && (
+                (initialState.section == Section.Shelf && targetState.section is Section.OfBook) ||
+                    (initialState.section is Section.OfBook && targetState.section == Section.Shelf)
+                )
+            Motion.phoneNavTransition(way, isCoverZoom)
         },
     ) { step ->
         if (step.doc != null) editor(step.doc) { model.back() } else pages(step.section)
     }
     AnimatedVisibility(
         model.doc == null, Modifier.align(Alignment.BottomCenter),
-        enter = slideInVertically { it } + fadeIn(), exit = slideOutVertically { it } + fadeOut(),
+        enter = Motion.enterVertical(), exit = Motion.exitVertical(),
     ) {
         val below = WindowInsets.safeDrawing.asPaddingValues().calculateBottomPadding()
         LocalStage.current.backdrop?.let {

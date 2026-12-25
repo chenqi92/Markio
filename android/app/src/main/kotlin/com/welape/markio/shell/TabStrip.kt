@@ -53,10 +53,12 @@ import androidx.compose.ui.unit.dp
 import com.welape.markio.design.Glyph
 import com.welape.markio.design.Hairline
 import com.welape.markio.design.Icon
+import com.welape.markio.design.Motion
 import com.welape.markio.design.Use
 import com.welape.markio.design.Voice
 import com.welape.markio.design.Words
 import com.welape.markio.design.look
+import com.welape.markio.design.pointerHover
 import com.welape.markio.design.style
 import com.welape.markio.docs.copy
 import com.welape.markio.editor.Editor
@@ -68,6 +70,7 @@ import com.welape.markio.model.closeTabs
 import com.welape.markio.model.rooms
 import com.welape.markio.model.showInTree
 import com.welape.markio.model.turn
+import com.welape.markio.openDocWindow
 import com.welape.markio.side.SHAPE
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -83,7 +86,7 @@ internal fun TabStrip(model: AppModel, modifier: Modifier = Modifier) {
     LaunchedEffect(model.doc, tabs.list.size) {
         val at = tabs.list.indexOfFirst { it.id == model.doc }
         val seen = list.layoutInfo.visibleItemsInfo.firstOrNull { it.index == at }
-        if (at >= 0 && (seen == null || seen.offset < 0 || seen.offset + seen.size > list.layoutInfo.viewportEndOffset)) list.animateScrollToItem(at)
+        if (at >= 0 && (seen == null || seen.offset < 0 || seen.offset + seen.size > list.layoutInfo.viewportEndOffset)) Motion.scrollList(list, at)
     }
     Box(modifier.fillMaxWidth().background(look[Use.Sunk])) {
         Hairline(Modifier.align(Alignment.BottomStart))
@@ -92,7 +95,7 @@ internal fun TabStrip(model: AppModel, modifier: Modifier = Modifier) {
             Knob(Glyph.Shelf, "书架", model.doc == null) { model.turn(null) }
             LazyRow(Modifier.weight(1f).fillMaxHeight(), list) {
                 itemsIndexed(tabs.list, { _, tab -> tab.id.toString() }) { at, tab ->
-                    TabCell(model, tab, notes[tab.id].orEmpty(), dragging == tab.id, Modifier.animateItem(), { dragging = if (it) tab.id else null }) { x ->
+                    TabCell(model, tab, notes[tab.id].orEmpty(), dragging == tab.id, with(Motion) { listItemMotion(tabs.list.size) }, { dragging = if (it) tab.id else null }) { x ->
                         // 拖过了旁边那个的一半，就和它换。
                         val rows = list.layoutInfo.visibleItemsInfo
                         val own = rows.firstOrNull { it.key == tab.id.toString() } ?: return@TabCell
@@ -114,7 +117,14 @@ private val TAB = 44.dp
 
 @Composable
 private fun Knob(glyph: Glyph, name: String, isOn: Boolean, act: () -> Unit) =
-    Box(Modifier.width(48.dp).fillMaxHeight().background(if (isOn) look[Use.Page] else look[Use.Sunk]).clickable(role = Role.Tab, onClick = act).semantics { contentDescription = name; selected = isOn }, Alignment.Center) {
+    Box(
+        Modifier.width(48.dp).fillMaxHeight()
+            .background(if (isOn) look[Use.Page] else look[Use.Sunk])
+            .then(if (isOn) Modifier else Modifier.pointerHover(look[Use.Page].copy(alpha = 0.45f), SHAPE))
+            .clickable(role = Role.Tab, onClick = act)
+            .semantics { contentDescription = name; selected = isOn },
+        Alignment.Center,
+    ) {
         Icon(glyph, use = if (isOn) Use.Ink else Use.Ink2, size = 21.dp)
     }
 
@@ -128,7 +138,10 @@ private fun TabCell(model: AppModel, tab: Tabs.Tab, folder: String, isDragging: 
     val close = { model.closeTabs(setOf(tab.id)) }
     Box(modifier.fillMaxHeight().alpha(if (isDragging) 0.55f else 1f)) {
         Row(
-            Modifier.fillMaxHeight().background(if (isOn) look[Use.Page] else look[Use.Sunk]).pointerInput(tab.id) {
+            Modifier.fillMaxHeight()
+                .background(if (isOn) look[Use.Page] else look[Use.Sunk])
+                .then(if (isOn) Modifier else Modifier.pointerHover(look[Use.Page].copy(alpha = 0.45f), SHAPE))
+                .pointerInput(tab.id) {
                 var tapped = 0L
                 awaitEachGesture {
                     val down = awaitFirstDown()
@@ -204,6 +217,7 @@ private fun TabMenu(model: AppModel, tab: Tabs.Tab, isOpen: Boolean, close: () -
     if (same.isNotEmpty() && tabs.list.size > 1) Choice("关掉没改过的", act = then { model.closeTabs(same) })
     Split()
     Choice(if (tab.isPinned) "不再固定" else "固定在最前", Glyph.Pin, act = then { tabs.pin(tab.id, !tab.isPinned) })
+    Choice("在新窗口打开", Glyph.Out, act = then { context.openDocWindow(tab.id) })
     if (tab.isPassing) Choice("留着这个标签", Glyph.Check, act = then { tabs.keep(tab.id) })
     if (tab.isLoose) return@DropdownMenu
     Split()

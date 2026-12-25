@@ -24,11 +24,13 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.shape.RoundedCornerShape
 import com.welape.markio.design.Hairline
 import com.welape.markio.design.Use
 import com.welape.markio.design.Words
 import com.welape.markio.design.digits
 import com.welape.markio.design.look
+import com.welape.markio.design.pointerHover
 import com.welape.markio.editor.EncodingChoices
 import com.welape.markio.editor.NewlineChoices
 import com.welape.markio.library.Place
@@ -76,7 +78,11 @@ private fun percent(zoom: Float) = "${(zoom * 100).roundToInt()}%"
 
 @Composable
 private fun Word(text: String, label: String = text, act: (() -> Unit)? = null, use: Use = Use.BarInk2) = Box(
-    Modifier.fillMaxHeight().then(if (act == null) Modifier else Modifier.clickable(role = Role.Button, onClick = act)).semantics(mergeDescendants = true) { contentDescription = label }.padding(horizontal = 9.dp), Alignment.Center,
+    Modifier.fillMaxHeight()
+        .then(if (act == null) Modifier else Modifier.pointerHover(look[Use.BarInk2].copy(alpha = 0.12f), RoundedCornerShape(4.dp)).clickable(role = Role.Button, onClick = act))
+        .semantics(mergeDescendants = true) { contentDescription = label }
+        .padding(horizontal = 9.dp),
+    Alignment.Center,
 ) { Words(text, digits(13f, use)) }
 
 @Composable

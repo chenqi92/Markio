@@ -172,7 +172,7 @@ class PageView(context: Context, val editor: Editor) : EditText(context), Surfac
     }
 
     override fun fit(page: PageStyle) {
-        art = LineArt(page, editor.pictures::sight)
+        art = LineArt(page, editor.pictures::sight, editor.pictures::alpha)
         keepingPicked { dress(page) }
         pad()
     }
@@ -216,6 +216,22 @@ class PageView(context: Context, val editor: Editor) : EditText(context), Surfac
             // 第一行就一直翻到顶，连上面的空白也露出来。
             (parent as? PageScroller)?.show(if (first == 0) 0 else layout.getLineTop(first) + totalPaddingTop, layout.getLineBottom(last) + totalPaddingTop, isTop)
         }
+    }
+
+    override fun smoothJump(range: Span, isTop: Boolean) {
+        if (!isPlaced) return Unit.also { waiting = null; coming = { smoothJump(range, isTop) } }
+        post {
+            val layout = layout ?: return@post
+            val clampedStart = range.start.coerceIn(0, layout.text.length)
+            val clampedEnd = range.end.coerceIn(clampedStart, layout.text.length)
+            val (first, last) = layout.getLineForOffset(clampedStart) to layout.getLineForOffset(clampedEnd)
+            (parent as? PageScroller)?.smoothJump(if (first == 0) 0 else layout.getLineTop(first) + totalPaddingTop, layout.getLineBottom(last) + totalPaddingTop, isTop)
+        }
+    }
+
+    override fun cancelJump() {
+        (parent as? PageScroller)?.cancelGlide()
+        setFlash(null, 0f)
     }
 
     override fun finish() {
@@ -277,6 +293,8 @@ class PageView(context: Context, val editor: Editor) : EditText(context), Surfac
     private var shown: Span? = null
     private var hits = emptyList<Span>()
     private var hit = -1
+    private var flashRange: Span? = null
+    private var flashAlpha = 0f
     private val markInk = Paint(Paint.ANTI_ALIAS_FLAG)
     private val markPath = Path()
 
@@ -286,23 +304,82 @@ class PageView(context: Context, val editor: Editor) : EditText(context), Surfac
         invalidate()
     }
 
-    /** 找到的地方，一行一块。 */
+    override fun setFlash(range: Span?, alpha: Float) {
+        flashRange = range
+        flashAlpha = alpha.coerceIn(0f, 1f)
+        invalidate()
+    }
+
+    /** 找到的地方，一行一块；以及跳转落点的 `Use.Mark` 闪亮（标题和待办亮整行）。 */
     private fun marks(canvas: Canvas, layout: Layout, from: Float, to: Float) {
-        if (hits.isEmpty()) return
-        val seen = Span(layout.getLineStart(layout.getLineForVertical(from.toInt())), layout.getLineEnd(layout.getLineForVertical(to.toInt())))
-        eachMark(hits, hit, seen) { range, isNow ->
-            if (range.end <= layout.text.length) for (line in layout.getLineForOffset(range.start)..layout.getLineForOffset(range.end)) {
-                val start = max(range.start, layout.getLineStart(line))
-                val end = min(range.end, layout.getLineEnd(line))
-                if (start >= end) continue
-                markPath.rewind()
-                layout.getSelectionPath(start, end, markPath)
-                val box = RectF().also { markPath.computeBounds(it, true) }
-                val size = editableText.row(start)?.look?.size ?: editor.page.size
-                val middle = layout.getLineBaseline(line) - PageStyle.middle(size)
-                if (box.width() > 0) mark(canvas, RectF(box.left, middle - size * 0.72f, box.right, middle + size * 0.72f), isNow, markInk, editor.page.color(Use.Accent), editor.page.density)
+        if (hits.isNotEmpty()) {
+            val seen = Span(layout.getLineStart(layout.getLineForVertical(from.toInt())), layout.getLineEnd(layout.getLineForVertical(to.toInt())))
+            eachMark(hits, hit, seen) { range, isNow ->
+                if (range.end <= layout.text.length) for (line in layout.getLineForOffset(range.start)..layout.getLineForOffset(range.end)) {
+                    val start = max(range.start, layout.getLineStart(line))
+                    val end = min(range.end, layout.getLineEnd(line))
+                    if (start >= end) continue
+                    markPath.rewind()
+                    layout.getSelectionPath(start, end, markPath)
+                    val box = RectF().also { markPath.computeBounds(it, true) }
+                    val size = editableText.row(start)?.look?.size ?: editor.page.size
+                    val middle = layout.getLineBaseline(line) - PageStyle.middle(size)
+                    if (box.width() > 0) mark(canvas, RectF(box.left, middle - size * 0.72f, box.right, middle + size * 0.72f), isNow, markInk, editor.page.color(Use.Accent), editor.page.density)
+                }
             }
         }
+        val flash = flashRange ?: return
+        if (flashAlpha <= 0f || layout.text.isEmpty()) return
+        val at = flash.start.coerceIn(0, layout.text.length)
+        val rowLook = editableText.row(at)?.look
+        val isHeading = rowLook?.kind is PaintKind.Heading
+        val isTask = rowLook?.bullet is LineLook.Bullet.Task
+        val isWholeLine = flash.isEmpty || isHeading || isTask
+        val density = editor.page.density
+        val baseColor = editor.page.color(Use.Mark) and 0xFFFFFF
+        val fillAlpha = (0x7A * flashAlpha).toInt().coerceIn(0, 255)
+        val strokeAlpha = (0xC8 * flashAlpha).toInt().coerceIn(0, 255)
+        if (isWholeLine) {
+            val para = editableText.line(at)
+            val firstLine = layout.getLineForOffset(para.start.coerceIn(0, layout.text.length))
+            val lastLine = layout.getLineForOffset(max(para.start, para.end - 1).coerceIn(0, layout.text.length))
+            val edge = rowLook?.edge ?: 0f
+            val box = RectF(
+                edge - 2 * density,
+                layout.getLineTop(firstLine).toFloat(),
+                editor.page.width + 2 * density,
+                layout.getLineBottom(lastLine).toFloat(),
+            )
+            drawFlashBox(canvas, box, baseColor, fillAlpha, strokeAlpha, density)
+        } else {
+            val endPos = flash.end.coerceIn(at, layout.text.length)
+            for (line in layout.getLineForOffset(at)..layout.getLineForOffset(endPos)) {
+                val s = max(at, layout.getLineStart(line))
+                val e = min(endPos, layout.getLineEnd(line))
+                if (s >= e) continue
+                markPath.rewind()
+                layout.getSelectionPath(s, e, markPath)
+                val box = RectF().also { markPath.computeBounds(it, true) }
+                val size = editableText.row(s)?.look?.size ?: editor.page.size
+                val middle = layout.getLineBaseline(line) - PageStyle.middle(size)
+                if (box.width() > 0) {
+                    val rect = RectF(box.left - 2 * density, middle - size * 0.72f, box.right + 2 * density, middle + size * 0.72f)
+                    drawFlashBox(canvas, rect, baseColor, fillAlpha, strokeAlpha, density)
+                }
+            }
+        }
+    }
+
+    private fun drawFlashBox(canvas: Canvas, box: RectF, baseRgb: Int, fillAlpha: Int, strokeAlpha: Int, density: Float) {
+        val r = 4 * density
+        markInk.style = Paint.Style.FILL
+        markInk.color = baseRgb or (fillAlpha shl 24)
+        canvas.drawRoundRect(box, r, r, markInk)
+        markInk.style = Paint.Style.STROKE
+        markInk.strokeWidth = 1f * density
+        markInk.color = baseRgb or (strokeAlpha shl 24)
+        canvas.drawRoundRect(box, r, r, markInk)
+        markInk.style = Paint.Style.FILL
     }
 
     override val caretBox: RectF?

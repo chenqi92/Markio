@@ -51,12 +51,14 @@ import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.key.utf16CodePoint
 import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.input.pointer.isAltPressed
 import androidx.compose.ui.input.pointer.isCtrlPressed
 import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.isShiftPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
@@ -69,6 +71,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import com.welape.markio.design.Glyph
 import com.welape.markio.design.Icon
+import com.welape.markio.design.Motion
 import com.welape.markio.design.Use
 import com.welape.markio.design.Voice
 import com.welape.markio.design.Words
@@ -88,6 +91,7 @@ import com.welape.markio.model.editor
 import com.welape.markio.model.key
 import com.welape.markio.model.name
 import com.welape.markio.model.showInTree
+import com.welape.markio.openDocWindow
 import com.welape.markio.places.PlaceChoices
 import com.welape.markio.places.PlaceMark
 import com.welape.markio.places.glyph
@@ -122,7 +126,7 @@ internal fun TreeView(model: AppModel) {
         val at = tree.rows.indexOfFirst { it.id == goal.id }
         if (at >= 0) reached = goal.turn
         val seen = list.layoutInfo.visibleItemsInfo
-        if (at >= 0 && (seen.isEmpty() || at <= seen.first().index || at >= seen.last().index - 1)) list.animateScrollToItem(maxOf(0, at - 3))
+        if (at >= 0 && (seen.isEmpty() || at <= seen.first().index || at >= seen.last().index - 1)) Motion.scrollList(list, maxOf(0, at - 3))
     }
     Box(
         Modifier.fillMaxSize().takesFiles(model, drag::hover, drag::folder).onGloballyPositioned { drag.origin = it.positionInRoot() }.focusRequester(focus).onFocusChanged { model.isInTree = it.hasFocus }
@@ -224,12 +228,28 @@ private fun TreeLine(model: AppModel, row: Line, drag: Dragging, focus: () -> Un
     val latest by rememberUpdatedState(row)
     val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
+    val context = LocalContext.current
+    fun openApart(target: Line) {
+        when (target) {
+            is Line.Seen -> context.openDocWindow(target.one.id)
+            is Line.Starred -> if (!target.star.isFolder) model.act {
+                val id = model.library.id(target.star.path, target.star.place)
+                context.openDocWindow(id)
+            }
+            is Line.File -> if (!target.node.isFolder) model.act {
+                val id = model.library.id(target.own.path, target.own.place)
+                context.openDocWindow(id)
+            }
+            else -> Unit
+        }
+    }
     val gesture = Modifier.pointerInput(row.id) {
         var tapped = 0L
         awaitEachGesture {
             val down = awaitFirstDown()
             val event = currentEvent
             val isMouse = down.type == PointerType.Mouse
+            val isAlt = event.keyboardModifiers.isAltPressed
             if (isMouse && event.buttons.isSecondaryPressed) {
                 focus()
                 if (latest.id !in tree.picked) tree.pick(latest.id)
@@ -255,10 +275,15 @@ private fun TreeLine(model: AppModel, row: Line, drag: Dragging, focus: () -> Un
                 focus()
                 if (reach != TreeState.Reach.Only) return@awaitEachGesture tree.pick(latest.id, reach)
                 tree.pick(latest.id)
-                // 点两下是固定住，不再是看一眼。
                 val time = SystemClock.uptimeMillis()
-                if (time - tapped < viewConfiguration.doubleTapTimeoutMillis) model.doc?.let(model.tabs::keep) else open(model, latest, isPassing = true)
+                val isDouble = time - tapped < viewConfiguration.doubleTapTimeoutMillis
                 tapped = time
+                if (isAlt) {
+                    if (isDouble) openApart(latest)
+                    return@awaitEachGesture
+                }
+                // 点两下是固定住，不再是看一眼。
+                if (isDouble) model.doc?.let(model.tabs::keep) else open(model, latest, isPassing = true)
                 return@awaitEachGesture
             }
             // 按住了：先选中它，松手出菜单，拖动就挪。

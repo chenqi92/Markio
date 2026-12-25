@@ -126,7 +126,7 @@ class Aide(private val model: AppModel, val assistant: Assistant, private val sc
     fun put(isOpen: Boolean) {
         this.isOpen = isOpen
         // 右边只有一栏，和大纲换着用。
-        if (isOpen && model.isDesk) model.editor?.showsSide = false
+        if (isOpen && model.isDesk) model.showsOutline = false
     }
 
     /** 按了几次快捷键，面板开了就把键盘放到要问的那一格。 */

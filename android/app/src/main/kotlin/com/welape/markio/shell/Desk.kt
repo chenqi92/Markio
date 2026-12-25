@@ -1,12 +1,7 @@
 package com.welape.markio.shell
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandHorizontally
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkHorizontally
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
@@ -42,6 +37,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.welape.markio.aide.Panel
 import com.welape.markio.aide.panelWidth
+import com.welape.markio.design.Motion
 import com.welape.markio.design.Use
 import com.welape.markio.design.look
 import com.welape.markio.library.DocID
@@ -73,16 +69,34 @@ fun Desk(model: AppModel, width: Dp, pages: @Composable (Section) -> Unit, edito
     LaunchedEffect(Unit) { snapshotFlow { listOf(model.tabs.list, model.doc, side.view, side.isShown, side.width, side.tree.open, side.tree.place) }.collect { model.touched() } }
     val isOut = side.isOut
     val room = side.width.dp.coerceIn(SideState.LEAST.dp, minOf(SideState.MOST.dp, width * 0.5f))
+    val density = LocalDensity.current.density
     Box(Modifier.fillMaxSize().background(look[Use.Bar])) {
         Row(Modifier.fillMaxSize()) {
-            AnimatedVisibility(isRoomy && isOut, enter = expandHorizontally(), exit = shrinkHorizontally()) { SideBar(model, Modifier.width(room)) }
+            AnimatedVisibility(isRoomy && isOut, enter = Motion.expandSide(), exit = Motion.shrinkSide()) { SideBar(model, Modifier.width(room)) }
             Column(Modifier.weight(1f).fillMaxHeight()) {
                 TabStrip(model, Modifier.padding(top = safe.calculateTopPadding()))
                 // 键盘上来时，状态栏让到键盘底下去，地方留给字。
                 Box(Modifier.weight(1f)) {
                     CompositionLocalProvider(LocalDesk provides true) {
                         val doc = model.doc
-                        if (doc != null) key(doc) { editor(doc, null) } else Box(Modifier.fillMaxSize().background(look[Use.Page])) { pages(home(model.section)) }
+                        if (doc != null) {
+                            key(doc) { editor(doc, null) }
+                        } else {
+                            Box(Modifier.fillMaxSize().background(look[Use.Page])) {
+                                AnimatedContent(
+                                    targetState = home(model.section),
+                                    contentKey = { it },
+                                    transitionSpec = {
+                                        Motion.deskBookTransition(
+                                            isEnteringBook = initialState == Section.Shelf && targetState is Section.OfBook,
+                                            densityPxPerDp = density,
+                                        )
+                                    },
+                                ) { targetSection ->
+                                    pages(targetSection)
+                                }
+                            }
+                        }
                     }
                 }
                 val isTyping = WindowInsets.ime.asPaddingValues().calculateBottomPadding() > 0.dp
@@ -94,10 +108,10 @@ fun Desk(model: AppModel, width: Dp, pages: @Composable (Section) -> Unit, edito
             }
         }
         if (isRoomy && isOut) Edge(model, Modifier.padding(start = room - 10.dp))
-        AnimatedVisibility(!isRoomy && isOut, enter = fadeIn(), exit = fadeOut()) {
+        AnimatedVisibility(!isRoomy && isOut, enter = Motion.fadeEnter(Motion.QUICK_MS), exit = Motion.fadeExit(Motion.QUICK_MS)) {
             Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.32f)).clickable(remember { MutableInteractionSource() }, null, onClickLabel = "收起侧栏") { side.put(false) })
         }
-        AnimatedVisibility(!isRoomy && isOut, enter = slideInHorizontally { -it }, exit = slideOutHorizontally { -it }) {
+        AnimatedVisibility(!isRoomy && isOut, enter = Motion.enterHorizontal(Motion.QUICK_MS) { -it }, exit = Motion.exitHorizontal(Motion.QUICK_MS) { -it }) {
             SideBar(model, Modifier.width(maxOf(room, 300.dp)).clickable(remember { MutableInteractionSource() }, null) {})
         }
     }

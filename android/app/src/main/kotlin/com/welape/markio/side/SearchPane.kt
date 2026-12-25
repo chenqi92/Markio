@@ -46,6 +46,7 @@ import com.welape.markio.aide.quotesFor
 import com.welape.markio.design.Glyph
 import com.welape.markio.design.Icon
 import com.welape.markio.design.Look
+import com.welape.markio.design.Motion
 import com.welape.markio.design.Use
 import com.welape.markio.design.Voice
 import com.welape.markio.design.Words
@@ -97,7 +98,7 @@ internal fun SearchPane(model: AppModel) {
         LaunchedEffect(sweep.lead) {
             val at = sweep.rows.indexOfFirst { it.id == sweep.lead }
             val seen = list.layoutInfo.visibleItemsInfo
-            if (at >= 0 && seen.isNotEmpty() && (at <= seen.first().index || at >= seen.last().index - 1)) list.animateScrollToItem(maxOf(0, at - 3))
+            if (at >= 0 && seen.isNotEmpty() && (at <= seen.first().index || at >= seen.last().index - 1)) Motion.scrollList(list, maxOf(0, at - 3))
         }
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), list, PaddingValues(bottom = 24.dp)) { items(sweep.rows, { it.id }, { it::class }) { Found(model, sweep, it) } }
     }

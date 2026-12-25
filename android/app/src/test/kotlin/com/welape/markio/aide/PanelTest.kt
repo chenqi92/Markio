@@ -1025,12 +1025,12 @@ class PanelTest : OnScreen() {
         assertTrue("里选中的一段：\n第一天去清水寺" in fake.seen.single().asked.replace("：\n\n", "：\n"), fake.seen.single().asked)
         stage.shoot("ai-panel-tablet")
         // 和大纲换着用。
-        editor.showsSide = true
+        stage.model.showsOutline = true
         stage.pass(600)
         assertFalse(stage.aide.isOpen)
         Act.press(stage.model, stage.activity, KeyEvent(0, 0, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_J, 0, KeyEvent.META_CTRL_ON))
         stage.pass(600)
-        assertFalse(editor.showsSide)
+        assertFalse(stage.model.showsOutline)
     }
 
     /** Windows 上来的一篇：放进去的换行照它的写法，存过以后撤销一次就回到原样。 */

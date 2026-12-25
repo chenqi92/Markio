@@ -213,4 +213,5 @@ class PlainMemory : Memory {
     override var showsBlanks = false
     override var savesItself = true
     override var isFocusing = false
+    override var showsOutline = false
 }

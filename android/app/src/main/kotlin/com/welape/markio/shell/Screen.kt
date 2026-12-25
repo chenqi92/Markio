@@ -73,6 +73,7 @@ fun Screen(
     title: String,
     under: Use = Use.List,
     back: (() -> Unit)? = null,
+    leading: (@Composable () -> Unit)? = null,
     actions: List<Action> = emptyList(),
     menu: @Composable () -> Unit = {},
     content: @Composable (PaddingValues) -> Unit,
@@ -96,9 +97,10 @@ fun Screen(
         Row(Modifier.fillMaxWidth().padding(top = top).height(BAR).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             val lead = back?.let { Action(Glyph.Back, "返回", it) }
             if (lead != null) GlassButtons(backdrop, Modifier.padding(end = 12.dp), lead)
+            if (leading != null) Box(Modifier.padding(start = if (lead == null) 4.dp else 0.dp, end = 8.dp)) { leading() }
             Words(
                 title, style(Voice.Heading, if (lead == null) 25f else 20f, look.skin.type.headingWeight.coerceAtLeast(500), Use.Heading),
-                Modifier.weight(1f).padding(start = if (lead == null) 4.dp else 0.dp).semantics { heading() },
+                Modifier.weight(1f).padding(start = if (lead == null && leading == null) 4.dp else 0.dp).semantics { heading() },
             )
             Box {
                 if (actions.isNotEmpty()) GlassButtons(backdrop, Modifier, *actions.toTypedArray())

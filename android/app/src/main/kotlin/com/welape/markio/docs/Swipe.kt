@@ -1,6 +1,5 @@
 package com.welape.markio.docs
 
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.AnchoredDraggableDefaults
@@ -8,7 +7,6 @@ import androidx.compose.foundation.gestures.AnchoredDraggableState
 import androidx.compose.foundation.gestures.DraggableAnchors
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.anchoredDraggable
-import androidx.compose.foundation.gestures.animateTo
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,6 +27,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.welape.markio.design.Icon
+import com.welape.markio.design.Motion
 import com.welape.markio.design.Use
 import com.welape.markio.design.Voice
 import com.welape.markio.design.Words
@@ -50,7 +49,7 @@ fun Swipe(actions: List<Action>, content: @Composable () -> Unit) {
         // 没划开的时候不在那里，读屏、键盘都走不到。
         if (state.offset < -1f) Row(Modifier.matchParentSize(), Arrangement.End) {
             for (action in actions) Column(
-                Modifier.width(WIDTH).fillMaxHeight().background(look[action.use]).clickable(role = Role.Button) { scope.launch { state.animateTo(false) }; action.act() },
+                Modifier.width(WIDTH).fillMaxHeight().background(look[action.use]).clickable(role = Role.Button) { scope.launch { Motion.settleAnchor(state, false) }; action.act() },
                 Arrangement.Center, Alignment.CenterHorizontally,
             ) {
                 Icon(action.glyph, use = Use.OnAccent, size = 20.dp)
@@ -59,7 +58,7 @@ fun Swipe(actions: List<Action>, content: @Composable () -> Unit) {
         }
         Box(
             Modifier.offset { IntOffset(state.offset.roundToInt(), 0) }
-                .anchoredDraggable(state, Orientation.Horizontal, flingBehavior = AnchoredDraggableDefaults.flingBehavior(state, { it * 0.5f }, spring())).background(paper),
+                .anchoredDraggable(state, Orientation.Horizontal, flingBehavior = AnchoredDraggableDefaults.flingBehavior(state, { it * 0.5f }, Motion.dragSpring())).background(paper),
         ) { content() }
     }
 }

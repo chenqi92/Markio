@@ -56,6 +56,10 @@ class SavedMemory(context: Context) : Memory {
         get() = own.getBoolean("isFocusing", false)
         set(value) = own.edit { putBoolean("isFocusing", value) }
 
+    override var showsOutline: Boolean
+        get() = own.getBoolean("showsOutline", false)
+        set(value) = own.edit { putBoolean("showsOutline", value) }
+
     override var bookColors: Map<String, Int>
         get() = colors.all.mapNotNull { (id, color) -> (color as? Int)?.let { id to it } }.toMap()
         set(value) = colors.edit { value.forEach { (id, color) -> putInt(id, color) } }

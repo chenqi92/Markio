@@ -1,5 +1,6 @@
 package com.welape.markio.settings
 
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -35,6 +36,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.welape.markio.aide.ModelForm
@@ -43,6 +47,7 @@ import com.welape.markio.design.Glyph
 import com.welape.markio.design.Hairline
 import com.welape.markio.design.Icon
 import com.welape.markio.design.LocalLook
+import com.welape.markio.design.LocalThemeTransitioner
 import com.welape.markio.design.Look
 import com.welape.markio.design.SectionTitle
 import com.welape.markio.design.Skin
@@ -71,21 +76,34 @@ fun SettingsSheet(model: AppModel, wardrobe: Wardrobe, close: () -> Unit) = Moda
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsList(model: AppModel, wardrobe: Wardrobe) = LazyColumn(Modifier.padding(horizontal = 20.dp)) {
-    item("主题") { SectionTitle("主题", Modifier.padding(bottom = 14.dp)) }
-    items(wardrobe.all.chunked(2), { it[0].id }) { row ->
-        Row(Modifier.fillMaxWidth().padding(bottom = 16.dp), Arrangement.spacedBy(14.dp)) {
-            for (skin in row) SkinCard(skin, skin.id == wardrobe.skin.id, Modifier.weight(1f)) { wardrobe.wear(skin) }
-            if (row.size == 1) Spacer(Modifier.weight(1f))
-        }
-    }
-    item("明暗") {
-        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(bottom = 26.dp)) {
-            Shade.entries.forEachIndexed { at, shade ->
-                SegmentedButton(shade == wardrobe.shade, { wardrobe.light(shade) }, SegmentedButtonDefaults.itemShape(at, Shade.entries.size)) { Text(shade.title) }
+fun SettingsList(model: AppModel, wardrobe: Wardrobe) {
+    val activity = LocalActivity.current
+    val transitioner = LocalThemeTransitioner.current
+    LazyColumn(Modifier.padding(horizontal = 20.dp)) {
+        item("主题") { SectionTitle("主题", Modifier.padding(bottom = 14.dp)) }
+        items(wardrobe.all.chunked(2), { it[0].id }) { row ->
+            Row(Modifier.fillMaxWidth().padding(bottom = 16.dp), Arrangement.spacedBy(14.dp)) {
+                for (skin in row) SkinCard(skin, skin.id == wardrobe.skin.id, Modifier.weight(1f)) { origin ->
+                    if (skin.id != wardrobe.skin.id) transitioner.trigger(activity, origin) { wardrobe.wear(skin) }
+                }
+                if (row.size == 1) Spacer(Modifier.weight(1f))
             }
         }
-    }
+        item("明暗") {
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(bottom = 26.dp)) {
+                Shade.entries.forEachIndexed { at, shade ->
+                    var center by remember { mutableStateOf<Offset?>(null) }
+                    SegmentedButton(
+                        selected = shade == wardrobe.shade,
+                        onClick = {
+                            if (shade != wardrobe.shade) transitioner.trigger(activity, center) { wardrobe.light(shade) }
+                        },
+                        shape = SegmentedButtonDefaults.itemShape(at, Shade.entries.size),
+                        modifier = Modifier.onGloballyPositioned { center = it.boundsInRoot().center },
+                    ) { Text(shade.title) }
+                }
+            }
+        }
     item("正文") {
         val sight = model.sight
         SectionTitle("正文", Modifier.padding(bottom = 10.dp))
@@ -120,6 +138,7 @@ fun SettingsList(model: AppModel, wardrobe: Wardrobe) = LazyColumn(Modifier.padd
         }
         Spacer(Modifier.height(28.dp))
     }
+    }
 }
 
 @Composable
@@ -132,10 +151,17 @@ private fun Switched(name: String, isOn: Boolean, change: (Boolean) -> Unit) = R
 
 /** 一套主题的小样：它自己的纸、字和封面。 */
 @Composable
-private fun SkinCard(skin: Skin, isOn: Boolean, modifier: Modifier, wear: () -> Unit) {
+private fun SkinCard(skin: Skin, isOn: Boolean, modifier: Modifier, wear: (Offset?) -> Unit) {
     val outer = look
     val own = Look(skin, outer.isDark)
-    Column(modifier.selectable(isOn, role = Role.RadioButton, onClick = wear), Arrangement.spacedBy(8.dp), Alignment.CenterHorizontally) {
+    var center by remember { mutableStateOf<Offset?>(null) }
+    Column(
+        modifier
+            .onGloballyPositioned { center = it.boundsInRoot().center }
+            .selectable(isOn, role = Role.RadioButton) { wear(center) },
+        Arrangement.spacedBy(8.dp),
+        Alignment.CenterHorizontally,
+    ) {
         val shape = RoundedCornerShape(10.dp)
         CompositionLocalProvider(LocalLook provides own) {
             Row(

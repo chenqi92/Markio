@@ -49,24 +49,38 @@ class Pictures(private val library: Library, private val card: DocCard, private 
 
     private sealed interface Slot {
         data object Loading : Slot
+        data class Sized(val widthDp: Float, val heightDp: Float) : Slot
         data object Missing : Slot
         data class Later(val path: String) : Slot
-        class Ready(val sight: Sight) : Slot
+        class Ready(val sight: Sight, val arrivedAtMs: Long) : Slot
     }
 
     private class Fetching(var got: Fetched, val id: UUID, val job: Job)
 
     private val slots = HashMap<String, Slot>()
     private val fetching = HashMap<String, Fetching>()
+    private val fading = HashMap<String, Job>()
     private val jobs = ArrayList<Job>()
 
     /** 要了的图都取来了，或者知道取不到。 */
     suspend fun settle() = jobs.toList().joinAll()
 
-    /** 图来了，用到它的几行要重新排。 */
+    /** 图来了（或读出了头部尺寸），用到它的几行要重新排。 */
     var onArrive: (String) -> Unit = {}
 
+    /** 0.18 秒淡入期间只刷新画布，不重排。 */
+    var onFadeTick: () -> Unit = {}
+
     fun sight(target: String): Sight? = (slots[target] as? Slot.Ready)?.sight
+
+    fun alpha(target: String, nowMs: Long = android.os.SystemClock.uptimeMillis()): Float {
+        val ready = slots[target] as? Slot.Ready ?: return 0f
+        val dur = if (com.welape.markio.design.Motion.isReduced) com.welape.markio.design.Motion.FADE_MS else com.welape.markio.design.Motion.IMAGE_MS
+        if (dur <= 0) return 1f
+        val elapsed = nowMs - ready.arrivedAtMs
+        if (elapsed >= dur) return 1f
+        return (elapsed.toFloat() / dur).coerceIn(0f, 1f)
+    }
 
     fun later(target: String): String? = (slots[target] as? Slot.Later)?.path
 
@@ -90,6 +104,10 @@ class Pictures(private val library: Library, private val card: DocCard, private 
             val scale = min(density(), width / max(1f, slot.sight.width))
             LineLook.Picture(target, width = round(slot.sight.width * scale), height = round(slot.sight.height * scale), isInk = slot.sight is Sight.Ink)
         }
+        is Slot.Sized -> {
+            val scale = min(density(), width / max(1f, slot.widthDp))
+            LineLook.Picture(target, width = round(slot.widthDp * scale), height = round(slot.heightDp * scale))
+        }
         is Slot.Later -> {
             val name = slot.path.substringAfterLast('/')
             LineLook.Picture(target, width = width, height = round(LOW * density()), isLater = true, laterName = name, percent = percent(target))
@@ -103,7 +121,9 @@ class Pictures(private val library: Library, private val card: DocCard, private 
 
     /** 文件在别处换过了，下次用到时重新取。 */
     fun forget() {
-        slots.entries.removeAll { (key, value) -> value != Slot.Loading && key !in fetching }
+        for (job in fading.values) job.cancel()
+        fading.clear()
+        slots.entries.removeAll { (key, value) -> value != Slot.Loading && value !is Slot.Sized && key !in fetching }
     }
 
     /** 点开了才取的，现在就取，再点一次就不取了。 */
@@ -133,8 +153,7 @@ class Pictures(private val library: Library, private val card: DocCard, private 
             if (fetching[target]?.id == id) {
                 fetching.remove(target)
             }
-            slots[target] = findSlot(target)
-            onArrive(target)
+            install(findSlot(target), target)
         }
         fetching[target] = Fetching(Fetched(0L, null), id, job)
         onArrive(target)
@@ -145,8 +164,24 @@ class Pictures(private val library: Library, private val card: DocCard, private 
         jobs.removeAll { it.isCompleted }
         // 正在排版时来要的，就算当场取得到，也等这一遍排完再说。
         jobs += scope.launch(Dispatchers.Main) {
-            slots[target] = findSlot(target)
-            onArrive(target)
+            install(findSlot(target), target)
+        }
+    }
+
+    private fun install(slot: Slot, target: String) {
+        slots[target] = slot
+        onArrive(target)
+        if (slot !is Slot.Ready) return
+        fading.remove(target)?.cancel()
+        val dur = if (com.welape.markio.design.Motion.isReduced) com.welape.markio.design.Motion.FADE_MS else com.welape.markio.design.Motion.IMAGE_MS
+        fading[target] = scope.launch(Dispatchers.Main) {
+            val end = android.os.SystemClock.uptimeMillis() + dur
+            while (android.os.SystemClock.uptimeMillis() < end) {
+                kotlinx.coroutines.delay(16)
+                onFadeTick()
+            }
+            onFadeTick()
+            fading.remove(target)
         }
     }
 
@@ -162,7 +197,14 @@ class Pictures(private val library: Library, private val card: DocCard, private 
         } ?: return Slot.Missing
         return try {
             val bytes = library.read(path, card.place)
-            read(path, bytes)?.let(Slot::Ready) ?: Slot.Missing
+            val isSvg = path.endsWith(".svg", ignoreCase = true)
+            // 先按图片头部占准最终高度，解码完成时文字零跳动。
+            com.welape.markio.library.ImageSize.of(bytes)?.let { (pxW, pxH) ->
+                val (dpW, dpH) = naturalDpSize(pxW, pxH, isSvg)
+                slots[target] = Slot.Sized(dpW, dpH)
+                onArrive(target)
+            }
+            read(path, bytes)?.let { Slot.Ready(it, android.os.SystemClock.uptimeMillis()) } ?: Slot.Missing
         } catch (stop: CancellationException) {
             throw stop
         } catch (trouble: Trouble) {
@@ -170,6 +212,13 @@ class Pictures(private val library: Library, private val card: DocCard, private 
         } catch (_: Exception) {
             Slot.Missing
         }
+    }
+
+    private fun naturalDpSize(pxW: Int, pxH: Int, isSvg: Boolean): Pair<Float, Float> {
+        if (isSvg) return pxW.toFloat() to pxH.toFloat()
+        var sample = 1
+        while (max(pxW, pxH) / (sample * 2) >= MOST) sample *= 2
+        return ((pxW / sample) / PIXELS) to ((pxH / sample) / PIXELS)
     }
 
     companion object {

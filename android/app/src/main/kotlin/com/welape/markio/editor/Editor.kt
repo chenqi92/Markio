@@ -85,6 +85,15 @@ interface Surface {
     /** 翻到这一处。`isTop` 是要它停在最上面，不然看得见就不动。 */
     fun show(range: Span, isTop: Boolean = false)
 
+    /** 平滑跳到这一处（最多滑最后 0.6 屏、0.32 秒）。 */
+    fun smoothJump(range: Span, isTop: Boolean = false)
+
+    /** 取消正在滑的跳转与落点闪亮。 */
+    fun cancelJump()
+
+    /** 设置跳转落点的 `Use.Mark` 闪亮透明度。 */
+    fun setFlash(range: Span?, alpha: Float)
+
     /** 最上面露着的那一行从哪个字开始。 */
     val seat: Int
 
@@ -118,9 +127,6 @@ class Editor(val model: AppModel, opened: OpenedDoc, page: PageStyle) : Unfinish
     var canUndo by mutableStateOf(false); private set
     var canRedo by mutableStateOf(false); private set
     var headings by mutableStateOf(emptyList<Heading>()); private set
-
-    /** 旁边那一栏：大纲，和谁链接到这里。 */
-    var showsSide by mutableStateOf(false)
 
     /** 光标旁边列出来给人挑的。 */
     val choosing = Choosing(this, scope)
@@ -256,6 +262,10 @@ class Editor(val model: AppModel, opened: OpenedDoc, page: PageStyle) : Unfinish
 
     init {
         pictures.onArrive = ::fitPicture
+        pictures.onFadeTick = { surface?.redraw() }
+        if (isDoc && !draft.isPlain && draft.text.length <= 262_144) {
+            headings = analyze(draft.text).headings
+        }
         restore(model.stances[doc])
         refreshState()
         model.keeping.join(this)
@@ -349,6 +359,7 @@ class Editor(val model: AppModel, opened: OpenedDoc, page: PageStyle) : Unfinish
     /** `at` 往后的 `gone` 个字换成了 `new`。`isSameWord` 是拼音还没选定，又改了一次。 */
     fun heard(at: Int, gone: Int, new: String, isSameWord: Boolean) {
         if (isOwn || isLocked) return
+        cancelJumpAndFlash()
         // 输入法常常把整个词重发一遍，只留真正变了的。
         val old = draft.units
         var head = 0
@@ -365,6 +376,7 @@ class Editor(val model: AppModel, opened: OpenedDoc, page: PageStyle) : Unfinish
 
     fun textChanged() {
         if (isOwn) return
+        cancelJumpAndFlash()
         hold()
         // 锁着的时候，别的应用从选字的菜单里也能换掉几个字。照原样摆回去。
         if (isLocked) return Unit.also { scope.launch(Dispatchers.Main) { redo() } }
@@ -402,6 +414,7 @@ class Editor(val model: AppModel, opened: OpenedDoc, page: PageStyle) : Unfinish
     /** 回车、退格、加粗这一类。返回假就照系统平常的来。`place` 说的是别处而不是光标那里。 */
     fun press(key: TextKey, place: Int? = null): Boolean {
         if (isLocked || surface == null && code == null) return false
+        cancelJumpAndFlash()
         val at = place?.let(Span::at) ?: selection
         val change = plan { draft.press(key, at) } ?: return false
         apply(if (place == null) change else change.copy(carets = emptyList()))
@@ -451,21 +464,39 @@ class Editor(val model: AppModel, opened: OpenedDoc, page: PageStyle) : Unfinish
     }
 
     fun reveal(spot: Spot) = when (spot) {
-        is Spot.Words -> { reveal(spot.range); if (spot.isLit) flash(spot.range); Unit }
+        is Spot.Words -> { reveal(spot.range, smooth = true); if (spot.isLit) flash(spot.range); Unit }
         is Spot.Top -> Span.at(minOf(spot.place, draft.units.count)).let { surface?.show(it, isTop = true); code?.show(it, isTop = true); Unit }
         // 刚打开的时候大纲还没算出来，直接在字里找。没有这一节就停在开头。
-        is Spot.Heading -> { Links.section(spot.anchor, draft.text)?.let { reveal(Span.at(it.start)) }; Unit }
+        is Spot.Heading -> {
+            val headingsNow = headings.ifEmpty { analyze(draft.text).headings }
+            val idx = Links.heading(spot.anchor, headingsNow)
+            if (idx >= 0) revealHeading(headingsNow[idx])
+            else Links.section(spot.anchor, draft.text)?.let { reveal(Span.at(it.start), smooth = true) }
+            Unit
+        }
+    }
+
+    /** 大纲或小节链接跳转：滑到顶部并整行亮一下标题。 */
+    fun revealHeading(heading: Heading) {
+        reveal(Span.at(heading.range.start), smooth = true, isTop = true)
+        flash(heading.range)
     }
 
     /** 翻到这一处，光标也过去。`isPicked` 是连字一起选上。 */
-    fun reveal(range: Span, isPicked: Boolean = false) {
+    fun reveal(range: Span, isPicked: Boolean = false, smooth: Boolean = false, isTop: Boolean = false) {
         if (range.end > draft.units.count) return
         val select = if (isPicked) range else Span.at(range.start)
         // 还没摆好的，摆好了直接停在这里。
         kept?.let { old -> kept = Kept(old.perch, select, old.isActive, old.waiting) }
         surface?.rewrite(emptyList(), select)
         code?.pick(caretsAt(select), isShown = false)
-        bring(range)
+        if (smooth) {
+            surface?.smoothJump(range, isTop)
+            code?.show(range, isTop)
+        } else {
+            surface?.show(range, isTop)
+            code?.show(range, isTop)
+        }
         noteCaret()
     }
 
@@ -496,6 +527,21 @@ class Editor(val model: AppModel, opened: OpenedDoc, page: PageStyle) : Unfinish
         }
     }
 
+    /** 正文里所有可放大看的图片项，按正文出现顺序排列供左右方向键切换。 */
+    internal fun pictureExhibits(): List<Pair<Exhibit, Int>> {
+        val words = surface?.words as? Spannable ?: return emptyList()
+        val rows = words.getSpans(0, words.length, Row::class.java)
+            .map { row -> row to words.getSpanStart(row) }
+            .sortedBy { it.second }
+        val out = ArrayList<Pair<Exhibit, Int>>()
+        for ((row, start) in rows) {
+            if (row.look.picture != null && !row.look.picture.isInk && !row.look.picture.isLater) {
+                exhibit(row.look)?.let { out += it to start }
+            }
+        }
+        return out
+    }
+
     /** 要被别的盖住一会儿。返回的那个叫一下，光标、键盘和看到的地方都还是原来那样。`isTyping` 是键盘正开着。 */
     internal fun stepAway(isTyping: Boolean): () -> Unit {
         val (page, view) = surface to code
@@ -516,14 +562,51 @@ class Editor(val model: AppModel, opened: OpenedDoc, page: PageStyle) : Unfinish
 
     private var flashing: Job? = null
 
-    /** 跳过来的那几个字亮一下，看得见是哪里。 */
+    fun cancelJumpAndFlash() {
+        flashing?.cancel()
+        flashing = null
+        surface?.cancelJump()
+        code?.setFlash(null, 0f)
+    }
+
+    /** 跳过来的那几个字或标题/待办整行亮一下：0.12 秒亮起、停 0.9 秒、0.4 秒退掉，颜色用 `Use.Mark`。 */
     private fun flash(range: Span) {
-        if (range.end > draft.units.count) return
+        if (range.start > draft.units.count) return
         flashing?.cancel()
         flashing = scope.launch {
-            mark(listOf(range), 0)
-            delay(1_600)
-            if (finding.isShown) finding.mark() else mark(emptyList(), -1)
+            val reduced = com.welape.markio.design.Motion.isReduced
+            val inMs = if (reduced) com.welape.markio.design.Motion.FADE_MS else com.welape.markio.design.Motion.FLASH_IN_MS
+            val outMs = if (reduced) com.welape.markio.design.Motion.FADE_MS else com.welape.markio.design.Motion.FLASH_OUT_MS
+            fun applyAlpha(a: Float) {
+                surface?.setFlash(range, a)
+                code?.setFlash(range, a)
+            }
+            try {
+                // 若有 0.32 秒滑行，稍微让滑行先到位一点再亮起。
+                if (!reduced) delay(60)
+                animateFlashStep(0f, 1f, inMs, ::applyAlpha)
+                delay(com.welape.markio.design.Motion.FLASH_HOLD_MS)
+                animateFlashStep(1f, 0f, outMs, ::applyAlpha)
+            } finally {
+                applyAlpha(0f)
+                surface?.setFlash(null, 0f)
+                code?.setFlash(null, 0f)
+            }
+        }
+    }
+
+    private suspend fun animateFlashStep(from: Float, to: Float, durationMs: Int, apply: (Float) -> Unit) {
+        if (durationMs <= 0) {
+            apply(to)
+            return
+        }
+        val start = SystemClock.uptimeMillis()
+        apply(from)
+        while (true) {
+            val t = ((SystemClock.uptimeMillis() - start).toFloat() / durationMs).coerceIn(0f, 1f)
+            apply(from + (to - from) * t)
+            if (t >= 1f) break
+            delay(16)
         }
     }
 
@@ -683,6 +766,7 @@ class Editor(val model: AppModel, opened: OpenedDoc, page: PageStyle) : Unfinish
 
     /** 人在这一面翻、写，另一面跟着它。 */
     fun lead(own: Side) {
+        cancelJumpAndFlash()
         if (side == own) return
         // 光标是两面共用的一个，换到这一面，它也过来。
         val now = selection
@@ -723,6 +807,7 @@ class Editor(val model: AppModel, opened: OpenedDoc, page: PageStyle) : Unfinish
     /** 源码那一面的输入法换了几个字。 */
     fun type(range: Span, new: String, isSameWord: Boolean) {
         if (isLocked) return
+        cancelJumpAndFlash()
         typedAt = SystemClock.uptimeMillis()
         apply(plan { draft.edit(range, new, isSameWord); TextChange(listOf(TextEdit(range, new))) }!!, Side.Code)
         scheduleSave()

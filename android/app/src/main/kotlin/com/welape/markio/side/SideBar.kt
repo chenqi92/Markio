@@ -46,6 +46,7 @@ import com.welape.markio.design.Use
 import com.welape.markio.design.Voice
 import com.welape.markio.design.Words
 import com.welape.markio.design.look
+import com.welape.markio.design.pointerHover
 import com.welape.markio.design.style
 import com.welape.markio.find.Sweep
 import com.welape.markio.library.PlaceID
@@ -73,7 +74,11 @@ fun SideBar(model: AppModel, modifier: Modifier = Modifier) {
             for (view in View.entries) {
                 val isOn = side.view == view
                 Box(
-                    Modifier.weight(1f).height(40.dp).clip(SHAPE).background(if (isOn) look[Use.SideWash] else look[Use.Side]).selectable(isOn, role = Role.Tab) { side.view = view }.semantics { contentDescription = view.title },
+                    Modifier.weight(1f).height(40.dp).clip(SHAPE)
+                        .background(if (isOn) look[Use.SideWash] else look[Use.Side])
+                        .then(if (isOn) Modifier else Modifier.pointerHover(look[Use.SideWash].copy(alpha = 0.45f), SHAPE))
+                        .selectable(isOn, role = Role.Tab) { side.view = view }
+                        .semantics { contentDescription = view.title },
                     Alignment.Center,
                 ) { Icon(view.glyph, use = if (isOn) Use.SideWashInk else Use.SideInk2, size = 20.dp) }
             }
@@ -102,7 +107,7 @@ internal val SHAPE = RoundedCornerShape(8.dp)
 
 @Composable
 private fun Foot(glyph: Glyph, name: String, act: () -> Unit) =
-    Box(Modifier.size(46.dp).clip(SHAPE).clickable(role = Role.Button, onClick = act).semantics { contentDescription = name }, Alignment.Center) { Icon(glyph, use = Use.SideInk2, size = 20.dp) }
+    Box(Modifier.size(46.dp).clip(SHAPE).pointerHover(look[Use.SideWash].copy(alpha = 0.45f), SHAPE).clickable(role = Role.Button, onClick = act).semantics { contentDescription = name }, Alignment.Center) { Icon(glyph, use = Use.SideInk2, size = 20.dp) }
 
 /** 看哪一处来源，或者全部一起看。 */
 @Composable
@@ -121,7 +126,7 @@ private fun Switcher(model: AppModel) {
     }
     Box(Modifier.padding(horizontal = 10.dp, vertical = 4.dp)) {
         Row(
-            Modifier.fillMaxWidth().clip(SHAPE).clickable(role = Role.Button) { isOpen = true }.semantics(mergeDescendants = true) { contentDescription = "来源：${place?.name ?: "全部来源"}" }.padding(horizontal = 10.dp).heightIn(min = 46.dp),
+            Modifier.fillMaxWidth().clip(SHAPE).pointerHover(look[Use.SideWash].copy(alpha = 0.45f), SHAPE).clickable(role = Role.Button) { isOpen = true }.semantics(mergeDescendants = true) { contentDescription = "来源：${place?.name ?: "全部来源"}" }.padding(horizontal = 10.dp).heightIn(min = 46.dp),
             Arrangement.spacedBy(10.dp), Alignment.CenterVertically,
         ) {
             Icon(place?.glyph ?: Glyph.All, use = Use.SideInk2, size = 20.dp)
@@ -146,8 +151,12 @@ internal fun SideLine(
     name: String, modifier: Modifier = Modifier, depth: Int = 0, isOn: Boolean = false, isStrong: Boolean = false, lines: Int = 1,
     act: (() -> Unit)? = null, more: (() -> Unit)? = null, icon: @Composable (Use) -> Unit, trailing: @Composable RowScope.(Use) -> Unit = {},
 ) = Row(
-    Modifier.fillMaxWidth().padding(horizontal = 8.dp).clip(SHAPE).background(if (isOn) look[Use.SideWash] else look[Use.Side])
-        .then(if (act == null) Modifier else Modifier.combinedClickable(role = Role.Button, onLongClickLabel = more?.let { "更多" }, onLongClick = more, onClick = act)).semantics { selected = isOn }.then(modifier)
+    Modifier.fillMaxWidth().padding(horizontal = 8.dp).clip(SHAPE)
+        .background(if (isOn) look[Use.SideWash] else look[Use.Side])
+        .then(if (isOn) Modifier else Modifier.pointerHover(look[Use.SideWash].copy(alpha = 0.45f), SHAPE))
+        .then(if (act == null) Modifier else Modifier.combinedClickable(role = Role.Button, onLongClickLabel = more?.let { "更多" }, onLongClick = more, onClick = act))
+        .semantics { selected = isOn }
+        .then(modifier)
         // 太深的不再往里缩，不然名字一个字也放不下。
         .padding(start = 8.dp + 14.dp * minOf(depth, 9), end = 8.dp).heightIn(min = HEIGHT),
     Arrangement.spacedBy(8.dp), Alignment.CenterVertically,

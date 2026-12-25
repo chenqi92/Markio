@@ -27,7 +27,11 @@ import kotlin.math.roundToInt
  *
  * 坐标从正文左上角算起，正文宽 `page.width`。
  */
-class LineArt(private val page: PageStyle, private val sight: (String) -> Pictures.Sight?) {
+class LineArt(
+    private val page: PageStyle,
+    private val sight: (String) -> Pictures.Sight?,
+    private val pictureAlpha: (String) -> Float = { 1f },
+) {
     private val skin = page.skin
     private val slots = skin.slots
     private val size = page.size
@@ -36,6 +40,7 @@ class LineArt(private val page: PageStyle, private val sight: (String) -> Pictur
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val pen = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val words = TextPaint(Paint.ANTI_ALIAS_FLAG)
+    private val photoPaint = Paint(Paint.FILTER_BITMAP_FLAG)
     private val path = Path()
 
     /** 一段从哪里到哪里。`top` 到 `bottom` 连段前段后一起算。 */
@@ -284,7 +289,14 @@ class LineArt(private val page: PageStyle, private val sight: (String) -> Pictur
         when (val sight = sight(picture.target)) {
             is Pictures.Sight.Photo -> canvas.withSave {
                 clipPath(path)
-                drawBitmap(sight.image, null, box, PHOTO)
+                val alpha = pictureAlpha(picture.target).coerceIn(0f, 1f)
+                if (alpha < 1f) {
+                    fill.color = page.color(Use.Sunk)
+                    drawRect(box, fill)
+                }
+                photoPaint.alpha = (alpha * 255f).roundToInt().coerceIn(0, 255)
+                drawBitmap(sight.image, null, box, photoPaint)
+                photoPaint.alpha = 255
             }
             is Pictures.Sight.Ink -> canvas.withTranslation(box.left, box.top) {
                 scale(box.width() / max(1f, sight.width), box.height() / max(1f, sight.height))

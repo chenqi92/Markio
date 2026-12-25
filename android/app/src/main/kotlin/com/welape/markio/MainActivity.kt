@@ -1,5 +1,6 @@
 package com.welape.markio
 
+import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.os.Build
@@ -13,16 +14,24 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import com.welape.markio.design.LocalCovers
+import com.welape.markio.design.LocalThemeTransitioner
 import com.welape.markio.design.Look
 import com.welape.markio.design.Skin
+import com.welape.markio.design.ThemeRevealOverlay
+import com.welape.markio.design.ThemeTransitioner
 import com.welape.markio.design.Themed
+import com.welape.markio.editor.EditorScreen
+import com.welape.markio.library.DocID
 import com.welape.markio.model.Shade
 import com.welape.markio.platform.open
 import com.welape.markio.platform.receive
@@ -53,11 +62,15 @@ class MainActivity : ComponentActivity() {
                 enableEdgeToEdge(bars, bars)
             }
             val model = app.model
+            val transitioner = remember { ThemeTransitioner() }
             LaunchedEffect(Unit) { if (!model.isLoaded) model.begin() }
             val wardrobe = Wardrobe(app.skins, skin, shade, { new: Skin -> skin = new; app.memory.skin = new.id }) { shade = it; app.memory.shade = it }
-            CompositionLocalProvider(LocalCovers provides app.covers, LocalWardrobe provides wardrobe) {
+            CompositionLocalProvider(LocalCovers provides app.covers, LocalWardrobe provides wardrobe, LocalThemeTransitioner provides transitioner) {
                 Themed(Look(skin, isDark)) {
-                    Root(model)
+                    Box(Modifier.fillMaxSize()) {
+                        Root(model)
+                        ThemeRevealOverlay(transitioner)
+                    }
                 }
             }
         }
@@ -90,5 +103,44 @@ class MainActivity : ComponentActivity() {
     override fun onProvideKeyboardShortcuts(data: MutableList<KeyboardShortcutGroup>, menu: Menu?, device: Int) {
         super.onProvideKeyboardShortcuts(data, menu, device)
         data += Act.shortcuts((application as MarkioApp).model)
+    }
+}
+
+private const val EXTRA_DOC_ID = "com.welape.markio.DOC_ID"
+
+fun Context.openDocWindow(id: DocID) {
+    val intent = Intent(this, DocActivity::class.java)
+        .putExtra(EXTRA_DOC_ID, id.toString())
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK or Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT)
+    startActivity(intent)
+}
+
+/** 另开一窗单独看与写一篇文档（平板分屏 / 桌面模式按住 Alt 双击）。 */
+class DocActivity : ComponentActivity() {
+    override fun onCreate(saved: Bundle?) {
+        super.onCreate(saved)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) window.decorView.importantForContentCapture = View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
+        val docId = intent.getStringExtra(EXTRA_DOC_ID)?.let { runCatching { DocID.fromString(it) }.getOrNull() }
+        if (docId == null) {
+            finish()
+            return
+        }
+        val app = application as MarkioApp
+        setContent {
+            val skin = app.skins.firstOrNull { it.id == app.memory.skin } ?: app.skins.first()
+            val shade = app.memory.shade
+            val isDark = if (shade == Shade.Auto) isSystemInDarkTheme() else shade == Shade.Dark
+            LaunchedEffect(isDark) {
+                val bars = if (isDark) SystemBarStyle.dark(Color.TRANSPARENT) else SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+                enableEdgeToEdge(bars, bars)
+            }
+            val model = remember { app.makeWindowModel().also { it.doc = docId } }
+            LaunchedEffect(Unit) { if (!model.isLoaded) model.begin() }
+            CompositionLocalProvider(LocalCovers provides app.covers) {
+                Themed(Look(skin, isDark)) {
+                    EditorScreen(model, docId, back = ::finish)
+                }
+            }
+        }
     }
 }

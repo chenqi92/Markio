@@ -1,6 +1,7 @@
 package com.welape.markio.shelf
 
-import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -10,6 +11,8 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
@@ -20,6 +23,7 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -40,11 +44,14 @@ import com.welape.markio.design.CoverArt
 import com.welape.markio.design.Glyph
 import com.welape.markio.design.Hairline
 import com.welape.markio.design.Icon
+import com.welape.markio.design.Motion
 import com.welape.markio.design.SectionTitle
 import com.welape.markio.design.Use
 import com.welape.markio.design.Voice
 import com.welape.markio.design.Words
 import com.welape.markio.design.digits
+import com.welape.markio.design.look
+import com.welape.markio.design.pointerHover
 import com.welape.markio.design.style
 import com.welape.markio.docs.DocRow
 import com.welape.markio.editor.Editor
@@ -55,6 +62,8 @@ import com.welape.markio.model.Book
 import com.welape.markio.model.PlaceTask
 import com.welape.markio.model.broken
 import com.welape.markio.model.complaint
+import com.welape.markio.model.short
+import com.welape.markio.model.steps
 import com.welape.markio.places.ClashSheet
 import com.welape.markio.places.HeldRow
 import com.welape.markio.places.PlaceRow
@@ -73,40 +82,49 @@ fun ShelfScreen(model: AppModel) {
         actions = listOfNotNull(if (model.aide.isReady) Action(Glyph.Chat, "问") { model.aide.put(!model.aide.isOpen) } else null, Action(Glyph.Add, "新建", model::newDoc), Action(Glyph.More, "更多") { isMore = true }),
         menu = { ShelfMenu(model, isMore) { isMore = false } },
     ) { room ->
-        if (model.isLoaded) BoxWithConstraints {
+        if (model.isLoaded) BoxWithConstraints(Modifier.fillMaxSize()) {
             val isWide = maxWidth >= 760.dp
             val margin = if (maxWidth < 500.dp) 20.dp else 32.dp
             val count = ((maxWidth - margin * 2) / 150.dp).toInt().coerceIn(3, 6)
-            LazyColumn(contentPadding = room) {
-                if (isWide) grid(model, margin, count, (this@BoxWithConstraints.maxWidth - margin * 2 + 32.dp) / count, showsAll) { showsAll = !showsAll } else item("封面") { Strip(model, margin) }
-                // 正开着、只是还没按存的，标签上有个点就够了。
-                val rescues = model.rescues.filter { one -> model.keeping.find(one.id).let { it == null || (it as? Editor)?.trouble != null } }
-                val held = model.places.filter { !model.status[it.id]?.held.isNullOrEmpty() }
-                if (rescues.isNotEmpty() || model.broken.isNotEmpty() || model.clashes.isNotEmpty() || held.isNotEmpty()) {
-                    item("需要你") { SectionTitle("需要你", Modifier.padding(horizontal = margin).padding(top = 30.dp)) }
-                    items(rescues, { "没存${it.id}" }) { one ->
-                        NeedRow(Glyph.Trouble, "“${one.name}”还没存进去", Modifier.padding(horizontal = margin)) { model.resume(one) }
+            if (model.books.isEmpty() && model.docs.isEmpty()) {
+                BlankVolume(model, Modifier.align(Alignment.Center).padding(room))
+            } else {
+                LazyColumn(contentPadding = room) {
+                    if (model.books.isNotEmpty()) {
+                        if (isWide) grid(model, margin, count, (this@BoxWithConstraints.maxWidth - margin * 2 + 32.dp) / count, showsAll) { showsAll = !showsAll } else item("封面") { Strip(model, margin) }
                     }
-                    items(model.broken, { "坏了${it.id}" }) { place ->
-                        NeedRow(place.glyph, model.complaint(place), Modifier.padding(horizontal = margin)) { model.placing = PlaceTask.Mend(place) }
-                    }
-                    items(model.clashes, { "另一份${it.id}" }) { copy ->
-                        NeedRow(Glyph.Clash, "《${model.clashName(copy)}》两边都改过", Modifier.padding(horizontal = margin)) { clash = copy }
-                    }
-                    items(held, { "少了${it.id}" }) { HeldRow(model, it, Modifier.padding(horizontal = margin)) }
-                }
-                if (isWide) item("两栏") {
-                    Row(Modifier.padding(horizontal = margin).padding(top = 30.dp), Arrangement.spacedBy(56.dp)) {
-                        Column(Modifier.weight(1f)) {
-                            if (model.docs.isNotEmpty()) SectionTitle("最近", Modifier.padding(bottom = 4.dp))
-                            model.docs.take(10).forEachIndexed { at, card ->
-                                if (at > 0) Hairline()
-                                DocRow(model, card, showsExcerpt = true)
-                            }
+                    // 正开着、只是还没按存的，标签上有个点就够了。
+                    val rescues = model.rescues.filter { one -> model.keeping.find(one.id).let { it == null || (it as? Editor)?.trouble != null } }
+                    val held = model.places.filter { !model.status[it.id]?.held.isNullOrEmpty() }
+                    if (rescues.isNotEmpty() || model.broken.isNotEmpty() || model.clashes.isNotEmpty() || held.isNotEmpty()) {
+                        item("需要你") { SectionTitle("需要你", Modifier.padding(horizontal = margin).padding(top = 30.dp)) }
+                        items(rescues, { "没存${it.id}" }) { one ->
+                            NeedRow(Glyph.Trouble, "“${one.name}”还没存进去", Modifier.padding(horizontal = margin)) { model.resume(one) }
                         }
-                        Sources(model, Modifier.width(300.dp))
+                        items(model.broken, { "坏了${it.id}" }) { place ->
+                            NeedRow(place.glyph, model.complaint(place), Modifier.padding(horizontal = margin)) { model.placing = PlaceTask.Mend(place) }
+                        }
+                        items(model.clashes, { "另一份${it.id}" }) { copy ->
+                            NeedRow(Glyph.Clash, "《${model.clashName(copy)}》两边都改过", Modifier.padding(horizontal = margin)) { clash = copy }
+                        }
+                        items(held, { "少了${it.id}" }) { HeldRow(model, it, Modifier.padding(horizontal = margin)) }
                     }
-                } else recent(model, margin)
+                    if (isWide) item("两栏") {
+                        Row(Modifier.padding(horizontal = margin).padding(top = 30.dp), Arrangement.spacedBy(56.dp)) {
+                            Column(Modifier.weight(1f)) {
+                                if (model.docs.isNotEmpty()) SectionTitle("最近", Modifier.padding(bottom = 4.dp))
+                                model.docs.take(10).forEachIndexed { at, card ->
+                                    if (at > 0) Hairline()
+                                    DocRow(model, card, showsExcerpt = true)
+                                }
+                            }
+                            Sources(model, Modifier.width(300.dp))
+                        }
+                    } else {
+                        recent(model, margin)
+                        shelfSyncFooter(model, margin)
+                    }
+                }
             }
         }
     }
@@ -115,11 +133,63 @@ fun ShelfScreen(model: AppModel) {
 
 private fun LazyListScope.recent(model: AppModel, margin: Dp) {
     if (model.docs.isEmpty()) return
+    val shown = model.docs.take(12)
     item("最近") { SectionTitle("最近", Modifier.padding(horizontal = margin).padding(top = 30.dp, bottom = 4.dp)) }
-    itemsIndexed(model.docs.take(12), { _, card -> card.id.toString() }) { at, card ->
-        Column(Modifier.padding(horizontal = margin)) {
+    itemsIndexed(shown, { _, card -> card.id.toString() }) { at, card ->
+        Column(with(Motion) { listItemMotion(shown.size) }.padding(horizontal = margin)) {
             if (at > 0) Hairline()
             DocRow(model, card, showsExcerpt = false)
+        }
+    }
+}
+
+/** 手机书架底栏：平静交代远端同步状态（本地文件夹来源不显示）。 */
+private fun LazyListScope.shelfSyncFooter(model: AppModel, margin: Dp) {
+    val remotes = model.places.filter { it.origin.isRemote }
+    if (remotes.isEmpty()) return
+    val statuses = remotes.mapNotNull { model.status[it.id] }
+    val steps = statuses.firstNotNullOfOrNull { it.steps }
+    val isSyncing = statuses.any { it.isSyncing }
+    val latest = statuses.mapNotNull { it.lastSynced }.maxOrNull()
+    val summary = when {
+        steps != null -> "正在同步 $steps"
+        isSyncing -> "正在同步"
+        latest != null -> "上次同步 ${latest.short()}"
+        else -> null
+    } ?: return
+    item("同步状态") {
+        Words(summary, digits(12.5f, Use.Ink3), Modifier.padding(horizontal = margin).padding(top = 24.dp, bottom = 8.dp))
+    }
+}
+
+/** 书架空着时立在架上的空白封面，点一下新建第一篇。 */
+@Composable
+private fun BlankVolume(model: AppModel, modifier: Modifier = Modifier) {
+    val now = look
+    val touch = remember { MutableInteractionSource() }
+    val isPressed by touch.collectIsPressedAsState()
+    val lift by Motion.animateOffsetDp(if (isPressed) (-5).dp else 0.dp, Motion.QUICK_MS, zeroWhenReduced = true)
+    val radius = RoundedCornerShape(now.skin.shape.radius.coerceAtMost(6.dp))
+    Column(
+        modifier
+            .width(148.dp)
+            .clickable(touch, null, role = Role.Button, onClick = model::newDoc)
+            .semantics { contentDescription = "新建第一篇" },
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(
+            Modifier.fillMaxWidth()
+                .aspectRatio(CoverArt.WIDTH / CoverArt.HEIGHT)
+                .offset(y = lift)
+                .background(now[Use.CoverPaper], radius)
+                .border(1.dp, now[Use.Edge], radius)
+                .pointerHover(now[Use.Wash].copy(alpha = 0.35f), radius),
+            Alignment.Center,
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(Glyph.Add, use = Use.Ink2, size = 24.dp)
+                Words("新建第一篇", style(Voice.Ui, 13.5f, 550, Use.Ink2))
+            }
         }
     }
 }
@@ -173,12 +243,18 @@ private fun LazyListScope.grid(model: AppModel, margin: Dp, count: Int, each: Dp
 private fun Volume(model: AppModel, book: Book, gap: Dp, modifier: Modifier) {
     val touch = remember { MutableInteractionSource() }
     val isPressed by touch.collectIsPressedAsState()
-    val lift by animateDpAsState(if (isPressed) (-5).dp else 0.dp)
+    val lift by Motion.animateOffsetDp(if (isPressed) (-5).dp else 0.dp, Motion.QUICK_MS, zeroWhenReduced = true)
+    val isSyncing = model.status[book.place]?.isSyncing == true
     Column(
         modifier.clickable(touch, null) { model.section = Section.OfBook(book.id) }
             .clearAndSetSemantics { contentDescription = "${book.name}，${book.count} 篇"; role = Role.Button },
     ) {
-        Cover(book, Modifier.padding(horizontal = gap).fillMaxWidth().offset(y = lift))
+        Box(Modifier.padding(horizontal = gap).fillMaxWidth().offset(y = lift)) {
+            Cover(book, Modifier.fillMaxWidth())
+            if (isSyncing) {
+                Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(2.dp).background(look[Use.Accent].copy(alpha = 0.85f)))
+            }
+        }
         Row(Modifier.padding(horizontal = gap).padding(top = 10.dp).fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
             Words("${book.count} 篇", digits(13f, Use.Ink2))
             // 来源都一样时不用说在哪里。

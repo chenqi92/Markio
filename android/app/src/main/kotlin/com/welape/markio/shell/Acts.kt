@@ -122,7 +122,7 @@ class Act(val name: String, val key: Chord? = null, val need: Need = Need.Always
             Act("源码", ctrl(KeyEvent.KEYCODE_1), Need.Modes, { it.editor?.mode == ViewMode.Code }) { it.editor?.turn(ViewMode.Code) },
             Act("对照", ctrl(KeyEvent.KEYCODE_2), Need.Modes, { it.editor?.mode == ViewMode.Both }) { it.editor?.turn(ViewMode.Both) },
             Act("排版", ctrl(KeyEvent.KEYCODE_3), Need.Modes, { it.editor?.mode == ViewMode.Page }) { it.editor?.turn(ViewMode.Page) },
-            Act("大纲和链接", ctrl(KeyEvent.KEYCODE_R, isShift = true), Need.Editor, { it.editor?.showsSide == true }) { hands -> hands.editor?.run { showsSide = !showsSide } },
+            Act("大纲和链接", ctrl(KeyEvent.KEYCODE_R, isShift = true), Need.Editor, { if (it.isDesk) it.showsOutline else it.showsPhoneOutline }) { hands -> hands.model.toggleOutline(!hands.model.isDesk) },
             Act("专注", ctrl(KeyEvent.KEYCODE_PERIOD), Need.Modes, { it.sight.isFocusing }) { it.model.focus() },
             Act("自动换行", alt(KeyEvent.KEYCODE_Z), Need.Editor, { it.sight.isWrapped }) { it.model.sight.run { isWrapped = !isWrapped } },
             Act("空格和制表符", need = Need.Editor, isOn = { it.sight.showsBlanks }) { it.model.sight.run { showsBlanks = !showsBlanks } },

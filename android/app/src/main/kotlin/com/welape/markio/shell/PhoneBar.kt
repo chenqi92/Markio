@@ -1,8 +1,5 @@
 package com.welape.markio.shell
 
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -37,6 +34,7 @@ import androidx.compose.ui.unit.dp
 import com.welape.markio.design.Backdrop
 import com.welape.markio.design.Glyph
 import com.welape.markio.design.Icon
+import com.welape.markio.design.Motion
 import com.welape.markio.design.Use
 import com.welape.markio.design.Voice
 import com.welape.markio.design.Words
@@ -57,7 +55,7 @@ fun PhoneBar(now: Tab, backdrop: Backdrop, modifier: Modifier = Modifier, go: (T
             val each = maxWidth / tabs.size
             val at = tabs.indexOf(now)
             if (at >= 0) {
-                val x by animateDpAsState(each * at, spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow))
+                val x by Motion.animatePillDp(each * at)
                 Box(Modifier.offset(x = x).width(each).fillMaxHeight().background(look[Use.BarInk].copy(alpha = 0.09f), CircleShape))
             }
             Row(Modifier.fillMaxSize()) {

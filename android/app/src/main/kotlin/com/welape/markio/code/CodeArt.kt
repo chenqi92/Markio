@@ -147,12 +147,44 @@ internal class CodeArt(private val view: CodeView) {
         }
     }
 
-    /** 找到的都标出来，停着的那一处深一点。 */
+    /** 找到的都标出来，停着的那一处深一点；以及跳转落点的 `Use.Mark` 闪亮。 */
     private fun marks(canvas: Canvas, seen: List<CodeView.Seen>) {
-        if (view.hits.isEmpty() || seen.isEmpty()) return
+        if (seen.isEmpty()) return
         val from = view.lines.start(seen.first().bit.line)
         val to = view.lines.range(seen.last().bit.line).end
-        eachMark(view.hits, view.hit, Span(from, to)) { range, isNow -> for (box in view.boxes(range, seen)) mark(canvas, box, isNow, ink, style.color(Use.Accent), style.density) }
+        if (view.hits.isNotEmpty()) {
+            eachMark(view.hits, view.hit, Span(from, to)) { range, isNow -> for (box in view.boxes(range, seen)) mark(canvas, box, isNow, ink, style.color(Use.Accent), style.density) }
+        }
+        val flash = view.flashRange ?: return
+        if (view.flashAlpha <= 0f || view.lines.count == 0) return
+        val at = flash.start.coerceIn(0, view.text.count)
+        val lineIdx = view.lines.line(at)
+        val lineSpan = view.lines.range(lineIdx)
+        val lineText = view.text.string(lineSpan).trim()
+        val isHeadingOrTask = lineText.startsWith("#") || lineText.startsWith("- [ ]") || lineText.startsWith("- [x]") || lineText.startsWith("- [X]") || lineText.startsWith("* [ ]") || lineText.startsWith("* [x]")
+        val targetSpan = if (flash.isEmpty || isHeadingOrTask) {
+            var endPos = lineSpan.end
+            while (endPos > lineSpan.start && (view.text[endPos - 1] == '\n' || view.text[endPos - 1] == '\r')) endPos--
+            Span(lineSpan.start, max(lineSpan.start, endPos))
+        } else {
+            Span(at, flash.end.coerceIn(at, view.text.count))
+        }
+        if (targetSpan.end < from || targetSpan.start > to) return
+        val baseRgb = style.color(Use.Mark) and 0xFFFFFF
+        val fillA = (0x7A * view.flashAlpha).toInt().coerceIn(0, 255)
+        val strokeA = (0xC8 * view.flashAlpha).toInt().coerceIn(0, 255)
+        val r = 4 * style.density
+        for (box in view.boxes(targetSpan, seen)) {
+            val own = RectF(box.left - 2 * style.density, box.top + style.density, box.right + 2 * style.density, box.bottom - style.density)
+            ink.style = Paint.Style.FILL
+            ink.color = baseRgb or (fillA shl 24)
+            canvas.drawRoundRect(own, r, r, ink)
+            ink.style = Paint.Style.STROKE
+            ink.strokeWidth = style.density
+            ink.color = baseRgb or (strokeA shl 24)
+            canvas.drawRoundRect(own, r, r, ink)
+            ink.style = Paint.Style.FILL
+        }
     }
 
     /** 空格画成小点，制表符画成短横。 */

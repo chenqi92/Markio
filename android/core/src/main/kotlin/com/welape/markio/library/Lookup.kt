@@ -66,9 +66,70 @@ internal class Lookup(private val sites: Sites) {
 
     private fun unusable(failure: Database.Failure) = Trouble(Trouble.Code.Other, "搜索暂时用不了：${failure.message}", failure)
 
-    suspend fun search(query: String, limit: Int, place: PlaceID?): List<Found> = ask { it.search(query, limit, place) }.mapNotNull { hit ->
-        val card = catalog.card(hit.doc) ?: return@mapNotNull null
-        hit.block?.let { found(card, it, it.range) } ?: Found(card, card.excerpt, emptyList(), null)
+    suspend fun search(query: String, limit: Int, place: PlaceID?): List<Found> {
+        val words = query.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }.map(::Fold).filter { !it.isEmpty }
+        return ask { it.search(query, limit, place) }.mapNotNull { hit ->
+            val card = catalog.card(hit.doc) ?: return@mapNotNull null
+            hit.block?.let { block ->
+                val exact = exactMatchRange(card, block.range, words)
+                found(card, block, block.range, exact)
+            } ?: Found(card, card.excerpt, emptyList(), null)
+        }
+    }
+
+    private fun exactMatchRange(card: DocCard, block: Span, words: List<Fold>): Span? {
+        if (words.isEmpty()) return null
+        val bytes = try {
+            sites.folder(card.place).read(card.path)
+        } catch (_: Exception) {
+            return null
+        }
+        val raw = try {
+            com.welape.markio.text.TextCodec.decode(bytes).text
+        } catch (_: Exception) {
+            return null
+        }
+        val start = block.start.coerceIn(0, raw.length)
+        val end = block.end.coerceIn(start, raw.length)
+        if (start >= end) return null
+        val slice = raw.substring(start, end)
+        val direct = Fold(slice)
+        words.flatMap(direct::ranges).minByOrNull { it.start }?.let { first ->
+            return Span(start + first.start, start + first.end)
+        }
+        // 词中间夹着 `**`、`_`、`~`、`` ` ``、`=` 时，剥掉行内记号再映射回原文 UTF-16 位置。
+        val clean = StringBuilder(slice.length)
+        val startMap = IntArray(slice.length)
+        val endMap = IntArray(slice.length)
+        var cleanLen = 0
+        var i = 0
+        while (i < slice.length) {
+            val ch = slice[i]
+            if (ch == '*' || ch == '_' || ch == '~' || ch == '`' || ch == '=') {
+                i++
+                continue
+            }
+            if (ch.isHighSurrogate() && i + 1 < slice.length && slice[i + 1].isLowSurrogate()) {
+                clean.append(ch).append(slice[i + 1])
+                startMap[cleanLen] = i
+                endMap[cleanLen] = i + 1
+                cleanLen++
+                startMap[cleanLen] = i + 1
+                endMap[cleanLen] = i + 2
+                cleanLen++
+                i += 2
+            } else {
+                clean.append(ch)
+                startMap[cleanLen] = i
+                endMap[cleanLen] = i + 1
+                cleanLen++
+                i++
+            }
+        }
+        val cleanFold = Fold(clean.toString())
+        val mapped = words.flatMap(cleanFold::ranges).minByOrNull { it.start } ?: return null
+        if (mapped.start >= cleanLen || mapped.end - 1 >= cleanLen || mapped.end <= mapped.start) return null
+        return Span(start + startMap[mapped.start], start + endMap[mapped.end - 1])
     }
 
     suspend fun backlinks(id: DocID): List<Found> {
@@ -103,7 +164,7 @@ internal class Lookup(private val sites: Sites) {
         const val BEFORE = 24
         const val MOST = 160
 
-        fun found(card: DocCard, block: IndexReader.Passage, range: Span): Found {
+        fun found(card: DocCard, block: IndexReader.Passage, range: Span, wordRange: Span? = null): Found {
             val text = block.text
             val marks = block.marks.sortedBy { it.start }
             var start = maxOf(0, (marks.firstOrNull()?.start ?: 0) - BEFORE)
@@ -115,7 +176,7 @@ internal class Lookup(private val sites: Sites) {
             val lead = if (start > 0) "…" else ""
             val snippet = lead + text.substring(start, end) + if (end < text.length) "…" else ""
             val shown = marks.filter { it.start >= start && it.end <= end }.map { it.shifted(lead.length - start) }
-            return Found(card, snippet.replace('\n', ' '), shown, range)
+            return Found(card, snippet.replace('\n', ' '), shown, range, wordRange)
         }
     }
 }

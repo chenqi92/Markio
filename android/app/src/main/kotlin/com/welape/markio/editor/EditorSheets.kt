@@ -42,6 +42,7 @@ import com.welape.markio.design.Voice
 import com.welape.markio.design.Words
 import com.welape.markio.design.digits
 import com.welape.markio.design.look
+import com.welape.markio.design.pointerHover
 import com.welape.markio.design.style
 import com.welape.markio.docs.Compared
 import com.welape.markio.docs.Empty
@@ -64,16 +65,30 @@ internal fun SidePane(editor: Editor, modifier: Modifier, retitle: (Int) -> Unit
 @Composable
 private fun SideList(editor: Editor, room: PaddingValues, isNarrow: Boolean, retitle: (Int) -> Unit, close: () -> Unit) {
     val model = editor.model
-    val links by produceState(emptyList<Found>(), editor, model.docs) { value = model.attempt { model.library.backlinks(editor.doc) } ?: value }
+    val links by produceState(emptyList<Found>(), editor.doc, model.docs) { value = model.attempt { model.library.backlinks(editor.doc) }.orEmpty() }
     val here = editor.headings.indexOfLast { it.range.start <= editor.caret.place }
     val size = if (isNarrow) 15.5f else 14.5f
+    val rowShape = RoundedCornerShape(minOf(look.skin.shape.radius, 7.dp))
     LazyColumn(contentPadding = room) {
+        if (editor.headings.isEmpty() && links.isEmpty()) {
+            item("空") {
+                Words("还没有标题", style(Voice.Ui, 14f, use = Use.Ink3), Modifier.padding(vertical = 18.dp))
+            }
+        }
         if (editor.headings.isNotEmpty()) item { SectionTitle("大纲", Modifier.padding(bottom = 6.dp)) }
         itemsIndexed(editor.headings) { at, heading ->
             val isHere = at == here && !isNarrow
             Words(
                 heading.text, style(Voice.Ui, size, if (heading.level == 1) 600 else 400, if (isHere) Use.WashInk else Use.Ink),
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(minOf(look.skin.shape.radius, 7.dp))).background(if (isHere) look[Use.Wash] else look[Use.Wash].copy(alpha = 0f)).combinedClickable(onLongClickLabel = "改标题", onLongClick = if (editor.isLocked) null else ({ retitle(at) })) { close(); model.leaving(); editor.reveal(Span.at(heading.range.start)) }
+                Modifier.fillMaxWidth()
+                    .clip(rowShape)
+                    .background(if (isHere) look[Use.Wash] else look[Use.Wash].copy(alpha = 0f))
+                    .then(if (isHere) Modifier else Modifier.pointerHover(look[Use.Wash].copy(alpha = 0.45f), rowShape))
+                    .combinedClickable(onLongClickLabel = "改标题", onLongClick = if (editor.isLocked) null else ({ retitle(at) })) {
+                        close()
+                        model.leaving()
+                        editor.revealHeading(heading)
+                    }
                     .padding(start = (14 * (heading.level - 1)).dp + if (isNarrow) 0.dp else 8.dp, end = 6.dp, top = if (isNarrow) 11.dp else 8.dp, bottom = if (isNarrow) 11.dp else 8.dp),
                 lines = 2,
             )

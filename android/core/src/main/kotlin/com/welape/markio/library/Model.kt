@@ -184,7 +184,11 @@ data class Found(
     val marks: List<Span>,
     /** 这一段在原文的哪里，跳过去用。只有题目对得上时没有。 */
     val range: Span?,
-)
+    /** 命中的具体词在原文里的精确 UTF-16 范围，跳过去闪亮这一处词而不是整段。 */
+    val wordRange: Span? = null,
+) {
+    val jumpRange: Span? get() = wordRange ?: range
+}
 
 data class TagCount(val name: String, val count: Int)
 

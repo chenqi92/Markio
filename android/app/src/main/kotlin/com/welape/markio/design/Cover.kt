@@ -47,47 +47,64 @@ fun Cover(book: Book, modifier: Modifier = Modifier) {
             .shadow(6.dp, RoundedCornerShape(now.skin.shape.radius.coerceAtMost(6.dp)), clip = false, ambientColor = SHADE, spotColor = SHADE)
             .clipToBounds()
             .drawBehind { scale(size.width / CoverArt.WIDTH, size.height / CoverArt.HEIGHT, Offset.Zero) { drawCover(marks, color, now) } },
-    ) { CoverTitle(book, color, maxWidth / 100) }
+    ) { CoverTitle(book, marks, color, maxWidth / 100) }
 }
 
 private val SHADE = Color.Black.copy(alpha = 0.5f)
 
-/** 书名印在哪里、多大，跟着封面的画法走。`unit` 是封面宽度的百分之一。 */
+private fun readableTitleColor(marks: List<CoverArt.Mark>, color: Color, now: Look, px: Double, py: Double, prefersPaper: Boolean): Color {
+    val specs = marks.map(CoverArt.Mark::toSpec)
+    val c = com.welape.markio.library.CoverContrast.RGB(color.red.toDouble(), color.green.toDouble(), color.blue.toDouble())
+    val paperC = now[Use.CoverPaper].let { com.welape.markio.library.CoverContrast.RGB(it.red.toDouble(), it.green.toDouble(), it.blue.toDouble()) }
+    val inkC = now[Use.CoverInk].let { com.welape.markio.library.CoverContrast.RGB(it.red.toDouble(), it.green.toDouble(), it.blue.toDouble()) }
+    val lampC = now[Use.Lamp].let { com.welape.markio.library.CoverContrast.RGB(it.red.toDouble(), it.green.toDouble(), it.blue.toDouble()) }
+    val pageC = now[Use.Page].let { com.welape.markio.library.CoverContrast.RGB(it.red.toDouble(), it.green.toDouble(), it.blue.toDouble()) }
+    val bg = com.welape.markio.library.CoverContrast.ground(specs, px, py, c, paperC, inkC, lampC, pageC)
+    val fg = com.welape.markio.library.CoverContrast.readable(
+        ground = bg,
+        preferred = if (prefersPaper) paperC else inkC,
+        fallback = if (prefersPaper) inkC else paperC,
+    )
+    return Color(fg.r.toFloat(), fg.g.toFloat(), fg.b.toFloat(), 1f)
+}
+
+/** 书名印在哪里、多大，跟着封面的画法走；字色按矢量底色保证对比度 >= 4.5，不看主题名。`unit` 是封面宽度的百分之一。 */
 @Composable
-private fun BoxScope.CoverTitle(book: Book, color: Color, unit: Dp) {
+private fun BoxScope.CoverTitle(book: Book, marks: List<CoverArt.Mark>, color: Color, unit: Dp) {
     val now = look
-    val ink = now[Use.CoverInk]
-    val paper = now[Use.CoverPaper]
-    when (now.skin.slots.cover) {
+    val style = now.skin.slots.cover
+    val spot = com.welape.markio.library.CoverContrast.titleSpot(style)
+    val titleOn = remember(now, book.color, style) { readableTitleColor(marks, color, now, spot.x, spot.y, spot.prefersPaper) }
+    when (style) {
         // 每个字一格，不管哪种字体都不会撑出书签。
         "thread" -> {
             val letters = book.name.take(8)
             val size = minOf(12.5f, 78 / (letters.length * 1.18f))
             Box(Modifier.offset(unit * 8.67f, unit * 8.67f).size(unit * 22.67f, unit * 89.33f), Alignment.Center) {
-                Column { for (letter in letters) Box(Modifier.size(unit * 22.67f, unit * size * 1.18f), Alignment.Center) { Print("$letter", unit, size, 600, ink) } }
+                Column { for (letter in letters) Box(Modifier.size(unit * 22.67f, unit * size * 1.18f), Alignment.Center) { Print("$letter", unit, size, 600, titleOn) } }
             }
         }
         "exercise" -> Row(Modifier.offset(unit * 15, unit * 38.67f)) {
-            for (letter in book.name.take(5)) Box(Modifier.size(unit * 14.27f, unit * 16.67f), Alignment.Center) { Print("$letter", unit, 12f, 400, ink) }
+            for (letter in book.name.take(5)) Box(Modifier.size(unit * 14.27f, unit * 16.67f), Alignment.Center) { Print("$letter", unit, 12f, 400, titleOn) }
         }
-        "glaze" -> Print(book.name, unit, 11f, 500, ink, Modifier.align(Alignment.BottomCenter).padding(unit * 4, 0.dp, unit * 4, unit * 9.4f), spacing = 0.06f)
-        "photogram" -> Print(book.name, unit, 10.5f, 500, paper, Modifier.align(Alignment.BottomStart).padding(unit * 7, 0.dp, unit * 7, unit * 3.6f), spacing = 0.06f)
+        "glaze" -> Print(book.name, unit, 11f, 500, titleOn, Modifier.align(Alignment.BottomCenter).padding(unit * 4, 0.dp, unit * 4, unit * 9.4f), spacing = 0.06f)
+        "photogram" -> Print(book.name, unit, 10.5f, 500, titleOn, Modifier.align(Alignment.BottomStart).padding(unit * 7, 0.dp, unit * 7, unit * 3.6f), spacing = 0.06f)
         "plate" -> {
-            val on = if (color.luminance() > 0.18f) ink else paper
-            Print("%03d".format(book.count), unit, 9.3f, 500, on, Modifier.offset(unit * 11.3f, unit * 16.5f), Voice.Mono)
-            Print(book.name, unit, 13.5f, 650, on, Modifier.align(Alignment.BottomStart).padding(unit * 11.5f, 0.dp, unit * 8, unit * 14))
+            val countOn = remember(now, book.color, style) { readableTitleColor(marks, color, now, 30.0, 30.0, prefersPaper = false) }
+            Print("%03d".format(book.count), unit, 9.3f, 500, countOn, Modifier.offset(unit * 11.3f, unit * 16.5f), Voice.Mono)
+            Print(book.name, unit, 13.5f, 650, titleOn, Modifier.align(Alignment.BottomStart).padding(unit * 11.5f, 0.dp, unit * 8, unit * 14))
         }
         "cloth" -> {
             val size = if (book.name.length > 8) 14f else 19f
-            Print(book.lines(74.0 / size), unit, size, 800, paper, Modifier.padding(unit * 16, unit * 13, unit * 8, 0.dp), lines = 3)
+            Print(book.lines(74.0 / size), unit, size, 800, titleOn, Modifier.padding(unit * 16, unit * 13, unit * 8, 0.dp), lines = 3)
         }
         "block" -> {
-            Print(book.glyph, unit, 52f, 800, ink, Modifier.offset(unit * 9, unit * 6))
-            Print(book.name, unit, 15f, 700, ink, Modifier.align(Alignment.BottomStart).padding(unit * 11, 0.dp, unit * 8, unit * 10))
+            Print(book.glyph, unit, 52f, 800, titleOn, Modifier.offset(unit * 9, unit * 6))
+            Print(book.name, unit, 15f, 700, titleOn, Modifier.align(Alignment.BottomStart).padding(unit * 11, 0.dp, unit * 8, unit * 10))
         }
         else -> {
             Print(book.glyph, unit, 50f, 800, color, Modifier.offset(unit * 12, unit * 15))
-            Print(book.name, unit, 11.5f, 600, ink, Modifier.align(Alignment.BottomStart).padding(unit * 13, 0.dp, unit * 10, unit * 12))
+            Print(book.name, unit, 11.5f, 600, titleOn, Modifier.align(Alignment.BottomStart).padding(unit * 13, 0.dp, unit * 10, unit * 12))
         }
     }
 }

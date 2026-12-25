@@ -168,7 +168,30 @@ class AppModel(val library: Library, private val memory: Memory, private val sco
     var found by mutableStateOf<List<Found>?>(null)
 
     /** 正打开的一篇。 */
-    var doc by mutableStateOf<DocID?>(null)
+    private var openDoc by mutableStateOf<DocID?>(null)
+    var doc: DocID?
+        get() = openDoc
+        set(new) {
+            if (new != openDoc) showsPhoneOutline = false
+            openDoc = new
+        }
+
+    /** 宽屏下大纲跟窗口走，换篇不合上。 */
+    private var outlineShown by mutableStateOf(memory.showsOutline)
+    var showsOutline: Boolean
+        get() = outlineShown
+        set(new) {
+            outlineShown = new
+            memory.showsOutline = new
+            if (new && isDesk && aide.isOpen) aide.put(false)
+        }
+
+    /** 手机上大纲是半屏弹层，换篇时收起。 */
+    var showsPhoneOutline by mutableStateOf(false)
+
+    fun toggleOutline(isNarrow: Boolean) {
+        if (isNarrow) showsPhoneOutline = !showsPhoneOutline else showsOutline = !showsOutline
+    }
 
     /** 打开以后翻到哪里。正开着的就是那一篇，也翻过去。 */
     var spot by mutableStateOf<Spot?>(null)
@@ -531,7 +554,7 @@ class AppModel(val library: Library, private val memory: Memory, private val sco
     }
 
     /** 搜到、引用到的那几个字。 */
-    fun show(found: Found) = show(found.card.id, found.range?.let(Spot::Words))
+    fun show(found: Found) = show(found.card.id, found.jumpRange?.let { Spot.Words(it, isLit = true) })
 
     /** 接着写没存进去的那一篇。原来的打不开了，资料库会照样另写一篇，字都在。 */
     fun resume(one: Rescue) {
@@ -639,6 +662,9 @@ interface Memory {
 
     /** 专注：别的几段画淡，写着的那一行停在差不多高的地方。 */
     var isFocusing: Boolean
+
+    /** 宽屏下是否常驻显示大纲。 */
+    var showsOutline: Boolean
 }
 
 enum class Shade(val title: String) { Auto("跟随系统"), Light("白天"), Dark("夜里") }

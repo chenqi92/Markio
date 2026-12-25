@@ -16,14 +16,25 @@ import org.json.JSONObject
 class CoverArt(text: String) {
     /** 解开了的一笔，画很多次只解一次。 */
     class Mark(data: JSONObject) {
-        val path = marks(data.getString("d")).apply { if (data.optBoolean("evenOdd")) fillType = PathFillType.EvenOdd }
-        val clip = data.optString("clip").takeIf { it.isNotEmpty() }?.let(::marks)
+        val rawD: String = data.getString("d")
+        val rawClip: String? = data.optString("clip").takeIf { it.isNotEmpty() }
+        val evenOdd: Boolean = data.optBoolean("evenOdd")
+        val path = marks(rawD).apply { if (evenOdd) fillType = PathFillType.EvenOdd }
+        val clip = rawClip?.let(::marks)
         val fill = data.optString("fill").takeIf { it.isNotEmpty() }
         val fillAlpha = data.optDouble("fillAlpha", 1.0).toFloat()
         val stroke = data.optString("stroke").takeIf { it.isNotEmpty() }
         val strokeAlpha = data.optDouble("strokeAlpha", 1.0).toFloat()
         val width = data.optDouble("width", 1.0).toFloat()
         val isRound = data.optBoolean("round")
+
+        fun toSpec() = com.welape.markio.library.CoverContrast.MarkSpec(
+            d = rawD,
+            fill = fill,
+            fillAlpha = fillAlpha.toDouble(),
+            evenOdd = evenOdd,
+            clip = rawClip,
+        )
     }
 
     private val styles = JSONObject(text).getJSONObject("styles")

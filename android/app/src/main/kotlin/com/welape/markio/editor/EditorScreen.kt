@@ -5,10 +5,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -51,6 +47,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import com.welape.markio.aide.TaskCard
 import com.welape.markio.design.Backdrop
 import com.welape.markio.design.Glyph
+import com.welape.markio.design.Motion
 import com.welape.markio.design.Use
 import com.welape.markio.design.behindGlass
 import com.welape.markio.design.look
@@ -203,14 +200,12 @@ private fun EditorBody(editor: Editor, back: (() -> Unit)?) = BoxWithConstraints
     var asking by remember { mutableIntStateOf(0) }
     val finding = editor.finding
     val covered = with(density) { (top + BAR).roundToPx() + (if (finding.isShown) finder else 0) to (bottom + if (editor.isActive) 68.dp else 0.dp).roundToPx() }
-    // 右边只有一栏，大纲开了，问的那一栏就让开。
-    LaunchedEffect(editor.showsSide) { if (editor.showsSide && model.isDesk && model.aide.isOpen) model.aide.put(false) }
     // 卡片浮上来，正改着的那一段还要看得见。
     val doing = editor.doing
     LaunchedEffect(doing) { if (doing != null) { delay(120); editor.bring(doing.place) } }
     // 卡片再长也留一半给正文。
     val most = ((maxHeight - top - bottom) * 0.5f).coerceIn(180.dp, 420.dp)
-    val hasSide = !isNarrow && editor.showsSide
+    val hasSide = !isNarrow && model.showsOutline
     Box(Modifier.fillMaxSize().padding(end = if (hasSide) SIDE else 0.dp)) {
         Box(Modifier.fillMaxSize().behindGlass(backdrop).background(now[Use.Page])) {
             Sides(editor, covered, if (editor.titles.offer == null && doing == null) 0 else asking, model.sight.zoom, model.sight.isWrapped, model.sight.showsBlanks, ::take)
@@ -232,7 +227,7 @@ private fun EditorBody(editor: Editor, back: (() -> Unit)?) = BoxWithConstraints
                     }
                     val unsaved = if (editor.isUnsaved && state == null) Action(Glyph.Check, "存", true, Use.Accent) { model.finish(editor::save) } else null
                     val ask = if (model.aide.isReady) Action(Glyph.Chat, "问", true, if (model.isDesk && model.aide.isOpen) Use.Accent else Use.BarInk) { model.aide.put(!model.aide.isOpen) } else null
-                    GlassButtons(backdrop, Modifier, *listOfNotNull(state, unsaved, ask, Action(Glyph.Outline, "大纲和链接") { editor.showsSide = !editor.showsSide }, Action(Glyph.More, "更多") { isMenu = true }).toTypedArray())
+                    GlassButtons(backdrop, Modifier, *listOfNotNull(state, unsaved, ask, Action(Glyph.Outline, "大纲和链接") { model.toggleOutline(isNarrow) }, Action(Glyph.More, "更多") { isMenu = true }).toTypedArray())
                     StateMenu(editor, isState && state != null) { isState = false }
                     EditorMenu(editor, isMenu, isNarrow, { isMenu = false }, ::pick, { cover = Cover.Ink(null) }, { cover = Cover.History }, { cover = Cover.Rename }) { cover = Cover.Line }
                 }
@@ -247,7 +242,7 @@ private fun EditorBody(editor: Editor, back: (() -> Unit)?) = BoxWithConstraints
     }
 
     val close = { cover = null }
-    if (isNarrow && editor.showsSide) SideSheet(editor, { editor.showsSide = false; cover = Cover.Retitle(it) }) { editor.showsSide = false }
+    if (isNarrow && model.showsPhoneOutline) SideSheet(editor, { model.showsPhoneOutline = false; cover = Cover.Retitle(it) }) { model.showsPhoneOutline = false }
     when (val open = cover) {
         null -> Unit
         Cover.History -> HistorySheet(editor, close)
@@ -273,7 +268,7 @@ private fun WritingBars(editor: Editor, backdrop: Backdrop, isNarrow: Boolean, m
         val doing = editor.doing
         if (doing != null) Box(Modifier.onSizeChanged { asking(it.height) }.padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = if (editor.isActive) 0.dp else 8.dp)) { TaskCard(doing, most) }
         else editor.titles.offer?.let { offer -> Box(Modifier.onSizeChanged { asking(it.height) }.padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = if (editor.isActive) 0.dp else 8.dp)) { TitleOffer(offer, { follow(offer) }, editor.titles::forget) } }
-        AnimatedVisibility(editor.isActive, enter = slideInVertically { it } + fadeIn(), exit = slideOutVertically { it } + fadeOut()) {
+        AnimatedVisibility(editor.isActive, enter = Motion.enterVertical(), exit = Motion.exitVertical()) {
             Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), Arrangement.spacedBy(6.dp)) {
                 if (isNarrow) OfferStrip(editor.choosing, backdrop)
                 FormatBar(editor, backdrop, pick, ink, line)

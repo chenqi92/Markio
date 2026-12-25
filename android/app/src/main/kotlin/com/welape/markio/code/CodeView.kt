@@ -84,6 +84,14 @@ class CodeView(context: Context, val editor: Editor) : View(context) {
     private var inks = emptyList<Ink>()
     internal var hits = emptyList<Span>(); private set
     internal var hit = -1; private set
+    internal var flashRange: Span? = null; private set
+    internal var flashAlpha = 0f; private set
+
+    fun setFlash(range: Span?, alpha: Float) {
+        flashRange = range
+        flashAlpha = alpha.coerceIn(0f, 1f)
+        invalidate()
+    }
 
     init {
         isFocusable = true

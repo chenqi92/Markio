@@ -121,7 +121,7 @@ fun FilesScreen(model: AppModel, folder: Where?) {
             }
         }
         // 起名的那一行也许在屏幕外面。
-        LaunchedEffect(isNaming) { if (isNaming) list.animateScrollToItem(if (recents.isEmpty()) 0 else recents.size + 2) }
+        LaunchedEffect(isNaming) { if (isNaming) com.welape.markio.design.Motion.scrollList(list, if (recents.isEmpty()) 0 else recents.size + 2) }
     }
 }
 

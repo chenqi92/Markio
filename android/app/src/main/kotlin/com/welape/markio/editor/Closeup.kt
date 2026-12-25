@@ -5,8 +5,6 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.RectF
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.core.animate
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -47,6 +45,11 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.onSizeChanged
@@ -66,6 +69,7 @@ import androidx.compose.ui.unit.toSize
 import androidx.core.graphics.withSave
 import com.welape.markio.design.Glyph
 import com.welape.markio.design.Look
+import com.welape.markio.design.Motion
 import com.welape.markio.design.Use
 import com.welape.markio.design.behindGlass
 import com.welape.markio.design.look
@@ -235,7 +239,7 @@ internal fun Closeup(exhibit: Exhibit, room: PaddingValues) {
             }
             .pointerInput(stand) {
                 detectTapGestures(onDoubleTap = { at ->
-                    turning = scope.launch { animate(stand.zoom, if (stand.isWhole) stand.large else 0f, animationSpec = tween(220)) { zoom, _ -> stand.turn(zoom, at) } }
+                    turning = scope.launch { Motion.animateFloat(stand.zoom, if (stand.isWhole) stand.large else 0f, Motion.QUICK_MS) { zoom -> stand.turn(zoom, at) } }
                 })
             }
             .pointerInput(stand) {
@@ -268,28 +272,67 @@ internal fun Closeup(exhibit: Exhibit, room: PaddingValues) {
     )
 }
 
-/** 在正文里点开的一张，盖住整个窗口。收起来，光标、键盘和看到的地方都还是原来那样。`place` 是它的原文从第几个字开始。 */
+/** 在正文里点开的一张，盖住整个窗口；多张图支持左右方向键切换。收起来，光标、键盘和看到的地方都还是原来那样。 */
 @Composable
-internal fun CloseupPage(editor: Editor, exhibit: Exhibit, place: Int, close: () -> Unit) {
+internal fun CloseupPage(editor: Editor, initialExhibit: Exhibit, initialPlace: Int, close: () -> Unit) {
     val now = look
     val keys = LocalSoftwareKeyboardController.current
     val focus = remember { FocusRequester() }
     val isTyping = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     // 键盘要让开，外接的键盘也不能还往底下的正文里打字。
     val back = remember { editor.stepAway(isTyping) }
+    val items = remember(editor, initialExhibit, initialPlace) {
+        val all = editor.pictureExhibits()
+        if (all.any { it.second == initialPlace }) all else listOf(initialExhibit to initialPlace)
+    }
+    var index by remember(items) {
+        mutableStateOf(items.indexOfFirst { it.second == initialPlace }.coerceAtLeast(0))
+    }
+    val (exhibit, place) = items.getOrElse(index) { initialExhibit to initialPlace }
+    fun step(delta: Int): Boolean {
+        val next = index + delta
+        if (next !in items.indices) return false
+        index = next
+        return true
+    }
     LaunchedEffect(Unit) { focus.requestFocus(); keys?.hide() }
     val leave = { close(); back() }
     BackHandler(onBack = leave)
     val safe = WindowInsets.safeDrawing.asPaddingValues()
     val way = LocalLayoutDirection.current
     val backdrop = rememberBackdrop()
-    Box(Modifier.fillMaxSize().background(now[Use.Page]).focusRequester(focus).focusable().semantics { paneTitle = exhibit.label }) {
+    Box(
+        Modifier.fillMaxSize()
+            .background(now[Use.Page])
+            .focusRequester(focus)
+            .focusable()
+            .onKeyEvent { ev ->
+                if (ev.type != KeyEventType.KeyDown) false
+                else when (ev.key) {
+                    Key.DirectionLeft -> step(-1)
+                    Key.DirectionRight -> step(1)
+                    Key.Escape -> { leave(); true }
+                    else -> false
+                }
+            }
+            .semantics { paneTitle = exhibit.label },
+    ) {
         Box(Modifier.fillMaxSize().behindGlass(backdrop).background(now[Use.Page])) {
             Closeup(exhibit, PaddingValues(safe.calculateLeftPadding(way), safe.calculateTopPadding() + BAR, safe.calculateRightPadding(way), safe.calculateBottomPadding()))
         }
         Row(Modifier.fillMaxWidth().padding(top = safe.calculateTopPadding()).height(BAR).padding(horizontal = 16.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
             GlassButtons(backdrop, Modifier, Action(Glyph.Close, "关上", leave))
-            if (!editor.isLocked) GlassButtons(backdrop, Modifier, Action(Glyph.Edit, "改原文") { close(); editor.enter(place) })
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (items.size > 1) {
+                    GlassButtons(
+                        backdrop,
+                        Modifier,
+                        Action(Glyph.Back, "上一张", index > 0) { step(-1) },
+                        Action(Glyph.Next, "下一张", index < items.lastIndex) { step(1) },
+                    )
+                }
+                if (!editor.isLocked) GlassButtons(backdrop, Modifier, Action(Glyph.Edit, "改原文") { close(); editor.enter(place) })
+            }
         }
     }
 }

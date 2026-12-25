@@ -88,16 +88,20 @@ fun PlaceChoices(model: AppModel, place: Place, close: () -> Unit) {
     }
     status?.trouble?.let { Line(it, Use.Need) }
     val now = status?.steps?.let { "正在同步，$it" } ?: listOfNotNull(
-        status?.lastSynced?.let { "上次同步：${it.short()}" }, if (unsent > 0) "还有 $unsent 个没传" else null,
+        status?.lastSynced?.let { "上次同步：${it.short()}" },
+        if (unsent > 0) "还有 $unsent 个没传" else null,
+        if ((status?.later ?: 0) > 0) "还有 ${status!!.later} 个附件没取" else null,
     ).joinToString("\n")
     if (now.isNotEmpty()) Line(now, Use.Ink2)
     Choice("现在同步", Glyph.Sync) { close(); model.run { model.library.refresh(place.id) } }
+    if (place.origin.isRemote) {
+        Choice("同步设置与记录…", Glyph.Filter) { close(); model.placing = PlaceTask.Settings(place) }
+    }
     val isMoving = place.id in model.moving
     when {
         place.origin == Place.Origin.Own -> if (!isMoving) Choice("搬到手机的文件夹里…", Glyph.Move) { close(); model.placing = PlaceTask.Rehome(place) }
         place.origin is Place.Origin.Folder -> Choice("重新选文件夹…", Glyph.Folder) { close(); model.placing = PlaceTask.Mend(place) }
-        // 仓库和网盘的连接页还没有。
-        place.origin.takesGrant -> Unit
+        place.origin.takesGrant -> Choice("改文件夹或重新登录…", Glyph.Settings) { close(); model.placing = PlaceTask.Mend(place) }
         else -> Choice("改地址和密码…", Glyph.Settings) { close(); model.placing = PlaceTask.Mend(place) }
     }
     Choice("改名", Glyph.Edit) { close(); model.placing = PlaceTask.Rename(place) }

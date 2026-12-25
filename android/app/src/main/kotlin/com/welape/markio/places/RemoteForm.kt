@@ -1,8 +1,15 @@
 package com.welape.markio.places
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.net.Uri
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -10,17 +17,22 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -41,86 +53,518 @@ import com.welape.markio.design.Voice
 import com.welape.markio.design.Words
 import com.welape.markio.design.look
 import com.welape.markio.design.style
+import com.welape.markio.library.CertificateQuestion
+import com.welape.markio.library.CloudFolder
+import com.welape.markio.library.DavKind
+import com.welape.markio.library.GitHost
+import com.welape.markio.library.GitRepo
+import com.welape.markio.library.Likeness
 import com.welape.markio.library.LocalNetwork
 import com.welape.markio.library.Place
+import com.welape.markio.library.PlaceID
 import com.welape.markio.library.Trouble
+import com.welape.markio.library.signin.DeviceCode
+import com.welape.markio.library.signin.Grant
+import com.welape.markio.library.signin.Service
+import com.welape.markio.library.signin.Services
 import com.welape.markio.model.AppModel
+import com.welape.markio.platform.browse
 import com.welape.markio.platform.openAppSettings
 import com.welape.markio.platform.rememberLocalAccess
+import com.welape.markio.platform.signIn
 import java.net.URI
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
-/** 连一个 WebDAV 或者 S3。连得上才加进来，连不上就说清楚差在哪里。 */
+/** 统一连接页与改地址/重新登录页：一排图标加名字，支持 Git / OneDrive / Dropbox / WebDAV / S3，自签证书核对与分层挑文件夹。 */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun RemoteSheet(model: AppModel, initialKind: PlaceKind, old: Place? = null, close: () -> Unit) =
+    ModalBottomSheet(close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        RemoteForm(model, initialKind, old, close)
+    }
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RemoteSheet(model: AppModel, isS3: Boolean, old: Place? = null, close: () -> Unit) =
-    ModalBottomSheet(close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) { RemoteForm(model, isS3, old, close) }
+    RemoteSheet(model, if (isS3) PlaceKind.S3 else PlaceKind.WebDAV, old, close)
 
-/** `old` 是给连着的那一处改地址、换密码，原来填的都摆上，只有密码空着。 */
 @Composable
-fun RemoteForm(model: AppModel, isS3: Boolean, old: Place? = null, close: () -> Unit) {
+fun RemoteForm(model: AppModel, isS3: Boolean, old: Place? = null, close: () -> Unit) =
+    RemoteForm(model, if (isS3) PlaceKind.S3 else PlaceKind.WebDAV, old, close)
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun RemoteForm(model: AppModel, initialKind: PlaceKind, old: Place? = null, close: () -> Unit) {
     val dav = old?.origin as? Place.Origin.WebDAV
     val s3 = old?.origin as? Place.Origin.S3
+    val git = old?.origin as? Place.Origin.Git
+    val one = old?.origin as? Place.Origin.OneDrive
+    val box = old?.origin as? Place.Origin.Dropbox
+
+    var kind by remember { mutableStateOf(old?.let { PlaceKind.of(it.origin) } ?: initialKind) }
     var name by remember { mutableStateOf("") }
+
+    // Git
+    var gitAddress by remember { mutableStateOf(git?.address.orEmpty()) }
+    var gitBranch by remember { mutableStateOf(git?.branch.orEmpty()) }
+    var gitFolder by remember { mutableStateOf(git?.folder.orEmpty()) }
+    var gitAuthor by remember { mutableStateOf(git?.author.orEmpty()) }
+    var gitMail by remember { mutableStateOf(git?.mail.orEmpty()) }
+    var usesGitToken by remember { mutableStateOf(git != null && GitHost.of(git.address)?.login == null) }
+    var surveyedRepo by remember { mutableStateOf<GitRepo?>(null) }
+
+    // OneDrive / Dropbox / OAuth
+    var isChina by remember { mutableStateOf(one?.isChina == true) }
+    var customApp by remember { mutableStateOf("") }
+    var grantSecret by remember { mutableStateOf("") }
+    var deviceCode by remember { mutableStateOf<DeviceCode?>(null) }
+    var cloudOrigin by remember { mutableStateOf<Place.Origin?>(one ?: box) }
+    var cloudFolderLabel by remember { mutableStateOf(one?.path ?: box?.path.orEmpty()) }
+
+    // WebDAV / S3
+    var davKind by remember { mutableStateOf(DavKind.all.last()) }
     var address by remember { mutableStateOf(plain(dav?.address ?: s3?.endpoint.orEmpty())) }
-    var user by remember { mutableStateOf(dav?.user ?: s3?.keyID.orEmpty()) }
+    var user by remember { mutableStateOf(dav?.user ?: s3?.keyID ?: git?.user.orEmpty()) }
     var secret by remember { mutableStateOf("") }
     var region by remember { mutableStateOf(s3?.region ?: "us-east-1") }
     var bucket by remember { mutableStateOf(s3?.bucket.orEmpty()) }
     var prefix by remember { mutableStateOf(s3?.prefix.orEmpty()) }
+
+    // 挑文件夹、证书、换地址对比
+    var browsingRoot by remember { mutableStateOf<Place.Origin?>(null) }
+    var certificate by remember { mutableStateOf<CertificateQuestion?>(null) }
+    var retryAfterTrust by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var doubtful by remember { mutableStateOf<Triple<Place.Origin, String, Likeness>?>(null) }
+
     var trouble by remember { mutableStateOf<String?>(null) }
-    // 存着的那个还能用。已经知道不对的，就得重新填。
-    val keepsSecret = old != null && model.status[old.id]?.kind != Trouble.Code.BadCredentials
+    val keepsSecret = old != null && PlaceKind.of(old.origin) == kind && model.status[old.id]?.kind != Trouble.Code.BadCredentials
     val context = LocalContext.current
     val access = rememberLocalAccess()
     var isBarred by remember { mutableStateOf(false) }
     var trying by remember { mutableStateOf<Job?>(null) }
     val scope = rememberCoroutineScope()
 
-    val url = remember(address) { link(address) }
-    val isReady = url != null && user.isNotBlank() && (keepsSecret || secret.isNotEmpty()) && (!isS3 || bucket.isNotBlank())
-    val isFree = trying == null
-    Column(Modifier.imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 28.dp), Arrangement.spacedBy(10.dp)) {
-        Words(old?.name ?: if (isS3) "S3" else "WebDAV", style(Voice.Heading, 20f, look.skin.type.headingWeight, Use.Heading), Modifier.padding(bottom = 4.dp))
-        if (old == null) Entry("名字", name, isFree, KeyboardType.Text) { name = it }
-        Entry(if (isS3) "服务地址" else "地址，如 https://nas.local/dav/笔记", address, isFree, KeyboardType.Uri) { address = it }
-        if (isS3) {
-            Entry("桶", bucket, isFree) { bucket = it }
-            Entry("文件夹（可不填）", prefix, isFree) { prefix = it }
-            Entry("区域", region, isFree) { region = it }
+    fun acceptGrant(grant: Grant) {
+        grantSecret = grant.secret
+        when (grant.serviceId) {
+            "onedrive" -> { kind = PlaceKind.OneDrive; isChina = false }
+            "onedrive-cn" -> { kind = PlaceKind.OneDrive; isChina = true }
+            "dropbox" -> kind = PlaceKind.Dropbox
+            "github", "gitlab" -> kind = PlaceKind.Git
         }
-        Entry(if (isS3) "Access Key" else "用户名", user, isFree) { user = it }
-        Entry((if (isS3) "Secret Key" else "密码") + if (keepsSecret) "（空着就不改）" else "", secret, isFree, KeyboardType.Password) { secret = it }
-        if (url?.scheme == "http") Notice(Glyph.Unlocked, "这个地址没有加密，密码会被同一网络里的人看到", Use.Need)
+    }
+
+    // 恢复浏览器跳转或进程回收后的登录凭证 / 设备码等待
+    LaunchedEffect(Unit) {
+        val pendingGrant = model.grant ?: model.library.freshGrant()
+        if (pendingGrant != null) {
+            model.grant = null
+            acceptGrant(pendingGrant)
+        } else {
+            val waiting = model.library.waitingCode()
+            if (waiting != null) {
+                deviceCode = waiting
+                trying = scope.launch {
+                    try {
+                        val got = model.library.signIn(waiting)
+                        acceptGrant(got)
+                    } catch (_: CancellationException) {
+                    } catch (err: Exception) {
+                        trouble = err.message
+                    } finally {
+                        deviceCode = null
+                        trying = null
+                    }
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(model.grant) {
+        val arrived = model.grant ?: return@LaunchedEffect
+        model.grant = null
+        acceptGrant(arrived)
+    }
+
+    val detectedGitHost = remember(gitAddress) { GitHost.of(gitAddress) }
+    val gitService = if (!usesGitToken) detectedGitHost?.login else null
+    val driveService = when (kind) {
+        PlaceKind.OneDrive -> if (isChina) Services.china else Services.find("onedrive")
+        PlaceKind.Dropbox -> Services.find("dropbox")
+        else -> null
+    }
+
+    val activeSecret: String = when (kind) {
+        PlaceKind.OneDrive, PlaceKind.Dropbox -> grantSecret
+        PlaceKind.Git -> if (gitService != null) grantSecret else secret
+        else -> secret
+    }
+
+    val resolvedWebDavString: String? = remember(davKind, address, user) {
+        if (davKind.id == "other") link(address)?.toString()
+        else runCatching { davKind.address(address, user) }.getOrNull()
+    }
+    val s3Uri: URI? = remember(address) { link(address) }
+
+    val currentOrigin: Place.Origin? = when (kind) {
+        PlaceKind.Git -> if (detectedGitHost == null) null else Place.Origin.Git(
+            address = surveyedRepo?.origin?.address ?: gitAddress.trim(),
+            branch = gitBranch.trim(),
+            folder = gitFolder.trim().trim('/'),
+            user = user.trim(),
+            author = gitAuthor.trim(),
+            mail = gitMail.trim(),
+        )
+        PlaceKind.OneDrive -> cloudOrigin ?: Place.Origin.OneDrive(isChina = isChina)
+        PlaceKind.Dropbox -> cloudOrigin ?: Place.Origin.Dropbox()
+        PlaceKind.WebDAV -> if (resolvedWebDavString != null && user.isNotBlank()) Place.Origin.WebDAV(resolvedWebDavString, user.trim()) else null
+        PlaceKind.S3 -> if (s3Uri != null && user.isNotBlank() && bucket.isNotBlank()) Place.Origin.S3("$s3Uri", region.trim(), bucket.trim(), prefix.trim(), user.trim()) else null
+        PlaceKind.Folder -> null
+    }
+
+    val isReady = currentOrigin != null &&
+        (keepsSecret || activeSecret.isNotEmpty()) &&
+        !(kind == PlaceKind.Git && gitService == null && detectedGitHost?.needsUser == true && user.isBlank())
+    val isFree = trying == null && deviceCode == null
+
+    val isPlainHttp = when (kind) {
+        PlaceKind.WebDAV -> resolvedWebDavString?.startsWith("http://", ignoreCase = true) == true
+        PlaceKind.S3 -> s3Uri?.scheme == "http"
+        PlaceKind.Git -> gitAddress.trim().startsWith("http://", ignoreCase = true)
+        else -> false
+    }
+
+    fun startOAuth(service: Service) {
+        trouble = null
+        val appArg = if (service.app.isEmpty()) customApp.trim() else service.app
+        trying = scope.launch {
+            try {
+                if (service.authorize == null && service.device != null) {
+                    val code = model.library.askCode(service, appArg)
+                    deviceCode = code
+                    val got = model.library.signIn(code)
+                    deviceCode = null
+                    acceptGrant(got)
+                } else {
+                    model.signIn(service, appArg, context)
+                }
+            } catch (stop: CancellationException) {
+                throw stop
+            } catch (err: Exception) {
+                deviceCode = null
+                trouble = err.message ?: "登录没成"
+            } finally {
+                trying = null
+            }
+        }
+    }
+
+    fun surveyGit() {
+        if (activeSecret.isEmpty()) {
+            trouble = "请先登录或填令牌"
+            return
+        }
+        trouble = null
+        val repoOrigin = Place.Origin.Git(gitAddress.trim(), gitBranch.trim(), gitFolder.trim(), user.trim(), gitAuthor.trim(), gitMail.trim())
+        trying = scope.launch {
+            try {
+                val got = model.library.survey(repoOrigin, activeSecret)
+                surveyedRepo = got
+                if (gitBranch.isEmpty()) gitBranch = got.origin.branch
+            } catch (stop: CancellationException) {
+                throw stop
+            } catch (t: Trouble) {
+                if (t.code == Trouble.Code.Untrusted && t.certificate != null) {
+                    retryAfterTrust = ::surveyGit
+                    certificate = t.certificate
+                } else {
+                    trouble = t.message
+                }
+            } catch (err: Exception) {
+                trouble = err.message ?: "没能读取仓库"
+            } finally {
+                trying = null
+            }
+        }
+    }
+
+    fun runConnect(confirmedSame: Boolean? = null) {
+        if (kind == PlaceKind.WebDAV && davKind.id != "other") {
+            try {
+                davKind.address(address, user)
+            } catch (err: Exception) {
+                trouble = err.message
+                return
+            }
+        }
+        val origin = currentOrigin ?: return
+        trouble = null
+        trying = scope.launch {
+            try {
+                val checkTarget = when (origin) {
+                    is Place.Origin.WebDAV -> origin.address
+                    is Place.Origin.S3 -> origin.endpoint
+                    is Place.Origin.Git -> origin.address
+                    else -> null
+                }
+                if (checkTarget != null) {
+                    isBarred = !access(checkTarget)
+                    if (isBarred) {
+                        trouble = LocalNetwork.BARRED
+                        return@launch
+                    }
+                }
+                if (old != null) {
+                    val isSame = if (confirmedSame != null) {
+                        confirmedSame
+                    } else {
+                        val like = model.library.likeness(old.id, origin, activeSecret)
+                        if (like.isDoubtful) {
+                            doubtful = Triple(origin, activeSecret, like)
+                            return@launch
+                        }
+                        like.isSame
+                    }
+                    model.library.reconnect(old.id, origin, activeSecret, isSamePlace = isSame)
+                } else {
+                    val defaultLabel = name.ifBlank {
+                        when (kind) {
+                            PlaceKind.Git -> gitFolder.substringAfterLast('/').ifBlank {
+                                gitAddress.trim().removeSuffix(".git").substringAfterLast('/').substringAfterLast(':').ifBlank { "Git" }
+                            }
+                            PlaceKind.OneDrive -> cloudFolderLabel.substringAfterLast('/').ifBlank { if (isChina) "OneDrive（世纪互联）" else "OneDrive" }
+                            PlaceKind.Dropbox -> cloudFolderLabel.substringAfterLast('/').ifBlank { "Dropbox" }
+                            PlaceKind.S3 -> bucket.trim()
+                            else -> if (davKind.id != "other") davKind.name else link(resolvedWebDavString.orEmpty())?.host ?: "WebDAV"
+                        }
+                    }
+                    model.library.addRemote(defaultLabel, origin, activeSecret)
+                }
+                model.attempt { model.refresh() }
+                close()
+            } catch (stop: CancellationException) {
+                throw stop
+            } catch (t: Trouble) {
+                if (t.code == Trouble.Code.Untrusted && t.certificate != null) {
+                    retryAfterTrust = { runConnect(confirmedSame) }
+                    certificate = t.certificate
+                } else {
+                    trouble = t.message
+                }
+            } catch (error: Exception) {
+                trouble = error.message ?: "连不上"
+            } finally {
+                trying = null
+            }
+        }
+    }
+
+    Column(
+        Modifier.imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 28.dp),
+        Arrangement.spacedBy(10.dp),
+    ) {
+        Words(old?.name ?: kind.title, style(Voice.Heading, 20f, look.skin.type.headingWeight, Use.Heading), Modifier.padding(bottom = 4.dp))
+
+        if (old == null) {
+            ProviderRow(selected = kind) { next ->
+                if (kind != next) {
+                    kind = next
+                    trouble = null
+                    deviceCode = null
+                }
+            }
+            Entry("名字", name, isFree, KeyboardType.Text) { name = it }
+        }
+
+        when (kind) {
+            PlaceKind.Git -> {
+                Entry("仓库地址", gitAddress, isFree, KeyboardType.Uri) {
+                    gitAddress = it
+                    surveyedRepo = null
+                }
+                if (detectedGitHost?.login != null) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(selected = !usesGitToken, onClick = { usesGitToken = false }, label = { Text("登录") })
+                        FilterChip(selected = usesGitToken, onClick = { usesGitToken = true }, label = { Text("令牌") })
+                    }
+                }
+                if (gitService != null) {
+                    OAuthBlock(
+                        service = gitService,
+                        customApp = customApp,
+                        onAppChange = { customApp = it },
+                        hasGrant = grantSecret.isNotEmpty(),
+                        deviceCode = deviceCode,
+                        isFree = trying == null,
+                        onOpenPage = { runCatching { context.browse(it) }.onFailure { err -> trouble = err.message } },
+                        onCopyCode = { codeText ->
+                            context.getSystemService(ClipboardManager::class.java)
+                                ?.setPrimaryClip(ClipData.newPlainText("code", codeText))
+                        },
+                        onCancelCode = { trying?.cancel(); trying = null; deviceCode = null },
+                        onSignIn = { startOAuth(gitService) },
+                    )
+                } else {
+                    if (detectedGitHost?.needsUser == true || detectedGitHost?.id == "own") {
+                        Entry("用户名", user, isFree) { user = it }
+                    }
+                    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+                        BoxField(Modifier.weight(1f)) {
+                            Entry("令牌" + if (keepsSecret) "（空着就不改）" else "", secret, isFree, KeyboardType.Password) { secret = it }
+                        }
+                        detectedGitHost?.tokenPage?.let { page ->
+                            TextButton({ runCatching { context.browse(page) }.onFailure { err -> trouble = err.message } }) {
+                                Text("新建令牌")
+                            }
+                        }
+                    }
+                }
+
+                val repo = surveyedRepo
+                if (repo != null && repo.branches.isNotEmpty()) {
+                    Words("分支", style(Voice.Ui, 13f, use = Use.Ink2))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        repo.branches.forEach { b ->
+                            FilterChip(selected = gitBranch == b, onClick = { gitBranch = b }, label = { Text(b) })
+                        }
+                    }
+                } else {
+                    Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                        BoxField(Modifier.weight(1f)) {
+                            Entry("分支（空着用默认）", gitBranch, isFree) { gitBranch = it }
+                        }
+                        if (detectedGitHost != null && (activeSecret.isNotEmpty() || keepsSecret)) {
+                            TextButton({ surveyGit() }, enabled = isFree) { Text("查看分支") }
+                        }
+                    }
+                }
+                Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+                    BoxField(Modifier.weight(1f)) {
+                        Entry("文件夹（可不填）", gitFolder, isFree) { gitFolder = it }
+                    }
+                    if (currentOrigin != null && (activeSecret.isNotEmpty() || keepsSecret)) {
+                        TextButton({
+                            browsingRoot = Place.Origin.Git(gitAddress.trim(), gitBranch.trim(), "", user.trim(), gitAuthor.trim(), gitMail.trim())
+                        }, enabled = isFree) { Text("挑…") }
+                    }
+                }
+                Entry("提交名字（可不填）", gitAuthor, isFree, KeyboardType.Text) { gitAuthor = it }
+                Entry("提交邮箱（可不填）", gitMail, isFree, KeyboardType.Email) { gitMail = it }
+            }
+
+            PlaceKind.OneDrive, PlaceKind.Dropbox -> {
+                if (kind == PlaceKind.OneDrive) {
+                    Row(
+                        Modifier.clickable(enabled = isFree) {
+                            isChina = !isChina
+                            grantSecret = ""
+                            cloudOrigin = null
+                            cloudFolderLabel = ""
+                        },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Checkbox(
+                            checked = isChina,
+                            onCheckedChange = {
+                                isChina = it
+                                grantSecret = ""
+                                cloudOrigin = null
+                                cloudFolderLabel = ""
+                            },
+                            enabled = isFree,
+                        )
+                        Words("世纪互联", style(Voice.Ui, 14.5f))
+                    }
+                }
+                if (driveService != null) {
+                    OAuthBlock(
+                        service = driveService,
+                        customApp = customApp,
+                        onAppChange = { customApp = it },
+                        hasGrant = grantSecret.isNotEmpty(),
+                        deviceCode = deviceCode,
+                        isFree = trying == null,
+                        onOpenPage = { runCatching { context.browse(it) }.onFailure { err -> trouble = err.message } },
+                        onCopyCode = {},
+                        onCancelCode = {},
+                        onSignIn = { startOAuth(driveService) },
+                    )
+                }
+                if (grantSecret.isNotEmpty() || keepsSecret) {
+                    Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                        Words("文件夹：${cloudFolderLabel.ifBlank { "整个网盘" }}", style(Voice.Ui, 14f, use = Use.Ink2), Modifier.weight(1f))
+                        TextButton({
+                            browsingRoot = if (kind == PlaceKind.OneDrive) Place.Origin.OneDrive(isChina = isChina) else Place.Origin.Dropbox()
+                        }, enabled = isFree) { Text("挑文件夹…") }
+                    }
+                }
+            }
+
+            PlaceKind.WebDAV -> {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    DavKind.all.forEach { preset ->
+                        FilterChip(
+                            selected = davKind.id == preset.id,
+                            onClick = { davKind = preset; trouble = null },
+                            label = { Text(preset.name) },
+                        )
+                    }
+                }
+                if (davKind.fixed == null) {
+                    val addrLabel = if (davKind.id == "other") "地址，如 https://nas.local/dav/笔记" else "主机或地址"
+                    Entry(addrLabel, address, isFree, KeyboardType.Uri) { address = it }
+                }
+                Entry("用户名", user, isFree) { user = it }
+                Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+                    BoxField(Modifier.weight(1f)) {
+                        Entry("密码" + if (keepsSecret) "（空着就不改）" else "", secret, isFree, KeyboardType.Password) { secret = it }
+                    }
+                    davKind.passwordPage?.let { page ->
+                        TextButton({ runCatching { context.browse(page) }.onFailure { err -> trouble = err.message } }) {
+                            Text("应用密码")
+                        }
+                    }
+                }
+                if (currentOrigin != null && (secret.isNotEmpty() || keepsSecret)) {
+                    Row(Modifier.fillMaxWidth(), Arrangement.End) {
+                        TextButton({ browsingRoot = currentOrigin }, enabled = isFree) { Text("挑文件夹…") }
+                    }
+                }
+            }
+
+            PlaceKind.S3 -> {
+                Entry("服务地址", address, isFree, KeyboardType.Uri) { address = it }
+                Entry("桶", bucket, isFree) { bucket = it }
+                Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+                    BoxField(Modifier.weight(1f)) {
+                        Entry("文件夹（可不填）", prefix, isFree) { prefix = it }
+                    }
+                    if (s3Uri != null && bucket.isNotBlank() && user.isNotBlank() && (secret.isNotEmpty() || keepsSecret)) {
+                        TextButton({
+                            browsingRoot = Place.Origin.S3("$s3Uri", region.trim(), bucket.trim(), "", user.trim())
+                        }, enabled = isFree) { Text("挑…") }
+                    }
+                }
+                Entry("区域", region, isFree) { region = it }
+                Entry("Access Key", user, isFree) { user = it }
+                Entry("Secret Key" + if (keepsSecret) "（空着就不改）" else "", secret, isFree, KeyboardType.Password) { secret = it }
+            }
+
+            PlaceKind.Folder -> Unit
+        }
+
+        if (isPlainHttp) Notice(Glyph.Unlocked, "这个地址没有加密，密码会被同一网络里的人看到", Use.Need)
         trouble?.let { Notice(Glyph.Trouble, it, Use.Bad) }
+
         Row(Modifier.fillMaxWidth().padding(top = 6.dp), Arrangement.spacedBy(10.dp, Alignment.End)) {
             if (isBarred) TextButton({ context.openAppSettings() }) { Text("去设置") }
             Button(
-                {
-                    trouble = null
-                    trying = scope.launch {
-                        try {
-                            isBarred = !access("$url")
-                            if (isBarred) return@launch Unit.also { trouble = LocalNetwork.BARRED }
-                            val origin = if (isS3) Place.Origin.S3("$url", region.trim(), bucket.trim(), prefix.trim(), user.trim()) else Place.Origin.WebDAV("$url", user.trim())
-                            if (old != null) model.library.reconnect(old.id, origin, secret)
-                            else model.library.addRemote(name.ifBlank { if (isS3) bucket else url?.host ?: "WebDAV" }, origin, secret)
-                            model.attempt { model.refresh() }
-                            close()
-                        } catch (stop: CancellationException) {
-                            throw stop
-                        } catch (error: Exception) {
-                            trouble = error.message ?: "连不上"
-                        } finally {
-                            trying = null
-                        }
-                    }
-                },
+                { runConnect() },
                 enabled = isReady && isFree,
             ) {
-                if (!isFree) {
+                if (trying != null && deviceCode == null) {
                     CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
                     Spacer(Modifier.size(10.dp))
                 }
@@ -128,13 +572,265 @@ fun RemoteForm(model: AppModel, isS3: Boolean, old: Place? = null, close: () -> 
             }
         }
     }
+
+    browsingRoot?.let { root ->
+        CloudFolderDialog(
+            model = model,
+            root = root,
+            place = if (keepsSecret && activeSecret.isEmpty()) old?.id else null,
+            secret = activeSecret,
+            onClose = { browsingRoot = null },
+            onUntrusted = { cert ->
+                val resumeRoot = root
+                browsingRoot = null
+                retryAfterTrust = { browsingRoot = resumeRoot }
+                certificate = cert
+            },
+            onPick = { picked ->
+                browsingRoot = null
+                when (picked) {
+                    is Place.Origin.WebDAV -> {
+                        davKind = DavKind.all.last()
+                        address = plain(picked.address)
+                    }
+                    is Place.Origin.S3 -> prefix = picked.prefix
+                    is Place.Origin.Git -> gitFolder = picked.folder
+                    is Place.Origin.OneDrive -> {
+                        cloudOrigin = picked
+                        cloudFolderLabel = picked.path
+                    }
+                    is Place.Origin.Dropbox -> {
+                        cloudOrigin = picked
+                        cloudFolderLabel = picked.path
+                    }
+                    else -> Unit
+                }
+            },
+        )
+    }
+
+    certificate?.let { cert ->
+        CertificateSheet(model, cert, old?.id, { certificate = null }) {
+            val resume = retryAfterTrust
+            retryAfterTrust = null
+            resume?.invoke()
+        }
+    }
+
+    doubtful?.let { (_, _, like) ->
+        AlertDialog(
+            onDismissRequest = { doubtful = null },
+            confirmButton = {
+                TextButton({
+                    doubtful = null
+                    runConnect(confirmedSame = false)
+                }) { Text("换过去") }
+            },
+            dismissButton = { TextButton({ doubtful = null }) { Text("取消") } },
+            title = { Text("确定换到这里吗？") },
+            text = { Text("这里只找得到 ${like.known} 篇里的 ${like.found} 篇，换过去后会把两边合在一起。") },
+        )
+    }
+}
+
+@Composable
+private fun BoxField(modifier: Modifier, content: @Composable () -> Unit) {
+    Column(modifier) { content() }
+}
+
+/** 一排图标加名字，不写副标题。 */
+@Composable
+private fun ProviderRow(selected: PlaceKind, onSelect: (PlaceKind) -> Unit) {
+    val providers = listOf(PlaceKind.Git, PlaceKind.OneDrive, PlaceKind.Dropbox, PlaceKind.WebDAV, PlaceKind.S3)
+    Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), Arrangement.spacedBy(6.dp)) {
+        providers.forEach { item ->
+            val isOn = selected == item
+            val shape = RoundedCornerShape(look.skin.shape.radius)
+            Column(
+                Modifier
+                    .weight(1f)
+                    .background(look[if (isOn) Use.Wash else Use.Page], shape)
+                    .border(if (isOn) 1.5.dp else 1.dp, look[if (isOn) Use.Accent else Use.Line], shape)
+                    .clickable { onSelect(item) }
+                    .padding(vertical = 8.dp),
+                Arrangement.spacedBy(4.dp),
+                Alignment.CenterHorizontally,
+            ) {
+                Icon(item.glyph, use = if (isOn) Use.Accent else Use.Ink2, size = 20.dp)
+                Words(item.title, style(Voice.Ui, 11.5f, if (isOn) 600 else 450, if (isOn) Use.Accent else Use.Ink2))
+            }
+        }
+    }
+}
+
+@Composable
+private fun OAuthBlock(
+    service: Service,
+    customApp: String,
+    onAppChange: (String) -> Unit,
+    hasGrant: Boolean,
+    deviceCode: DeviceCode?,
+    isFree: Boolean,
+    onOpenPage: (String) -> Unit,
+    onCopyCode: (String) -> Unit,
+    onCancelCode: () -> Unit,
+    onSignIn: () -> Unit,
+) {
+    if (service.app.isEmpty()) {
+        Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+            BoxField(Modifier.weight(1f)) {
+                Entry("应用编号", customApp, isFree) { onAppChange(it) }
+            }
+            TextButton({ onOpenPage(service.register) }) { Text("去登记") }
+        }
+    }
+    if (deviceCode != null) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .background(look[Use.Sunk], RoundedCornerShape(look.skin.shape.radius))
+                .padding(12.dp),
+            Arrangement.spacedBy(8.dp),
+        ) {
+            Words(deviceCode.words, style(Voice.Mono, 20f, 700, Use.Accent))
+            Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                Button({
+                    onCopyCode(deviceCode.words)
+                    onOpenPage(deviceCode.page)
+                }) { Text("复制并打开网页") }
+                TextButton(onCancelCode) { Text("取消") }
+            }
+        }
+    } else {
+        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+            Button(
+                onSignIn,
+                enabled = isFree && (service.app.isNotEmpty() || customApp.isNotBlank()),
+            ) {
+                Text(if (hasGrant) "重新登录" else "登录 ${service.name}")
+            }
+            if (hasGrant) {
+                Icon(Glyph.Check, use = Use.Ok, size = 20.dp)
+            }
+        }
+    }
+}
+
+@Composable
+private fun CloudFolderDialog(
+    model: AppModel,
+    root: Place.Origin,
+    place: PlaceID?,
+    secret: String,
+    onClose: () -> Unit,
+    onUntrusted: (CertificateQuestion) -> Unit,
+    onPick: (Place.Origin) -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var stack by remember { mutableStateOf<List<Pair<String, Place.Origin>>>(emptyList()) }
+    var children by remember { mutableStateOf<List<CloudFolder>>(emptyList()) }
+    var isLoading by remember { mutableStateOf(true) }
+    var trouble by remember { mutableStateOf<String?>(null) }
+    var newName by remember { mutableStateOf("") }
+    var isCreating by remember { mutableStateOf(false) }
+
+    val currentOrigin = stack.lastOrNull()?.second ?: root
+    val currentTitle = stack.lastOrNull()?.first ?: "挑文件夹"
+
+    fun load(target: Place.Origin) {
+        isLoading = true
+        trouble = null
+        scope.launch {
+            try {
+                children = if (place != null) model.library.folders(target, place) else model.library.folders(target, secret)
+            } catch (_: CancellationException) {
+            } catch (t: Trouble) {
+                if (t.code == Trouble.Code.Untrusted && t.certificate != null) onUntrusted(t.certificate)
+                else trouble = t.message
+            } catch (err: Exception) {
+                trouble = err.message
+            } finally {
+                isLoading = false
+            }
+        }
+    }
+
+    LaunchedEffect(currentOrigin) { load(currentOrigin) }
+
+    AlertDialog(
+        onDismissRequest = onClose,
+        confirmButton = {
+            Button({ onPick(currentOrigin) }) {
+                Text(if (stack.isEmpty()) "用整个目录" else "就用“$currentTitle”")
+            }
+        },
+        dismissButton = {
+            if (stack.isEmpty()) {
+                TextButton(onClose) { Text("取消") }
+            } else {
+                TextButton({ stack = stack.dropLast(1) }) { Text("上一层") }
+            }
+        },
+        title = { Text(currentTitle) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
+                trouble?.let { Words(it, style(Voice.Ui, 13f, use = Use.Bad), lines = 3) }
+                if (isCreating) {
+                    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+                        BoxField(Modifier.weight(1f)) {
+                            Entry("新文件夹名字", newName, !isLoading, KeyboardType.Text) { newName = it }
+                        }
+                        TextButton({
+                            val trimmed = newName.trim()
+                            if (trimmed.isEmpty()) return@TextButton
+                            isLoading = true
+                            scope.launch {
+                                try {
+                                    val made = if (place != null) model.library.makeFolder(trimmed, currentOrigin, place)
+                                    else model.library.makeFolder(trimmed, currentOrigin, secret)
+                                    isCreating = false
+                                    newName = ""
+                                    stack = stack + (made.name to made.origin)
+                                } catch (err: Exception) {
+                                    trouble = err.message
+                                    isLoading = false
+                                }
+                            }
+                        }, enabled = newName.isNotBlank() && !isLoading) { Text("建") }
+                    }
+                } else {
+                    TextButton({ isCreating = true }, enabled = !isLoading) { Text("新建文件夹") }
+                }
+
+                if (isLoading) {
+                    CircularProgressIndicator(Modifier.size(22.dp).align(Alignment.CenterHorizontally), strokeWidth = 2.dp)
+                } else if (children.isEmpty()) {
+                    Words("这一层没有子文件夹", style(Voice.Ui, 13.5f, use = Use.Ink3))
+                } else {
+                    children.forEach { folder ->
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clickable { stack = stack + (folder.name to folder.origin) }
+                                .padding(vertical = 8.dp),
+                            Arrangement.spacedBy(10.dp),
+                            Alignment.CenterVertically,
+                        ) {
+                            Icon(Glyph.Folder, use = Use.Accent, size = 20.dp)
+                            Words(folder.name, style(Voice.Ui, 15f), Modifier.weight(1f))
+                            Icon(Glyph.Next, use = Use.Ink3, size = 18.dp)
+                        }
+                    }
+                }
+            }
+        },
+    )
 }
 
 @Composable
 private fun Entry(name: String, value: String, isEnabled: Boolean, type: KeyboardType = KeyboardType.Ascii, change: (String) -> Unit) = OutlinedTextField(
     value, change, Modifier.fillMaxWidth(), enabled = isEnabled, singleLine = true, label = { Text(name) },
     visualTransformation = if (type == KeyboardType.Password) PasswordVisualTransformation() else VisualTransformation.None,
-    // 填地址、用户名这些，别自作主张改大小写。
     keyboardOptions = KeyboardOptions(KeyboardCapitalization.None, autoCorrectEnabled = type == KeyboardType.Text, keyboardType = type),
 )
 

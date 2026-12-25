@@ -35,6 +35,7 @@ import com.welape.markio.design.style
 import com.welape.markio.library.DocCard
 import com.welape.markio.model.AppModel
 import com.welape.markio.model.AppModel.Section
+import com.welape.markio.model.PlaceTask
 import com.welape.markio.model.Where
 import com.welape.markio.model.short
 import com.welape.markio.places.glyph
@@ -95,7 +96,15 @@ fun DocList(model: AppModel, section: Section) {
         else -> "文档"
     }
     val back: () -> Unit = { model.back() }
-    val actions = if (model.placeOf(section)?.isReadOnly == true) emptyList() else listOf(Action(Glyph.Add, "新建", model::newDoc))
+    val currentPlace = model.placeOf(section)
+    val actions = buildList {
+        if (section is Section.OfPlace && currentPlace?.origin?.isRemote == true) {
+            add(Action(Glyph.Filter, "同步设置") { model.placing = PlaceTask.Settings(currentPlace) })
+        }
+        if (currentPlace?.isReadOnly != true) {
+            add(Action(Glyph.Add, "新建", model::newDoc))
+        }
+    }
     Screen(title, back = back, actions = actions) { room ->
         if (cards?.isEmpty() == true) Empty(Glyph.Doc, "还没有文档")
         // 取来了再摆，不然一开始是空的，记着的位置就没了。

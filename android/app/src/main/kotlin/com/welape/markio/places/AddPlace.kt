@@ -8,6 +8,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import com.welape.markio.design.Glyph
+import com.welape.markio.library.Place
 import com.welape.markio.model.AppModel
 import com.welape.markio.platform.rememberFolderPicker
 import com.welape.markio.shell.Choice
@@ -23,13 +24,31 @@ fun AddPlace(model: AppModel, label: @Composable (open: () -> Unit) -> Unit) {
     }
 }
 
-enum class PlaceKind { Folder, WebDAV, S3 }
+enum class PlaceKind(val title: String, val glyph: Glyph) {
+    Folder("打开文件夹", Glyph.Folder),
+    Git("Git", Glyph.Code),
+    OneDrive("OneDrive", Glyph.Cloud),
+    Dropbox("Dropbox", Glyph.Pack),
+    WebDAV("WebDAV", Glyph.Drive),
+    S3("S3", Glyph.Bucket);
+
+    companion object {
+        fun of(origin: Place.Origin): PlaceKind = when (origin) {
+            is Place.Origin.Git -> Git
+            is Place.Origin.OneDrive -> OneDrive
+            is Place.Origin.Dropbox -> Dropbox
+            is Place.Origin.S3 -> S3
+            is Place.Origin.WebDAV -> WebDAV
+            Place.Origin.Own, is Place.Origin.Folder -> Folder
+        }
+    }
+}
 
 @Composable
 fun PlaceKinds(pick: (PlaceKind) -> Unit) {
-    Choice("打开文件夹", Glyph.Folder) { pick(PlaceKind.Folder) }
-    Choice("WebDAV", Glyph.Drive) { pick(PlaceKind.WebDAV) }
-    Choice("S3", Glyph.Bucket) { pick(PlaceKind.S3) }
+    PlaceKind.entries.forEach { item ->
+        Choice(item.title, item.glyph) { pick(item) }
+    }
 }
 
 /** 表单不挂在菜单上：菜单一收，挂在上面的也跟着没了。 */
@@ -37,6 +56,6 @@ fun PlaceKinds(pick: (PlaceKind) -> Unit) {
 fun rememberPlaceAdder(model: AppModel): (PlaceKind) -> Unit {
     var form by remember { mutableStateOf<PlaceKind?>(null) }
     val folder = rememberFolderPicker { tree, name -> model.run { model.library.addFolder(tree, name) } }
-    form?.let { kind -> RemoteSheet(model, kind == PlaceKind.S3) { form = null } }
+    form?.let { kind -> RemoteSheet(model, kind) { form = null } }
     return { kind -> if (kind == PlaceKind.Folder) folder() else form = kind }
 }

@@ -8,8 +8,9 @@ import com.welape.markio.library.PlaceStatus
 sealed interface PlaceTask {
     val place: Place
 
-    /** 改地址和密码，或者重新选文件夹。 */
+    /** 改地址和密码，或者重新选文件夹、重新登录、核对证书。 */
     data class Mend(override val place: Place) : PlaceTask
+    data class Settings(override val place: Place) : PlaceTask
     data class Rename(override val place: Place) : PlaceTask
 
     /** 还有几个文件没传上去。 */

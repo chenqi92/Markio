@@ -175,7 +175,7 @@ private fun FileLine(model: AppModel, own: Where, node: FileNode, isRuled: Boole
         Swipe(swipes) {
             Line(glyph(node.kind), node.name, node.isFolder, isRuled, { if (node.isFolder) model.section = Section.InFolder(own) else files.open(own) }, { isOpen = true }) {
                 if (files.isStarred(own)) Icon(Glyph.Starred, Modifier.semantics { contentDescription = "收藏了" }, Use.Lamp, 16.dp)
-                if (node.isAway) Icon(Glyph.Get, Modifier.semantics { contentDescription = "还没下载" }, Use.Ink3, 17.dp)
+                if (node.isAway || node.isLater) Icon(Glyph.Get, Modifier.semantics { contentDescription = "还没下载" }, Use.Ink3, 17.dp)
                 if (!node.isFolder) Words(node.modified.short(), digits(13f))
             }
         }

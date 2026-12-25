@@ -99,12 +99,17 @@ fun Placing(model: AppModel) {
                 else -> {
                     // 点了头也还是这个窗口，不半路换成表单。
                     val isBarred = isBarred(model, place).let { remember(task) { it } }
-                    // 仓库和网盘的连接页还没有。对面不让写的，再试一次能不能写。
-                    if (isBarred) Barred(model, place, close) else if (place.origin.takesGrant) LaunchedEffect(task) { close(); model.run { model.library.retry(place.id) } }
-                    else RemoteSheet(model, place.origin is Place.Origin.S3, place, close)
+                    val status = model.status[place.id]
+                    when {
+                        isBarred -> Barred(model, place, close)
+                        status?.certificate != null -> CertificateSheet(model, status.certificate!!, place.id, close)
+                        status?.refused != null -> LaunchedEffect(task) { close(); model.run { model.library.retry(place.id) } }
+                        else -> RemoteSheet(model, PlaceKind.of(place.origin), place, close)
+                    }
                 }
             }
         }
+        is PlaceTask.Settings -> PlaceSettingsSheet(model, task.place, close)
         is PlaceTask.Rehome -> LaunchedEffect(task) { choose(HOME, task.place) }
         is PlaceTask.Rename -> NameDialog("改名", task.place.name, close) { name -> model.run { model.library.rename(task.place.id, name) } }
         is PlaceTask.Leave -> Ask("断开“${task.place.name}”？", "有 ${task.unsent} 个文件还没传上去，断开后只留在这台设备里。", "断开", Use.Bad, close) { close(); model.disconnect(task.place, isSure = true) }

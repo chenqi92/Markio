@@ -188,6 +188,12 @@ fun DocList(model: AppModel, section: Section) {
                     }
                     if (currentBook != null) {
                         com.welape.markio.shell.Split()
+                        if (currentBook.place in model.serverSites) {
+                            Choice("公开到网站…", Glyph.Globe) {
+                                isSortMenu = false
+                                model.serverBookPublishTarget = ServerBookPublishTarget(currentBook.place, currentBook.folder)
+                            }
+                        }
                         Choice("导出电子书 (.epub)…", Glyph.Shelf) {
                             isSortMenu = false
                             model.exportingBookEpub = currentBook

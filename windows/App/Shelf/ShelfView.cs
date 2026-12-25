@@ -38,13 +38,18 @@ internal sealed partial class ShelfView : IPane
         intakeBtn.Click += (_, _) =>
         {
             if (body.XamlRoot is not { } root) return;
+            var serverPlace = model.FirstServerPlace;
+            var waiting = model.TotalWaitingQuestions;
             Menus.Of(
                 window is null ? null : Menus.Item("剪藏网页…", Glyph.Globe, () => _ = model.Attempt(() => WebClipDialog.Show(window, root, model))),
                 window is null ? null : Menus.Item("导入别的笔记…", Glyph.PutDown, () => _ = model.Attempt(() => ImportWizardDialog.Show(window, root, model))),
                 window is null ? null : Menus.Item("订阅…", Glyph.Bell, () => _ = model.Attempt(() => FeedsPane.ShowDialog(window, root, model))),
                 Menus.Split(),
                 Menus.Item("全库关系图…", Glyph.Diagram, () => _ = model.Attempt(() => NoteGraphDialog.Show(root, model, null))),
-                window is null ? null : Menus.Item("导出静态网站…", Glyph.Share, () => _ = model.Attempt(() => StaticSiteExportDialog.Show(window, root, model))))
+                window is null ? null : Menus.Item("导出静态网站…", Glyph.Share, () => _ = model.Attempt(() => StaticSiteExportDialog.Show(window, root, model))),
+                window is not null && serverPlace is { } sp ? Menus.Split() : null,
+                window is not null && serverPlace is { } sp1 ? Menus.Item("网站文集公开…", Glyph.Globe, () => _ = model.Attempt(() => ServerBookPublishDialog.Show(window, root, model, sp1))) : null,
+                window is not null && serverPlace is { } sp2 ? Menus.Item(waiting > 0 ? $"访客问题（{waiting}）…" : "访客问题…", Glyph.Chat, () => _ = model.Attempt(() => ServerQuestionsDialog.Show(window, root, model, sp2))) : null)
                 .ShowAt(intakeBtn);
         };
         add = Flat.Icon(Glyph.Add, Acts.One(Does.NewDoc).Tip, () => _ = model.Attempt(model.NewDoc));
@@ -225,14 +230,67 @@ internal sealed partial class ShelfView : IPane
         var place = PlaceViews.Differ(model) ? model.PlaceOf(book.Place) : null;
         var foot = Make.Line("*,Auto", 8, Make.Digits($"{book.Count} 篇", 13, Use.Ink2), place is null ? null : Make.Icon(PlaceViews.Glyph(place), 16, Use.Ink3));
         foot.Margin = new Thickness(0, 12, 0, 0);
-        var volume = new Flat(Make.Column(0, cover, foot), $"{book.Name}，{book.Count} 篇", () => model.Section = new Section.OfBook(book.Id)) { Width = each, Foreground = Worn.Brush(Tone.Black.Faded(0)) };
+        var volume = new Flat(Make.Column(0, cover, foot), $"{book.Name}，{book.Count} 篇", () =>
+        {
+            var isAlt = Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(Windows.System.VirtualKey.Menu)
+                .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
+            if (isAlt && window is not null)
+            {
+                _ = window.OpenApart(other =>
+                {
+                    other.Section = new Section.OfBook(book.Id);
+                    return Task.CompletedTask;
+                });
+            }
+            else
+            {
+                model.Section = new Section.OfBook(book.Id);
+            }
+        }) { Width = each, Foreground = Worn.Brush(Tone.Black.Faded(0)) };
         volume.PointerEntered += (_, _) => Motion.ToY(lift, -5, Motion.HoverMs);
         volume.PointerExited += (_, _) => Motion.ToY(lift, 0, Motion.HoverMs);
         if (window is not null)
         {
-            Menus.Context(volume, () => body.XamlRoot is not { } root ? null : Menus.Of(
-                Menus.Item("导出整本电子书（.epub）…", Glyph.Shelf, () => _ = model.Attempt(() => Node5Exporters.ExportBookEpub(window, model, book))),
-                Menus.Item("导出为静态网站…", Glyph.Globe, () => _ = model.Attempt(() => StaticSiteExportDialog.Show(window, root, model, initialBook: book)))));
+            Menus.Context(volume, () =>
+            {
+                if (body.XamlRoot is not { } root) return null;
+                var canWrite = model.CanWrite(book.Place);
+                var isFolder = book.Folder.Length > 0;
+                return Menus.Of(
+                    canWrite ? Menus.Item("在这里新建", Glyph.Add, () =>
+                    {
+                        model.Section = new Section.OfBook(book.Id);
+                        _ = model.Attempt(model.NewDoc);
+                    }) : null,
+                    Menus.Item("在新窗口打开", Glyph.Window, () => _ = window.OpenApart(other =>
+                    {
+                        other.Section = new Section.OfBook(book.Id);
+                        return Task.CompletedTask;
+                    })),
+                    canWrite && isFolder ? Menus.Item("改名…", Glyph.Edit, () => _ = model.Attempt(async () =>
+                    {
+                        if (await Menus.AskName(root, "改文集的名字", book.Name) is not { } next) return;
+                        await model.Library.MoveFolder(book.Folder, next, book.Place);
+                        await model.Refresh();
+                    })) : null,
+                    isFolder ? Menus.Item("在资源管理器里显示", Glyph.Folder, () => _ = model.Attempt(async () =>
+                    {
+                        var dir = Path.Combine(await model.Library.Location(book.Place), book.Folder.Replace('/', Path.DirectorySeparatorChar));
+                        Platform.Reveal(dir);
+                    })) : null,
+                    Menus.Split(),
+                    model.ServerSiteOf(book.Place) is not null
+                        ? Menus.Item("公开到网站…", Glyph.Globe, () => _ = model.Attempt(() => ServerBookPublishDialog.Show(window, root, model, book.Place, book.Folder)))
+                        : null,
+                    Menus.Item("导出整本电子书（.epub）…", Glyph.Shelf, () => _ = model.Attempt(() => Node5Exporters.ExportBookEpub(window, model, book))),
+                    Menus.Item("导出为静态网站…", Glyph.Globe, () => _ = model.Attempt(() => StaticSiteExportDialog.Show(window, root, model, initialBook: book))),
+                    canWrite && isFolder ? Menus.Split() : null,
+                    canWrite && isFolder ? Menus.Item("删除", Glyph.Bin, () => _ = model.Attempt(async () =>
+                    {
+                        if (!await Menus.Ask(root, $"删除“{book.Name}”？", $"里面的 {book.Count} 篇会一起放进回收站。", "删除")) return;
+                        await model.Trash([new Where(book.Place, book.Folder)], isSure: true);
+                    }), Use.Bad) : null);
+            });
         }
         return volume;
     }

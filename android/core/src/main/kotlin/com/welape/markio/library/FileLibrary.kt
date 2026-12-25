@@ -376,19 +376,118 @@ class FileLibrary internal constructor(
 
     override val homeDirectory: File get() = sites.home
 
-    private fun resolveMarkioServerBase(place: PlaceID): Pair<String, String>? {
+    private val serverApiClients = java.util.concurrent.ConcurrentHashMap<PlaceID, ServerApiClient>()
+
+    private fun resolveMarkioServerEndpoint(place: PlaceID): Triple<String, String, String>? {
         val about = sites.places.firstOrNull { it.id == place } ?: return null
         val origin = about.origin as? Place.Origin.WebDAV ?: return null
-        val parsed = okhttp3.HttpUrl.run { origin.address.run { okhttp3.HttpUrl.Companion.run { toHttpUrlOrNull() } } } ?: return null
+        val parsed = okhttp3.HttpUrl.Companion.run { origin.address.toHttpUrlOrNull() } ?: return null
         val segments = parsed.pathSegments.filter { it.isNotEmpty() }
-        val davIdx = segments.indexOfFirst { it.equals("dav", ignoreCase = true) }
-        if (davIdx < 0) return null
-        val basePath = segments.take(davIdx).joinToString("/")
+        if (segments.firstOrNull()?.equals("dav", ignoreCase = true) != true) return null
+        val below = segments.drop(1).joinToString("/")
         val hostPart = if (':' in parsed.host && !parsed.host.startsWith("[")) "[${parsed.host}]" else parsed.host
         val portPart = if (parsed.port == okhttp3.HttpUrl.defaultPort(parsed.scheme)) "" else ":${parsed.port}"
-        val root = "${parsed.scheme}://$hostPart$portPart" + (if (basePath.isEmpty()) "" else "/$basePath")
+        val root = "${parsed.scheme}://$hostPart$portPart"
         val token = sites.key(place)?.secret.orEmpty()
-        return if (token.isEmpty()) null else root to token
+        return if (token.isEmpty()) null else Triple(root, below, token)
+    }
+
+    private fun resolveMarkioServerBase(place: PlaceID): Pair<String, String>? =
+        resolveMarkioServerEndpoint(place)?.let { (root, _, token) -> root to token }
+
+    private fun resolveServerApiClient(place: PlaceID): ServerApiClient? {
+        val (root, below, token) = resolveMarkioServerEndpoint(place) ?: run {
+            serverApiClients.remove(place)
+            return null
+        }
+        val existing = serverApiClients[place]
+        if (existing != null && existing.siteBase == root && existing.below == below) return existing
+        val about = sites.place(place)
+        val wire = sites.wires.wire(place, about.origin)
+        val created = ServerApiClient(root, below, ServerApiClient.AuthStyle.Bearer(token), wire)
+        serverApiClients[place] = created
+        return created
+    }
+
+    private fun requireServerApiClient(place: PlaceID): ServerApiClient =
+        resolveServerApiClient(place) ?: throw ServerApiError(404, "not_markio_server", "当前来源未连接 Markio 服务端")
+
+    override suspend fun serverProbeSite(place: PlaceID): ServerSiteInfo? = seeing {
+        resolveServerApiClient(place)?.probeSite()
+    }
+
+    override suspend fun serverListBooks(place: PlaceID): List<ServerBookSummary> = seeing {
+        requireServerApiClient(place).listBooks().first
+    }
+
+    override suspend fun serverGetBook(place: PlaceID, localFolder: String): ServerBookDetail = seeing {
+        val client = requireServerApiClient(place)
+        client.getBook(client.serverFolder(localFolder))
+    }
+
+    override suspend fun serverPutBook(
+        place: PlaceID,
+        localFolder: String,
+        docs: List<String>?,
+        auto: Boolean?,
+        few: Boolean?,
+        ifMatch: String?,
+    ): ServerBookDetail = seeing {
+        val client = requireServerApiClient(place)
+        client.putBook(client.serverFolder(localFolder), docs, auto, few, ifMatch)
+    }
+
+    override suspend fun serverDeleteBook(place: PlaceID, localFolder: String, ifMatch: String?) = seeing {
+        val client = requireServerApiClient(place)
+        client.deleteBook(client.serverFolder(localFolder), ifMatch)
+    }
+
+    override suspend fun serverGetNote(place: PlaceID, localPath: String): ServerNoteDetail = seeing {
+        val client = requireServerApiClient(place)
+        client.getNote(client.serverPath(localPath))
+    }
+
+    override suspend fun serverPutNote(
+        place: PlaceID,
+        localPath: String,
+        few: Boolean?,
+        ifMatch: String?,
+    ): ServerNoteDetail = seeing {
+        val client = requireServerApiClient(place)
+        client.putNote(client.serverPath(localPath), few, ifMatch)
+    }
+
+    override suspend fun serverDeleteNote(place: PlaceID, localPath: String, ifMatch: String?): ServerNoteDetail = seeing {
+        val client = requireServerApiClient(place)
+        client.deleteNote(client.serverPath(localPath), ifMatch)
+    }
+
+    override suspend fun serverListQuestions(place: PlaceID, state: String?): ServerQuestionsPage = seeing {
+        requireServerApiClient(place).listQuestions(state)
+    }
+
+    override suspend fun serverGetQuestion(place: PlaceID, id: String): ServerQuestionThread = seeing {
+        requireServerApiClient(place).getQuestion(id)
+    }
+
+    override suspend fun serverGetQuestionRefs(place: PlaceID, id: String): List<ServerQuestionRef> = seeing {
+        requireServerApiClient(place).getQuestionRefs(id)
+    }
+
+    override suspend fun serverReplyQuestion(place: PlaceID, id: String, text: String, ifMatch: String?): ServerQuestionThread = seeing {
+        requireServerApiClient(place).replyQuestion(id, text, ifMatch)
+    }
+
+    override suspend fun serverSetQuestionState(place: PlaceID, id: String, state: String, ifMatch: String?): ServerQuestionThread = seeing {
+        requireServerApiClient(place).setQuestionState(id, state, ifMatch)
+    }
+
+    override suspend fun serverListGaps(place: PlaceID): List<ServerGapItem> = seeing {
+        requireServerApiClient(place).listGaps()
+    }
+
+    override suspend fun serverDeleteGap(place: PlaceID, question: String) = seeing {
+        requireServerApiClient(place).deleteGap(question)
     }
 
     override suspend fun checkServerWeChatEnabled(place: PlaceID): Boolean = seeing {

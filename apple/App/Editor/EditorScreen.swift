@@ -317,6 +317,9 @@ private struct EditorBody: View {
                     }
                 }
                 if editor.card.isDoc {
+                    if !editor.card.isLoose, model.serverSite(for: editor.card.place) != nil {
+                        Button("公开到网站…", systemImage: "globe") { model.serverNotePublishDoc = editor.doc }
+                    }
                     Button("发布预览…", systemImage: "paperplane") { model.publishingDoc = editor.doc }
                     Button("这一篇附近的关系图…", systemImage: "point.3.connected.trianglepath.dotted") {
                         model.graphScope = .neighborhood(editor.doc)

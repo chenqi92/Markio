@@ -207,7 +207,74 @@ internal static partial class Platform
         return await tcs.Task;
     }
 
-    // MARK: - HKCU markio:// 协议登记（仅使用者在设置里主动开关时写入当前账户，绝不碰 HKLM）
+    // MARK: - HKCU markio:// 协议登记与 .md / .markdown 打开方式关联（仅使用者在设置里主动开关时写入当前账户，绝不碰 HKLM）
+
+    private const string MarkdownProgId = "Markio.Markdown";
+    private const string MarkdownProgIdPath = @"Software\Classes\Markio.Markdown";
+
+    [System.Runtime.InteropServices.DllImport("shell32.dll")]
+    private static extern void SHChangeNotify(int wEventId, uint uFlags, IntPtr dwItem1, IntPtr dwItem2);
+
+    public static bool IsMarkdownFileAssociationRegistered()
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(MarkdownProgIdPath);
+            return key is not null;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    public static bool SetMarkdownFileAssociationRegistered(bool enabled)
+    {
+        try
+        {
+            if (!enabled)
+            {
+                Registry.CurrentUser.DeleteSubKeyTree(MarkdownProgIdPath, throwOnMissingSubKey: false);
+                foreach (var ext in new[] { ".md", ".markdown" })
+                {
+                    using var owp = Registry.CurrentUser.OpenSubKey($@"Software\Classes\{ext}\OpenWithProgids", writable: true);
+                    owp?.DeleteValue(MarkdownProgId, throwOnMissingValue: false);
+                }
+                SHChangeNotify(0x08000000 /* SHCNE_ASSOCCHANGED */, 0, IntPtr.Zero, IntPtr.Zero);
+                return false;
+            }
+
+            var exePath = Environment.ProcessPath;
+            if (string.IsNullOrWhiteSpace(exePath)) return false;
+
+            using (var progKey = Registry.CurrentUser.CreateSubKey(MarkdownProgIdPath))
+            {
+                progKey.SetValue("", "Markdown 文档");
+                using var iconKey = progKey.CreateSubKey("DefaultIcon");
+                iconKey.SetValue("", $"\"{exePath}\",0");
+                using var cmdKey = progKey.CreateSubKey(@"shell\open\command");
+                cmdKey.SetValue("", $"\"{exePath}\" \"%1\"");
+            }
+
+            foreach (var ext in new[] { ".md", ".markdown" })
+            {
+                using var extKey = Registry.CurrentUser.CreateSubKey($@"Software\Classes\{ext}");
+                if (string.IsNullOrEmpty(extKey.GetValue("") as string))
+                {
+                    extKey.SetValue("", MarkdownProgId);
+                }
+                using var owp = extKey.CreateSubKey("OpenWithProgids");
+                owp.SetValue(MarkdownProgId, "");
+            }
+
+            SHChangeNotify(0x08000000 /* SHCNE_ASSOCCHANGED */, 0, IntPtr.Zero, IntPtr.Zero);
+            return true;
+        }
+        catch
+        {
+            return IsMarkdownFileAssociationRegistered();
+        }
+    }
 
     public static bool IsUrlProtocolRegistered()
     {

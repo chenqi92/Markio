@@ -7,11 +7,11 @@ namespace Markio;
 public enum Does
 {
     NewDoc, Today, FromTemplate, FromClipboard, QuickNote, ImportNotes, ClipWeb, NewFolder, OpenFile, OpenFolder,
-    Save, SaveAs, Export, ExportPdf, ExportDocx, ExportEpub, PublishPreview, GraphNear, SendMail, DocStats, CopyRich, CopyHtml, CopyPlain, CopyWeChat, HandOff, History, Print, RenameDoc, Retitle,
+    Save, SaveAs, Export, ExportPdf, ExportDocx, ExportEpub, PublishPreview, ServerPublishNote, GraphNear, SendMail, DocStats, CopyRich, CopyHtml, CopyPlain, CopyWeChat, HandOff, History, Print, RenameDoc, Retitle,
     Undo, Redo, PastePlain, CjkSpacing, Find, Replace, FindNext, FindBefore, PickHits,
     Quick, Commands, GoLine, GoSection, Back, Ahead,
     NewWindow, Apart, CloseTab, ReopenTab, CloseRest, CloseAll, NextUsed, LastUsed, LeftTab, RightTab, Tab,
-    Shelf, Calendar, PinTodoWindow, LibraryStats, Feeds, ExportSite, GraphFull, Files, FindAll, ReplaceAll, Tags, Todos, Bin, Settings,
+    Shelf, Calendar, PinTodoWindow, LibraryStats, Feeds, ExportSite, ServerPublishBook, ServerQuestions, GraphFull, Files, FindAll, ReplaceAll, Tags, Todos, Bin, Settings,
     Side, Outline, Focus, Wrap, Blanks, ZoomIn, ZoomOut, ZoomBack,
     Source, Both, Page,
     NextSame, AllSame, CaretAbove, CaretBelow, SplitCarets, Tool, DropMarked, KeepMarked,
@@ -103,6 +103,7 @@ public static class Acts
     public static readonly IReadOnlyList<Act> Doc =
     [
         Of("存", Does.Save, "Ctrl+S", Need.Editor), Of("另存为…", Does.SaveAs, "Ctrl+Shift+S", Need.Editor),
+        Of("公开到网站…", Does.ServerPublishNote, need: Need.Editor, glyph: Glyph.Globe),
         Of("发布预览…", Does.PublishPreview, need: Need.Editor, glyph: Glyph.Share),
         Of("导出网页…", Does.Export, "Ctrl+E", Need.Editor, glyph: Glyph.Share),
         Of("直接导出 PDF…", Does.ExportPdf, need: Need.Editor, glyph: Glyph.Print),
@@ -149,6 +150,7 @@ public static class Acts
         Of("钉在角上的待办", Does.PinTodoWindow, glyph: Glyph.Pin), Of("资料库统计", Does.LibraryStats, glyph: Glyph.Chart),
         Of("订阅", Does.Feeds, glyph: Glyph.Bell), Of("全库关系图…", Does.GraphFull, glyph: Glyph.Diagram),
         Of("导出静态网站…", Does.ExportSite, glyph: Glyph.Globe),
+        Of("网站文集公开…", Does.ServerPublishBook, glyph: Glyph.Globe), Of("访客问题…", Does.ServerQuestions, glyph: Glyph.Chat),
         Of("文件树", Does.Files, "Ctrl+Shift+E", glyph: Glyph.Folder), Of("在全部文件里查找", Does.FindAll, "Ctrl+Shift+F", glyph: Glyph.Search), Of("在全部文件里替换", Does.ReplaceAll),
         Of("全部标签", Does.Tags, glyph: Glyph.Tag), Of("全部待办", Does.Todos, glyph: Glyph.Todo), Of("回收站", Does.Bin, glyph: Glyph.Bin), Of("设置", Does.Settings, "Ctrl+,", glyph: Glyph.Settings),
     ];
@@ -265,7 +267,11 @@ public static class Acts
     /// <summary>现在做得了吗。</summary>
     public static bool Can(this Act act, AppModel model)
     {
+        if (act.Does is Does.ServerPublishBook or Does.ServerQuestions && model.FirstServerPlace is null)
+            return false;
         var editor = model.EditorOf(model.Doc);
+        if (act.Does == Does.ServerPublishNote && (editor is null || editor.Card.IsLoose || model.ServerSiteOf(editor.Card.Place) is null))
+            return false;
         return act.Need switch
         {
             Need.Nothing => true,

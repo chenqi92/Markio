@@ -787,6 +787,19 @@ internal static class ClipLoopbackSettingsPart
             },
             out refreshProto);
 
+        Action refreshAssoc = () => { };
+        var assocPick = SettingsDialog.Picks(
+            "关联 .md 文件（打开方式）",
+            [(false, "关"), (true, "开")],
+            () => model.Memory.FileAssociationEnabled || Platform.IsMarkdownFileAssociationRegistered(),
+            isOn =>
+            {
+                var ok = Platform.SetMarkdownFileAssociationRegistered(isOn);
+                model.Memory.FileAssociationEnabled = isOn && ok;
+                refreshAssoc();
+            },
+            out refreshAssoc);
+
         RebuildStatus();
         model.ClipLoopbackChanged += RebuildStatus;
         panel.Unloaded += (_, _) => model.ClipLoopbackChanged -= RebuildStatus;
@@ -794,6 +807,7 @@ internal static class ClipLoopbackSettingsPart
         panel.Children.Add(loopbackPick);
         panel.Children.Add(statusHost);
         panel.Children.Add(protocolPick);
+        panel.Children.Add(assocPick);
         return panel;
     }
 }

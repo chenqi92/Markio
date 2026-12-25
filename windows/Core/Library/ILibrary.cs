@@ -409,6 +409,45 @@ public interface ILibrary : IAsyncDisposable
         CancellationToken cancel = default) =>
         Task.FromException<(string, ImageBedVerifyDiagnostic)>(new Trouble(TroubleCode.BadServer, "S3 图床未配置"));
 
+    // `/api/v1/*` 自建服务端公开与访客问答接口（普通 WebDAV 返回 null / 抛 ServerApiError）
+    Task<ServerSiteInfo?> ServerProbeSite(PlaceId place, CancellationToken cancel = default) =>
+        Task.FromResult<ServerSiteInfo?>(null);
+    Task<IReadOnlyList<ServerBookSummary>> ServerListBooks(PlaceId place, CancellationToken cancel = default) =>
+        Task.FromException<IReadOnlyList<ServerBookSummary>>(new ServerApiError(404, "not_markio_server", "当前来源未连接 Markio 服务端"));
+    Task<ServerBookDetail> ServerGetBook(PlaceId place, string localFolder, CancellationToken cancel = default) =>
+        Task.FromException<ServerBookDetail>(new ServerApiError(404, "not_markio_server", "当前来源未连接 Markio 服务端"));
+    Task<ServerBookDetail> ServerPutBook(
+        PlaceId place,
+        string localFolder,
+        IReadOnlyList<string>? docs = null,
+        bool? auto = null,
+        bool? few = null,
+        string? ifMatch = null,
+        CancellationToken cancel = default) =>
+        Task.FromException<ServerBookDetail>(new ServerApiError(404, "not_markio_server", "当前来源未连接 Markio 服务端"));
+    Task ServerDeleteBook(PlaceId place, string localFolder, string? ifMatch = null, CancellationToken cancel = default) =>
+        Task.FromException(new ServerApiError(404, "not_markio_server", "当前来源未连接 Markio 服务端"));
+    Task<ServerNoteDetail> ServerGetNote(PlaceId place, string localPath, CancellationToken cancel = default) =>
+        Task.FromException<ServerNoteDetail>(new ServerApiError(404, "not_markio_server", "当前来源未连接 Markio 服务端"));
+    Task<ServerNoteDetail> ServerPutNote(PlaceId place, string localPath, bool? few = null, string? ifMatch = null, CancellationToken cancel = default) =>
+        Task.FromException<ServerNoteDetail>(new ServerApiError(404, "not_markio_server", "当前来源未连接 Markio 服务端"));
+    Task<ServerNoteDetail> ServerDeleteNote(PlaceId place, string localPath, string? ifMatch = null, CancellationToken cancel = default) =>
+        Task.FromException<ServerNoteDetail>(new ServerApiError(404, "not_markio_server", "当前来源未连接 Markio 服务端"));
+    Task<ServerQuestionsPage> ServerListQuestions(PlaceId place, string? state = null, CancellationToken cancel = default) =>
+        Task.FromException<ServerQuestionsPage>(new ServerApiError(404, "not_markio_server", "当前来源未连接 Markio 服务端"));
+    Task<ServerQuestionThread> ServerGetQuestion(PlaceId place, string id, CancellationToken cancel = default) =>
+        Task.FromException<ServerQuestionThread>(new ServerApiError(404, "not_markio_server", "当前来源未连接 Markio 服务端"));
+    Task<IReadOnlyList<ServerQuestionRef>> ServerGetQuestionRefs(PlaceId place, string id, CancellationToken cancel = default) =>
+        Task.FromException<IReadOnlyList<ServerQuestionRef>>(new ServerApiError(404, "not_markio_server", "当前来源未连接 Markio 服务端"));
+    Task<ServerQuestionThread> ServerReplyQuestion(PlaceId place, string id, string text, string? ifMatch = null, CancellationToken cancel = default) =>
+        Task.FromException<ServerQuestionThread>(new ServerApiError(404, "not_markio_server", "当前来源未连接 Markio 服务端"));
+    Task<ServerQuestionThread> ServerSetQuestionState(PlaceId place, string id, string state, string? ifMatch = null, CancellationToken cancel = default) =>
+        Task.FromException<ServerQuestionThread>(new ServerApiError(404, "not_markio_server", "当前来源未连接 Markio 服务端"));
+    Task<IReadOnlyList<ServerGapItem>> ServerListGaps(PlaceId place, CancellationToken cancel = default) =>
+        Task.FromException<IReadOnlyList<ServerGapItem>>(new ServerApiError(404, "not_markio_server", "当前来源未连接 Markio 服务端"));
+    Task ServerDeleteGap(PlaceId place, string question, CancellationToken cancel = default) =>
+        Task.FromException(new ServerApiError(404, "not_markio_server", "当前来源未连接 Markio 服务端"));
+
     /// <summary>开始看着文件夹、定时同步。</summary>
     void Start();
 

@@ -153,6 +153,10 @@ internal static class Platform
 
     public static bool SetUrlProtocolRegistered(bool enabled) => false;
 
+    public static bool IsMarkdownFileAssociationRegistered() => false;
+
+    public static bool SetMarkdownFileAssociationRegistered(bool enabled) => false;
+
     public static Task ConfigureJumpList() => Task.CompletedTask;
 
     public static void SetAlwaysOnTop(Window window, bool alwaysOnTop, int width, int height)

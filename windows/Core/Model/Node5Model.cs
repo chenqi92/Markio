@@ -566,4 +566,65 @@ public sealed partial class AppModel
         var graph = NoteGraph.FromMarkdown(docsMap, posFile);
         return (graph, pathToId, centerKey);
     }
+
+    // MARK: - 节点六：自建服务端 `/api/v1/site` 自动探测与待回复问题角标（普通 WebDAV 不入表，静默隐藏“公开”与“问题”）
+
+    private Dictionary<PlaceId, ServerSiteInfo> serverSites = [];
+
+    public event Action? ServerSitesChanged;
+
+    public IReadOnlyDictionary<PlaceId, ServerSiteInfo> ServerSites => RootModel.serverSites;
+
+    public ServerSiteInfo? ServerSiteOf(PlaceId place) => RootModel.serverSites.GetValueOrDefault(place);
+
+    public PlaceId? FirstServerPlace => Places.FirstOrDefault(p => RootModel.serverSites.ContainsKey(p.Id))?.Id;
+
+    public int TotalWaitingQuestions => RootModel.serverSites.Values.Sum(s => s.Waiting);
+
+    public async Task ProbeServerSitesAsync(PlaceId? only = null)
+    {
+        var root = RootModel;
+        var currentPlaces = Places;
+        var validIds = currentPlaces.Select(p => p.Id).ToHashSet();
+        var next = new Dictionary<PlaceId, ServerSiteInfo>(root.serverSites.Where(kv => validIds.Contains(kv.Key)));
+        var changed = next.Count != root.serverSites.Count;
+
+        foreach (var place in currentPlaces)
+        {
+            if (only is { } target && place.Id != target) continue;
+            if (place.Origin is not Origin.WebDav)
+            {
+                if (next.Remove(place.Id)) changed = true;
+                continue;
+            }
+            try
+            {
+                var info = await Library.ServerProbeSite(place.Id);
+                if (info is not null)
+                {
+                    if (!next.TryGetValue(place.Id, out var prev) || prev != info)
+                    {
+                        next[place.Id] = info;
+                        changed = true;
+                    }
+                }
+                else if (next.Remove(place.Id))
+                {
+                    changed = true;
+                }
+            }
+            catch
+            {
+                if (next.Remove(place.Id)) changed = true;
+            }
+        }
+
+        if (changed)
+        {
+            root.serverSites = next;
+            root.ServerSitesChanged?.Invoke();
+            if (main is not null) ServerSitesChanged?.Invoke();
+            Changed?.Invoke();
+        }
+    }
 }

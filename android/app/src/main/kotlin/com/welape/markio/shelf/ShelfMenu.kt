@@ -41,6 +41,18 @@ fun ShelfMenu(model: AppModel, isOpen: Boolean, close: () -> Unit) {
             close()
             if (model.isDesk && model.hasFeedSubscriptions) model.side.showFeeds() else model.showFeedsSheet = true
         }
+        model.firstServerPlace?.let { serverPlace ->
+            Split()
+            Choice("网站公开…", Glyph.Globe) {
+                close()
+                model.serverBookPublishTarget = com.welape.markio.docs.ServerBookPublishTarget(serverPlace, null)
+            }
+            val waiting = model.totalWaitingQuestions
+            Choice(if (waiting > 0) "访客问题（$waiting）…" else "访客问题…", Glyph.Chat) {
+                close()
+                model.serverQuestionsPlace = serverPlace
+            }
+        }
         Choice("添加来源", Glyph.Drive) { close(); isAdding = true }
         Choice("回收站", Glyph.Bin) { close(); model.section = AppModel.Section.Bin }
         Choice("设置", Glyph.Settings) { close(); isSetting = true }

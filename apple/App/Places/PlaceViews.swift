@@ -90,6 +90,15 @@ struct PlaceMenu: View {
             if !place.isReadOnly {
                 Button("导入笔记…", systemImage: "tray.and.arrow.down") { model.showsImportSheet = true }
             }
+            if let site = model.serverSite(for: place.id) {
+                Button("网站公开…", systemImage: "globe.asia.australia") {
+                    model.serverBookPublishTarget = ServerBookPublishTarget(place: place.id, localFolder: nil)
+                }
+                let badge = site.waiting > 0 ? "（\(site.waiting)）" : ""
+                Button("访客问题\(badge)…", systemImage: "questionmark.bubble") {
+                    model.serverQuestionsPlace = place.id
+                }
+            }
             Button("导出成网站…", systemImage: "globe") { model.siteExportScope = .place(place.id) }
             if !place.origin.isAlwaysReadOnly {
                 Toggle("只看不改", systemImage: "lock", isOn: .init { place.isReadOnly } set: { only in Task { await model.setReadOnly(only, place.id) } })

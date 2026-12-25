@@ -132,6 +132,7 @@ public sealed partial class AppModel
                     await Follow();
                 });
                 Changed?.Invoke();
+                _ = ProbeServerSitesAsync();
             }
         }
         finally
@@ -160,10 +161,12 @@ public sealed partial class AppModel
                 foreach (var editor in Editors.ToList()) if (editor.Card.Place == arrived.Place) editor.Pictures.Came(arrived.Path);
                 break;
             case LibraryEvent.Status status when Places.Any(it => it.Id == status.Place):
+                var wasSyncing = Status.TryGetValue(status.Place, out var prevSt) && prevSt.IsSyncing;
                 await Attempt(async () =>
                 {
                     var now = await Library.Status(status.Place);
                     Status = new Dictionary<PlaceId, PlaceStatus>(Status) { [status.Place] = now };
+                    if (wasSyncing && !now.IsSyncing) _ = ProbeServerSitesAsync(status.Place);
                 });
                 StatusChanged?.Invoke();
                 break;

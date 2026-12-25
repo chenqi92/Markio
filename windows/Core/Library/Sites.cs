@@ -59,6 +59,9 @@ internal sealed class Site
     /// <summary>递给对面的凭据。令牌会换，全应用只能有这一个在换。</summary>
     public Key? Key { get; set; }
 
+    /// <summary>自建服务端 `/api/v1/*` 客户端与 ETag 条件缓存。</summary>
+    public ServerApiClient? ServerApi { get; set; }
+
     private Task changing = Task.CompletedTask;
 
     /// <summary>接连改设置的排着队来。用完放手，下一个才轮得到。</summary>

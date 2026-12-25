@@ -86,6 +86,7 @@ internal sealed partial class EditorView
             Menus.Split(),
             Menus.Item("复制全文", Glyph.Doc, () => CopyAll(own)),
             isDoc ? CopyFormatsSubMenu() : null,
+            isDoc && !own.Card.IsLoose && model.ServerSiteOf(own.Card.Place) is not null ? hands.Item(Does.ServerPublishNote) : null,
             isDoc ? hands.Item(Does.PublishPreview) : null,
             hands.Item(Does.SaveAs),
             isDoc ? hands.Item(Does.Export) : null,

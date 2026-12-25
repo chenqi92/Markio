@@ -50,6 +50,16 @@ struct ShelfScreen: View {
                     }
                     Button("新建文集", systemImage: "books.vertical") { model.nameBook() }
                     Button("统计…", systemImage: "chart.bar") { model.showsLibraryStats = true }
+                    if let serverPlace = model.firstServerPlace {
+                        Divider()
+                        Button("网站公开…", systemImage: "globe.asia.australia") {
+                            model.serverBookPublishTarget = ServerBookPublishTarget(place: serverPlace, localFolder: nil)
+                        }
+                        let waiting = model.store.totalWaitingQuestions
+                        Button(waiting > 0 ? "访客问题（\(waiting)）…" : "访客问题…", systemImage: "questionmark.bubble") {
+                            model.serverQuestionsPlace = serverPlace
+                        }
+                    }
                     #if os(iOS)
                     if !isWide {
                         Divider()

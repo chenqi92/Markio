@@ -40,6 +40,9 @@ import com.welape.markio.docs.NoteGraphSheet
 import com.welape.markio.docs.PictureScreen
 import com.welape.markio.docs.PublishSheet
 import com.welape.markio.docs.QuickNoteSheet
+import com.welape.markio.docs.ServerBookPublishSheet
+import com.welape.markio.docs.ServerNotePublishSheet
+import com.welape.markio.docs.ServerQuestionsSheet
 import com.welape.markio.docs.StaticSiteExportSheet
 import com.welape.markio.docs.TemplatePickerSheet
 import com.welape.markio.docs.WebClipSheet
@@ -109,6 +112,9 @@ fun Root(model: AppModel) {
     model.publishingDoc?.let { pid -> PublishSheet(model, pid) { model.publishingDoc = null } }
     model.siteExportScope?.let { sc -> StaticSiteExportSheet(model, sc) { model.siteExportScope = null } }
     model.graphScope?.let { gs -> NoteGraphSheet(model, gs) { model.graphScope = null } }
+    model.serverNotePublishDoc?.let { nid -> ServerNotePublishSheet(model, nid) { model.serverNotePublishDoc = null } }
+    model.serverBookPublishTarget?.let { bt -> ServerBookPublishSheet(model, bt) { model.serverBookPublishTarget = null } }
+    model.serverQuestionsPlace?.let { qp -> ServerQuestionsSheet(model, qp) { model.serverQuestionsPlace = null } }
     model.attachmentsPlace?.let { pid -> AttachmentsSheet(model, pid) { model.attachmentsPlace = null } }
     if (model.movingAcross.isNotEmpty()) CrossPlaceMoveDialog(model, model.movingAcross) { model.movingAcross = emptyList() }
     val context = LocalContext.current

@@ -32,6 +32,9 @@ final class Store {
     #endif
     private(set) var places: [Place] = []
     private(set) var status: [Place.ID: PlaceStatus] = [:]
+    /// 连着自建 Markio 服务端的 WebDAV 来源及其站点状态（普通 WebDAV 不在表里，静默隐藏“公开”与“问题”）。
+    private(set) var serverSites: [Place.ID: ServerSiteInfo] = [:]
+    var totalWaitingQuestions: Int { serverSites.values.reduce(0) { $0 + $1.waiting } }
     /// 所有来源的文档，最近改的在前。
     private(set) var docs: [DocCard] = []
     /// 按编号找得到。
@@ -234,6 +237,26 @@ final class Store {
         cards = Dictionary(docs.map { ($0.id, $0) }) { first, _ in first }
         books = Book.sort(docs, places: places, empty: empty)
         if showsTrees { await loadTrees() }
+        Task { await probeServerSites() }
+    }
+
+    /// 探查各 `/dav` 来源是否提供 `/api/v1/site`（404 或非 JSON 自动移出，只当普通 WebDAV 用）。
+    func probeServerSites(only targetPlace: Place.ID? = nil) async {
+        let currentPlaces = places
+        let validIds = Set(currentPlaces.map(\.id))
+        serverSites = serverSites.filter { validIds.contains($0.key) }
+        for place in currentPlaces {
+            if let targetPlace, place.id != targetPlace { continue }
+            guard case .webdav = place.origin else {
+                serverSites.removeValue(forKey: place.id)
+                continue
+            }
+            if let info = try? await library.serverProbeSite(in: place.id) {
+                serverSites[place.id] = info
+            } else if (try? await library.serverProbeSite(in: place.id)) == nil {
+                serverSites.removeValue(forKey: place.id)
+            }
+        }
     }
 
     /// 从现在起要看文件树了。
@@ -263,7 +286,13 @@ final class Store {
 
     private func hear(_ event: LibraryEvent) async {
         switch event {
-        case let .status(place): status[place] = await library.status(of: place)
+        case let .status(place):
+            let nextStatus = await library.status(of: place)
+            let wasSyncing = status[place]?.isSyncing == true
+            status[place] = nextStatus
+            if wasSyncing && !nextStatus.isSyncing {
+                Task { await probeServerSites(only: place) }
+            }
         case let .incoming(doc): listeners[doc]?.values.forEach { $0() }
         case let .arrived(place, path):
             for case let editor as Editor in unfinished.allObjects where editor.card.place == place {

@@ -44,6 +44,12 @@ internal static class PlaceViews
         window is not null && !place.IsReadOnly
             ? Menus.Item("导入别的笔记到这里…", Design.Glyph.PutDown, () => _ = model.Attempt(() => ImportWizardDialog.Show(window, root, model, place.Id)))
             : null,
+        window is not null && model.ServerSiteOf(place.Id) is not null
+            ? Menus.Item("网站公开…", Design.Glyph.Globe, () => _ = model.Attempt(() => ServerBookPublishDialog.Show(window, root, model, place.Id)))
+            : null,
+        window is not null && model.ServerSiteOf(place.Id) is { } siteInfo
+            ? Menus.Item(siteInfo.Waiting > 0 ? $"访客问题（{siteInfo.Waiting}）…" : "访客问题…", Design.Glyph.Chat, () => _ = model.Attempt(() => ServerQuestionsDialog.Show(window, root, model, place.Id)))
+            : null,
         window is not null
             ? Menus.Item("导出为静态网站…", Design.Glyph.Globe, () => _ = model.Attempt(() => StaticSiteExportDialog.Show(window, root, model, initialPlace: place.Id)))
             : null,

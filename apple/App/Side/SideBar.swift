@@ -83,6 +83,15 @@ struct SideBar: View {
             Button { showsCalendar.toggle() } label: { SideFoot.icon("calendar", skin) }
                 .buttonStyle(.plain).help("今天与日历").accessibilityLabel("今天与日历")
                 .popover(isPresented: $showsCalendar) { MonthlyCalendarPopover().environment(model) }
+            if let serverPlace = model.firstServerPlace {
+                let waiting = model.store.totalWaitingQuestions
+                SideFoot(
+                    name: waiting > 0 ? "访客问题（\(waiting) 条待回）" : "访客问题",
+                    symbol: waiting > 0 ? "bubble.left.and.exclamationmark.bubble.right" : "questionmark.bubble"
+                ) {
+                    model.serverQuestionsPlace = serverPlace
+                }
+            }
             Spacer()
             SideFoot(name: "新建文件夹", symbol: "folder.badge.plus") { model.startNaming(in: nil, isFolder: true) }
             SideFoot(name: "新建文档", symbol: "square.and.pencil") { Task { await model.newDoc() } }

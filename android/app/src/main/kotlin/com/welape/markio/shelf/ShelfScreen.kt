@@ -1,8 +1,11 @@
 package com.welape.markio.shelf
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.material3.DropdownMenu
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -71,7 +74,10 @@ import com.welape.markio.places.PlaceRow
 import com.welape.markio.places.glyph
 import com.welape.markio.places.showsPlaces
 import com.welape.markio.shell.Action
+import com.welape.markio.shell.Choice
+import com.welape.markio.shell.NameDialog
 import com.welape.markio.shell.Screen
+import com.welape.markio.shell.Split
 
 @Composable
 fun ShelfScreen(model: AppModel) {
@@ -249,27 +255,78 @@ private fun LazyListScope.grid(model: AppModel, margin: Dp, count: Int, each: Dp
     }
 }
 
-/** 立在架子上的一本，下面写着有几篇。按下去时抽出来一点。 */
+/** 立在架子上的一本，下面写着有几篇。按下去时抽出来一点，长按出整本文集菜单。 */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun Volume(model: AppModel, book: Book, gap: Dp, modifier: Modifier) {
     val touch = remember { MutableInteractionSource() }
     val isPressed by touch.collectIsPressedAsState()
     val lift by Motion.animateOffsetDp(if (isPressed) (-5).dp else 0.dp, Motion.QUICK_MS, zeroWhenReduced = true)
     val isSyncing = model.status[book.place]?.isSyncing == true
+    var isMenuOpen by remember { mutableStateOf(false) }
+    var isRenaming by remember { mutableStateOf(false) }
+    val canWrite = model.placeOf(book.place)?.isReadOnly == false
+
     Column(
-        modifier.clickable(touch, null) { model.section = Section.OfBook(book.id) }
-            .clearAndSetSemantics { contentDescription = "${book.name}，${book.count} 篇"; role = Role.Button },
+        modifier.combinedClickable(
+            interactionSource = touch,
+            indication = null,
+            onLongClickLabel = "文集菜单",
+            onLongClick = { isMenuOpen = true },
+            onClick = { model.section = Section.OfBook(book.id) },
+        ).clearAndSetSemantics { contentDescription = "${book.name}，${book.count} 篇"; role = Role.Button },
     ) {
         Box(Modifier.padding(horizontal = gap).fillMaxWidth().offset(y = lift)) {
             Cover(book, Modifier.fillMaxWidth())
             if (isSyncing) {
                 Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(2.dp).background(look[Use.Accent].copy(alpha = 0.85f)))
             }
+            DropdownMenu(isMenuOpen, { isMenuOpen = false }) {
+                if (canWrite) {
+                    Choice("在这里新建", Glyph.Add) {
+                        isMenuOpen = false
+                        model.section = Section.OfBook(book.id)
+                        model.newDoc()
+                    }
+                    if (book.folder.isNotEmpty()) {
+                        Choice("改名…", Glyph.Edit) {
+                            isMenuOpen = false
+                            isRenaming = true
+                        }
+                    }
+                }
+                if (book.place in model.serverSites) {
+                    Choice("公开到网站…", Glyph.Globe) {
+                        isMenuOpen = false
+                        model.serverBookPublishTarget = com.welape.markio.docs.ServerBookPublishTarget(book.place, book.folder)
+                    }
+                }
+                Choice("导出电子书 (.epub)…", Glyph.Shelf) {
+                    isMenuOpen = false
+                    model.exportingBookEpub = book
+                }
+                Choice("导出成网站…", Glyph.Globe) {
+                    isMenuOpen = false
+                    model.siteExportScope = com.welape.markio.docs.SiteExportScope.OfBook(book)
+                }
+                if (canWrite && book.folder.isNotEmpty()) {
+                    Split()
+                    Choice("删除", Glyph.Bin, Use.Bad) {
+                        isMenuOpen = false
+                        model.files.trash(listOf(com.welape.markio.model.Where(book.place, book.folder)), isSure = false)
+                    }
+                }
+            }
         }
         Row(Modifier.padding(horizontal = gap).padding(top = 10.dp).fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
             Words("${book.count} 篇", digits(13f, Use.Ink2))
             // 来源都一样时不用说在哪里。
             if (model.showsPlaces) model.placeOf(book.place)?.let { Icon(it.glyph, use = Use.Ink3, size = 16.dp) }
+        }
+    }
+    if (isRenaming) {
+        NameDialog("改名", book.name, { isRenaming = false }) { next ->
+            model.files.rename(com.welape.markio.model.Where(book.place, book.folder), next)
         }
     }
 }

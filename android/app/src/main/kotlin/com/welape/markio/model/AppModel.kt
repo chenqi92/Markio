@@ -10,6 +10,7 @@ import com.welape.markio.ai.Assistant
 import com.welape.markio.aide.Aide
 import com.welape.markio.docs.GraphScope
 import com.welape.markio.docs.ImportUndoTicket
+import com.welape.markio.docs.ServerBookPublishTarget
 import com.welape.markio.docs.SiteExportScope
 import com.welape.markio.docs.refreshDueFeeds
 import com.welape.markio.drawing.DiagramArtist
@@ -34,6 +35,7 @@ import com.welape.markio.library.PlaceStatus
 import com.welape.markio.library.Recent
 import com.welape.markio.library.Rescue
 import com.welape.markio.library.SaveResult
+import com.welape.markio.library.ServerSiteInfo
 import com.welape.markio.library.Session
 import com.welape.markio.library.TagCount
 import com.welape.markio.library.Trouble
@@ -344,11 +346,40 @@ class AppModel(val library: Library, internal val memory: Memory, internal val s
         follow()
         tabs.follow(::find)
         side.tree.build()
+        scope.launch { probeServerSites() }
+    }
+
+    /** 自建 Markio 服务端的 WebDAV 来源及其站点信息（普通 WebDAV 不在表里，静默隐藏“公开”与“问题”）。 */
+    var serverSites by mutableStateOf(emptyMap<PlaceID, ServerSiteInfo>()); private set
+    val totalWaitingQuestions: Int get() = serverSites.values.sumOf { it.waiting }
+    val firstServerPlace: PlaceID? get() = places.firstOrNull { it.id in serverSites }?.id
+
+    suspend fun probeServerSites(only: PlaceID? = null) {
+        val currentPlaces = places
+        val validIds = currentPlaces.mapTo(HashSet()) { it.id }
+        var next = serverSites.filterKeys { it in validIds }
+        for (place in currentPlaces) {
+            if (only != null && place.id != only) continue
+            if (place.origin !is Place.Origin.WebDAV) {
+                next = next - place.id
+                continue
+            }
+            val info = runCatching { library.serverProbeSite(place.id) }.getOrNull()
+            next = if (info != null) next + (place.id to info) else next - place.id
+        }
+        serverSites = next
     }
 
     private suspend fun hear(event: LibraryEvent) {
         when (event) {
-            is LibraryEvent.Status -> status = status + (event.place to library.status(event.place))
+            is LibraryEvent.Status -> {
+                val wasSyncing = status[event.place]?.isSyncing == true
+                val nextStatus = library.status(event.place)
+                status = status + (event.place to nextStatus)
+                if (wasSyncing && !nextStatus.isSyncing) {
+                    scope.launch { probeServerSites(only = event.place) }
+                }
+            }
             is LibraryEvent.Incoming -> tell(event.doc)
             is LibraryEvent.Docs -> { attempt { refresh() }; aide.near.follow() }
             is LibraryEvent.Arrived -> {
@@ -648,6 +679,9 @@ class AppModel(val library: Library, internal val memory: Memory, internal val s
     var publishingDoc by mutableStateOf<DocID?>(null)
     var siteExportScope by mutableStateOf<SiteExportScope?>(null)
     var graphScope by mutableStateOf<GraphScope?>(null)
+    var serverNotePublishDoc by mutableStateOf<DocID?>(null)
+    var serverBookPublishTarget by mutableStateOf<ServerBookPublishTarget?>(null)
+    var serverQuestionsPlace by mutableStateOf<PlaceID?>(null)
 
     /** 菜单、快捷键要正开着的那一篇做的事。 */
     enum class Ask { Line, History, Rename, Retitle, Stats, QueryBuilder, RichBlocks }

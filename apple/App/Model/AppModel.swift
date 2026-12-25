@@ -156,6 +156,13 @@ final class AppModel {
     var siteExportScope: SiteExportScope?
     /// 笔记关系图弹层（这一篇附近 1-3 层，或全库关系图）。
     var graphScope: GraphScope?
+    /// 自建服务端 `/api/v1/*` 单篇公开、整本公开与访客问题弹层。
+    var serverNotePublishDoc: DocID?
+    var serverBookPublishTarget: ServerBookPublishTarget?
+    var serverQuestionsPlace: Place.ID?
+
+    func serverSite(for place: Place.ID) -> ServerSiteInfo? { store.serverSites[place] }
+    var firstServerPlace: Place.ID? { places.first(where: { store.serverSites[$0.id] != nil })?.id }
 
     func toggleOutline(isNarrow: Bool) {
         if isNarrow {

@@ -233,6 +233,13 @@ private struct Windowed: ViewModifier {
             }
             .sheet(item: $model.siteExportScope) { scope in StaticSiteExportSheet(scope: scope).environment(model) }
             .sheet(item: $model.graphScope) { scope in NoteGraphSheet(initialScope: scope).environment(model) }
+            .sheet(isPresented: .init { model.serverNotePublishDoc != nil } set: { if !$0 { model.serverNotePublishDoc = nil } }) {
+                if let docId = model.serverNotePublishDoc { ServerNotePublishSheet(docId: docId).environment(model) }
+            }
+            .sheet(item: $model.serverBookPublishTarget) { target in ServerBookPublishSheet(target: target).environment(model) }
+            .sheet(isPresented: .init { model.serverQuestionsPlace != nil } set: { if !$0 { model.serverQuestionsPlace = nil } }) {
+                if let pid = model.serverQuestionsPlace { ServerQuestionsSheet(initialPlace: pid).environment(model) }
+            }
             .overlay(alignment: .bottom) {
                 if let ticket = model.lastImportUndo {
                     ImportUndoBanner(ticket: ticket)

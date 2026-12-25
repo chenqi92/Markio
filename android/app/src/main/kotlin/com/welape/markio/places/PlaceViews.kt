@@ -100,6 +100,17 @@ fun PlaceChoices(model: AppModel, place: Place, close: () -> Unit) {
     if (!place.isReadOnly) {
         Choice("导入笔记…", Glyph.OpenFile) { close(); model.showImportSheet = true }
     }
+    model.serverSites[place.id]?.let { site ->
+        Choice("网站公开…", Glyph.Globe) {
+            close()
+            model.serverBookPublishTarget = com.welape.markio.docs.ServerBookPublishTarget(place.id, null)
+        }
+        val badge = if (site.waiting > 0) "（${site.waiting}）" else ""
+        Choice("访客问题$badge…", Glyph.Chat) {
+            close()
+            model.serverQuestionsPlace = place.id
+        }
+    }
     Choice("导出成网站…", Glyph.Globe) { close(); model.siteExportScope = com.welape.markio.docs.SiteExportScope.OfPlace(place.id) }
     if (place.origin.isRemote) {
         Choice("同步设置与记录…", Glyph.Filter) { close(); model.placing = PlaceTask.Settings(place) }

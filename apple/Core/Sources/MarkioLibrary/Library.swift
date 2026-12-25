@@ -62,6 +62,8 @@ public actor Library {
         var isSending = false
         /// 递给对面的凭据。令牌会换，同一次登录只能有这一个在换。
         var key: Key?
+        /// 自建服务端 `/api/v1/*` 客户端与 ETag 条件缓存。
+        var serverApi: ServerApiClient?
         /// 应用里上次写是什么时候。
         var lastWrite: ContinuousClock.Instant?
         /// 不等停笔了，下一趟就推：离开了那一篇、切到了后台、点了“现在同步”。

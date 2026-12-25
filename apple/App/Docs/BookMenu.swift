@@ -19,6 +19,11 @@ struct BookMenu: View {
                 #endif
             }
         }
+        if model.serverSite(for: book.place) != nil {
+            Button("公开到网站…", systemImage: "globe.asia.australia") {
+                model.serverBookPublishTarget = ServerBookPublishTarget(place: book.place, localFolder: book.folder)
+            }
+        }
         Button("导出电子书 (.epub)…", systemImage: "book.closed") {
             Task { await BookEpubExporter.exportBook(book, model: model) }
         }

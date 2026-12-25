@@ -432,17 +432,139 @@ public sealed class FileLibrary : ILibrary
         }
     }
 
-    private (string BaseUrl, string Token)? ResolveServerBaseAndToken(PlaceId place)
+    private (string BaseUrl, string Below, string Token, Origin Origin)? ResolveServerEndpoint(PlaceId place)
     {
         Place about;
         try { about = sites.Place(place); }
         catch { return null; }
         if (about.Origin is not Origin.WebDav dav) return null;
-        var trimmed = dav.Address.Trim().TrimEnd('/');
-        if (!trimmed.EndsWith("/dav", StringComparison.OrdinalIgnoreCase)) return null;
-        var baseUrl = trimmed[..^4];
+        if (!Uri.TryCreate(dav.Address.Trim(), UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https"))
+            return null;
+        var parts = uri.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length == 0 || !parts[0].Equals("dav", StringComparison.OrdinalIgnoreCase))
+            return null;
+        var hostPart = uri.Host.Contains(':') && !uri.Host.StartsWith('[') ? $"[{uri.Host}]" : uri.Host;
+        var portPart = uri.IsDefaultPort ? "" : $":{uri.Port}";
+        var baseUrl = $"{uri.Scheme.ToLowerInvariant()}://{hostPart}{portPart}";
+        var below = string.Join('/', parts.Skip(1).Select(Uri.UnescapeDataString));
         var token = sites.KeyOf(place)?.Secret ?? "";
-        return baseUrl.Length > 0 && token.Length > 0 ? (baseUrl, token) : null;
+        return token.Length > 0 ? (baseUrl, below, token, about.Origin) : null;
+    }
+
+    private (string BaseUrl, string Token)? ResolveServerBaseAndToken(PlaceId place) =>
+        ResolveServerEndpoint(place) is var (baseUrl, _, token, _) ? (baseUrl, token) : null;
+
+    private ServerApiClient? ResolveServerApiClient(PlaceId place)
+    {
+        if (ResolveServerEndpoint(place) is not var (baseUrl, below, token, origin)) return null;
+        var site = sites.Site(place);
+        if (site.ServerApi is { } existing && existing.SiteBase == baseUrl && existing.Below == below)
+            return existing;
+        var wire = sites.Wires.For(place, origin);
+        var client = new ServerApiClient(baseUrl, below, new ServerApiClient.AuthStyle.Bearer(token), wire);
+        site.ServerApi = client;
+        return client;
+    }
+
+    private async Task<ServerApiClient> RequireServerApiClientAsync(PlaceId place) =>
+        await Do(() => ResolveServerApiClient(place)).ConfigureAwait(false)
+        ?? throw new ServerApiError(404, "not_markio_server", "当前来源未连接 Markio 服务端");
+
+    public async Task<ServerSiteInfo?> ServerProbeSite(PlaceId place, CancellationToken cancel = default)
+    {
+        var client = await Do(() => ResolveServerApiClient(place)).ConfigureAwait(false);
+        return client is null ? null : await client.ProbeSite(cancel: cancel).ConfigureAwait(false);
+    }
+
+    public async Task<IReadOnlyList<ServerBookSummary>> ServerListBooks(PlaceId place, CancellationToken cancel = default)
+    {
+        var client = await RequireServerApiClientAsync(place).ConfigureAwait(false);
+        return (await client.ListBooks(cancel: cancel).ConfigureAwait(false)).Books;
+    }
+
+    public async Task<ServerBookDetail> ServerGetBook(PlaceId place, string localFolder, CancellationToken cancel = default)
+    {
+        var client = await RequireServerApiClientAsync(place).ConfigureAwait(false);
+        return await client.GetBook(client.ServerFolder(localFolder), cancel: cancel).ConfigureAwait(false);
+    }
+
+    public async Task<ServerBookDetail> ServerPutBook(
+        PlaceId place,
+        string localFolder,
+        IReadOnlyList<string>? docs = null,
+        bool? auto = null,
+        bool? few = null,
+        string? ifMatch = null,
+        CancellationToken cancel = default)
+    {
+        var client = await RequireServerApiClientAsync(place).ConfigureAwait(false);
+        return await client.PutBook(client.ServerFolder(localFolder), docs, auto, few, ifMatch, cancel).ConfigureAwait(false);
+    }
+
+    public async Task ServerDeleteBook(PlaceId place, string localFolder, string? ifMatch = null, CancellationToken cancel = default)
+    {
+        var client = await RequireServerApiClientAsync(place).ConfigureAwait(false);
+        await client.DeleteBook(client.ServerFolder(localFolder), ifMatch, cancel: cancel).ConfigureAwait(false);
+    }
+
+    public async Task<ServerNoteDetail> ServerGetNote(PlaceId place, string localPath, CancellationToken cancel = default)
+    {
+        var client = await RequireServerApiClientAsync(place).ConfigureAwait(false);
+        return await client.GetNote(client.ServerPath(localPath), cancel: cancel).ConfigureAwait(false);
+    }
+
+    public async Task<ServerNoteDetail> ServerPutNote(PlaceId place, string localPath, bool? few = null, string? ifMatch = null, CancellationToken cancel = default)
+    {
+        var client = await RequireServerApiClientAsync(place).ConfigureAwait(false);
+        return await client.PutNote(client.ServerPath(localPath), few, ifMatch, cancel).ConfigureAwait(false);
+    }
+
+    public async Task<ServerNoteDetail> ServerDeleteNote(PlaceId place, string localPath, string? ifMatch = null, CancellationToken cancel = default)
+    {
+        var client = await RequireServerApiClientAsync(place).ConfigureAwait(false);
+        return await client.DeleteNote(client.ServerPath(localPath), ifMatch, cancel).ConfigureAwait(false);
+    }
+
+    public async Task<ServerQuestionsPage> ServerListQuestions(PlaceId place, string? state = null, CancellationToken cancel = default)
+    {
+        var client = await RequireServerApiClientAsync(place).ConfigureAwait(false);
+        return await client.ListQuestions(state, cancel: cancel).ConfigureAwait(false);
+    }
+
+    public async Task<ServerQuestionThread> ServerGetQuestion(PlaceId place, string id, CancellationToken cancel = default)
+    {
+        var client = await RequireServerApiClientAsync(place).ConfigureAwait(false);
+        return await client.GetQuestion(id, cancel: cancel).ConfigureAwait(false);
+    }
+
+    public async Task<IReadOnlyList<ServerQuestionRef>> ServerGetQuestionRefs(PlaceId place, string id, CancellationToken cancel = default)
+    {
+        var client = await RequireServerApiClientAsync(place).ConfigureAwait(false);
+        return await client.GetQuestionRefs(id, cancel: cancel).ConfigureAwait(false);
+    }
+
+    public async Task<ServerQuestionThread> ServerReplyQuestion(PlaceId place, string id, string text, string? ifMatch = null, CancellationToken cancel = default)
+    {
+        var client = await RequireServerApiClientAsync(place).ConfigureAwait(false);
+        return await client.ReplyQuestion(id, text, ifMatch, cancel).ConfigureAwait(false);
+    }
+
+    public async Task<ServerQuestionThread> ServerSetQuestionState(PlaceId place, string id, string state, string? ifMatch = null, CancellationToken cancel = default)
+    {
+        var client = await RequireServerApiClientAsync(place).ConfigureAwait(false);
+        return await client.SetQuestionState(id, state, ifMatch, cancel).ConfigureAwait(false);
+    }
+
+    public async Task<IReadOnlyList<ServerGapItem>> ServerListGaps(PlaceId place, CancellationToken cancel = default)
+    {
+        var client = await RequireServerApiClientAsync(place).ConfigureAwait(false);
+        return await client.ListGaps(cancel: cancel).ConfigureAwait(false);
+    }
+
+    public async Task ServerDeleteGap(PlaceId place, string question, CancellationToken cancel = default)
+    {
+        var client = await RequireServerApiClientAsync(place).ConfigureAwait(false);
+        await client.DeleteGap(question, cancel: cancel).ConfigureAwait(false);
     }
 
     public async Task<bool> CheckServerWeChatEnabled(PlaceId place, CancellationToken cancel = default)

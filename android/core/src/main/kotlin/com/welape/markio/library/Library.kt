@@ -357,6 +357,47 @@ interface Library {
         config: ImageBedS3Config,
     ): Pair<String, ImageBedVerifyDiagnostic> = throw Trouble(Trouble.Code.BadServer, "S3 图床未配置")
 
+    // `/api/v1/*` 自建服务端公开与访客问答接口（普通 WebDAV 返回 null / 抛 ServerApiError）
+    suspend fun serverProbeSite(place: PlaceID): ServerSiteInfo? = null
+    suspend fun serverListBooks(place: PlaceID): List<ServerBookSummary> =
+        throw ServerApiError(404, "not_markio_server", "当前来源未连接 Markio 服务端")
+    suspend fun serverGetBook(place: PlaceID, localFolder: String): ServerBookDetail =
+        throw ServerApiError(404, "not_markio_server", "当前来源未连接 Markio 服务端")
+    suspend fun serverPutBook(
+        place: PlaceID,
+        localFolder: String,
+        docs: List<String>? = null,
+        auto: Boolean? = null,
+        few: Boolean? = null,
+        ifMatch: String? = null,
+    ): ServerBookDetail = throw ServerApiError(404, "not_markio_server", "当前来源未连接 Markio 服务端")
+    suspend fun serverDeleteBook(place: PlaceID, localFolder: String, ifMatch: String? = null): Unit =
+        throw ServerApiError(404, "not_markio_server", "当前来源未连接 Markio 服务端")
+    suspend fun serverGetNote(place: PlaceID, localPath: String): ServerNoteDetail =
+        throw ServerApiError(404, "not_markio_server", "当前来源未连接 Markio 服务端")
+    suspend fun serverPutNote(
+        place: PlaceID,
+        localPath: String,
+        few: Boolean? = null,
+        ifMatch: String? = null,
+    ): ServerNoteDetail = throw ServerApiError(404, "not_markio_server", "当前来源未连接 Markio 服务端")
+    suspend fun serverDeleteNote(place: PlaceID, localPath: String, ifMatch: String? = null): ServerNoteDetail =
+        throw ServerApiError(404, "not_markio_server", "当前来源未连接 Markio 服务端")
+    suspend fun serverListQuestions(place: PlaceID, state: String? = null): ServerQuestionsPage =
+        throw ServerApiError(404, "not_markio_server", "当前来源未连接 Markio 服务端")
+    suspend fun serverGetQuestion(place: PlaceID, id: String): ServerQuestionThread =
+        throw ServerApiError(404, "not_markio_server", "当前来源未连接 Markio 服务端")
+    suspend fun serverGetQuestionRefs(place: PlaceID, id: String): List<ServerQuestionRef> =
+        throw ServerApiError(404, "not_markio_server", "当前来源未连接 Markio 服务端")
+    suspend fun serverReplyQuestion(place: PlaceID, id: String, text: String, ifMatch: String? = null): ServerQuestionThread =
+        throw ServerApiError(404, "not_markio_server", "当前来源未连接 Markio 服务端")
+    suspend fun serverSetQuestionState(place: PlaceID, id: String, state: String, ifMatch: String? = null): ServerQuestionThread =
+        throw ServerApiError(404, "not_markio_server", "当前来源未连接 Markio 服务端")
+    suspend fun serverListGaps(place: PlaceID): List<ServerGapItem> =
+        throw ServerApiError(404, "not_markio_server", "当前来源未连接 Markio 服务端")
+    suspend fun serverDeleteGap(place: PlaceID, question: String): Unit =
+        throw ServerApiError(404, "not_markio_server", "当前来源未连接 Markio 服务端")
+
     fun start()
 
     /** 有窗口看得见，就挂着等对面说变了；都看不见了就不挂。 */

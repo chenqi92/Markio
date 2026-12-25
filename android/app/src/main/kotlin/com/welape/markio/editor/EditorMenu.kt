@@ -80,6 +80,9 @@ internal fun EditorMenu(
         Choice("加到日程或提醒…", Glyph.Bell, act = then { editor.addToSystemReminder(context) })
         val card = editor.card
         if (card.isDoc) {
+            if (!card.isLoose && card.place in editor.model.serverSites) {
+                Choice("公开到网站…", Glyph.Globe, act = then { editor.model.serverNotePublishDoc = editor.doc })
+            }
             Choice("发布预览…", Glyph.Share, act = then { editor.model.publishingDoc = editor.doc })
             Choice("这一篇附近的关系图…", Glyph.Diagram, act = then { editor.model.graphScope = com.welape.markio.docs.GraphScope.Neighborhood(editor.doc) })
         }

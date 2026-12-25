@@ -80,4 +80,7 @@ public interface IMemory
 
     /// <summary>当前用户是否登记了 markio:// 协议唤起（HKCU，默认关）。</summary>
     bool UrlProtocolEnabled { get => false; set { } }
+
+    /// <summary>当前用户是否在资源管理器里登记了 .md / .markdown 打开方式关联（HKCU，默认关）。</summary>
+    bool FileAssociationEnabled { get => false; set { } }
 }

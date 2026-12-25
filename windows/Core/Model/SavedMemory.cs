@@ -39,6 +39,7 @@ public sealed class SavedMemory : IMemory
         public bool ShelfTimeline { get; init; }
         public bool ClipLoopbackEnabled { get; init; }
         public bool UrlProtocolEnabled { get; init; }
+        public bool FileAssociationEnabled { get; init; }
     }
 
     private readonly string file;
@@ -115,6 +116,7 @@ public sealed class SavedMemory : IMemory
     public bool ShelfTimeline { get => kept.ShelfTimeline; set => Keep(kept with { ShelfTimeline = value }); }
     public bool ClipLoopbackEnabled { get => kept.ClipLoopbackEnabled; set => Keep(kept with { ClipLoopbackEnabled = value }); }
     public bool UrlProtocolEnabled { get => kept.UrlProtocolEnabled; set => Keep(kept with { UrlProtocolEnabled = value }); }
+    public bool FileAssociationEnabled { get => kept.FileAssociationEnabled; set => Keep(kept with { FileAssociationEnabled = value }); }
 
     private void Keep(Kept next)
     {

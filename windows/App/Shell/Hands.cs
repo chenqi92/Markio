@@ -94,6 +94,7 @@ internal sealed class Hands(MainWindow window, AppModel model, IMemory memory, A
 
             case Does.Save: if (editor is not null) model.Finish(editor.SaveNow); break;
             case Does.SaveAs: _ = model.Attempt(() => SaveAs(editor!)); break;
+            case Does.ServerPublishNote: if (editor is not null) _ = model.Attempt(() => ServerNotePublishDialog.Show(window, Root, model, editor.Doc)); break;
             case Does.PublishPreview: if (editor is not null) _ = model.Attempt(() => PublishPreviewDialog.Show(window, Root, model, editor)); break;
             case Does.Export: _ = model.Attempt(() => Export(editor!)); break;
             case Does.ExportPdf: desk.View?.ExportPdf(); break;
@@ -149,6 +150,12 @@ internal sealed class Hands(MainWindow window, AppModel model, IMemory memory, A
             case Does.LibraryStats: _ = model.Attempt(() => StatsViews.ShowLibraryStats(Root, model)); break;
             case Does.Feeds: OpenFeeds(); break;
             case Does.ExportSite: _ = model.Attempt(() => StaticSiteExportDialog.Show(window, Root, model)); break;
+            case Does.ServerPublishBook:
+                if (model.FirstServerPlace is { } sp1) _ = model.Attempt(() => ServerBookPublishDialog.Show(window, Root, model, sp1));
+                break;
+            case Does.ServerQuestions:
+                if (model.FirstServerPlace is { } sp2) _ = model.Attempt(() => ServerQuestionsDialog.Show(window, Root, model, sp2));
+                break;
             case Does.GraphFull: _ = model.Attempt(() => NoteGraphDialog.Show(Root, model, null)); break;
             case Does.Bin: Go(Section.Bin.It); break;
             case Does.Files: Look(SideView.Files); break;

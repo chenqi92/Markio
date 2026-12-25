@@ -55,6 +55,9 @@ internal sealed partial class DocList : IPane
                 {
                     if (model.BookOf(bookSec.Id) is not { } book || pane.XamlRoot is not { } root) return;
                     Menus.Of(
+                        model.ServerSiteOf(book.Place) is not null
+                            ? Menus.Item("公开到网站…", Glyph.Globe, () => _ = model.Attempt(() => ServerBookPublishDialog.Show(window, root, model, book.Place, book.Folder)))
+                            : null,
                         Menus.Item("导出整本电子书（.epub）…", Glyph.Shelf, () => _ = model.Attempt(() => Node5Exporters.ExportBookEpub(window, model, book))),
                         Menus.Item("导出为静态网站…", Glyph.Globe, () => _ = model.Attempt(() => StaticSiteExportDialog.Show(window, root, model, initialBook: book))))
                         .ShowAt(bookExportBtn);

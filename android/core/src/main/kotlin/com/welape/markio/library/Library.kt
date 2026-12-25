@@ -80,6 +80,12 @@ interface Library {
     /** 连接之前看看这个仓库：有哪些分支，这条分支上有哪些文件夹。地址先用 [com.welape.markio.library.git.GitAddress.read] 认一遍。 */
     suspend fun survey(origin: Place.Origin.Git, secret: String): GitRepo
 
+    /** 连上之前一层一层点着挑文件夹。挑进下一层时把那一层的 [CloudFolder.origin] 再给过来；挑好了拿它去 [addRemote]。 */
+    suspend fun folders(origin: Place.Origin, secret: String): List<CloudFolder>
+    suspend fun makeFolder(name: String, origin: Place.Origin, secret: String): CloudFolder
+    suspend fun folders(origin: Place.Origin, place: PlaceID): List<CloudFolder>
+    suspend fun makeFolder(name: String, origin: Place.Origin, place: PlaceID): CloudFolder
+
     /** 对面少了一大批，是不是真删了由人来答。 */
     suspend fun answerHeld(place: PlaceID, isGone: Boolean)
 
@@ -263,6 +269,9 @@ interface Library {
     suspend fun todos(limit: Int = Int.MAX_VALUE): List<Todo>
 
     fun start()
+
+    /** 有窗口看得见，就挂着等对面说变了；都看不见了就不挂。 */
+    fun front(isFront: Boolean) = Unit
 
     /** 切到后台时叫：不再隔几秒看一遍文件夹。 */
     fun pause()

@@ -47,7 +47,7 @@ import com.welape.markio.shell.Split
 val Place.glyph
     get() = when (origin) {
         Place.Origin.Own, is Place.Origin.Folder -> Glyph.Folder
-        is Place.Origin.WebDAV, is Place.Origin.Git -> Glyph.Drive
+        is Place.Origin.WebDAV, is Place.Origin.Git, is Place.Origin.OneDrive, is Place.Origin.Dropbox -> Glyph.Drive
         is Place.Origin.S3 -> Glyph.Bucket
     }
 
@@ -93,11 +93,11 @@ fun PlaceChoices(model: AppModel, place: Place, close: () -> Unit) {
     if (now.isNotEmpty()) Line(now, Use.Ink2)
     Choice("现在同步", Glyph.Sync) { close(); model.run { model.library.refresh(place.id) } }
     val isMoving = place.id in model.moving
-    when (place.origin) {
-        Place.Origin.Own -> if (!isMoving) Choice("搬到手机的文件夹里…", Glyph.Move) { close(); model.placing = PlaceTask.Rehome(place) }
-        is Place.Origin.Folder -> Choice("重新选文件夹…", Glyph.Folder) { close(); model.placing = PlaceTask.Mend(place) }
-        // 仓库的连接页还没有。
-        is Place.Origin.Git -> Unit
+    when {
+        place.origin == Place.Origin.Own -> if (!isMoving) Choice("搬到手机的文件夹里…", Glyph.Move) { close(); model.placing = PlaceTask.Rehome(place) }
+        place.origin is Place.Origin.Folder -> Choice("重新选文件夹…", Glyph.Folder) { close(); model.placing = PlaceTask.Mend(place) }
+        // 仓库和网盘的连接页还没有。
+        place.origin.takesGrant -> Unit
         else -> Choice("改地址和密码…", Glyph.Settings) { close(); model.placing = PlaceTask.Mend(place) }
     }
     Choice("改名", Glyph.Edit) { close(); model.placing = PlaceTask.Rename(place) }

@@ -27,6 +27,10 @@ internal class Pace(
     val pause: Long = 30_000,
     /** 两次推送至少隔这么久。 */
     val gap: Long = 15_000,
+    /** 挂着等的，挂了这么久才说变了，是真的有人在改。 */
+    val steady: Long = 10_000,
+    /** 对面会说哪里变了的，隔这么久还是要全看一遍。 */
+    val whole: Long = 300_000,
 )
 
 /** 一处来源正在用的东西。 */
@@ -60,6 +64,11 @@ internal class Site(scope: CoroutineScope) {
     val minding = ArrayList<Job>()
     var waiting: Job? = null
     var recheck: Job? = null
+    var resume: Job? = null
+    var listening: Job? = null
+    var ticking: Job? = null
+    var isHearing = false
+    var listenAgain: Long? = null
 
     /** 正换到别的地方去，这会儿不看也不同步。 */
     var isSwapping = false
@@ -80,14 +89,25 @@ internal class Site(scope: CoroutineScope) {
     fun doze() {
         minding.forEach { it.cancel() }
         minding.clear()
+        listening?.cancel()
+        listening = null
+        isHearing = false
+        ticking?.cancel()
+        ticking = null
+        resume?.cancel()
+        resume = null
     }
 
     /** 全停下来，等手上的收好尾。 */
     suspend fun rest() {
-        val jobs = minding + listOfNotNull(waiting, recheck)
+        val jobs = minding + listOfNotNull(waiting, recheck, resume, listening, ticking)
         minding.clear()
         waiting = null
         recheck = null
+        resume = null
+        listening = null
+        ticking = null
+        isHearing = false
         jobs.forEach { it.cancel() }
         syncs.stop()
         surveys.stop()
@@ -228,16 +248,23 @@ internal class Sites(
         ledger(place)?.allow(paths)
     }
 
-    /** 攒着推的，应用里挪了什么要记在这里：挪的时候改过链接也认得出是同一篇。别的来源没有。 */
-    fun moves(place: PlaceID): Ledger? = if (isBatched(place)) ledger(place) else null
+    /** 应用里挪了什么要记在这里：挪的时候改过链接也认得出是同一篇。 */
+    fun moves(place: PlaceID): Ledger? = ledger(place)
 
     /** 这几个扔掉了。以前是从哪里挪来的，不再算数。 */
     fun dropped(paths: List<String>, place: PlaceID) = passing { moves(place)?.unmove(paths) }
 
-    fun remote(origin: Place.Origin, key: Key): Remote? = origin.remote(key, transport)
+    fun remote(origin: Place.Origin, key: Key): Remote? {
+        if (key.isGrant && !origin.takesGrant) throw com.welape.markio.library.signin.Tokens.elsewhere()
+        return origin.remote(key, transport)
+    }
 
     /** 只拿来认是不是同一处，不会真的去连。 */
-    fun identity(origin: Place.Origin): String? = remote(origin, Key("", signIn, scope))?.identity
+    fun identity(origin: Place.Origin): String? = try {
+        remote(origin, Key("", signIn, scope))?.identity
+    } catch (_: Trouble) {
+        null
+    }
 
     fun engine(place: PlaceID): Engine {
         val site = site(place)
@@ -257,8 +284,24 @@ internal class Sites(
     /** 这一处正用着的凭据。没有存着密码就是空的。 */
     fun key(place: PlaceID): Key? {
         val site = site(place)
-        if (site.key == null) secret(place)?.let { adopt(keyFor(it), place, it) }
+        if (site.key == null) secret(place)?.let { saved ->
+            val k = keyFor(saved)
+            adopt(k, place, saved)
+            share(k, saved)
+        }
         return site.key
+    }
+
+    /** 同一次登录还连着别处的，现在就一起登记。 */
+    fun share(key: Key, saved: String) {
+        if (!key.isGrant) return
+        for (place in places) {
+            if (!place.origin.takesGrant) continue
+            val other = all[place.id] ?: continue
+            if (other.key == null && secret(place.id) == saved) {
+                adopt(key, place.id, saved)
+            }
+        }
     }
 
     /**

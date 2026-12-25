@@ -1,9 +1,13 @@
 package com.welape.markio.library
 
+import com.welape.markio.library.drives.Dropbox
+import com.welape.markio.library.drives.OneDrive
 import com.welape.markio.library.git.GitAddress
 import com.welape.markio.library.git.GitRemote
 import com.welape.markio.library.git.GitVerdict
+import com.welape.markio.library.signin.Grant
 import com.welape.markio.library.signin.Key
+import com.welape.markio.library.signin.Tokens
 import java.time.Instant
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
@@ -104,12 +108,22 @@ internal interface Remote {
 
     /** 目录、问到了哪里这些记在账本里，下次不用从头问。 */
     fun use(ledger: Ledger) = Unit
+    fun use(ledger: Ledger, isWriting: Boolean) = use(ledger)
 
     /** 文件要么整个在，要么不在，取来的也核对过：不会有只传了一半的。 */
     val isExact: Boolean get() = false
 
     /** 两个位置上的标记一样，就是同一份内容：挪过地方的不用取也认得出。 */
     val hasOwnTags: Boolean get() = false
+
+    /** 名字只差大小写的，对面放不下两个。 */
+    val isCaseBlind: Boolean get() = false
+
+    /** 文件夹那一段照对面已经有的大小写写。 */
+    fun spell(path: String): String = path
+
+    /** 这个文件不能传的原因，不用读内容就知道。 */
+    fun objection(path: String, size: Long): Trouble? = null
 
     /** 照对面的办法算出来的散列。不会算的是空的。 */
     fun hashOf(data: ByteArray): String? = null
@@ -129,7 +143,7 @@ internal interface Remote {
     /** `old` 是要盖掉的那一版，空的是新建。报 [Refused] 以外的错时，写成没写成都有可能。 */
     suspend fun write(data: ByteArray, path: String, old: RemoteVersion?, traits: RemoteTraits): RemoteVersion
     suspend fun remove(path: String, version: RemoteVersion, traits: RemoteTraits)
-    suspend fun move(from: String, to: String, version: RemoteVersion, traits: RemoteTraits)
+    suspend fun move(from: String, to: String, version: RemoteVersion, traits: RemoteTraits): RemoteVersion
 
     /** 读出来的内容，和它是哪一版。 */
     class Read(val data: ByteArray, val version: RemoteVersion) {
@@ -149,9 +163,6 @@ internal interface Batching : Remote {
 
     /** 对面写明了不要的。已经在对面的照常同步。 */
     fun ignores(path: String): Boolean
-
-    /** 这个文件不能传的原因，不用读内容就知道。 */
-    fun objection(path: String, size: Long): Trouble?
 
     /** 接下来要取哪些、照什么先后，好合在一起要。 */
     fun expect(files: List<RemoteFile>)
@@ -190,7 +201,15 @@ internal interface Batching : Remote {
 /** 本机的、用户挑的文件夹没有另一头，地址写错了的也没有。`key` 是令牌要换的那一种，一处来源得一直用同一个。 */
 internal fun Place.Origin.remote(key: Key, transport: Transport): Remote? = when (this) {
     Place.Origin.Own, is Place.Origin.Folder -> null
-    is Place.Origin.WebDAV -> address.trim().toHttpUrlOrNull()?.let { WebDAV(it, user, key.secret, transport) }
-    is Place.Origin.S3 -> endpoint.trim().toHttpUrlOrNull()?.let { S3(it, region, bucket, prefix, keyID, key.secret, transport) }
+    is Place.Origin.WebDAV -> {
+        if (key.isGrant || Grant.of(key.secret) != null) throw Tokens.elsewhere()
+        address.trim().toHttpUrlOrNull()?.let { WebDAV(it, user, key.secret, transport) }
+    }
+    is Place.Origin.S3 -> {
+        if (key.isGrant || Grant.of(key.secret) != null) throw Tokens.elsewhere()
+        endpoint.trim().toHttpUrlOrNull()?.let { S3(it, region, bucket, prefix, keyID, key.secret, transport) }
+    }
     is Place.Origin.Git -> GitAddress.read(address)?.let { GitRemote(this, it, key, transport) }
+    is Place.Origin.OneDrive -> OneDrive(this, key, transport)
+    is Place.Origin.Dropbox -> Dropbox(this, key, transport)
 }

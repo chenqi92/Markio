@@ -43,20 +43,31 @@ import org.junit.jupiter.api.Disabled
 /** `sync/` 里几端共用的名单和用例，每一个文件、每一条都跑。 */
 class SyncCaseTest {
     /** 哪个文件归谁跑。 */
-    private val runs = mapOf<String, () -> Unit>("git.json" to ::git, "ignore.json" to ::ignoring, "login.json" to ::login, "push.json" to ::push)
-
-    /** 步骤二才接的网盘用例。写明在这里，不是悄悄漏掉的。 */
-    private val later = listOf("dropbox.json", "names.json", "onedrive.json", "pause.json", "scenes.json", "sharepoint.json")
+    private val runs = mapOf<String, () -> Unit>(
+        "dropbox.json" to { DriveCases.run(read("cases/dropbox.json"), isOne = false) },
+        "git.json" to ::git,
+        "ignore.json" to ::ignoring,
+        "login.json" to ::login,
+        "names.json" to { DriveCases.names(read("cases/names.json")) },
+        "onedrive.json" to { DriveCases.run(read("cases/onedrive.json"), isOne = true) },
+        "pause.json" to { DriveCases.pause(read("cases/pause.json")) },
+        "push.json" to ::push,
+        "scenes.json" to { DriveCases.checkScenes(read("cases/scenes.json")) },
+        "sharepoint.json" to { DriveCases.run(read("cases/sharepoint.json"), isOne = true) },
+    )
 
     /** 磁盘上多出来一个没有人跑的，这一条就不过。 */
-    @Test fun 没有哪一份用例漏了() = assertEquals(File(sync, "cases").list()!!.sorted(), (runs.keys + later).sorted())
+    @Test fun 没有哪一份用例漏了() = assertEquals(File(sync, "cases").list()!!.sorted(), runs.keys.sorted())
     @Test fun 自己说git的协议() = git()
     @Test fun 不同步哪些() = ignoring()
     @Test fun 登录和换令牌() = login()
     @Test fun 推不过去和转到别处() = push()
-
-    @Test @Disabled("步骤二：接 OneDrive、Dropbox 的时候跑")
-    fun 步骤二才跑的() = Unit
+    @Test fun OneDrive的用例() = runs.getValue("onedrive.json")()
+    @Test fun Dropbox的用例() = runs.getValue("dropbox.json")()
+    @Test fun 单位SharePoint的用例() = runs.getValue("sharepoint.json")()
+    @Test fun 让歇一会儿的用例() = runs.getValue("pause.json")()
+    @Test fun 网盘名字的用例() = runs.getValue("names.json")()
+    @Test fun 场景清单的检查() = runs.getValue("scenes.json")()
 
     @Test
     fun 名单和共用的那一份一字不差() {

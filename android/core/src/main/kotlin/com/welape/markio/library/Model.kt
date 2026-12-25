@@ -28,10 +28,22 @@ data class Place(val id: PlaceID, val name: String, val origin: Origin, /** 只�
             val author: String = "", val mail: String = "",
         ) : Origin
 
+        /** OneDrive 里的一个文件夹。`id` 空着是整个网盘。 */
+        data class OneDrive(val id: String = "", val path: String = "", val isChina: Boolean = false) : Origin
+
+        /** Dropbox 里的一个文件夹。`path` 空着是整个网盘。 */
+        data class Dropbox(val path: String = "", val account: String = "") : Origin
+
         /** 另一头在服务器上，要同步。 */
         val isRemote: Boolean get() = this !is Own && this !is Folder
+
+        /** 用得上登录换来的令牌。别的只会把它当成密码送出去。 */
+        val takesGrant: Boolean get() = this is Git || this is OneDrive || this is Dropbox
     }
 }
+
+/** 连上网盘之前，一层一层点着挑的文件夹。 */
+data class CloudFolder(val name: String, val origin: Place.Origin)
 
 /** 一处来源这会儿怎么样。 */
 data class PlaceStatus(
@@ -50,11 +62,34 @@ data class PlaceStatus(
     val refused: String? = null,
     /** 对面有、这里不碰的，不算没同步成。 */
     val untouched: List<Untouched> = emptyList(),
+    /** 对面让歇到什么时候。 */
+    val until: Instant? = null,
+    /** 还要歇几秒。 */
+    val left: Int? = null,
 ) {
-    /** 要不要人来管。密码不对、文件夹没了，等多久都好不了；连不上的多半过一会儿自己就好，一整天都没好才说。 */
+    /** 还要歇几秒，不在歇着的是空的。到点了、还没开始试的那一下是零。 */
+    fun seconds(now: Instant = Instant.now()): Int? {
+        val target = until ?: return null
+        val diff = kotlin.math.ceil((target.toEpochMilli() - now.toEpochMilli()) / 1_000.0)
+        return when {
+            diff <= 0.0 -> 0
+            diff > Int.MAX_VALUE -> Int.MAX_VALUE
+            else -> diff.toInt()
+        }
+    }
+
+    /** 没同步成的原因，照这一刻说：还要歇几秒是一直在变的。 */
+    fun why(now: Instant = Instant.now()): String? = when (val sec = seconds(now)) {
+        null -> trouble
+        0 -> "正要再试"
+        else -> "过 $sec 秒再试"
+    }
+
+    /** 要不要人来管。密码不对、文件夹没了、空间满了，等多久都好不了；连不上的多半过一会儿自己就好，一整天都没好才说。 */
     fun needsYou(now: Instant = Instant.now()): Boolean = when (kind) {
-        Trouble.Code.BadCredentials, Trouble.Code.NotFound, Trouble.Code.NoPermission -> true
+        Trouble.Code.BadCredentials, Trouble.Code.NotFound, Trouble.Code.NoPermission, Trouble.Code.Full -> true
         Trouble.Code.Offline, Trouble.Code.Slow, Trouble.Code.BadServer -> lastSynced == null || lastSynced < now.minusSeconds(86_400)
+        Trouble.Code.Busy -> lastSynced != null && lastSynced < now.minusSeconds(86_400)
         else -> false
     }
 }
@@ -159,9 +194,15 @@ sealed interface LibraryEvent {
 }
 
 /** 说得清楚的错误，`message` 直接给人看。 */
-class Trouble(val code: Code, override val message: String, cause: Throwable? = null) : Exception(message, cause) {
+class Trouble(val code: Code, override val message: String, cause: Throwable? = null, val wait: Double? = null) : Exception(message, cause) {
     /** `Offline` 是根本连不上，`Slow` 是连上了，等很久也没有回应。 */
     enum class Code { NotFound, Exists, InvalidName, NoPermission, ReadOnly, Offline, Slow, BadCredentials, BadServer, TooLarge, Unreadable, Other,
+
+        /** 对面让歇一会儿再问。 */
+        Busy,
+
+        /** 对面没有空间了。 */
+        Full,
 
         /** 有字存不进这种编码。 */
         Unencodable,

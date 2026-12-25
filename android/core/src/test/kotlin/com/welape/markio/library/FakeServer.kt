@@ -25,6 +25,7 @@ sealed class Fault {
     /** 声称一切正常，却说里面什么都没有。 */
     data object EmptyList : Fault()
     data class Status(val code: Int) : Fault()
+    data class Slow(val seconds: Int, val code: Int) : Fault()
 }
 
 /** 对面的服务器，测试只需要知道这些。 */

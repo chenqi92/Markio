@@ -105,6 +105,7 @@ internal class Joining(private val sites: Sites) {
     suspend fun remote(name: String, origin: Place.Origin, secret: String): Place {
         val label = label(name)
         val key = sites.keyFor(secret)
+        sites.share(key, secret)
         val (remote, traits) = probed(origin, key, isWriting = true)
         // 试的这会儿也可能又点了一次。
         checkFree(remote)
@@ -124,7 +125,7 @@ internal class Joining(private val sites: Sites) {
         val about = sites.place(place)
         if (!sites.isRemote(place)) throw Trouble(Trouble.Code.Other, "“${about.name}”不是连着服务器的")
         // 没换密码的接着用正用着的那一个：令牌同时只能有一个人在换。
-        val key = (if (secret.isEmpty()) sites.key(place) else sites.keyFor(secret)) ?: throw Trouble(Trouble.Code.BadCredentials, "要填密码")
+        val key = (if (secret.isEmpty()) sites.key(place) else sites.keyFor(secret).also { sites.share(it, secret) }) ?: throw Trouble(Trouble.Code.BadCredentials, "要填密码")
         val (remote, traits) = probed(origin, key, isWriting = !about.isReadOnly)
         checkFree(remote, own = place)
         swap(place) {

@@ -87,6 +87,10 @@ open class MemoryLibrary : Library {
     override suspend fun freshGrant(): Grant? = null
     override suspend fun forgetSignIn() { calls += "不登了" }
     override suspend fun survey(origin: Place.Origin.Git, secret: String) = GitRepo(origin, listOf("main"), emptyList())
+    override suspend fun folders(origin: Place.Origin, secret: String) = emptyList<CloudFolder>()
+    override suspend fun makeFolder(name: String, origin: Place.Origin, secret: String) = CloudFolder(name, origin)
+    override suspend fun folders(origin: Place.Origin, place: PlaceID) = emptyList<CloudFolder>()
+    override suspend fun makeFolder(name: String, origin: Place.Origin, place: PlaceID) = CloudFolder(name, origin)
     override suspend fun docs() = files.values.map { it.card }
     override suspend fun create(place: PlaceID, folder: String, name: String, text: String) = put(if (folder.isEmpty()) "$name.md" else "$folder/$name.md", text, place).card
     override suspend fun open(id: DocID, isQuiet: Boolean) = files.getValue(id).let { OpenedDoc(it.card, it.text, "${it.version}", asides[id], Coding(newline = if ("\r\n" in it.text) TextCodec.Newline.CRLF else TextCodec.Newline.LF)) }

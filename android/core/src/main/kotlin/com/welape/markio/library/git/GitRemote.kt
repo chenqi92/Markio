@@ -370,7 +370,10 @@ internal class GitRemote(origin: Place.Origin.Git, read: GitAddress, private val
 
     override suspend fun remove(path: String, version: RemoteVersion, traits: RemoteTraits) = basket.remove(sight, full(path), version)
 
-    override suspend fun move(from: String, to: String, version: RemoteVersion, traits: RemoteTraits) = basket.move(sight, full(from), full(to), version)
+    override suspend fun move(from: String, to: String, version: RemoteVersion, traits: RemoteTraits): RemoteVersion {
+        basket.move(sight, full(from), full(to), version)
+        return version
+    }
 
     override suspend fun submit(sending: (id: String) -> Unit): GitVerdict {
         val made = LinkedHashMap<String, ByteArray>()

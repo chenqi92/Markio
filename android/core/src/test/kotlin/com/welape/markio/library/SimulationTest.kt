@@ -63,6 +63,18 @@ class SimulationTest {
     @EnabledIfEnvironmentVariable(named = FAKE, matches = ".+")
     fun Git仓库用SHA256() = play(losesBooks = true, days = 40) { FakeGit("sha256") }
 
+    @Test
+    @EnabledIfEnvironmentVariable(named = FAKE, matches = ".+")
+    fun OneDrive() = play(losesBooks = true, days = 30) { FakeCloud(isOne = true) }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = FAKE, matches = ".+")
+    fun OneDrive单位账号() = play(losesBooks = true, days = 30) { FakeCloud(isOne = true, isWork = true, more = "host=${FakeCloud.HOST}") }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = FAKE, matches = ".+")
+    fun Dropbox() = play(losesBooks = true, days = 30) { FakeCloud(isOne = false) }
+
     internal companion object {
         val from = System.getenv("MARKIO_FROM")?.toInt() ?: 0
         val seeds = from until from + (System.getenv("MARKIO_SEEDS")?.toInt() ?: 2)

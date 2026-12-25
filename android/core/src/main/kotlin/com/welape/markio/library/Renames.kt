@@ -16,10 +16,9 @@ internal class Renames(private val engine: Engine, private val pass: Engine.Pass
 
     /** 返回动过、还要再看一趟的。它们和先放着的，都从 `items` 里拿掉。 */
     suspend fun follow(items: MutableList<Engine.Item>): Set<String> {
-        // 放进篮子的、先放着的，这一趟也不再处理，但是不用为它们再来一趟。
         val again = HashSet<String>()
         val settled = HashSet<String>()
-        suspend fun there(old: Engine.Item, new: Engine.Item): Boolean {
+        suspend fun there(old: Engine.Item, new: Engine.Item, isSame: Boolean = true): Boolean {
             pass.renamed.add(old.path)
             if (!engine.writes) return false
             val both = listOf(old.path, new.path)
@@ -28,42 +27,105 @@ internal class Renames(private val engine: Engine, private val pass: Engine.Pass
                 return settled.addAll(both)
             }
             val staged = pass.basket.size
-            if (!renameThere(old, new)) return false
+            try {
+                if (!renameThere(old, new, isSame)) return false
+            } catch (refused: Refused) {
+                settled.addAll(both)
+                if (refused is Refused.Changed) {
+                    again.add(new.path)
+                } else {
+                    report.troubles[new.path] = Engine.trouble(refused).message
+                }
+                return true
+            } catch (trouble: Trouble) {
+                if (trouble.code == Trouble.Code.BadCredentials) throw trouble
+                settled.addAll(both)
+                report.troubles[new.path] = trouble.message
+                if (trouble.code == Trouble.Code.Busy) report.stopped = trouble
+                return true
+            }
             (if (pass.basket.size > staged) settled else again).addAll(both)
             return true
         }
         val goneHere = items.filter { it.base != null && it.local == null && it.remote != null }
         val strays = pass.strays.toSet()
         val found = items.filter { it.base == null && it.local != null && it.remote == null && it !in strays }
-        for ((old, new) in matches(goneHere, found) { it.hash }) there(old, new)
-        straying?.follow(goneHere.filter { it.path !in pass.renamed }, items.filter { it.base != null && it.local != null && it.remote != null }, found, ::there)
+        for ((old, new) in matches(goneHere, found) { it.hash }) {
+            if (report.stopped != null) break
+            there(old, new)
+        }
+        if (report.stopped == null) {
+            straying?.follow(goneHere.filter { it.path !in pass.renamed }, items.filter { it.base != null && it.local != null && it.remote != null }, found) { old, new ->
+                there(old, new, isSame = true)
+            }
+        }
+        for ((old, new) in twins(goneHere, found)) {
+            if (report.stopped != null) break
+            there(old, new, isSame = false)
+        }
         if (pass.basket.isNotEmpty()) report.didWork = true
+        if (report.stopped != null) {
+            items.removeAll { it.path in again || it.path in settled }
+            return again
+        }
 
         val lost = items.filter { it.base != null && it.local != null && it.remote == null }
-        val hashes = recognize(items, lost)
-        for ((old, new) in matches(lost, items.filter { it.path in hashes }) { hashes[it.path] }) {
+        val fresh = if (lost.isEmpty()) emptyList() else items.filter { it.base == null && it.local == null && it.remote != null }
+        val hashes = recognize(lost, fresh)
+        for ((old, new) in matches(lost, fresh.filter { it.path in hashes }) { hashes[it.path] }) {
             pass.renamed.add(old.path)
-            if (renameHere(old, new)) again += listOf(old.path, new.path)
+            if (renameHere(old, new, isSame = true)) again += listOf(old.path, new.path)
+        }
+        for ((old, new) in twins(lost, fresh)) {
+            pass.renamed.add(old.path)
+            if (renameHere(old, new, isSame = false)) again += listOf(old.path, new.path)
         }
         items.removeAll { it.path in again || it.path in settled }
         return again
     }
 
-    /** 对面新冒出来的里面，和 `lost` 一样大的都是什么内容。 */
-    private suspend fun recognize(items: List<Engine.Item>, lost: List<Engine.Item>): Map<String, String> {
+    /** 对面新冒出来的 `fresh` 里，和 `lost` 一样大的都是什么内容。能不取就不取。 */
+    private suspend fun recognize(lost: List<Engine.Item>, fresh: List<Engine.Item>): Map<String, String> {
         val hashes = HashMap<String, String>()
-        val sizes = lost.mapNotNullTo(HashSet()) { it.base?.version?.size }
-        // 标记一样内容就一样，不用读。
-        val tags = if (remote.hasOwnTags) lost.mapNotNull { item -> item.base?.let { base -> base.version.tag?.let { it to base.hash } } }.toMap() else null
-        for (item in items) {
-            val file = item.remote
-            if (item.base != null || item.local != null || file == null) continue
-            if (tags != null) {
-                tags[file.version.tag]?.let { hashes[item.path] = it }
+        if (lost.isEmpty() || fresh.isEmpty()) return hashes
+        if (remote.hasOwnTags) {
+            val tags = lost.mapNotNull { item -> item.base?.let { base -> base.version.tag?.let { it to base.hash } } }.toMap()
+            for (item in fresh) {
+                item.remote?.version?.tag?.let { tag -> tags[tag]?.let { hashes[item.path] = it } }
+            }
+        }
+        if (batch != null) return hashes
+        val bySize = lost.groupBy { it.base?.version?.size ?: -1L }
+        val computed = HashMap<String, String?>()
+        suspend fun remoteHash(old: Engine.Item): String? {
+            if (old.path in computed) return computed[old.path]
+            val base = old.base ?: return null
+            val data = if (old.hash == base.hash && old.local != null) {
+                try {
+                    folder.run { it.read(old.local!!) }
+                } catch (_: Trouble) {
+                    null
+                }
+            } else {
+                ledger.text(base.hash)
+            }
+            return data?.let(remote::hashOf).also { computed[old.path] = it }
+        }
+        for (item in fresh) {
+            if (item.path in hashes) continue
+            val file = item.remote ?: continue
+            if (file.version.size <= 0) continue
+            val sameSize = bySize[file.version.size] ?: continue
+            val wanted = file.version.hash
+            if (wanted != null) {
+                for (old in sameSize) {
+                    if (remoteHash(old) == wanted) {
+                        old.base?.hash?.let { hashes[item.path] = it }
+                        break
+                    }
+                }
                 continue
             }
-            if (file.version.size <= 0 || file.version.size !in sizes) continue
-            // 反正是新文件，迟早要读。读不出来的留给后面去报。
             hashes[item.path] = try {
                 Digest.version(remote.read(file.path, file.version).data)
             } catch (_: Trouble) {
@@ -75,26 +137,43 @@ internal class Renames(private val engine: Engine, private val pass: Engine.Pass
         return hashes
     }
 
+    /** 对面不分大小写的时候，只差大小写的两个不能都在，那就是改了名，内容改过也是。 */
+    private fun twins(lost: List<Engine.Item>, found: List<Engine.Item>): List<Pair<Engine.Item, Engine.Item>> {
+        if (!remote.isCaseBlind) return emptyList()
+        val now = found.groupBy { Engine.blind(it.path) }
+        return lost.filter { it.path !in pass.renamed }.mapNotNull { old ->
+            now[Engine.blind(old.path)]?.firstOrNull()?.let { old to it }
+        }
+    }
+
+    private fun isTwin(old: Engine.Item, now: Engine.Item): Boolean =
+        remote.isCaseBlind && Engine.blind(old.path) == Engine.blind(now.path)
+
     private fun matches(lost: List<Engine.Item>, found: List<Engine.Item>, hash: (Engine.Item) -> String?): List<Pair<Engine.Item, Engine.Item>> {
         val new = found.groupBy(hash)
         return lost.groupBy { it.base?.hash }.mapNotNull { (hash, items) ->
             val match = new[hash]
-            // 空文件都长一样，认不出谁是谁。
             if (hash == null || hash == EMPTY || items.size != 1 || match?.size != 1) null else items[0] to match[0]
         }.sortedWith(compareBy(byCode) { it.first.path })
     }
 
-    /** 本地改了名，对面跟着改。 */
-    private suspend fun renameThere(old: Engine.Item, new: Engine.Item): Boolean {
+    /** 本地改了名，对面跟着改。`isSame` 是挪过以后一个字没改；改过的先只换名字，内容下一趟再对。 */
+    private suspend fun renameThere(old: Engine.Item, new: Engine.Item, isSame: Boolean): Boolean {
         val base = old.base ?: return false
         val file = old.remote ?: return false
         val local = new.local ?: return false
+        val twin = isTwin(old, new)
         return try {
-            if (base.version.isSame(file.version) && base.version.isSettled) moveThere(base, file, local, new.path) else catchUp(old, base, file, local, new.path)
+            if (isSame && (!base.version.isSame(file.version) || !base.version.isSettled)) {
+                catchUp(old, base, file, local, new.path)
+            } else {
+                moveThere(old, new, base, file, local, isSame)
+            }
         } catch (trouble: Trouble) {
-            if (trouble.code == Trouble.Code.BadCredentials) throw trouble
+            if (twin || trouble.code == Trouble.Code.BadCredentials || trouble.code == Trouble.Code.Busy) throw trouble
             false
-        } catch (_: Refused) {
+        } catch (refused: Refused) {
+            if (twin) throw refused
             false
         } catch (_: Folder.Changed) {
             true
@@ -106,7 +185,6 @@ internal class Renames(private val engine: Engine, private val pass: Engine.Pass
         val old = item.path
         val (theirs, version) = engine.fetch(item, file, pass)
         val hash = Digest.version(theirs)
-        // 原来那一篇上次已经删掉了，这是后来的人在同一个名字上新写的。
         if (hash != base.hash && old in pass.leaving) return false
         if (hash == base.hash || pass.sent[old] != null) {
             ledger.agree(Ledger.Base(old, file.path, base.hash, if (hash == base.hash) version else base.version), null, pass.sent[old].orEmpty())
@@ -120,30 +198,45 @@ internal class Renames(private val engine: Engine, private val pass: Engine.Pass
         return true
     }
 
-    private suspend fun moveThere(base: Ledger.Base, file: RemoteFile, local: String, new: String): Boolean {
-        // 不能直接改名的，照一增一删做就好。
-        if (!pass.traits.canMove) return false
-        val there = local.canon()
-        remote.move(file.path, there, file.version, pass.traits)
+    private suspend fun moveThere(old: Engine.Item, new: Engine.Item, base: Ledger.Base, file: RemoteFile, local: String, isSame: Boolean): Boolean {
+        val there = engine.placeOf(new, local)
+        if (!pass.traits.canMove || (batch == null && remote.objection(there, new.size) != null)) return false
         if (batch != null) {
-            val plan = Ledger.Sent(new, null, base.hash, engine.now())
-            val next = Ledger.Base(new, there, base.hash, file.version.copy(hash = null))
-            pass.basket += Engine.Staged(Ledger.Pushed(new, there, base.hash, next.version, old = base.path), { ledger.intend(plan, null) }, {
+            remote.move(file.path, there, file.version, pass.traits)
+            val plan = Ledger.Sent(new.path, null, base.hash, engine.now())
+            val next = Ledger.Base(new.path, there, base.hash, file.version.copy(hash = null))
+            pass.basket += Engine.Staged(Ledger.Pushed(new.path, there, base.hash, next.version, old = base.path), { ledger.intend(plan, null) }, {
                 ledger.agree(next, null)
                 ledger.forget(base.path)
             }, engine.withdrawing(plan, pass))
             return true
         }
-        val sent = Ledger.Sent(new, null, base.hash, engine.now(), isHeard = true)
+        val preSent = Ledger.Sent(new.path, null, base.hash, engine.now())
+        val undo = engine.withdrawing(preSent, pass)
+        ledger.intend(preSent, null)
+        val moved = try {
+            remote.move(file.path, there, file.version, pass.traits)
+        } catch (refused: Refused) {
+            undo()
+            throw refused
+        }
         val isSure = pass.traits.guardsNewMove && pass.traits.protects(file.version)
-        // 换名字以后的版本不好问准，下一趟读出来比过再记。
-        ledger.agree(Ledger.Base(new, there, base.hash, RemoteVersion.unknown), null, if (isSure) emptyList() else listOf(sent))
-        ledger.forget(base.path)
+        val sent = Ledger.Sent(new.path, null, base.hash, engine.now(), isHeard = true)
+        val next = Ledger.Base(new.path, there, base.hash, if (isSame || base.isAt(file)) moved.copy(hash = null) else base.version)
+        val keptSent = if (isSame) {
+            if (isSure) emptyList() else listOf(sent)
+        } else {
+            pass.sent[old.path].orEmpty().map { it.copy(path = new.path) }
+        }
+        ledger.together {
+            ledger.agree(next, null, keptSent)
+            ledger.forget(old.path)
+        }
         return true
     }
 
     /** 对面改了名，本地跟着改。本地没存上去的改动跟着一起走。 */
-    private suspend fun renameHere(old: Engine.Item, new: Engine.Item): Boolean {
+    private suspend fun renameHere(old: Engine.Item, new: Engine.Item, isSame: Boolean): Boolean {
         val base = old.base ?: return false
         val local = old.local ?: return false
         val file = new.remote ?: return false
@@ -157,12 +250,12 @@ internal class Renames(private val engine: Engine, private val pass: Engine.Pass
         } catch (_: Trouble) {
             return false
         }
-        val version = if (remote.isExact) file.version.copy(hash = null) else RemoteVersion.unknown
+        val version = if (!isSame) base.version else if (remote.isExact) file.version.copy(hash = null) else RemoteVersion.unknown
+        val keptSent = if (isSame) emptyList() else pass.sent[old.path].orEmpty().map { it.copy(path = new.path) }
         val record = {
-            ledger.agree(Ledger.Base(new.path, file.path, base.hash, version), null)
+            ledger.agree(Ledger.Base(new.path, file.path, base.hash, version), null, keptSent)
             ledger.forget(old.path)
         }
-        // 这边改过的马上记：断了以后没有原来的可比，一句会写成两句。
         if (old.hash == base.hash) engine.note(pass, record) else ledger.together(record)
         return true
     }

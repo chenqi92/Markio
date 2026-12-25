@@ -47,7 +47,7 @@ internal class HttpReply(
             413 -> Trouble(Trouble.Code.TooLarge, "$doing：文件太大，服务器不收")
             423 -> Trouble(Trouble.Code.Other, "$doing：正被别的程序占着，过一会儿再试")
             429 -> Trouble(Trouble.Code.Offline, "$doing：问得太勤，服务器让歇一会儿")
-            507 -> Trouble(Trouble.Code.Other, "$doing：服务器上没有空间了")
+            507 -> Trouble(Trouble.Code.Full, "$doing：服务器上没有空间了")
             in 500..999 -> Trouble(Trouble.Code.BadServer, "$doing：服务器出错了（$status）")
             else -> Trouble(Trouble.Code.BadServer, "$doing：服务器的回应看不懂（$status）")
         }

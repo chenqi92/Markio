@@ -1,8 +1,10 @@
 package com.welape.markio.library
 
+import com.welape.markio.library.drives.Browsing
 import com.welape.markio.library.git.GitRemote
 import com.welape.markio.library.git.GitRepo
 import com.welape.markio.library.signin.DeviceCode
+import com.welape.markio.library.signin.Key
 import com.welape.markio.library.signin.Service
 import com.welape.markio.text.Glob
 import com.welape.markio.text.Heading
@@ -91,6 +93,40 @@ class FileLibrary internal constructor(home: File, files: File, device: String, 
         withContext(Dispatchers.Default) { remote.survey() }
     }
 
+    override suspend fun folders(origin: Place.Origin, secret: String): List<CloudFolder> = seeing {
+        val key = sites.keyFor(secret)
+        sites.share(key, secret)
+        browse(origin, key) { it.folders() }
+    }
+
+    override suspend fun makeFolder(name: String, origin: Place.Origin, secret: String): CloudFolder = seeing {
+        val key = sites.keyFor(secret)
+        sites.share(key, secret)
+        browse(origin, key) { it.makeFolder(name.trim()) }
+    }
+
+    override suspend fun folders(origin: Place.Origin, place: PlaceID): List<CloudFolder> = seeing {
+        browse(origin, keyOf(place)) { it.folders() }
+    }
+
+    override suspend fun makeFolder(name: String, origin: Place.Origin, place: PlaceID): CloudFolder = seeing {
+        browse(origin, keyOf(place)) { it.makeFolder(name.trim()) }
+    }
+
+    private fun keyOf(place: PlaceID): Key {
+        val about = sites.place(place)
+        return sites.key(place) ?: throw Trouble(Trouble.Code.BadCredentials, "这台设备上没有“${about.name}”的密码")
+    }
+
+    private suspend fun <T> browse(origin: Place.Origin, key: Key, work: suspend (Browsing) -> T): T {
+        val browser = sites.remote(origin, key) as? Browsing ?: throw Trouble(Trouble.Code.Other, "这种来源不能点着挑文件夹")
+        return try {
+            withContext(Dispatchers.Default) { work(browser) }
+        } catch (refused: Refused) {
+            throw refused.trouble
+        }
+    }
+
     override suspend fun answerHeld(place: PlaceID, isGone: Boolean) = writing { sites.keeper.answerHeld(place, isGone) }
 
     // 文档
@@ -177,6 +213,9 @@ class FileLibrary internal constructor(home: File, files: File, device: String, 
     override fun start() = telling {
         sites.keeper.start()
         rehoming.clear()
+    }
+    override fun front(isFront: Boolean) = telling {
+        sites.keeper.front(isFront)
     }
     override fun pause() = telling {
         sites.keeper.pause()

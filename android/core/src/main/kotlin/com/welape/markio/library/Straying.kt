@@ -112,24 +112,8 @@ internal class Straying(private val engine: Engine, private val batch: Batching,
     private fun words(data: ByteArray): String? = decoded(data)?.text
 
     /** 新的那一份没推上去的，原来那份先不删。 */
-    suspend fun keepUnsent(leaving: List<Engine.Item>, items: List<Engine.Item>, report: Engine.Report, again: Set<String>) {
-        // 那个名字上对面可能也有一篇，要先合起来；没取到、没合成的，也是没推上去。
-        val stuck = items.filter { it.local != null && it.hash != it.base?.hash && (it.path in report.troubles || it.path in again) } + pass.unread
-        if (stuck.isEmpty()) return
-        // 说得准的（应用里挪的、一模一样的）都算。只是像的，早就有的那些不算：多半是它自己改了几句。
-        val fresh = stuck.filter { it.base == null }
-        val moves = ledger.moves()
-        for (old in leaving) {
-            val base = old.base
-            if (base == null || old.local != null || old.remote == null) continue
-            val now = moves[old.path]?.let { there -> stuck.firstOrNull { it.path == there } }
-                ?: stuck.firstOrNull { it.hash == base.hash }
-                ?: fresh.firstOrNull { Paths.name(it.path) == Paths.name(old.path) && isLike(old, it) }
-                // 连名字也换了的，看得到两边的字才比。
-                ?: fresh.firstOrNull { it.hash != null && Paths.isDoc(it.path) && ledger.text(base.hash) != null && isLike(old, it) }
-            if (now != null) pass.kept.putIfAbsent(old.path, now.path)
-        }
-    }
+    suspend fun keepUnsent(leaving: List<Engine.Item>, items: List<Engine.Item>, report: Engine.Report, again: MutableSet<String>) =
+        keepUnsent(engine, leaving, items, pass, report, again)
 
     /** 对面和本地都是说好的那一版的，内容就在手边：对面抄了一份、挪了一夹，不用再取。 */
     fun findTwins(items: List<Engine.Item>) {
@@ -146,6 +130,60 @@ internal class Straying(private val engine: Engine, private val batch: Batching,
             val there = item.local?.canon() ?: return false
             if (item.base != null || item.remote != null || item.hash == null) return false
             return item.isUnclear || batch.ignores(there) || batch.objection(there, item.size) != null
+        }
+
+        private suspend fun isLike(engine: Engine, old: Engine.Item, now: Engine.Item): Boolean {
+            val before = engine.ledger.text(old.base!!.hash)?.let { decoded(it)?.text }
+            if (before == null || now.hash == null) return true
+            val after = try {
+                engine.folder.run { it.read(now.local!!) }
+            } catch (_: Trouble) {
+                return true
+            }
+            fun lines(text: String) = text.split('\n').map { it.trim() }.filterTo(HashSet()) { it.isNotEmpty() }
+            val were = lines(before)
+            val are = lines(decoded(after)?.text.orEmpty())
+            return were.isNotEmpty() && were.count { it in are } * 3 >= were.size
+        }
+
+        /** 新的那一份没推上去的，原来那份先不删。 */
+        suspend fun keepUnsent(
+            engine: Engine,
+            leaving: List<Engine.Item>,
+            items: List<Engine.Item>,
+            pass: Engine.Pass,
+            report: Engine.Report,
+            again: MutableSet<String>,
+        ) {
+            val stuck = items.filter { it.local != null && it.hash != it.base?.hash && (it.path in report.troubles || it.path in again) } + pass.unread
+            val moves = engine.ledger.moves()
+            if (stuck.isEmpty() && moves.isEmpty()) return
+            val fresh = stuck.filter { it.base == null }
+            val known = ArrayList<Pair<String, String>>()
+            for (old in leaving) {
+                val base = old.base
+                if (base == null || old.local != null || old.remote == null || old.path in pass.kept) continue
+                val movedTo = moves[old.path]
+                if (movedTo != null && pass.hides(movedTo)) {
+                    pass.kept[old.path] = movedTo
+                    continue
+                }
+                val now = movedTo?.let { there -> stuck.firstOrNull { it.path == there } }
+                    ?: stuck.firstOrNull { it.hash == base.hash && it.hash != Renames.EMPTY }
+                    ?: fresh.firstOrNull { Paths.name(it.path) == Paths.name(old.path) && isLike(engine, old, it) }
+                    // 连名字也换了的，看得到两边的字才比。
+                    ?: fresh.firstOrNull { it.hash != null && Paths.isDoc(it.path) && engine.ledger.text(base.hash) != null && isLike(engine, old, it) }
+                    ?: fresh.firstOrNull { it.hash == null && it.size > 0 && it.size == base.version.size }
+                    ?: continue
+                if (engine.batch == null && old.path !in moves) known += old.path to now.path
+                // 对面不分大小写，名字只差大小写的挡着新的那一份：先删才放得进去，删完马上再来一趟。
+                if (engine.batch == null && now.base == null && Engine.blind(old.path) == Engine.blind(now.path) && (engine.remote.isCaseBlind || now.path in again)) {
+                    again += now.path
+                    continue
+                }
+                pass.kept.putIfAbsent(old.path, now.path)
+            }
+            if (known.isNotEmpty()) engine.ledger.move(known)
         }
     }
 }

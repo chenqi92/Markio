@@ -56,15 +56,62 @@ internal object Tokens {
     fun exchange(app: String, code: String, redirect: String, verifier: String): String =
         form("client_id" to app, "grant_type" to "authorization_code", "code" to code, "redirect_uri" to redirect, "code_verifier" to verifier)
 
-    fun refresh(app: String, refresh: String): String = form("client_id" to app, "grant_type" to "refresh_token", "refresh_token" to refresh)
+    fun refresh(app: String, refresh: String, scope: String? = null): String =
+        if (scope == null) form("client_id" to app, "grant_type" to "refresh_token", "refresh_token" to refresh)
+        else form("client_id" to app, "grant_type" to "refresh_token", "refresh_token" to refresh, "scope" to scope)
 
     /** 换回来的令牌。`at` 是这会儿，1970 年以来的秒数。`before` 是续之前的，没给新的续期令牌就接着用它的。 */
     fun read(body: ByteArray, at: Long, service: String, app: String, before: Grant? = null): Grant {
         val answer = answer(body)
         val access = answer["access_token"]?.takeIf { it.isNotEmpty() } ?: throw expired(answer["error"])
         val refresh = answer["refresh_token"]?.takeIf { it.isNotEmpty() } ?: before?.inside?.refresh
-        return Grant(Grant.Shape(service, app, access, refresh, number(answer, "expires_in")?.let { at + it }))
+        val account = answer["account_id"]?.takeIf { it.isNotEmpty() } ?: before?.inside?.account
+        return Grant(
+            Grant.Shape(
+                service = service,
+                app = app,
+                access = access,
+                refresh = refresh,
+                until = number(answer, "expires_in")?.let { at + it },
+                account = account,
+                site = before?.inside?.site,
+            ),
+        )
     }
+
+    /** 要一台 SharePoint 的令牌时写的权限：登记时勾了哪些就是哪些。一次只能要一台主机的。 */
+    fun site(host: String): String = "https://$host/.default offline_access"
+
+    /** 换回来的是一台 SharePoint 的：接口用的那一张不动，新的续期令牌接过来。 */
+    fun site(body: ByteArray, at: Long, host: String, before: Grant): Grant {
+        val answer = answer(body)
+        val access = answer["access_token"]?.takeIf { it.isNotEmpty() } ?: throw denied(answer["error"], isConsent(body, answer))
+        val refresh = answer["refresh_token"]?.takeIf { it.isNotEmpty() } ?: before.inside.refresh
+        return Grant(
+            before.inside.copy(
+                refresh = refresh,
+                site = Grant.Site(host, access, number(answer, "expires_in")?.let { at + it }),
+            ),
+        )
+    }
+
+    private fun denied(error: String?, isConsent: Boolean): Trouble = when {
+        error == null -> Trouble(Trouble.Code.BadServer, "登录的服务器回的看不懂")
+        error == "server_error" || error == "temporarily_unavailable" -> expired(error)
+        (error == "invalid_grant" || error == "interaction_required") && !isConsent -> expired(error)
+        else -> barred()
+    }
+
+    private fun isConsent(body: ByteArray, answer: Map<String, String>): Boolean {
+        if (answer["suberror"] == "consent_required" || answer["error_description"]?.startsWith("AADSTS65001") == true) return true
+        val page = TextCodec.strictly(body, Charsets.UTF_8)?.let { Json.read(it) as? Map<*, *> } ?: return false
+        val codes = page["error_codes"] as? List<*> ?: return false
+        return codes.any { (it as? Number)?.toLong() == 65001L }
+    }
+
+    fun barred() = Trouble(Trouble.Code.BadCredentials, "这个单位账号要先允许 Markio 写 SharePoint")
+
+    fun elsewhere() = Trouble(Trouble.Code.BadCredentials, "换了地方，要重新登录")
 
     private fun number(answer: Map<String, String>, name: String): Long? = answer[name]?.toDoubleOrNull()?.takeIf { it > 0 && it < 1e12 }?.toLong()
 

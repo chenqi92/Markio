@@ -71,6 +71,7 @@ internal class FakeDAV(var manner: Manner = Manner(), private val now: () -> Ins
         Fault.Silent -> throw silent()
         Fault.Login -> login
         is Fault.Status -> HttpReply(fault.code)
+        is Fault.Slow -> HttpReply(fault.code, mapOf("retry-after" to "${fault.seconds}"))
         Fault.HalfList -> answer(request).let { if (isList(request)) HttpReply(it.status, it.headers, it.body.copyOf(it.body.size * 2 / 3)) else it }
         Fault.EmptyList -> {
             val path = path(request.url)

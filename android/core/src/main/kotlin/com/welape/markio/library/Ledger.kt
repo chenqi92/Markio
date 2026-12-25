@@ -1,5 +1,6 @@
 package com.welape.markio.library
 
+import com.welape.markio.library.drives.Thing
 import com.welape.markio.text.canon
 import java.io.File
 import java.time.Instant
@@ -63,7 +64,7 @@ internal class Ledger(file: File) : AutoCloseable {
     fun belong(identity: String) {
         if (fact("identity") == identity) return
         db.transaction {
-            for (table in listOf("bases", "sent", "texts", "allowed", "leaving", "facts", "trees", "strays", "moves", "heavy", "wanted", "pushes")) db.run("DELETE FROM $table")
+            for (table in listOf("bases", "sent", "texts", "allowed", "leaving", "facts", "trees", "strays", "moves", "heavy", "wanted", "pushes", "things")) db.run("DELETE FROM $table")
             setFact("identity", identity)
         }
     }
@@ -97,6 +98,17 @@ internal class Ledger(file: File) : AutoCloseable {
 
     fun forget(path: String) = db.transaction {
         for (table in listOf("bases", "sent", "allowed", "leaving", "moves", "wanted")) db.run("DELETE FROM $table WHERE path = ?", path.canon())
+    }
+
+    /** 名字只改了大小写写法的，记录还是原来那一份。 */
+    fun respell(all: List<Triple<String, String, String>>) = db.transaction {
+        for ((old, now, there) in all) {
+            val (oldKey, nowKey) = old.canon() to now.canon()
+            db.run("UPDATE OR REPLACE bases SET path = ?, there = ? WHERE path = ?", nowKey, there, oldKey)
+            for (table in listOf("sent", "allowed", "leaving", "moves", "wanted")) {
+                db.run("UPDATE OR REPLACE $table SET path = ? WHERE path = ?", nowKey, oldKey)
+            }
+        }
     }
 
     // 写过去的
@@ -248,6 +260,33 @@ internal class Ledger(file: File) : AutoCloseable {
         for ((id, data) in all) if (id !in known) db.run("INSERT INTO trees VALUES (?, ?)", id, data)
     }
 
+    /** 网盘上那个文件夹里有什么，照编号放。 */
+    fun things(): Map<String, Thing> = db.rows("SELECT id, up, name, kind, etag, ctag, hash, size, modified, why FROM things") { row ->
+        Thing(
+            id = row.text(0),
+            up = row.maybe(1),
+            name = row.text(2),
+            kind = Thing.Sort.of(row.int(3)),
+            eTag = row.maybe(4),
+            cTag = row.maybe(5),
+            hash = row.maybe(6),
+            size = row.long(7),
+            modified = row.date(8),
+            why = row.maybe(9),
+        )
+    }.associateBy { it.id }
+
+    fun setThings(changed: List<Thing>, gone: List<String>, marker: String) = db.transaction {
+        for (id in gone) db.run("DELETE FROM things WHERE id = ?", id)
+        for (one in changed) {
+            db.run(
+                "INSERT OR REPLACE INTO things VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                one.id, one.up, one.name, one.kind.code, one.eTag, one.cTag, one.hash, one.size, one.modified, one.why,
+            )
+        }
+        setFact(MARKER_FACT, marker)
+    }
+
     // 本地内容
 
     fun hashes(): Map<String, Hash> = db.rows("SELECT path, stamp, hash FROM hashes") { it.text(0) to Hash(it.text(1), it.text(2)) }.toMap()
@@ -260,8 +299,10 @@ internal class Ledger(file: File) : AutoCloseable {
         }
     }
 
-    private companion object {
-        val LATER = listOf(
+    companion object {
+        const val MARKER_FACT = "marker"
+
+        private val LATER = listOf(
             "CREATE TABLE IF NOT EXISTS trees (id TEXT PRIMARY KEY, data BLOB)",
             "CREATE TABLE IF NOT EXISTS strays (path TEXT PRIMARY KEY, hash TEXT)",
             "CREATE TABLE IF NOT EXISTS moves (path TEXT PRIMARY KEY, now TEXT)",
@@ -270,6 +311,7 @@ internal class Ledger(file: File) : AutoCloseable {
             "CREATE TABLE IF NOT EXISTS heavy (path TEXT PRIMARY KEY, hash TEXT)",
             "CREATE TABLE IF NOT EXISTS wanted (path TEXT PRIMARY KEY)",
             "CREATE TABLE IF NOT EXISTS pushes (id TEXT, since TEXT, at INTEGER, path TEXT, there TEXT, hash TEXT, tag TEXT, size INTEGER, old TEXT)",
+            "CREATE TABLE IF NOT EXISTS things (id TEXT PRIMARY KEY, up TEXT, name TEXT, kind INTEGER, etag TEXT, ctag TEXT, hash TEXT, size INTEGER, modified INTEGER, why TEXT)",
         )
         val SCHEMA = listOf(
             "CREATE TABLE bases (path TEXT PRIMARY KEY, there TEXT, hash TEXT, tag TEXT, weak INTEGER, size INTEGER, modified INTEGER, settled INTEGER)",

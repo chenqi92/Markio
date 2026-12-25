@@ -54,7 +54,7 @@ internal class Settling(private val engine: Engine, private val pass: Engine.Pas
 
     /** 本地的写过去。先记下打算写什么，没等到回音时才说得清成没成。 */
     private suspend fun push(local: String, there: String, base: Ledger.Base?) {
-        if (batch != null && path !in pass.carried) batch.objection(there, item.size)?.let { throw final(it) }
+        if (path !in pass.carried) remote.objection(there, item.size)?.let { throw final(it) }
         if (engine.isResting && !Paths.isDoc(path) && pass.heavy[path] != item.hash) {
             out.isWaiting = true
             throw Trouble(Trouble.Code.Other, Pushing.RESTING)
@@ -62,15 +62,21 @@ internal class Settling(private val engine: Engine, private val pass: Engine.Pas
         val mine = folder.run { it.read(local) }
         val hash = Digest.version(mine)
         if (hash == base?.hash) return
+        if (pass.heavy[path] == hash) throw final(Trouble(Trouble.Code.TooLarge, Pushing.HEAVY))
+        engine.crowded(mine.size.toLong())?.let { throw it }
         val plan = Ledger.Sent(path, base?.hash, hash, engine.now())
+        val undo = engine.withdrawing(plan, pass)
         if (batch != null) return stage(mine, there, base, plan)
         ledger.intend(plan, kept(mine))
         val version = try {
             remote.write(mine, there, base?.version, traits)
         } catch (refused: Refused) {
-            ledger.withdraw(plan)
+            undo()
+            if (refused.trouble.code == Trouble.Code.TooLarge) ledger.setHeavy(path, hash)
+            if (refused.trouble.code == Trouble.Code.Full) engine.noteFull(mine.size.toLong(), refused.trouble)
             throw refused
         }
+        engine.clearFull(mine.size.toLong())
         // 对面挡得住同时写的，说写好就是写好了。挡不住的，过一会儿再看一眼才算。
         val isSure = traits.guards(base?.version) && traits.protects(version)
         val before = ledger.sent(path).filter { it.isHeard }
@@ -95,13 +101,13 @@ internal class Settling(private val engine: Engine, private val pass: Engine.Pas
     private suspend fun offer(local: String) {
         if (!engine.writes || batch?.ignores(local.canon()) == true && path !in pass.moved) return
         if (isWaiting()) return
-        push(local, local.canon(), null)
+        push(local, engine.placeOf(item, local), null)
         out.didWork = true
     }
 
     /** 对面的新文件。 */
     private suspend fun take(file: RemoteFile) {
-        if (batch != null) checkRoom(file.path)
+        checkRoom(file.path)
         val (theirs, version) = engine.fetch(item, file, pass)
         val base = Ledger.Base(path, file.path, Digest.version(theirs), version)
         if (sent.any { it.mine == base.hash }) {
@@ -111,17 +117,19 @@ internal class Settling(private val engine: Engine, private val pass: Engine.Pas
             return
         }
         waitForRest(file.path, null, theirs, version)
-        landing { folder ->
-            try {
-                folder.write(theirs, file.path, null)
-            } catch (error: Folder.Changed) {
-                // 不分大小写的磁盘上，`Tea.md` 和 `tea.md` 只放得下一个。
-                throw if (Paths.name(file.path) !in folder.names(Paths.folder(file.path))) twin() else error
-            }
-        }
+        land(theirs, file.path)
         val text = kept(theirs)
         engine.note(pass) { ledger.agree(base, text) }
         pulled()
+    }
+
+    private suspend fun land(theirs: ByteArray, target: String) = landing { folder ->
+        try {
+            folder.write(theirs, target, null)
+        } catch (error: Folder.Changed) {
+            // 不分大小写的磁盘上，`Tea.md` 和 `tea.md` 只放得下一个。
+            throw if (Paths.name(target) !in folder.names(Paths.folder(target))) twin() else error
+        }
     }
 
     private fun twin() = final(Trouble(Trouble.Code.Exists, "和另一个文件只差大小写，这台设备上放不下"))
@@ -146,7 +154,7 @@ internal class Settling(private val engine: Engine, private val pass: Engine.Pas
         val base = Ledger.Base(path, file.path, Digest.version(theirs), version)
         val hash = absorb(base, local, theirs)
         // 登记好了，合出来的下一趟再写过去。本地接着改过的也别等到下次。
-        if (out.didWork || batch != null && engine.writes && hash != base.hash) out.again += path
+        if (out.didWork || remote.isExact && engine.writes && hash != base.hash) out.again += path
     }
 
     /** 对面删了。本地没动过就跟着删，动过的重新传上去。 */
@@ -159,8 +167,7 @@ internal class Settling(private val engine: Engine, private val pass: Engine.Pas
             if (path in pass.held || isWaiting()) return
             // 对面删了，仓库里又写明了不要：不替人推回去，也不能装作已经同步过。
             if (batch?.ignores(local.canon()) == true && path !in pass.moved) throw final(Trouble(Trouble.Code.Other, "对面删了，仓库里又写明了不要，改过的只在这台设备上"))
-            // 攒着的等对面收下了再换：没传成就忘了的话，对面又放回来时没有原来的可比，一句会写成两句。
-            if (batch == null) ledger.forget(path)
+            // 等对面收下了再换：没传成就忘了的话，对面又放回来时没有原来的可比，一句会写成两句。
             return offer(local)
         }
         if (path in pass.held) return
@@ -182,31 +189,33 @@ internal class Settling(private val engine: Engine, private val pass: Engine.Pas
             ledger.forget(path)
             return take(file)
         }
-        if (batch != null && (pass.isHolding || pass.isPausing)) {
+        if (pass.isHolding || pass.isPausing) {
             out.isWaiting = true
             return
         }
         var version = file.version
         if (!base.version.isSame(version) || !base.version.isSettled) {
-            if (batch != null) checkRoom(file.path)
+            if (remote.isExact) checkRoom(file.path)
             val read = engine.fetch(item, file, pass)
             version = read.version
             val hash = Digest.version(read.data)
             if (hash != base.hash && sent.none { it.mine == hash }) {
                 waitForRest(file.path, ledger.text(base.hash), read.data, version)
-                landing { it.write(read.data, file.path, null) }
+                land(read.data, file.path)
                 ledger.agree(Ledger.Base(path, file.path, hash, version), kept(read.data))
                 return pulled()
             }
         }
         // 只看大小写也一样的：改名只改了大小写时，旧名字问起来还是“在”。
         if (folder.run { it.has(path) }) throw Refused.Changed()
-        pass.kept[path]?.let { throw final(Trouble(Trouble.Code.Other, "挪到了“$it”，那里推不上去，仓库里原来那份还留着")) }
+        pass.kept[path]?.let {
+            val whereKept = if (batch == null) "没传上去，对面" else "推不上去，仓库里"
+            throw final(Trouble(Trouble.Code.Other, "挪到了“$it”，那里${whereKept}原来那份还留着"))
+        }
         val old = ledger.text(base.hash)
+        val isOld = path in pass.leaving
         if (batch != null) {
             remote.remove(file.path, version, traits)
-            // 上次去删也没有回音的，这一次没删，不等于那一次没删成。
-            val isOld = path in pass.leaving
             val staged = Engine.Staged(Ledger.Pushed(path, file.path, "", null), {
                 old?.let { engine.keep(path, it) }
                 ledger.leave(path)
@@ -220,7 +229,7 @@ internal class Settling(private val engine: Engine, private val pass: Engine.Pas
         try {
             remote.remove(file.path, version, traits)
         } catch (refused: Refused) {
-            ledger.stay(path)
+            if (!isOld) ledger.stay(path)
             throw refused
         }
         ledger.forget(path)

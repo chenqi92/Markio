@@ -1,10 +1,12 @@
 package com.welape.markio.library
 
+import com.welape.markio.library.drives.Listening
 import com.welape.markio.library.git.GitRemote
 import com.welape.markio.text.byCode
 import com.welape.markio.text.canon
 import java.time.Duration
 import java.time.Instant
+import java.util.Locale
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -36,6 +38,40 @@ internal class Engine(
     /** 攒着写的那一种，别的是空的。 */
     val batch = remote as? Batching
     private val pushing = batch?.let { Pushing(this, it) }
+    val ear: Listening? get() = remote as? Listening
+
+    private class Fullness(val size: Long, val turn: Int, val atNano: Long, val times: Int, val why: Trouble) {
+        val waitNanos: Long
+            get() = if (times < 2) 0L else 60_000_000_000L * minOf(RAREST_MINUTES, 1L shl minOf(times - 1, 10))
+    }
+
+    private val fullLock = Any()
+    private var turn = 0
+    private var full: Fullness? = null
+
+    fun crowded(size: Long): Trouble? = synchronized(fullLock) {
+        val current = full ?: return null
+        if (size < current.size) return null
+        if (current.turn == turn || System.nanoTime() - current.atNano < current.waitNanos) current.why else null
+    }
+
+    fun noteFull(size: Long, why: Trouble) {
+        if (size < BULKY) return
+        synchronized(fullLock) {
+            val prev = full
+            val nextTimes = if (prev == null) 1 else if (prev.turn == turn) prev.times else prev.times + 1
+            val minSize = minOf(size, prev?.size ?: Long.MAX_VALUE)
+            full = Fullness(minSize, turn, System.nanoTime(), nextTimes, why)
+        }
+    }
+
+    fun clearFull(size: Long) = synchronized(fullLock) {
+        val prev = full
+        if (prev != null && size >= prev.size) full = null
+    }
+
+    /** 写到对面的哪里。对面不分大小写的，文件夹照它已经有的写。 */
+    fun placeOf(item: Item, local: String): String = (if (remote.isCaseBlind) item.path else local).canon()
 
     class Report {
         /** 本地内容被换过的。 */
@@ -112,6 +148,14 @@ internal class Engine(
 
         /** 换了名字的，旧名字不算丢了。 */
         val renamed = HashSet<String>()
+
+        /** 有说好的、这一趟没看清楚的。 */
+        val unsure = HashSet<String>()
+
+        /** 本地没列成的文件夹。 */
+        var unseen: List<String> = emptyList()
+
+        fun hides(path: String): Boolean = unseen.any { it.isEmpty() || path == it || path.startsWith("$it/") }
 
         // 下面这些攒着的来源才用得上。
 
@@ -208,7 +252,8 @@ internal class Engine(
      */
     suspend fun run(isHolding: Boolean = false, pause: Long = 0): Report {
         ledger.belong(remote.identity)
-        remote.use(ledger)
+        remote.use(ledger, writes)
+        synchronized(fullLock) { turn += 1 }
         pushing?.recall()
         val traits = connect()
         val report = Report()
@@ -235,8 +280,9 @@ internal class Engine(
 
     /** 人点了再试一次：太大没收的，也许服务器肯收了；放不下的，再取一遍看看。 */
     fun retry() {
+        synchronized(fullLock) { full = null }
         ledger.belong(remote.identity)
-        remote.use(ledger)
+        remote.use(ledger, writes)
         ledger.lighten()
         batch?.lighten()
         pushing?.relax()
@@ -257,14 +303,17 @@ internal class Engine(
         }
     }
 
+    @Volatile private var looked: RemoteTraits? = null
+
     private suspend fun connect(): RemoteTraits {
+        looked?.let { return it }
         ledger.traits()?.let {
             remote.recall(it)
             return it
         }
         val traits = remote.probe(writes)
         // 只读时没试过写，以后能写了要重新试。Git 会什么是定好的，不用。
-        if (writes || batch != null) ledger.setTraits(traits)
+        if (writes || batch != null) ledger.setTraits(traits) else if (remote.isExact) looked = traits
         return traits
     }
 
@@ -272,20 +321,26 @@ internal class Engine(
 
     private suspend fun pass(traits: RemoteTraits, report: Report, isHolding: Boolean, pause: Long, isLast: Boolean): Set<String> {
         // 先看记着的，再看磁盘：正好这时候挪的，不会被当成又不在了。
-        val moves = if (batch == null) emptyMap() else ledger.moves()
+        val moves = ledger.moves()
         val wanted = if (batch == null) HashSet() else ledger.wanted().toHashSet()
         val local = folder.run { it.list() }
         val there = remote.list()
         val pending = batch?.let { recount(it) }.orEmpty()
+        val bases = respelled(ledger.bases(), local, there)
         val hashes = hash(local, report)
         val pass = Pass(traits, ledger.sent(), ledger.leaving(), hashes, wanted, isHolding || report.refused != null, pause)
-        if (batch != null) pass.heavy = ledger.heavy()
+        pass.heavy = ledger.heavy()
+        pass.unseen = local.unseen
         report.untouched = if (there.isWhole) there.unseen.map { Untouched(it.key, it.value) }.sortedWith(compareBy(byCode) { it.path }) else emptyList()
-        val items = pair(ledger.bases(), local, there, pass, report, pending)
+        val aliases = folder.run { aliases(it, local, bases, there) }
+        val items = pair(bases, local, there, aliases, pass, report, pending)
         if (moves.isNotEmpty()) {
             // 挪过去的那一个又不在了（在别的软件里删的、又挪走的）：以后那个名字上的是另一篇。
-            val here = local.items.mapTo(HashSet()) { it.path.canon() }
-            for ((from, now) in moves) if (now !in here && !local.hides(now)) ledger.unmove(from, now)
+            val here = local.items.mapTo(HashSet()) { (aliases[it.path] ?: it.path).canon() }
+            for ((from, now) in moves) if (now !in here && !local.hides(now)) {
+                ledger.unmove(from, now)
+                ledger.disallow(from)
+            }
         }
         return try {
             settle(items, pass, report, isLast)
@@ -334,6 +389,8 @@ internal class Engine(
             // 仓库里写明了不要的，新的不传。早就在里面的、从里面挪过去的照常。
             items.removeAll { it.base == null && it.remote == null && straying.isIgnored(it) }
             straying.findTwins(items)
+        } else {
+            findTwins(items, pass)
         }
         if (again.isNotEmpty()) report.didWork = true
         report.held = holdBack(items, pass)
@@ -350,9 +407,9 @@ internal class Engine(
         val tell = { item: Item -> if (item in busy) progress(++done, busy.size) }
         for (stage in order) {
             val some = stages[stage].orEmpty()
-            if (straying != null && stage == Stage.Removing) {
-                straying.keepUnsent(some, items, report, again)
-                pass.isPausing = (pass.pause > 0 || isResting) && report.isWaiting
+            if (stage == Stage.Removing) {
+                Straying.keepUnsent(this, some, items, pass, report, again)
+                if (straying != null) pass.isPausing = (pass.pause > 0 || isResting) && report.isWaiting
             }
             // 推不上去的，剩下的重看一趟再说。
             if (!work(some, pass, report, again, tell)) return again
@@ -377,10 +434,27 @@ internal class Engine(
     /** 对面那一版的内容。本地、账本里正好有一样的，就不用去取。 */
     suspend fun fetch(item: Item, file: RemoteFile, pass: Pass): Remote.Read {
         val same = if (file.version.hash == null) null else folder.run { ready(item, file, pass) }
-        if (same != null) return Remote.Read(same, file.version.copy(size = same.size.toLong(), hash = null))
+        if (same != null) {
+            val isVerified = batch != null || item.base == null || remote.look(file.path)?.isSame(file.version) == true
+            if (isVerified) return Remote.Read(same, file.version.copy(size = same.size.toLong(), hash = null))
+        }
         pass.blocked?.let { throw it }
         clogged(item, file)?.let { throw it }
         return remote.read(file.path, file.version)
+    }
+
+    private suspend fun findTwins(items: List<Item>, pass: Pass) {
+        val sizes = items.mapNotNullTo(HashSet()) { item ->
+            if (item.base == null && item.local == null && item.remote?.version?.hash != null) item.remote?.version?.size else null
+        }
+        if (sizes.isEmpty()) return
+        for (item in items) {
+            val base = item.base ?: continue
+            val local = item.local ?: continue
+            if (item.hash != base.hash || item.size !in sizes) continue
+            val hash = item.remote?.takeIf { base.isAt(it) }?.version?.hash ?: folder.run { quietly(local) }?.let(remote::hashOf)
+            if (hash != null) pass.twins.putIfAbsent(hash, local)
+        }
     }
 
     /** 取来了写不进这台设备的一份：是哪一版、为什么、连着几次、什么时候再试。 */
@@ -497,11 +571,13 @@ internal class Engine(
                                 if (batch != null && (done.isFinal || isName)) report.final += item.path
                                 if (batch != null && done.isBlocked) blocked += 1
                                 if (done.isWaiting) report.isWaiting = true
+                                // 对面让整处都歇一会儿，接着问只会歇得更久。
+                                if (trouble.code == Trouble.Code.Busy) report.stopped = trouble
                                 // 一个大文件取太久，不等于网断了。
                                 if (trouble.isAway && (trouble.code == Trouble.Code.Offline || item.stage != Stage.Taking)) offline += 1
                                 if (blocked == 3) pass.blocked = trouble
                                 // 连着几次连不上，继续下去只会更糟。
-                                if (trouble.code == Trouble.Code.BadCredentials || offline >= 3) report.stopped = trouble
+                                if (trouble.code == Trouble.Code.BadCredentials || offline >= 3) report.stopped = report.stopped ?: trouble
                             }
                         }
                         tell(item)
@@ -536,7 +612,15 @@ internal class Engine(
     }
 
     /** 把说好的、本地、对面三份名单里同一篇放到一起。有一边没看清楚的不管。 */
-    private fun pair(bases: Map<String, Ledger.Base>, local: Folder.Listing, there: RemoteListing, pass: Pass, report: Report, pending: Set<String>): MutableList<Item> {
+    private fun pair(
+        bases: Map<String, Ledger.Base>,
+        local: Folder.Listing,
+        there: RemoteListing,
+        aliases: Map<String, String>,
+        pass: Pass,
+        report: Report,
+        pending: Set<String>,
+    ): MutableList<Item> {
         val items = HashMap<String, Item>()
         fun item(path: String) = path.canon().let { key -> items.getOrPut(key) { Item(key) } }
         fun tell(path: String, why: String) {
@@ -549,7 +633,8 @@ internal class Engine(
             if (Skipped.hidesPath(path)) ledger.forget(path) else item(path).base = base
         }
         for (one in local.items.sortedWith(compareBy(byCode.thenBy { it }) { it.path })) {
-            val item = item(one.path)
+            val mapped = aliases[one.path] ?: one.path
+            val item = item(mapped)
             if (item.local != null) {
                 tell(item.path, "这台设备上有两个名字看起来一样的文件，只同步了一个")
                 continue
@@ -557,7 +642,7 @@ internal class Engine(
             item.local = one.path
             item.written = one.modified
             item.size = one.size
-            item.hash = pass.hashes[item.path]
+            item.hash = pass.hashes[one.path.canon()]
             // 没下载的、读不出来的，内容不知道，先不动它。
             if (item.hash == null) item.isUnclear = true
         }
@@ -578,20 +663,72 @@ internal class Engine(
             if (item.path in pass.leaving && (item.local != null || item.remote == null)) {
                 val file = item.remote
                 // 对面还是删之前的那一版，那一次就没有删成：说好的照样算数，接着改过的才有原来的可比。
-                if (remote.isExact && file != null && item.base?.isAt(file) == true) ledger.stay(item.path) else item.base = null
+                if (file != null && item.base?.isAt(file) == true) ledger.stay(item.path) else item.base = null
             }
         }
         for (path in pass.sent.keys + pass.moved) {
             // 两边都没有，也没说好过：那一次没写成，或者写完又删了。
             if (path !in items && path !in pending && there.why(path) == null && !local.hides(path)) ledger.forget(path)
         }
+        pass.unsure += items.values.filter { it.base != null && it.isUnclear }.map { it.path }
+        pass.unread += items.values.filter { it.base == null && it.remote == null && it.local != null && (it.hash == null || batch == null && it.isUnclear) }
         if (batch != null) {
-            pass.unread += items.values.filter { it.base == null && it.remote == null && it.local != null && it.hash == null }
             // 仓库里写明了不要的，太大、读不出来都和它没有关系。
             for (item in pass.unread) if (batch.ignores(item.local!!.canon()) && item.path !in pass.moved) report.troubles -= item.path
             pass.strays += items.values.filter { Straying.isStray(it, batch) }.sortedWith(compareBy(byCode) { it.path })
         }
         return items.values.filter { !it.isUnclear }.sortedWith(compareBy(byCode) { it.path }).toMutableList()
+    }
+
+    private fun aliases(folder: Folder, local: Folder.Listing, bases: Map<String, Ledger.Base>, there: RemoteListing): Map<String, String> {
+        val here = local.items.mapTo(HashSet()) { it.path.canon() }
+        val all = (bases.keys + there.files.map { it.path.canon() }).toHashSet()
+        fun key(path: String): String = Paths.join(Paths.folder(path).uppercase(Locale.ROOT), Paths.name(path)).canon()
+        val lost = all.filter { it !in here && '/' in it }.groupBy(::key).mapValues { (_, list) -> list.minWith(byCode) }
+        val strangers = if (remote.isCaseBlind) {
+            there.files.map { it.path }.filter { it.canon() !in here && it.canon() !in bases }.groupBy(::blind).mapValues { (_, list) -> list.minWith(byCode) }
+        } else {
+            emptyMap()
+        }
+        if (lost.isEmpty() && !remote.isCaseBlind) return emptyMap()
+        val out = HashMap<String, String>()
+        for (item in local.items) {
+            val path = item.path
+            val norm = path.canon()
+            if (norm in all) continue
+            val fromLost = if ('/' in norm) {
+                lost[key(norm)]?.takeIf { remote.isCaseBlind || (folder.isFolder(Paths.folder(it)) && folder.isAlias(Paths.folder(it), Paths.folder(path))) }
+            } else {
+                null
+            }
+            val known = fromLost ?: strangers[blind(norm)] ?: if (remote.isCaseBlind) remote.spell(path) else path
+            if (known.canon() != norm) out[path] = known
+        }
+        return out
+    }
+
+    /** 对面改了大小写：说好的那些还是原来的，跟着它写，不能当成少了一篇、多了一篇。 */
+    private fun respelled(bases: Map<String, Ledger.Base>, local: Folder.Listing, there: RemoteListing): Map<String, Ledger.Base> {
+        if (!remote.isCaseBlind) return bases
+        var current = bases
+        val changed = current.values.map { it to remote.spell(it.path).canon() }
+            .filter { (old, now) -> now != old.path && now !in current }
+        if (changed.isNotEmpty()) {
+            ledger.respell(changed.map { (old, now) -> Triple(old.path, now, remote.spell(old.there)) })
+            current = ledger.bases()
+        }
+        val far = there.files.mapTo(HashSet()) { it.path.canon() }
+        val late = current.values.filter { it.path !in far }
+        if (late.isEmpty()) return current
+        val here = local.items.mapTo(HashSet()) { remote.spell(it.path).canon() }
+        val both = far.filter { it in here && it !in current }.groupBy(::blind)
+        val found = late.filter { it.path !in here }.mapNotNull { old ->
+            val now = both[blind(old.path)]?.firstOrNull() ?: return@mapNotNull null
+            Triple(old.path, now, now)
+        }
+        if (found.isEmpty()) return current
+        ledger.respell(found)
+        return ledger.bases()
     }
 
     /**
@@ -602,14 +739,19 @@ internal class Engine(
     private fun holdBack(items: List<Item>, pass: Pass): List<String> {
         val allowed = ledger.allowed()
         val asked = ledger.fact(HELD)
-        val open = asked?.split('\n')?.toSet().orEmpty()
+        val mark = { path: String -> if (remote.isCaseBlind) blind(path) else path }
+        val open = asked?.split('\n')?.mapTo(HashSet(), mark).orEmpty()
         val known = items.filter { it.base != null && (it.local != null || it.remote != null) }
         val goneThere = known.filter { it.remote == null }
         val goneHere = if (writes) known.filter { it.local == null } else emptyList()
-        val held = listOf(goneThere, goneHere).flatMap { missing ->
+        val held = ArrayList<String>()
+        for (missing in listOf(goneThere, goneHere)) {
             val paths = missing.map { it.path }.filter { it !in allowed && it !in pass.renamed }
-            if (paths.isNotEmpty() && (paths.size == known.size || paths.size >= 5 && paths.size * 10 > known.size)) paths else paths.filter { it in open }
-        }.sortedWith(byCode)
+            val isMany = paths.isNotEmpty() && (paths.size == known.size && pass.renamed.isEmpty() || paths.size >= 5 && paths.size * 10 > known.size)
+            held += if (isMany) paths else paths.filter { mark(it) in open }
+        }
+        held += pass.unsure.filter { mark(it) in open && it !in allowed }
+        held.sortWith(byCode)
         val asking = held.joinToString("\n").ifEmpty { null }
         if (asking != asked) ledger.setFact(HELD, asking)
         return held
@@ -617,6 +759,11 @@ internal class Engine(
 
     companion object {
         private const val ROUNDS = 6
+        private const val RAREST_MINUTES = 15L
+        private const val BULKY = 1L shl 20
+
+        /** 不看大小写的时候是哪一个。 */
+        fun blind(path: String): String = path.canon().uppercase(Locale.ROOT)
 
         /** 对面不让写的那句话记在账本里，重新连上、人点了再试才去掉。 */
         const val REFUSED = "refused"

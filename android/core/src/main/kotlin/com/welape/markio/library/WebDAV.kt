@@ -204,12 +204,13 @@ internal class WebDAV(
         if (!reply.isDone || reply.status == 207) throw reply.refusal("删“$path”")
     }
 
-    override suspend fun move(from: String, to: String, version: RemoteVersion, traits: RemoteTraits) {
+    override suspend fun move(from: String, to: String, version: RemoteVersion, traits: RemoteTraits): RemoteVersion {
         makeFolder(Paths.folder(to))
         check(from, version)
         if (!traits.guardsNewMove) check(to, null)
         val reply = moving(url(from), to, isOver = false)
         if (!reply.isDone || reply.status == 207) throw reply.refusal("给“$from”换名字")
+        return RemoteVersion.unknown
     }
 
     override suspend fun probe(isWriting: Boolean): RemoteTraits {

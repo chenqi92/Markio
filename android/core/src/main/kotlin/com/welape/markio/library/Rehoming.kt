@@ -25,6 +25,7 @@ internal class Rehoming(private val sites: Sites, private val joining: Joining) 
             sites.trip(place).use { book ->
                 val trip = Trip(sites.folder(place), sites.probe(Roster.Entry(about.copy(origin = origin))), book)
                 away { trip.begin(tree) }
+                var turns = 0
                 do {
                     val paths = away { trip.rest() }
                     paths.forEachIndexed { at, path ->
@@ -32,8 +33,9 @@ internal class Rehoming(private val sites: Sites, private val joining: Joining) 
                         away { trip.bring(path) }
                         sites.keeper.told(at + 1, paths.size, place)
                     }
-                    // 抄的这会儿又写了字的，再抄一遍。都一样了就关上门，中间插不进别的。
-                } while (!away { trip.isDone() })
+                    turns += 1
+                    // 抄的这会儿又写了字的，再抄一遍。连着追了两次还在写的，关上门把最后那一点补齐，中间插不进别的。
+                } while (!away { trip.isDone(shutting = turns >= 2) })
                 joining.swap(place) { sites.settle(sites.place(place).copy(origin = origin)) }
             }
         } finally {
@@ -114,7 +116,15 @@ internal class Rehoming(private val sites: Sites, private val joining: Joining) 
             return here.map { it.path }.filter { path -> path.canon().let { it in hashes && done[it]?.hash != hashes[it] } } + gone
         }
 
-        fun isDone(): Boolean = old.shut { rest().isEmpty() }
+        fun isDone(shutting: Boolean): Boolean = old.shut {
+            val left = rest()
+            if (left.isEmpty()) true
+            else if (!shutting) false
+            else {
+                left.forEach(::bring)
+                true
+            }
+        }
 
         fun bring(path: String) {
             val there = new.version(path)

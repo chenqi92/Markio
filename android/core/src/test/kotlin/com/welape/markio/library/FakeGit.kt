@@ -59,6 +59,7 @@ internal class FakeGit(format: String = "sha1", private val by: (Place.Origin.Gi
         val made = JSONObject(FakeHost.post("${FakeHost.at}/new?kind=git&format=$format"))
         home = made.getString("at")
         repo = File(FakeHost.root, "${made.getString("name")}/notes.git")
+        git("config", "core.precomposeUnicode", "false")
     }
 
     val address: String = "$home/notes.git"
@@ -101,6 +102,7 @@ internal class FakeGit(format: String = "sha1", private val by: (Place.Origin.Gi
         Fault.HalfList -> web.send(request).let { HttpReply(it.status, it.headers, it.body.copyOf(it.body.size / 2)) }
         Fault.EmptyList -> HttpReply(200, body = "0000".toByteArray())
         is Fault.Status -> HttpReply(fault.code)
+        is Fault.Slow -> HttpReply(fault.code, mapOf("retry-after" to "${fault.seconds}"))
     }
 
     /** 让真的服务出一次岔子，写法见 `sync/fake/README.md`。 */

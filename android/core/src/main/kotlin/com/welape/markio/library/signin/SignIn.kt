@@ -68,11 +68,18 @@ internal class SignIn(
         }
     }
 
-    /** 拿续期令牌换一套新的。 */
-    suspend fun renew(old: Grant): Grant {
+    /** 拿续期令牌换一套新的。`host` 是只要这一台 SharePoint 的，空的是换接口用的。 */
+    suspend fun renew(old: Grant, host: String? = null): Grant {
         val service = Services.find(old.serviceId) ?: throw Tokens.expired()
         val refresh = old.inside.refresh ?: throw Tokens.expired()
-        return Tokens.read(ask(service.token, Tokens.refresh(old.inside.app, refresh)), now(), service.id, old.inside.app, old)
+        val scope = when {
+            host != null -> Tokens.site(host)
+            service.id == "onedrive" || service.id == Services.china.id -> service.scope
+            else -> null
+        }
+        val body = ask(service.token, Tokens.refresh(old.inside.app, refresh, scope))
+        val at = now()
+        return if (host != null) Tokens.site(body, at, host, old) else Tokens.read(body, at, service.id, old.inside.app, old)
     }
 
     private suspend fun ask(address: String, form: String): ByteArray {

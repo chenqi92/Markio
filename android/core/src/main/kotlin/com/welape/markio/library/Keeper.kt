@@ -18,6 +18,7 @@ internal class Keeper(private val sites: Sites) {
 
     /** 应用在后台，先不看着了。 */
     private var isAway = false
+    private var isFront = true
 
     /** 上次叫醒是什么时候。 */
     private var woken: Long? = null
@@ -32,6 +33,14 @@ internal class Keeper(private val sites: Sites) {
     suspend fun stop() {
         isStarted = false
         sites.rest()
+    }
+
+    /** 有窗口看得见，就挂着等对面说变了；都看不见了就不挂，隔一会儿看一次的照旧。 */
+    fun front(isFront: Boolean) {
+        this.isFront = isFront
+        for (place in sites.places) {
+            if (isFront) hark(place.id) else deafen(place.id)
+        }
     }
 
     /** 应用到后台去了：不再隔一会儿看一眼。手上的同步照样做完。 */
@@ -191,16 +200,33 @@ internal class Keeper(private val sites: Sites) {
             sites.update(place) {
                 it.copy(
                     held = report.held, trouble = words(report), kind = if (report.refused == null) null else Trouble.Code.NoPermission, refused = report.refused,
-                    untouched = report.untouched, lastSynced = if (stopped == null) Instant.now() else it.lastSynced,
+                    untouched = report.untouched,
+                    lastSynced = if (stopped == null) Instant.now() else it.lastSynced,
+                    until = if (stopped == null) null else it.until,
+                    left = if (stopped == null) null else it.left,
                 )
             }
             if (stopped != null) throw stopped
+            site.ticking?.cancel()
+            site.ticking = null
             // 再来几趟也一样的那些不算没传完：不然每离开一篇、每切走一次，都要为它白跑一趟。
             if (report.troubles.keys.all { it in report.final } && (report.refused != null || !report.isWaiting)) site.sent = written
             passing { engine.ledger.setFact(SYNCED, "${Instant.now().toEpochMilli()}") }
             recheck(place)
         } catch (error: Exception) {
-            throw noted(error, place).also { site.isOverfull = (it as? Trouble)?.code == Trouble.Code.TooLarge && sites.find(place) === site && sites.isBatched(place) }
+            val notedError = noted(error, place)
+            val trouble = notedError as? Trouble
+            site.isOverfull = trouble?.code == Trouble.Code.TooLarge && sites.find(place) === site && sites.isBatched(place)
+            val waitSec = trouble?.wait
+            val until = waitSec?.let { Instant.now().plusMillis((it * 1_000).toLong()) }
+            sites.update(place) {
+                it.copy(until = until, left = if (until == null) null else it.left)
+            }
+            if (waitSec != null) {
+                tick(place)
+                resume(place, waitSec)
+            }
+            throw notedError
         } finally {
             sites.update(place) { it.copy(isSyncing = false, progress = null) }
         }
@@ -249,8 +275,90 @@ internal class Keeper(private val sites: Sites) {
             if (!isEager) delay(pause)
             while (isActive) {
                 val longest = sites.pace.sync * 15
+                val isBusy = site.status.kind == Trouble.Code.Busy
+                if (isBusy) {
+                    delay(sites.pace.sync)
+                    continue
+                }
                 // 连不上就越等越久，别一直敲门。密码不对的，敲多了会被对面拉黑，等人来填。
-                pause = if (site.isOverfull || isDone { sync(place) }) sites.pace.sync else if (site.isLockedOut) longest else minOf(pause * 2, longest)
+                val basePause = if (site.isHearing) sites.pace.whole else sites.pace.sync
+                pause = if (site.isOverfull || isDone { sync(place) }) basePause else if (site.isLockedOut) longest else minOf(maxOf(pause * 2, basePause), longest)
+                delay(pause)
+            }
+        }
+        hark(place)
+    }
+
+    private fun tick(place: PlaceID) {
+        val site = sites.find(place) ?: return
+        site.ticking?.cancel()
+        site.ticking = sites.scope.launch {
+            while (isActive) {
+                val left = sites.find(place)?.status?.seconds() ?: return@launch
+                if (isFront && !isAway) sites.update(place) { it.copy(left = left) }
+                if (left == 0) return@launch
+                delay(1_000)
+            }
+        }
+    }
+
+    private fun resume(place: PlaceID, waitSeconds: Double) {
+        if (!isStarted) return
+        val site = sites.find(place) ?: return
+        site.resume?.cancel()
+        site.resume = sites.scope.launch {
+            delay((waitSeconds * 1_000).toLong() + 50L)
+            sites.find(place)?.resume = null
+            isDone { sync(place) }
+        }
+    }
+
+    private fun deafen(place: PlaceID) {
+        val site = sites.find(place) ?: return
+        site.listening?.cancel()
+        site.listening = null
+        site.isHearing = false
+    }
+
+    private fun hark(place: PlaceID) {
+        val site = sites.find(place) ?: return
+        if (!isStarted || !isFront || isAway || site.listening != null) return
+        if (sites.places.firstOrNull { it.id == place }?.origin !is Place.Origin.Dropbox) return
+        val longest = sites.pace.sync * 5
+        val shortest = 500L
+        site.listening = sites.scope.launch {
+            var pause = 0L
+            site.listenAgain?.let { untilMs ->
+                val left = untilMs - now()
+                if (left > 0) delay(left)
+            }
+            while (isActive) {
+                val began = now()
+                try {
+                    val current = sites.find(place) ?: return@launch
+                    val ear = if (!current.isStuck) current.engine?.ear?.takeIf { it.isReady } else null
+                    if (ear == null) {
+                        pause = maxOf(sites.pace.settle, shortest)
+                        delay(pause)
+                        continue
+                    }
+                    val (hasChanged, restSec) = withContext(Dispatchers.Default) { ear.listen() }
+                    val restMs = (restSec * 1_000).toLong()
+                    current.listenAgain = now() + restMs
+                    current.isHearing = true
+                    val isSteady = now() - began > sites.pace.steady
+                    val done = if (hasChanged) isDone { sync(place) } else true
+                    pause = if (done && (!hasChanged || isSteady)) 0L else maxOf(pause * 2, shortest)
+                    pause = maxOf(minOf(pause, if (done) sites.pace.sync else longest), restMs)
+                } catch (cancel: CancellationException) {
+                    throw cancel
+                } catch (trouble: Trouble) {
+                    sites.find(place)?.isHearing = false
+                    pause = trouble.wait?.let { (it * 1_000).toLong() } ?: minOf(maxOf(pause * 2, maxOf(sites.pace.settle, shortest)), longest)
+                } catch (_: Exception) {
+                    sites.find(place)?.isHearing = false
+                    pause = minOf(maxOf(pause * 2, maxOf(sites.pace.settle, shortest)), longest)
+                }
                 delay(pause)
             }
         }

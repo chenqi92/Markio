@@ -99,8 +99,8 @@ fun Placing(model: AppModel) {
                 else -> {
                     // 点了头也还是这个窗口，不半路换成表单。
                     val isBarred = isBarred(model, place).let { remember(task) { it } }
-                    // 仓库的连接页还没有。对面不让写的，再试一次能不能写。
-                    if (isBarred) Barred(model, place, close) else if (place.origin is Place.Origin.Git) LaunchedEffect(task) { close(); model.run { model.library.retry(place.id) } }
+                    // 仓库和网盘的连接页还没有。对面不让写的，再试一次能不能写。
+                    if (isBarred) Barred(model, place, close) else if (place.origin.takesGrant) LaunchedEffect(task) { close(); model.run { model.library.retry(place.id) } }
                     else RemoteSheet(model, place.origin is Place.Origin.S3, place, close)
                 }
             }
@@ -125,7 +125,7 @@ private fun Ask(title: String, text: String, name: String, use: Use, close: () -
 )
 
 private val Place.address get() = when (val origin = origin) {
-    Place.Origin.Own, is Place.Origin.Folder -> null
+    Place.Origin.Own, is Place.Origin.Folder, is Place.Origin.OneDrive, is Place.Origin.Dropbox -> null
     is Place.Origin.WebDAV -> origin.address
     is Place.Origin.S3 -> origin.endpoint
     is Place.Origin.Git -> origin.address

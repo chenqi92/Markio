@@ -12,8 +12,8 @@ class CaseTest : Bench() {
     fun 列表里也只剩新名字还是原来那一篇() = test {
         val desk = desk("Tea.md" to "春茶", "Notes/酒.md" to "黄酒", trees = { BlindTree(File(it)) })
         val before = desk.library.docs().associate { it.name to it.id }
-        Files.move(desk.folder.file("Tea.md").toPath(), desk.folder.file("tea.md").toPath())
-        Files.move(desk.folder.file("Notes").toPath(), desk.folder.file("notes").toPath())
+        assertTrue(desk.folder.file("Tea.md").renameTo(desk.folder.file("tea.md")))
+        assertTrue(desk.folder.file("Notes").renameTo(desk.folder.file("notes")))
         desk.library.refresh(desk.place)
         assertEquals(listOf("notes/酒.md", "tea.md"), desk.paths())
         assertEquals(before.values.toSet(), desk.library.docs().map { it.id }.toSet())

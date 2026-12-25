@@ -28,7 +28,24 @@ object Services {
         read(Services::class.java.getResourceAsStream("/markio/sync/services.json")!!.use { String(it.readBytes()) })
     }
 
-    fun find(id: String?): Service? = all.firstOrNull { it.id == id }
+    /** 世纪互联的 OneDrive：登录、接口的地址都是另外的，应用也要在那边另外登记，两边的令牌不通用。 */
+    val china: Service by lazy {
+        val base = all.first { it.id == "onedrive" }
+        Service(
+            id = "onedrive-cn",
+            name = "OneDrive（世纪互联）",
+            app = "",
+            token = "https://login.chinacloudapi.cn/common/oauth2/v2.0/token",
+            scope = "https://microsoftgraph.chinacloudapi.cn/Files.ReadWrite offline_access",
+            register = "https://portal.azure.cn",
+            authorize = "https://login.chinacloudapi.cn/common/oauth2/v2.0/authorize",
+            device = base.device,
+            extra = base.extra,
+            redirect = base.redirect,
+        )
+    }
+
+    fun find(id: String?): Service? = if (id == china.id) china else all.firstOrNull { it.id == id }
 
     /** 这个仓库所在的那一家能不能直接登录。不能的让人填令牌。 */
     fun forRepo(address: String): Service? {

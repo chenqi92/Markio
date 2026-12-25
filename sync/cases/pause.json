@@ -1,0 +1,237 @@
+{
+ "about": "让歇一会儿：歇多久。钟只往前走，从 0 秒起。replies 是头一次被挡，回来的头和正文里写着什么，要歇 wait 秒。series 是一处来源接连被挡：at 是第几秒收到的，told 是它说的秒数（写成头里的 Retry-After），没写就是没说；wait 是从这一刻起还要歇几秒。没说的从 5 秒起，一次翻一倍，最多 300 秒。还歇着的时候又收到的是一起发出去的那几个，不另算一次，只会更久不会更短。中间有事做成了不算好了；从上一次歇完算起，过了 300 秒没再被挡，才从 5 秒重新来。说了的照它说的，最少 1 秒，最多 6 小时，也算一次。",
+ "replies": [
+  {
+   "name": "写着秒数",
+   "status": 429,
+   "headers": {
+    "retry-after": "7"
+   },
+   "body": "",
+   "wait": 7
+  },
+  {
+   "name": "忙的时候也一样",
+   "status": 503,
+   "headers": {
+    "retry-after": "7"
+   },
+   "body": "",
+   "wait": 7
+  },
+  {
+   "name": "写着时刻：和它自己的钟比",
+   "status": 429,
+   "headers": {
+    "retry-after": "Thu, 24 Dec 2026 10:00:30 GMT",
+    "date": "Thu, 24 Dec 2026 10:00:00 GMT"
+   },
+   "body": "",
+   "wait": 30
+  },
+  {
+   "name": "时刻已经过了：最少歇 1 秒",
+   "status": 503,
+   "headers": {
+    "retry-after": "Thu, 24 Dec 2026 09:59:00 GMT",
+    "date": "Thu, 24 Dec 2026 10:00:00 GMT"
+   },
+   "body": "",
+   "wait": 1
+  },
+  {
+   "name": "写在正文里",
+   "status": 429,
+   "body": "{\"error\":{\"reason\":{\".tag\":\"too_many_requests\"},\"retry_after\":9}}",
+   "wait": 9
+  },
+  {
+   "name": "头和正文都写了：听头里的",
+   "status": 429,
+   "headers": {
+    "retry-after": "4"
+   },
+   "body": "{\"error\":{\"retry_after\":9}}",
+   "wait": 4
+  },
+  {
+   "name": "什么都没说",
+   "status": 429,
+   "body": "",
+   "wait": 5
+  },
+  {
+   "name": "忙，回的是一张网页",
+   "status": 503,
+   "headers": {
+    "content-type": "text/html"
+   },
+   "body": "<html><body>请登录</body></html>",
+   "wait": 5
+  },
+  {
+   "name": "写的看不懂，当成没说",
+   "status": 429,
+   "headers": {
+    "retry-after": "soon"
+   },
+   "body": "",
+   "wait": 5
+  },
+  {
+   "name": "说 0 秒也歇 1 秒",
+   "status": 429,
+   "headers": {
+    "retry-after": "0"
+   },
+   "body": "",
+   "wait": 1
+  },
+  {
+   "name": "说得再久，6 小时也去看一眼",
+   "status": 429,
+   "headers": {
+    "retry-after": "2592000"
+   },
+   "body": "",
+   "wait": 21600
+  }
+ ],
+ "series": [
+  {
+   "name": "没说歇多久的一次翻一倍，到 300 秒为止",
+   "refused": [
+    {
+     "at": 0,
+     "wait": 5
+    },
+    {
+     "at": 6,
+     "wait": 10
+    },
+    {
+     "at": 17,
+     "wait": 20
+    },
+    {
+     "at": 38,
+     "wait": 40
+    },
+    {
+     "at": 79,
+     "wait": 80
+    },
+    {
+     "at": 160,
+     "wait": 160
+    },
+    {
+     "at": 321,
+     "wait": 300
+    },
+    {
+     "at": 622,
+     "wait": 300
+    }
+   ]
+  },
+  {
+   "name": "一起发出去的几个都被挡回来：只算一次",
+   "refused": [
+    {
+     "at": 0,
+     "wait": 5
+    },
+    {
+     "at": 0,
+     "wait": 5
+    },
+    {
+     "at": 2,
+     "wait": 3
+    },
+    {
+     "at": 6,
+     "wait": 10
+    }
+   ]
+  },
+  {
+   "name": "歇完不到 300 秒又被挡：接着翻倍",
+   "refused": [
+    {
+     "at": 0,
+     "wait": 5
+    },
+    {
+     "at": 305,
+     "wait": 10
+    },
+    {
+     "at": 615,
+     "wait": 20
+    }
+   ]
+  },
+  {
+   "name": "歇完过了 300 秒：从 5 秒重新来",
+   "refused": [
+    {
+     "at": 0,
+     "wait": 5
+    },
+    {
+     "at": 306,
+     "wait": 5
+    },
+    {
+     "at": 312,
+     "wait": 10
+    }
+   ]
+  },
+  {
+   "name": "它说了的照它说的，也算一次",
+   "refused": [
+    {
+     "at": 0,
+     "told": 7,
+     "wait": 7
+    },
+    {
+     "at": 8,
+     "wait": 10
+    },
+    {
+     "at": 19,
+     "told": 3,
+     "wait": 3
+    },
+    {
+     "at": 23,
+     "wait": 40
+    }
+   ]
+  },
+  {
+   "name": "还歇着又说了更久的：照更久的；说得短的不会缩短",
+   "refused": [
+    {
+     "at": 0,
+     "told": 20,
+     "wait": 20
+    },
+    {
+     "at": 5,
+     "told": 60,
+     "wait": 60
+    },
+    {
+     "at": 10,
+     "told": 2,
+     "wait": 55
+    }
+   ]
+  }
+ ]
+}

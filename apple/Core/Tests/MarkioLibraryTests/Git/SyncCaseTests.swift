@@ -7,8 +7,8 @@ import Testing
     static let home = URL(filePath: #filePath).appending(path: "../../../../../../sync").standardizedFileURL
     /// 一个文件归谁跑。名单照磁盘上的来：多出来一个没有人跑的，这一条就不过。
     private static let runners: [String: @Sendable (Part) throws -> Void] = ["git.json": git, "ignore.json": ignore, "login.json": login, "push.json": push]
-    /// 步骤二才接的两家。写明在这里，不是悄悄漏掉的。
-    private static let later: Set<String> = ["dropbox.json", "onedrive.json"]
+    /// 步骤二才接的网盘用例。写明在这里，不是悄悄漏掉的。
+    private static let later: Set<String> = ["dropbox.json", "names.json", "onedrive.json", "pause.json", "scenes.json", "sharepoint.json"]
     private static var files: [String] { ((try? FileManager.default.contentsOfDirectory(atPath: home.appending(path: "cases").path)) ?? []).filter { $0.hasSuffix(".json") }.sorted() }
 
     @Test func 每个文件都有人跑() {

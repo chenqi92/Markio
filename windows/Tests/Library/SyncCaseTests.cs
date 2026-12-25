@@ -8,13 +8,16 @@ namespace Markio.Tests.Library;
 /// <summary>几端共用的同步用例，<c>sync/cases/</c> 里的每一个文件、每一条都跑。</summary>
 public class SyncCaseTests
 {
-    private static readonly string Folder = Path.GetFullPath(Path.Combine(Case.Folder, "../sync"));
+    internal static readonly string Folder = Path.GetFullPath(Path.Combine(Case.Folder, "../sync"));
 
     /// <summary>哪个文件归谁跑。名单照磁盘上的来：多出来一个没有人跑的，这一条就不过。</summary>
     private static readonly Dictionary<string, Action<JsonObject>> Runners = new()
     {
         ["git.json"] = Git, ["ignore.json"] = Ignore, ["login.json"] = Login, ["push.json"] = Push,
         ["onedrive.json"] = file => DriveCases.Run(file, isOne: true), ["dropbox.json"] = file => DriveCases.Run(file, isOne: false),
+        ["sharepoint.json"] = file => DriveCases.Run(file, isOne: true), ["pause.json"] = DriveCases.Pause, ["names.json"] = DriveCases.Names,
+        // 要接上假的对面才跑得动的，在 SceneTests 里走；这里只看写得对不对。
+        ["scenes.json"] = SceneTests.Check,
     };
 
     public static TheoryData<string> Files => [.. Directory.GetFiles(Path.Combine(Folder, "cases")).Select(file => Path.GetFileName(file)!).Union(Runners.Keys).Order()];

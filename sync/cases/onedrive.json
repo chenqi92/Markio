@@ -1,5 +1,5 @@
 {
- "about": "OneDrive：做一件事要发哪些请求、回来以后算什么。来源是编号 F 的文件夹。令牌是 T1，每个请求都带 Authorization: Bearer T1，headers 里写 null 的是一定不能带。headers 只写要紧的，多带别的不算错；正文是 JSON 的比内容，别的比字节。known 是上次记着的。out 是做成以后；refused 是对面那份变了，没有写；error 是没成，cases 里说是哪一种。folders 是 编号: [在来源里的位置, 上一层]。",
+ "about": "OneDrive：做一件事要发哪些请求、回来以后算什么。来源是编号 F 的文件夹。令牌是 T1，续期的是 R1，每个请求都带 Authorization: Bearer T1，只有换令牌的那一次不带，headers 里写 null 的是一定不能带。headers 只写要紧的，多带别的不算错；正文是 JSON 的比内容，别的比字节。known 是上次记着的，over 是要动的那一版：带 eTag 的，删和改名用 eTag 核对，没给的用 cTag；替换用 cTag，没有的用 eTag。out 是做成以后；refused 是对面那份变了，没有写；error 是没成，说是哪一种：badServer 这一次不算、下次再来，badCredentials 要人管、整处停下，slow 歇 wait 秒、整处停下，full 没有空间，notFound，noPermission，badName，tooLarge，moved 刚被别人动了（挪走了、那里又有了别的）、下次再传。gone 是没成，可是原来那一份已经没了：不能说成对面什么都没动，准备要写的那一笔要留着。folders 是 编号: [在来源里的位置, 上一层]。out 里的 name 是现在叫什么，不写就是要传的那个名字；eTag、cTag、hash 写 null 是对面没说。out 里的 text 是取来的内容。大的一片一片传：size 是内容有几个字节，第 i 个字节是 i 加 seed 除以 251 的余数，seed 不写是 0；slice 是一片多大，比它大的才分片，各端测试时要能改小；请求里的 part 是 [从哪, 到哪)，正文就是内容的这一段。回的 lost 是没等到回音就断了。optional 的请求问不问都行，别的一个都不能多、不能少、先后也不能换。then 是接着做的事，手上的目录、传到一半的都还在，after 是隔了几秒。一夹里只有一两个没给 cTag 的单独问，三个起整夹问一次；整夹问也不给的，散列、大小都没变的再单独问，一趟一共最多问 200 次，各端测试时要能改小，用例里写在 most。一夹有好几页的要翻到底。没给的 cTag 写 null，那一版就照 eTag 认。known 里的 size 是上次说的大小，不写是不知道。",
  "cases": [
   {
    "name": "第一次：几页拼起来，只要这个文件夹里的，同一项以最后一次为准",
@@ -14,7 +14,7 @@
      },
      {
       "status": 200,
-      "body": "{\"value\":[{\"id\":\"R\",\"name\":\"root\",\"folder\":{},\"parentReference\":{\"id\":null},\"root\":{}},{\"id\":\"F\",\"name\":\"笔记\",\"folder\":{},\"parentReference\":{\"id\":\"R\"}},{\"id\":\"X\",\"name\":\"别的\",\"folder\":{},\"parentReference\":{\"id\":\"R\"}},{\"id\":\"9\",\"name\":\"无关.md\",\"file\":{\"hashes\":{\"quickXorHash\":\"h9\"}},\"size\":3,\"eTag\":\"ec9\",\"cTag\":\"c9\",\"parentReference\":{\"id\":\"X\"}},{\"id\":\"1\",\"name\":\"茶.md\",\"file\":{\"hashes\":{\"quickXorHash\":\"h1\"}},\"size\":3,\"eTag\":\"ec1\",\"cTag\":\"c1\",\"parentReference\":{\"id\":\"F\"}}],\"@odata.nextLink\":\"https://graph.microsoft.com/v1.0/me/drive/root/delta?token=2\"}"
+      "body": "{\"value\":[{\"id\":\"R\",\"name\":\"root\",\"folder\":{},\"parentReference\":{\"id\":null},\"root\":{}},{\"id\":\"F\",\"name\":\"笔记\",\"folder\":{},\"parentReference\":{\"id\":\"R\"}},{\"id\":\"X\",\"name\":\"别的\",\"folder\":{},\"parentReference\":{\"id\":\"R\"}},{\"id\":\"9\",\"name\":\"无关.md\",\"file\":{\"hashes\":{\"quickXorHash\":\"h9\"}},\"size\":6,\"eTag\":\"ec9\",\"cTag\":\"c9\",\"parentReference\":{\"id\":\"X\"}},{\"id\":\"1\",\"name\":\"茶.md\",\"file\":{\"hashes\":{\"quickXorHash\":\"h1\"}},\"size\":6,\"eTag\":\"ec1\",\"cTag\":\"c1\",\"parentReference\":{\"id\":\"F\"}}],\"@odata.nextLink\":\"https://graph.microsoft.com/v1.0/me/drive/root/delta?token=2\"}"
      }
     ],
     [
@@ -24,7 +24,7 @@
      },
      {
       "status": 200,
-      "body": "{\"value\":[{\"id\":\"S\",\"name\":\"深\",\"folder\":{},\"parentReference\":{\"id\":\"F\"}},{\"id\":\"2\",\"name\":\"酒.md\",\"file\":{\"hashes\":{\"quickXorHash\":\"h2\"}},\"size\":3,\"eTag\":\"ec2\",\"cTag\":\"c2\",\"parentReference\":{\"id\":\"S\"}},{\"id\":\"1\",\"name\":\"茶.md\",\"file\":{\"hashes\":{\"quickXorHash\":\"h3\"}},\"size\":3,\"eTag\":\"ec3\",\"cTag\":\"c3\",\"parentReference\":{\"id\":\"F\"}}],\"@odata.deltaLink\":\"https://graph.microsoft.com/v1.0/me/drive/root/delta?token=A\"}"
+      "body": "{\"value\":[{\"id\":\"S\",\"name\":\"深\",\"folder\":{},\"parentReference\":{\"id\":\"F\"}},{\"id\":\"2\",\"name\":\"酒.md\",\"file\":{\"hashes\":{\"quickXorHash\":\"h2\"}},\"size\":6,\"eTag\":\"ec2\",\"cTag\":\"c2\",\"parentReference\":{\"id\":\"S\"}},{\"id\":\"1\",\"name\":\"茶.md\",\"file\":{\"hashes\":{\"quickXorHash\":\"h3\"}},\"size\":6,\"eTag\":\"ec3\",\"cTag\":\"c3\",\"parentReference\":{\"id\":\"F\"}}],\"@odata.deltaLink\":\"https://graph.microsoft.com/v1.0/me/drive/root/delta?token=A\"}"
      }
     ]
    ],
@@ -186,7 +186,7 @@
      },
      {
       "status": 200,
-      "body": "{\"value\":[{\"id\":\"F\",\"name\":\"笔记\",\"folder\":{},\"parentReference\":{\"id\":\"R\"}},{\"id\":\"1\",\"name\":\"茶.md\",\"file\":{\"hashes\":{\"quickXorHash\":\"h3\"}},\"size\":3,\"eTag\":\"ec3\",\"cTag\":\"c3\",\"parentReference\":{\"id\":\"F\"}}],\"@odata.deltaLink\":\"https://graph.microsoft.com/v1.0/me/drive/root/delta?token=C\"}"
+      "body": "{\"value\":[{\"id\":\"F\",\"name\":\"笔记\",\"folder\":{},\"parentReference\":{\"id\":\"R\"}},{\"id\":\"1\",\"name\":\"茶.md\",\"file\":{\"hashes\":{\"quickXorHash\":\"h3\"}},\"size\":6,\"eTag\":\"ec3\",\"cTag\":\"c3\",\"parentReference\":{\"id\":\"F\"}}],\"@odata.deltaLink\":\"https://graph.microsoft.com/v1.0/me/drive/root/delta?token=C\"}"
      }
     ]
    ],
@@ -255,7 +255,7 @@
      },
      {
       "status": 201,
-      "body": "{\"id\":\"5\",\"name\":\"茶 100%.md\",\"file\":{\"hashes\":{\"quickXorHash\":\"h5\"}},\"size\":3,\"eTag\":\"ec5\",\"cTag\":\"c5\",\"parentReference\":{\"id\":\"F\"}}"
+      "body": "{\"id\":\"5\",\"name\":\"茶 100%.md\",\"file\":{\"hashes\":{\"quickXorHash\":\"h5\"}},\"size\":6,\"eTag\":\"ec5\",\"cTag\":\"c5\",\"parentReference\":{\"id\":\"F\"}}"
      }
     ]
    ],
@@ -303,7 +303,7 @@
      },
      {
       "status": 201,
-      "body": "{\"id\":\"5\",\"name\":\"别的.md\",\"file\":{\"hashes\":{\"quickXorHash\":\"h5\"}},\"size\":3,\"eTag\":\"ec5\",\"cTag\":\"c5\",\"parentReference\":{\"id\":\"Q\"}}"
+      "body": "{\"id\":\"5\",\"name\":\"别的.md\",\"file\":{\"hashes\":{\"quickXorHash\":\"h5\"}},\"size\":6,\"eTag\":\"ec5\",\"cTag\":\"c5\",\"parentReference\":{\"id\":\"Q\"}}"
      }
     ]
    ],
@@ -328,7 +328,7 @@
       "headers": {
        "if-match": "c3"
       },
-      "body": "{}"
+      "body": "{\"item\":{\"@microsoft.graph.conflictBehavior\":\"replace\"}}"
      },
      {
       "status": 200,
@@ -347,7 +347,7 @@
      },
      {
       "status": 200,
-      "body": "{\"id\":\"1\",\"name\":\"茶.md\",\"file\":{\"hashes\":{\"quickXorHash\":\"h4\"}},\"size\":3,\"eTag\":\"ec4\",\"cTag\":\"c4\",\"parentReference\":{\"id\":\"F\"}}"
+      "body": "{\"id\":\"1\",\"name\":\"茶.md\",\"file\":{\"hashes\":{\"quickXorHash\":\"h4\"}},\"size\":6,\"eTag\":\"ec4\",\"cTag\":\"c4\",\"parentReference\":{\"id\":\"F\"}}"
      }
     ]
    ],
@@ -376,7 +376,7 @@
       "headers": {
        "if-match": "c3"
       },
-      "body": "{}"
+      "body": "{\"item\":{\"@microsoft.graph.conflictBehavior\":\"replace\"}}"
      },
      {
       "status": 412,
@@ -390,7 +390,7 @@
      },
      {
       "status": 200,
-      "body": "{\"id\":\"1\",\"name\":\"茶.md\",\"file\":{\"hashes\":{\"quickXorHash\":\"h8\"}},\"size\":3,\"eTag\":\"ec8\",\"cTag\":\"c8\",\"parentReference\":{\"id\":\"F\"}}"
+      "body": "{\"id\":\"1\",\"name\":\"茶.md\",\"file\":{\"hashes\":{\"quickXorHash\":\"h8\"}},\"size\":6,\"eTag\":\"ec8\",\"cTag\":\"c8\",\"parentReference\":{\"id\":\"F\"}}"
      }
     ]
    ],
@@ -415,7 +415,7 @@
       "headers": {
        "if-match": "c3"
       },
-      "body": "{}"
+      "body": "{\"item\":{\"@microsoft.graph.conflictBehavior\":\"replace\"}}"
      },
      {
       "status": 412,
@@ -429,7 +429,7 @@
      },
      {
       "status": 200,
-      "body": "{\"id\":\"1\",\"name\":\"茶.md\",\"file\":{\"hashes\":{\"quickXorHash\":\"h3\"}},\"size\":3,\"eTag\":\"ec3\",\"cTag\":\"c3\",\"parentReference\":{\"id\":\"F\"}}"
+      "body": "{\"id\":\"1\",\"name\":\"茶.md\",\"file\":{\"hashes\":{\"quickXorHash\":\"h3\"}},\"size\":6,\"eTag\":\"ec3\",\"cTag\":\"c3\",\"parentReference\":{\"id\":\"F\"}}"
      }
     ],
     [
@@ -439,7 +439,7 @@
       "headers": {
        "if-match": "c3"
       },
-      "body": "{}"
+      "body": "{\"item\":{\"@microsoft.graph.conflictBehavior\":\"replace\"}}"
      },
      {
       "status": 412,
@@ -595,6 +595,3740 @@
     ]
    ],
    "error": "badCredentials"
+  },
+  {
+   "name": "从头列着列着作废了：从它说的地方再来，前面看到的不算",
+   "do": {
+    "list": null
+   },
+   "exchanges": [
+    [
+     {
+      "method": "GET",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/root/delta"
+     },
+     {
+      "status": 200,
+      "body": "{\"value\":[{\"id\":\"F\",\"name\":\"笔记\",\"folder\":{},\"parentReference\":{\"id\":\"R\"}},{\"id\":\"9\",\"name\":\"早就没了.md\",\"file\":{\"hashes\":{\"quickXorHash\":\"h9\"}},\"size\":6,\"eTag\":\"ec9\",\"cTag\":\"c9\",\"parentReference\":{\"id\":\"F\"}}],\"@odata.nextLink\":\"https://graph.microsoft.com/v1.0/me/drive/root/delta?token=2\"}"
+     }
+    ],
+    [
+     {
+      "method": "GET",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/root/delta?token=2"
+     },
+     {
+      "status": 410,
+      "headers": {
+       "location": "https://graph.microsoft.com/v1.0/me/drive/root/delta?token="
+      },
+      "body": "{\"error\":{\"code\":\"resyncChangesUploadDifferences\"}}"
+     }
+    ],
+    [
+     {
+      "method": "GET",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/root/delta?token="
+     },
+     {
+      "status": 200,
+      "body": "{\"value\":[{\"id\":\"F\",\"name\":\"笔记\",\"folder\":{},\"parentReference\":{\"id\":\"R\"}},{\"id\":\"1\",\"name\":\"茶.md\",\"file\":{\"hashes\":{\"quickXorHash\":\"h3\"}},\"size\":6,\"eTag\":\"ec3\",\"cTag\":\"c3\",\"parentReference\":{\"id\":\"F\"}}],\"@odata.deltaLink\":\"https://graph.microsoft.com/v1.0/me/drive/root/delta?token=C\"}"
+     }
+    ]
+   ],
+   "out": {
+    "files": {
+     "茶.md": {
+      "id": "1",
+      "cTag": "c3",
+      "hash": "h3"
+     }
+    },
+    "cursor": "https://graph.microsoft.com/v1.0/me/drive/root/delta?token=C",
+    "folders": {
+     "F": [
+      "",
+      null
+     ]
+    }
+   }
+  },
+  {
+   "name": "一页里下一页、最后的标记都没有：没列全，不能当成完了",
+   "known": {
+    "files": {
+     "茶.md": {
+      "id": "1",
+      "cTag": "c3",
+      "hash": "h3"
+     }
+    },
+    "folders": {
+     "F": [
+      "",
+      null
+     ]
+    }
+   },
+   "do": {
+    "list": "https://graph.microsoft.com/v1.0/me/drive/root/delta?token=A"
+   },
+   "exchanges": [
+    [
+     {
+      "method": "GET",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/root/delta?token=A"
+     },
+     {
+      "status": 200,
+      "body": "{\"value\":[{\"id\":\"1\",\"name\":\"茶.md\",\"file\":{\"hashes\":{\"quickXorHash\":\"h4\"}},\"size\":6,\"eTag\":\"ec4\",\"cTag\":\"c4\",\"parentReference\":{\"id\":\"F\"}}]}"
+     }
+    ]
+   ],
+   "error": "badServer"
+  },
+  {
+   "name": "回了一张登录页：没列成",
+   "do": {
+    "list": null
+   },
+   "exchanges": [
+    [
+     {
+      "method": "GET",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/root/delta"
+     },
+     {
+      "status": 200,
+      "headers": {
+       "content-type": "text/html"
+      },
+      "body": "<html><body>请登录</body></html>"
+     }
+    ]
+   ],
+   "error": "badServer"
+  },
+  {
+   "name": "别处整夹挪进来：只说了这一夹，里面的一层一层、一页一页自己去看",
+   "known": {
+    "files": {
+     "茶.md": {
+      "id": "1",
+      "cTag": "c3",
+      "hash": "h3"
+     }
+    },
+    "folders": {
+     "F": [
+      "",
+      null
+     ]
+    }
+   },
+   "do": {
+    "list": "https://graph.microsoft.com/v1.0/me/drive/root/delta?token=A"
+   },
+   "exchanges": [
+    [
+     {
+      "method": "GET",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/root/delta?token=A"
+     },
+     {
+      "status": 200,
+      "body": "{\"value\":[{\"id\":\"S\",\"name\":\"旅行\",\"folder\":{},\"parentReference\":{\"id\":\"F\"}}],\"@odata.deltaLink\":\"https://graph.microsoft.com/v1.0/me/drive/root/delta?token=B\"}"
+     }
+    ],
+    [
+     {
+      "method": "GET",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/S/children?$top=200"
+     },
+     {
+      "status": 200,
+      "body": "{\"value\":[{\"id\":\"5\",\"name\":\"一.md\",\"file\":{\"hashes\":{\"quickXorHash\":\"h5\"}},\"size\":6,\"eTag\":\"ec5\",\"cTag\":\"c5\",\"parentReference\":{\"id\":\"S\"}},{\"id\":\"T\",\"name\":\"照片\",\"folder\":{},\"parentReference\":{\"id\":\"S\"}}],\"@odata.nextLink\":\"https://graph.microsoft.com/v1.0/me/drive/items/S/children?$top=200&$skiptoken=2\"}"
+     }
+    ],
+    [
+     {
+      "method": "GET",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/S/children?$top=200&$skiptoken=2"
+     },
+     {
+      "status": 200,
+      "body": "{\"value\":[{\"id\":\"7\",\"name\":\"三.md\",\"file\":{\"hashes\":{\"quickXorHash\":\"h7\"}},\"size\":6,\"eTag\":\"ec7\",\"cTag\":\"c7\",\"parentReference\":{\"id\":\"S\"}}]}"
+     }
+    ],
+    [
+     {
+      "method": "GET",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/T/children?$top=200"
+     },
+     {
+      "status": 200,
+      "body": "{\"value\":[{\"id\":\"6\",\"name\":\"二.md\",\"file\":{\"hashes\":{\"quickXorHash\":\"h6\"}},\"size\":6,\"eTag\":\"ec6\",\"cTag\":\"c6\",\"parentReference\":{\"id\":\"T\"}}]}"
+     }
+    ]
+   ],
+   "out": {
+    "files": {
+     "茶.md": {
+      "id": "1",
+      "cTag": "c3",
+      "hash": "h3"
+     },
+     "旅行/一.md": {
+      "id": "5",
+      "cTag": "c5",
+      "hash": "h5"
+     },
+     "旅行/三.md": {
+      "id": "7",
+      "cTag": "c7",
+      "hash": "h7"
+     },
+     "旅行/照片/二.md": {
+      "id": "6",
+      "cTag": "c6",
+      "hash": "h6"
+     }
+    },
+    "cursor": "https://graph.microsoft.com/v1.0/me/drive/root/delta?token=B",
+    "folders": {
+     "F": [
+      "",
+      null
+     ],
+     "S": [
+      "旅行",
+      "F"
+     ],
+     "T": [
+      "旅行/照片",
+      "S"
+     ]
+    }
+   }
+  },
+  {
+   "name": "别处整夹挪进来：里面的翻到第二页出错，这一次就没列全",
+   "known": {
+    "files": {
+     "茶.md": {
+      "id": "1",
+      "cTag": "c3",
+      "hash": "h3"
+     }
+    },
+    "folders": {
+     "F": [
+      "",
+      null
+     ]
+    }
+   },
+   "do": {
+    "list": "https://graph.microsoft.com/v1.0/me/drive/root/delta?token=A"
+   },
+   "exchanges": [
+    [
+     {
+      "method": "GET",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/root/delta?token=A"
+     },
+     {
+      "status": 200,
+      "body": "{\"value\":[{\"id\":\"S\",\"name\":\"旅行\",\"folder\":{},\"parentReference\":{\"id\":\"F\"}}],\"@odata.deltaLink\":\"https://graph.microsoft.com/v1.0/me/drive/root/delta?token=B\"}"
+     }
+    ],
+    [
+     {
+      "method": "GET",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/S/children?$top=200"
+     },
+     {
+      "status": 200,
+      "body": "{\"value\":[{\"id\":\"5\",\"name\":\"一.md\",\"file\":{\"hashes\":{\"quickXorHash\":\"h5\"}},\"size\":6,\"eTag\":\"ec5\",\"cTag\":\"c5\",\"parentReference\":{\"id\":\"S\"}}],\"@odata.nextLink\":\"https://graph.microsoft.com/v1.0/me/drive/items/S/children?$top=200&$skiptoken=1\"}"
+     }
+    ],
+    [
+     {
+      "method": "GET",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/S/children?$top=200&$skiptoken=1"
+     },
+     {
+      "status": 500,
+      "body": ""
+     }
+    ]
+   ],
+   "error": "badServer"
+  },
+  {
+   "name": "单位的盘列目录不给 cTag，标记没变：还是上次知道的那一版，不多问",
+   "known": {
+    "files": {
+     "茶.md": {
+      "id": "1",
+      "eTag": "ec3",
+      "cTag": "c3",
+      "hash": "h3"
+     }
+    },
+    "folders": {
+     "F": [
+      "",
+      null
+     ]
+    }
+   },
+   "do": {
+    "list": "https://graph.microsoft.com/v1.0/me/drive/root/delta?token=A"
+   },
+   "exchanges": [
+    [
+     {
+      "method": "GET",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/root/delta?token=A"
+     },
+     {
+      "status": 200,
+      "body": "{\"value\":[{\"id\":\"1\",\"name\":\"茶.md\",\"file\":{\"hashes\":{\"quickXorHash\":\"h3\"}},\"size\":6,\"eTag\":\"ec3\",\"parentReference\":{\"id\":\"F\"}}],\"@odata.deltaLink\":\"https://graph.microsoft.com/v1.0/me/drive/root/delta?token=B\"}"
+     }
+    ]
+   ],
+   "out": {
+    "files": {
+     "茶.md": {
+      "id": "1",
+      "eTag": "ec3",
+      "cTag": "c3",
+      "hash": "h3"
+     }
+    },
+    "cursor": "https://graph.microsoft.com/v1.0/me/drive/root/delta?token=B",
+    "folders": {
+     "F": [
+      "",
+      null
+     ]
+    }
+   }
+  },
+  {
+   "name": "单位的盘列目录不给 cTag，只有 eTag 长了：一两个的单独问，内容没变",
+   "known": {
+    "files": {
+     "茶.md": {
+      "id": "1",
+      "eTag": "ec3",
+      "cTag": "c3",
+      "hash": "h3"
+     }
+    },
+    "folders": {
+     "F": [
+      "",
+      null
+     ]
+    }
+   },
+   "do": {
+    "list": "https://graph.microsoft.com/v1.0/me/drive/root/delta?token=A"
+   },
+   "exchanges": [
+    [
+     {
+      "method": "GET",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/root/delta?token=A"
+     },
+     {
+      "status": 200,
+      "body": "{\"value\":[{\"id\":\"1\",\"name\":\"茶.md\",\"file\":{\"hashes\":{\"quickXorHash\":\"h3\"}},\"size\":6,\"eTag\":\"ec4\",\"parentReference\":{\"id\":\"F\"}}],\"@odata.deltaLink\":\"https://graph.microsoft.com/v1.0/me/drive/root/delta?token=B\"}"
+     }
+    ],
+    [
+     {
+      "method": "GET",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/1"
+     },
+     {
+      "status": 200,
+      "body": "{\"id\":\"1\",\"name\":\"茶.md\",\"file\":{\"hashes\":{\"quickXorHash\":\"h3\"}},\"size\":6,\"eTag\":\"ec4\",\"cTag\":\"c3\",\"parentReference\":{\"id\":\"F\"}}"
+     }
+    ]
+   ],
+   "out": {
+    "files": {
+     "茶.md": {
+      "id": "1",
+      "eTag": "ec4",
+      "cTag": "c3",
+      "hash": "h3"
+     }
+    },
+    "cursor": "https://graph.microsoft.com/v1.0/me/drive/root/delta?token=B",
+    "folders": {
+     "F": [
+      "",
+      null
+     ]
+    }
+   }
+  },
+  {
+   "name": "单位的盘一夹里三个都没给 cTag：整夹问一次",
+   "known": {
+    "files": {
+     "1.md": {
+      "id": "1",
+      "eTag": "ec1",
+      "cTag": "c1",
+      "hash": "h1"
+     },
+     "2.md": {
+      "id": "2",
+      "eTag": "ec2",
+      "cTag": "c2",
+      "hash": "h2"
+     },
+     "3.md": {
+      "id": "3",
+      "eTag": "ec3",
+      "cTag": "c3",
+      "hash": "h3"
+     }
+    },
+    "folders": {
+     "F": [
+      "",
+      null
+     ]
+    }
+   },
+   "do": {
+    "list": "https://graph.microsoft.com/v1.0/me/drive/root/delta?token=A"
+   },
+   "exchanges": [
+    [
+     {
+      "method": "GET",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/root/delta?token=A"
+     },
+     {
+      "status": 200,
+      "body": "{\"value\":[{\"id\":\"1\",\"name\":\"1.md\",\"file\":{\"hashes\":{\"quickXorHash\":\"h1\"}},\"size\":6,\"eTag\":\"ec1x\",\"parentReference\":{\"id\":\"F\"}},{\"id\":\"2\",\"name\":\"2.md\",\"file\":{\"hashes\":{\"quickXorHash\":\"h2\"}},\"size\":6,\"eTag\":\"ec2x\",\"parentReference\":{\"id\":\"F\"}},{\"id\":\"3\",\"name\":\"3.md\",\"file\":{\"hashes\":{\"quickXorHash\":\"h3\"}},\"size\":6,\"eTag\":\"ec3x\",\"parentReference\":{\"id\":\"F\"}}],\"@odata.deltaLink\":\"https://graph.microsoft.com/v1.0/me/drive/root/delta?token=B\"}"
+     }
+    ],
+    [
+     {
+      "method": "GET",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/F/children?$top=200"
+     },
+     {
+      "status": 200,
+      "body": "{\"value\":[{\"id\":\"1\",\"name\":\"1.md\",\"file\":{\"hashes\":{\"quickXorHash\":\"h1\"}},\"size\":6,\"eTag\":\"ec1x\",\"cTag\":\"c1\",\"parentReference\":{\"id\":\"F\"}},{\"id\":\"2\",\"name\":\"2.md\",\"file\":{\"hashes\":{\"quickXorHash\":\"h2\"}},\"size\":6,\"eTag\":\"ec2x\",\"cTag\":\"c2\",\"parentReference\":{\"id\":\"F\"}},{\"id\":\"3\",\"name\":\"3.md\",\"file\":{\"hashes\":{\"quickXorHash\":\"h3\"}},\"size\":6,\"eTag\":\"ec3x\",\"cTag\":\"c3\",\"parentReference\":{\"id\":\"F\"}}]}"
+     }
+    ]
+   ],
+   "out": {
+    "files": {
+     "1.md": {
+      "id": "1",
+      "eTag": "ec1x",
+      "cTag": "c1",
+      "hash": "h1"
+     },
+     "2.md": {
+      "id": "2",
+      "eTag": "ec2x",
+      "cTag": "c2",
+      "hash": "h2"
+     },
+     "3.md": {
+      "id": "3",
+      "eTag": "ec3x",
+      "cTag": "c3",
+      "hash": "h3"
+     }
+    },
+    "cursor": "https://graph.microsoft.com/v1.0/me/drive/root/delta?token=B",
+    "folders": {
+     "F": [
+      "",
+      null
+     ]
+    }
+   }
+  },
+  {
+   "name": "单位的盘整夹问也不给 cTag：看着没改、标记却长了的再单独问",
+   "known": {
+    "files": {
+     "1.md": {
+      "id": "1",
+      "eTag": "ec1",
+      "cTag": "c1",
+      "hash": "h1",
+      "size": 6
+     },
+     "2.md": {
+      "id": "2",
+      "eTag": "ec2",
+      "cTag": "c2",
+      "hash": "h2",
+      "size": 6
+     },
+     "3.md": {
+      "id": "3",
+      "eTag": "ec3",
+      "cTag": "c3",
+      "hash": "h3",
+      "size": 6
+     }
+    },
+    "folders": {
+     "F": [
+      "",
+      null
+     ]
+    }
+   },
+   "do": {
+    "list": "https://graph.microsoft.com/v1.0/me/drive/root/delta?token=A"
+   },
+   "exchanges": [
+    [
+     {
+      "method": "GET",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/root/delta?token=A"
+     },
+     {
+      "status": 200,
+      "body": "{\"value\":[{\"id\":\"1\",\"name\":\"1.md\",\"file\":{\"hashes\":{\"quickXorHash\":\"h1\"}},\"size\":6,\"eTag\":\"ec1x\",\"parentReference\":{\"id\":\"F\"}},{\"id\":\"2\",\"name\":\"2.md\",\"file\":{\"hashes\":{\"quickXorHash\":\"h2\"}},\"size\":6,\"eTag\":\"ec2x\",\"parentReference\":{\"id\":\"F\"}},{\"id\":\"3\",\"name\":\"3.md\",\"file\":{\"hashes\":{\"quickXorHash\":\"h9\"}},\"size\":6,\"eTag\":\"ec3x\",\"parentReference\":{\"id\":\"F\"}}],\"@odata.deltaLink\":\"https://graph.microsoft.com/v1.0/me/drive/root/delta?token=B\"}"
+     }
+    ],
+    [
+     {
+      "method": "GET",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/F/children?$top=200"
+     },
+     {
+      "status": 200,
+      "body": "{\"value\":[{\"id\":\"1\",\"name\":\"1.md\",\"file\":{\"hashes\":{\"quickXorHash\":\"h1\"}},\"size\":6,\"eTag\":\"ec1x\",\"parentReference\":{\"id\":\"F\"}},{\"id\":\"2\",\"name\":\"2.md\",\"file\":{\"hashes\":{\"quickXorHash\":\"h2\"}},\"size\":6,\"eTag\":\"ec2x\",\"parentReference\":{\"id\":\"F\"}},{\"id\":\"3\",\"name\":\"3.md\",\"file\":{\"hashes\":{\"quickXorHash\":\"h9\"}},\"size\":6,\"eTag\":\"ec3x\",\"parentReference\":{\"id\":\"F\"}}]}"
+     }
+    ],
+    [
+     {
+      "method": "GET",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/1"
+     },
+     {
+      "status": 200,
+      "body": "{\"id\":\"1\",\"name\":\"1.md\",\"file\":{\"hashes\":{\"quickXorHash\":\"h1\"}},\"size\":6,\"eTag\":\"ec1x\",\"cTag\":\"c1\",\"parentReference\":{\"id\":\"F\"}}"
+     }
+    ],
+    [
+     {
+      "method": "GET",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/2"
+     },
+     {
+      "status": 200,
+      "body": "{\"id\":\"2\",\"name\":\"2.md\",\"file\":{\"hashes\":{\"quickXorHash\":\"h2\"}},\"size\":6,\"eTag\":\"ec2x\",\"cTag\":\"c2\",\"parentReference\":{\"id\":\"F\"}}"
+     }
+    ]
+   ],
+   "out": {
+    "files": {
+     "1.md": {
+      "id": "1",
+      "eTag": "ec1x",
+      "cTag": "c1",
+      "hash": "h1"
+     },
+     "2.md": {
+      "id": "2",
+      "eTag": "ec2x",
+      "cTag": "c2",
+      "hash": "h2"
+     },
+     "3.md": {
+      "id": "3",
+      "eTag": "ec3x",
+      "cTag": null,
+      "hash": "h9"
+     }
+    },
+    "cursor": "https://graph.microsoft.com/v1.0/me/drive/root/delta?token=B",
+    "folders": {
+     "F": [
+      "",
+      null
+     ]
+    }
+   }
+  },
+  {
+   "name": "单位的盘问的次数有个头：问满了就不再问，目录照样算列全",
+   "known": {
+    "files": {
+     "1.md": {
+      "id": "1",
+      "eTag": "ec1",
+      "cTag": "c1",
+      "hash": "h1",
+      "size": 6
+     },
+     "2.md": {
+      "id": "2",
+      "eTag": "ec2",
+      "cTag": "c2",
+      "hash": "h2",
+      "size": 6
+     },
+     "3.md": {
+      "id": "3",
+      "eTag": "ec3",
+      "cTag": "c3",
+      "hash": "h3",
+      "size": 6
+     },
+     "4.md": {
+      "id": "4",
+      "eTag": "ec4",
+      "cTag": "c4",
+      "hash": "h4",
+      "size": 6
+     }
+    },
+    "folders": {
+     "F": [
+      "",
+      null
+     ]
+    }
+   },
+   "do": {
+    "list": "https://graph.microsoft.com/v1.0/me/drive/root/delta?token=A",
+    "most": 2
+   },
+   "exchanges": [
+    [
+     {
+      "method": "GET",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/root/delta?token=A"
+     },
+     {
+      "status": 200,
+      "body": "{\"value\":[{\"id\":\"1\",\"name\":\"1.md\",\"file\":{\"hashes\":{\"quickXorHash\":\"h1\"}},\"size\":6,\"eTag\":\"ec1x\",\"parentReference\":{\"id\":\"F\"}},{\"id\":\"2\",\"name\":\"2.md\",\"file\":{\"hashes\":{\"quickXorHash\":\"h2\"}},\"size\":6,\"eTag\":\"ec2x\",\"parentReference\":{\"id\":\"F\"}},{\"id\":\"3\",\"name\":\"3.md\",\"file\":{\"hashes\":{\"quickXorHash\":\"h3\"}},\"size\":6,\"eTag\":\"ec3x\",\"parentReference\":{\"id\":\"F\"}},{\"id\":\"4\",\"name\":\"4.md\",\"file\":{\"hashes\":{\"quickXorHash\":\"h4\"}},\"size\":6,\"eTag\":\"ec4x\",\"parentReference\":{\"id\":\"F\"}}],\"@odata.deltaLink\":\"https://graph.microsoft.com/v1.0/me/drive/root/delta?token=B\"}"
+     }
+    ],
+    [
+     {
+      "method": "GET",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/F/children?$top=200"
+     },
+     {
+      "status": 200,
+      "body": "{\"value\":[{\"id\":\"1\",\"name\":\"1.md\",\"file\":{\"hashes\":{\"quickXorHash\":\"h1\"}},\"size\":6,\"eTag\":\"ec1x\",\"parentReference\":{\"id\":\"F\"}},{\"id\":\"2\",\"name\":\"2.md\",\"file\":{\"hashes\":{\"quickXorHash\":\"h2\"}},\"size\":6,\"eTag\":\"ec2x\",\"parentReference\":{\"id\":\"F\"}},{\"id\":\"3\",\"name\":\"3.md\",\"file\":{\"hashes\":{\"quickXorHash\":\"h3\"}},\"size\":6,\"eTag\":\"ec3x\",\"parentReference\":{\"id\":\"F\"}},{\"id\":\"4\",\"name\":\"4.md\",\"file\":{\"hashes\":{\"quickXorHash\":\"h4\"}},\"size\":6,\"eTag\":\"ec4x\",\"parentReference\":{\"id\":\"F\"}}]}"
+     }
+    ],
+    [
+     {
+      "method": "GET",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/1"
+     },
+     {
+      "status": 200,
+      "body": "{\"id\":\"1\",\"name\":\"1.md\",\"file\":{\"hashes\":{\"quickXorHash\":\"h1\"}},\"size\":6,\"eTag\":\"ec1x\",\"cTag\":\"c1\",\"parentReference\":{\"id\":\"F\"}}"
+     }
+    ]
+   ],
+   "out": {
+    "files": {
+     "1.md": {
+      "id": "1",
+      "eTag": "ec1x",
+      "cTag": "c1",
+      "hash": "h1"
+     },
+     "2.md": {
+      "id": "2",
+      "eTag": "ec2x",
+      "cTag": null,
+      "hash": "h2"
+     },
+     "3.md": {
+      "id": "3",
+      "eTag": "ec3x",
+      "cTag": null,
+      "hash": "h3"
+     },
+     "4.md": {
+      "id": "4",
+      "eTag": "ec4x",
+      "cTag": null,
+      "hash": "h4"
+     }
+    },
+    "cursor": "https://graph.microsoft.com/v1.0/me/drive/root/delta?token=B",
+    "folders": {
+     "F": [
+      "",
+      null
+     ]
+    }
+   }
+  },
+  {
+   "name": "同一个编号换了大小写、前面多了零：还是那一个",
+   "known": {
+    "files": {
+     "茶.md": {
+      "id": "AB1!3",
+      "cTag": "c3",
+      "hash": "h3"
+     },
+     "酒.md": {
+      "id": "AB1!4",
+      "cTag": "c4",
+      "hash": "h4"
+     }
+    },
+    "folders": {
+     "F": [
+      "",
+      null
+     ]
+    }
+   },
+   "do": {
+    "list": "https://graph.microsoft.com/v1.0/me/drive/root/delta?token=A"
+   },
+   "exchanges": [
+    [
+     {
+      "method": "GET",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/root/delta?token=A"
+     },
+     {
+      "status": 200,
+      "body": "{\"value\":[{\"id\":\"0ab1!3\",\"name\":\"春茶.md\",\"file\":{\"hashes\":{\"quickXorHash\":\"h3\"}},\"size\":6,\"eTag\":\"ec3\",\"cTag\":\"c3\",\"parentReference\":{\"id\":\"0f\"}},{\"id\":\"ab1!4\",\"deleted\":{\"state\":\"deleted\"},\"parentReference\":{\"id\":\"f\"}}],\"@odata.deltaLink\":\"https://graph.microsoft.com/v1.0/me/drive/root/delta?token=B\"}"
+     }
+    ]
+   ],
+   "out": {
+    "files": {
+     "春茶.md": {
+      "id": "AB1!3",
+      "cTag": "c3",
+      "hash": "h3"
+     }
+    },
+    "cursor": "https://graph.microsoft.com/v1.0/me/drive/root/delta?token=B",
+    "folders": {
+     "F": [
+      "",
+      null
+     ]
+    }
+   }
+  },
+  {
+   "name": "OneNote 笔记本里面还有分区：整个不动，里面的不当成文件，也不当成没了",
+   "do": {
+    "list": null
+   },
+   "exchanges": [
+    [
+     {
+      "method": "GET",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/root/delta"
+     },
+     {
+      "status": 200,
+      "body": "{\"value\":[{\"id\":\"F\",\"name\":\"笔记\",\"folder\":{},\"parentReference\":{\"id\":\"R\"}},{\"id\":\"8\",\"name\":\"本子\",\"package\":{\"type\":\"oneNote\"},\"parentReference\":{\"id\":\"F\"}},{\"id\":\"5\",\"name\":\"分区.one\",\"file\":{\"hashes\":{\"quickXorHash\":\"h5\"}},\"size\":6,\"eTag\":\"ec5\",\"cTag\":\"c5\",\"parentReference\":{\"id\":\"8\"}},{\"id\":\"1\",\"name\":\"茶.md\",\"file\":{\"hashes\":{\"quickXorHash\":\"h3\"}},\"size\":6,\"eTag\":\"ec3\",\"cTag\":\"c3\",\"parentReference\":{\"id\":\"F\"}}],\"@odata.deltaLink\":\"https://graph.microsoft.com/v1.0/me/drive/root/delta?token=A\"}"
+     }
+    ]
+   ],
+   "out": {
+    "files": {
+     "茶.md": {
+      "id": "1",
+      "cTag": "c3",
+      "hash": "h3"
+     }
+    },
+    "unclear": [
+     "本子"
+    ],
+    "cursor": "https://graph.microsoft.com/v1.0/me/drive/root/delta?token=A",
+    "folders": {
+     "F": [
+      "",
+      null
+     ]
+    }
+   }
+  },
+  {
+   "name": "服务器忙，也没说歇几秒：整处歇着",
+   "do": {
+    "list": null
+   },
+   "exchanges": [
+    [
+     {
+      "method": "GET",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/root/delta"
+     },
+     {
+      "status": 503,
+      "body": ""
+     }
+    ]
+   ],
+   "error": "slow",
+   "wait": 5
+  },
+  {
+   "name": "取：转到别处去取，那里不带令牌",
+   "do": {
+    "read": "茶.md",
+    "over": {
+     "id": "1",
+     "cTag": "c3",
+     "hash": "h3"
+    }
+   },
+   "exchanges": [
+    [
+     {
+      "method": "GET",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/1/content"
+     },
+     {
+      "status": 302,
+      "headers": {
+       "location": "https://down.example/x"
+      },
+      "body": ""
+     }
+    ],
+    [
+     {
+      "method": "GET",
+      "url": "https://down.example/x",
+      "headers": {
+       "authorization": null
+      }
+     },
+     {
+      "status": 200,
+      "body": "春茶"
+     }
+    ]
+   ],
+   "out": {
+    "text": "春茶"
+   }
+  },
+  {
+   "name": "取：转到的地方不认了，只是这一篇没成，不是要重新登录",
+   "do": {
+    "read": "茶.md",
+    "over": {
+     "id": "1",
+     "cTag": "c3",
+     "hash": "h3"
+    }
+   },
+   "exchanges": [
+    [
+     {
+      "method": "GET",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/1/content"
+     },
+     {
+      "status": 302,
+      "headers": {
+       "location": "https://down.example/x"
+      },
+      "body": ""
+     }
+    ],
+    [
+     {
+      "method": "GET",
+      "url": "https://down.example/x",
+      "headers": {
+       "authorization": null
+      }
+     },
+     {
+      "status": 401,
+      "body": ""
+     }
+    ]
+   ],
+   "error": "badServer"
+  },
+  {
+   "name": "新建：回来的没说在哪里、是哪一版、散列是多少，照样算成",
+   "do": {
+    "create": "茶.md",
+    "in": "F",
+    "text": "春茶"
+   },
+   "exchanges": [
+    [
+     {
+      "method": "PUT",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/F:/%E8%8C%B6.md:/content?@microsoft.graph.conflictBehavior=fail",
+      "body": "春茶"
+     },
+     {
+      "status": 201,
+      "body": "{\"id\":\"5\",\"name\":\"茶.md\",\"size\":6,\"file\":{}}"
+     }
+    ]
+   ],
+   "out": {
+    "id": "5",
+    "cTag": null,
+    "hash": null
+   }
+  },
+  {
+   "name": "新建：文件夹还没有，先建文件夹",
+   "do": {
+    "create": "深/茶.md",
+    "in": "F",
+    "text": "春茶"
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/F/children",
+      "body": "{\"name\":\"深\",\"folder\":{},\"@microsoft.graph.conflictBehavior\":\"fail\"}"
+     },
+     {
+      "status": 201,
+      "body": "{\"id\":\"S\",\"name\":\"深\",\"folder\":{},\"parentReference\":{\"id\":\"F\"}}"
+     }
+    ],
+    [
+     {
+      "method": "PUT",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/S:/%E8%8C%B6.md:/content?@microsoft.graph.conflictBehavior=fail",
+      "body": "春茶"
+     },
+     {
+      "status": 201,
+      "body": "{\"id\":\"5\",\"name\":\"茶.md\",\"file\":{\"hashes\":{\"quickXorHash\":\"h5\"}},\"size\":6,\"eTag\":\"ec5\",\"cTag\":\"c5\",\"parentReference\":{\"id\":\"S\"}}"
+     }
+    ]
+   ],
+   "out": {
+    "id": "5",
+    "cTag": "c5",
+    "hash": "h5"
+   }
+  },
+  {
+   "name": "新建：文件夹别人刚建好，用它的",
+   "do": {
+    "create": "深/茶.md",
+    "in": "F",
+    "text": "春茶"
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/F/children",
+      "body": "{\"name\":\"深\",\"folder\":{},\"@microsoft.graph.conflictBehavior\":\"fail\"}"
+     },
+     {
+      "status": 409,
+      "body": "{\"error\":{\"code\":\"nameAlreadyExists\"}}"
+     }
+    ],
+    [
+     {
+      "method": "GET",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/F:/%E6%B7%B1"
+     },
+     {
+      "status": 200,
+      "body": "{\"id\":\"S\",\"name\":\"深\",\"folder\":{},\"parentReference\":{\"id\":\"F\"}}"
+     }
+    ],
+    [
+     {
+      "method": "PUT",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/S:/%E8%8C%B6.md:/content?@microsoft.graph.conflictBehavior=fail",
+      "body": "春茶"
+     },
+     {
+      "status": 201,
+      "body": "{\"id\":\"5\",\"name\":\"茶.md\",\"file\":{\"hashes\":{\"quickXorHash\":\"h5\"}},\"size\":6,\"eTag\":\"ec5\",\"cTag\":\"c5\",\"parentReference\":{\"id\":\"S\"}}"
+     }
+    ]
+   ],
+   "out": {
+    "id": "5",
+    "cTag": "c5",
+    "hash": "h5"
+   }
+  },
+  {
+   "name": "新建：没有空间了",
+   "do": {
+    "create": "茶.md",
+    "in": "F",
+    "text": "春茶"
+   },
+   "exchanges": [
+    [
+     {
+      "method": "PUT",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/F:/%E8%8C%B6.md:/content?@microsoft.graph.conflictBehavior=fail",
+      "body": "春茶"
+     },
+     {
+      "status": 507,
+      "body": "{\"error\":{\"code\":\"insufficientStorage\"}}"
+     }
+    ]
+   ],
+   "error": "full"
+  },
+  {
+   "name": "替换：开好了会话别人先写了，最后说版本不对",
+   "do": {
+    "replace": "茶.md",
+    "over": {
+     "id": "1",
+     "cTag": "c3",
+     "hash": "h3"
+    },
+    "text": "新茶"
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/1/createUploadSession",
+      "headers": {
+       "if-match": "c3"
+      },
+      "body": "{\"item\":{\"@microsoft.graph.conflictBehavior\":\"replace\"}}"
+     },
+     {
+      "status": 200,
+      "body": "{\"uploadUrl\":\"https://up.example/s\"}"
+     }
+    ],
+    [
+     {
+      "method": "PUT",
+      "url": "https://up.example/s",
+      "headers": {
+       "content-range": "bytes 0-5/6",
+       "authorization": null
+      },
+      "body": "新茶"
+     },
+     {
+      "status": 412,
+      "body": "{\"error\":{\"code\":\"preconditionFailed\"}}"
+     }
+    ]
+   ],
+   "refused": true
+  },
+  {
+   "name": "替换：开好了会话别人先写了，最后说撞了",
+   "do": {
+    "replace": "茶.md",
+    "over": {
+     "id": "1",
+     "cTag": "c3",
+     "hash": "h3"
+    },
+    "text": "新茶"
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/1/createUploadSession",
+      "headers": {
+       "if-match": "c3"
+      },
+      "body": "{\"item\":{\"@microsoft.graph.conflictBehavior\":\"replace\"}}"
+     },
+     {
+      "status": 200,
+      "body": "{\"uploadUrl\":\"https://up.example/s\"}"
+     }
+    ],
+    [
+     {
+      "method": "PUT",
+      "url": "https://up.example/s",
+      "headers": {
+       "content-range": "bytes 0-5/6",
+       "authorization": null
+      },
+      "body": "新茶"
+     },
+     {
+      "status": 409,
+      "body": "{\"error\":{\"code\":\"nameAlreadyExists\"}}"
+     }
+    ]
+   ],
+   "refused": true
+  },
+  {
+   "name": "替换：开好的会话没有了，这一次不算，下次整个重来",
+   "do": {
+    "replace": "茶.md",
+    "over": {
+     "id": "1",
+     "cTag": "c3",
+     "hash": "h3"
+    },
+    "text": "新茶"
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/1/createUploadSession",
+      "headers": {
+       "if-match": "c3"
+      },
+      "body": "{\"item\":{\"@microsoft.graph.conflictBehavior\":\"replace\"}}"
+     },
+     {
+      "status": 200,
+      "body": "{\"uploadUrl\":\"https://up.example/s\"}"
+     }
+    ],
+    [
+     {
+      "method": "PUT",
+      "url": "https://up.example/s",
+      "headers": {
+       "content-range": "bytes 0-5/6",
+       "authorization": null
+      },
+      "body": "新茶"
+     },
+     {
+      "status": 404,
+      "body": "{\"error\":{\"code\":\"itemNotFound\"}}"
+     }
+    ]
+   ],
+   "error": "badServer",
+   "then": [
+    {
+     "after": 0,
+     "do": {
+      "replace": "茶.md",
+      "over": {
+       "id": "1",
+       "cTag": "c3",
+       "hash": "h3"
+      },
+      "text": "新茶"
+     },
+     "exchanges": [
+      [
+       {
+        "method": "POST",
+        "url": "https://graph.microsoft.com/v1.0/me/drive/items/1/createUploadSession",
+        "headers": {
+         "if-match": "c3"
+        },
+        "body": "{\"item\":{\"@microsoft.graph.conflictBehavior\":\"replace\"}}"
+       },
+       {
+        "status": 200,
+        "body": "{\"uploadUrl\":\"https://up.example/s\"}"
+       }
+      ],
+      [
+       {
+        "method": "PUT",
+        "url": "https://up.example/s",
+        "headers": {
+         "content-range": "bytes 0-5/6",
+         "authorization": null
+        },
+        "body": "新茶"
+       },
+       {
+        "status": 200,
+        "body": "{\"id\":\"1\",\"name\":\"茶.md\",\"file\":{\"hashes\":{\"quickXorHash\":\"h4\"}},\"size\":6,\"eTag\":\"ec4\",\"cTag\":\"c4\",\"parentReference\":{\"id\":\"F\"}}"
+       }
+      ]
+     ],
+     "out": {
+      "id": "1",
+      "cTag": "c4",
+      "hash": "h4"
+     }
+    }
+   ]
+  },
+  {
+   "name": "替换：上传的地址不认了，也不是 SharePoint：不换令牌，不叫人重新登录",
+   "do": {
+    "replace": "茶.md",
+    "over": {
+     "id": "1",
+     "cTag": "c3",
+     "hash": "h3"
+    },
+    "text": "新茶"
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/1/createUploadSession",
+      "headers": {
+       "if-match": "c3"
+      },
+      "body": "{\"item\":{\"@microsoft.graph.conflictBehavior\":\"replace\"}}"
+     },
+     {
+      "status": 200,
+      "body": "{\"uploadUrl\":\"https://up.example/s\"}"
+     }
+    ],
+    [
+     {
+      "method": "PUT",
+      "url": "https://up.example/s",
+      "headers": {
+       "content-range": "bytes 0-5/6",
+       "authorization": null
+      },
+      "body": "新茶"
+     },
+     {
+      "status": 401,
+      "body": ""
+     }
+    ]
+   ],
+   "error": "badServer"
+  },
+  {
+   "name": "替换：回来的没说在哪里，照样算成",
+   "do": {
+    "replace": "茶.md",
+    "over": {
+     "id": "1",
+     "cTag": "c3",
+     "hash": "h3"
+    },
+    "text": "新茶"
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/1/createUploadSession",
+      "headers": {
+       "if-match": "c3"
+      },
+      "body": "{\"item\":{\"@microsoft.graph.conflictBehavior\":\"replace\"}}"
+     },
+     {
+      "status": 200,
+      "body": "{\"uploadUrl\":\"https://up.example/s\"}"
+     }
+    ],
+    [
+     {
+      "method": "PUT",
+      "url": "https://up.example/s",
+      "headers": {
+       "content-range": "bytes 0-5/6",
+       "authorization": null
+      },
+      "body": "新茶"
+     },
+     {
+      "status": 200,
+      "body": "{\"id\":\"1\",\"name\":\"茶.md\",\"file\":{},\"cTag\":\"c4\"}"
+     }
+    ]
+   ],
+   "out": {
+    "id": "1",
+    "cTag": "c4",
+    "hash": null
+   }
+  },
+  {
+   "name": "替换：传着的时候别人给它换了名字，字进了那一个，跟着叫新名字",
+   "do": {
+    "replace": "茶.md",
+    "over": {
+     "id": "1",
+     "cTag": "c3",
+     "hash": "h3"
+    },
+    "text": "新茶"
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/1/createUploadSession",
+      "headers": {
+       "if-match": "c3"
+      },
+      "body": "{\"item\":{\"@microsoft.graph.conflictBehavior\":\"replace\"}}"
+     },
+     {
+      "status": 200,
+      "body": "{\"uploadUrl\":\"https://up.example/s\"}"
+     }
+    ],
+    [
+     {
+      "method": "PUT",
+      "url": "https://up.example/s",
+      "headers": {
+       "content-range": "bytes 0-5/6",
+       "authorization": null
+      },
+      "body": "新茶"
+     },
+     {
+      "status": 200,
+      "body": "{\"id\":\"1\",\"name\":\"岩茶.md\",\"file\":{\"hashes\":{\"quickXorHash\":\"h4\"}},\"size\":6,\"eTag\":\"ec4\",\"cTag\":\"c4\",\"parentReference\":{\"id\":\"F\"}}"
+     }
+    ]
+   ],
+   "out": {
+    "id": "1",
+    "cTag": "c4",
+    "hash": "h4",
+    "name": "岩茶.md"
+   }
+  },
+  {
+   "name": "替换：传着的时候别人把它挪到外面去了，不算传成",
+   "do": {
+    "replace": "茶.md",
+    "over": {
+     "id": "1",
+     "cTag": "c3",
+     "hash": "h3"
+    },
+    "text": "新茶"
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/1/createUploadSession",
+      "headers": {
+       "if-match": "c3"
+      },
+      "body": "{\"item\":{\"@microsoft.graph.conflictBehavior\":\"replace\"}}"
+     },
+     {
+      "status": 200,
+      "body": "{\"uploadUrl\":\"https://up.example/s\"}"
+     }
+    ],
+    [
+     {
+      "method": "PUT",
+      "url": "https://up.example/s",
+      "headers": {
+       "content-range": "bytes 0-5/6",
+       "authorization": null
+      },
+      "body": "新茶"
+     },
+     {
+      "status": 200,
+      "body": "{\"id\":\"1\",\"name\":\"茶.md\",\"file\":{\"hashes\":{\"quickXorHash\":\"h4\"}},\"size\":6,\"eTag\":\"ec4\",\"cTag\":\"c4\",\"parentReference\":{\"id\":\"X\"}}"
+     }
+    ]
+   ],
+   "error": "moved"
+  },
+  {
+   "name": "替换：没有空间了",
+   "do": {
+    "replace": "茶.md",
+    "over": {
+     "id": "1",
+     "cTag": "c3",
+     "hash": "h3"
+    },
+    "text": "新茶"
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/1/createUploadSession",
+      "headers": {
+       "if-match": "c3"
+      },
+      "body": "{\"item\":{\"@microsoft.graph.conflictBehavior\":\"replace\"}}"
+     },
+     {
+      "status": 200,
+      "body": "{\"uploadUrl\":\"https://up.example/s\"}"
+     }
+    ],
+    [
+     {
+      "method": "PUT",
+      "url": "https://up.example/s",
+      "headers": {
+       "content-range": "bytes 0-5/6",
+       "authorization": null
+      },
+      "body": "新茶"
+     },
+     {
+      "status": 507,
+      "body": "{\"error\":{\"code\":\"insufficientStorage\"}}"
+     }
+    ]
+   ],
+   "error": "full"
+  },
+  {
+   "name": "清空一篇：会话传不了空的，带着版本删了再新建",
+   "do": {
+    "replace": "茶.md",
+    "over": {
+     "id": "1",
+     "eTag": "ec3",
+     "cTag": "c3",
+     "hash": "h3"
+    },
+    "text": ""
+   },
+   "exchanges": [
+    [
+     {
+      "method": "DELETE",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/1",
+      "headers": {
+       "if-match": "ec3"
+      }
+     },
+     {
+      "status": 204,
+      "body": null
+     }
+    ],
+    [
+     {
+      "method": "PUT",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/F:/%E8%8C%B6.md:/content?@microsoft.graph.conflictBehavior=fail",
+      "body": ""
+     },
+     {
+      "status": 201,
+      "body": "{\"id\":\"5\",\"name\":\"茶.md\",\"file\":{\"hashes\":{\"quickXorHash\":\"h5\"}},\"size\":0,\"eTag\":\"ec5\",\"cTag\":\"c5\",\"parentReference\":{\"id\":\"F\"}}"
+     }
+    ]
+   ],
+   "out": {
+    "id": "5",
+    "cTag": "c5",
+    "hash": "h5"
+   }
+  },
+  {
+   "name": "清空一篇：删了又没建成，不能说成对面变了，撤回来的字还要传",
+   "do": {
+    "replace": "茶.md",
+    "over": {
+     "id": "1",
+     "eTag": "ec3",
+     "cTag": "c3",
+     "hash": "h3"
+    },
+    "text": ""
+   },
+   "exchanges": [
+    [
+     {
+      "method": "DELETE",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/1",
+      "headers": {
+       "if-match": "ec3"
+      }
+     },
+     {
+      "status": 204,
+      "body": null
+     }
+    ],
+    [
+     {
+      "method": "PUT",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/F:/%E8%8C%B6.md:/content?@microsoft.graph.conflictBehavior=fail",
+      "body": ""
+     },
+     {
+      "status": 507,
+      "body": ""
+     }
+    ]
+   ],
+   "error": "full",
+   "gone": true
+  },
+  {
+   "name": "清空一篇：删了以后，别人在那里放了一个同名的，原来那一份也已经没了",
+   "do": {
+    "replace": "茶.md",
+    "over": {
+     "id": "1",
+     "eTag": "ec3",
+     "cTag": "c3",
+     "hash": "h3"
+    },
+    "text": ""
+   },
+   "exchanges": [
+    [
+     {
+      "method": "DELETE",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/1",
+      "headers": {
+       "if-match": "ec3"
+      }
+     },
+     {
+      "status": 204,
+      "body": null
+     }
+    ],
+    [
+     {
+      "method": "PUT",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/F:/%E8%8C%B6.md:/content?@microsoft.graph.conflictBehavior=fail",
+      "body": ""
+     },
+     {
+      "status": 409,
+      "body": "{\"error\":{\"code\":\"nameAlreadyExists\"}}"
+     }
+    ]
+   ],
+   "error": "moved",
+   "gone": true
+  },
+  {
+   "name": "替换：只知道 eTag 的，就用 eTag 核对，不能什么都不带",
+   "do": {
+    "replace": "茶.md",
+    "over": {
+     "id": "3",
+     "eTag": "ec3x",
+     "cTag": null,
+     "hash": "h9"
+    },
+    "text": "新茶"
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/3/createUploadSession",
+      "headers": {
+       "if-match": "ec3x"
+      },
+      "body": "{\"item\":{\"@microsoft.graph.conflictBehavior\":\"replace\"}}"
+     },
+     {
+      "status": 200,
+      "body": "{\"uploadUrl\":\"https://up.example/s\"}"
+     }
+    ],
+    [
+     {
+      "method": "PUT",
+      "url": "https://up.example/s",
+      "headers": {
+       "content-range": "bytes 0-5/6",
+       "authorization": null
+      },
+      "body": "新茶"
+     },
+     {
+      "status": 200,
+      "body": "{\"id\":\"3\",\"name\":\"茶.md\",\"file\":{\"hashes\":{\"quickXorHash\":\"h4\"}},\"size\":6,\"eTag\":\"ec4\",\"cTag\":\"c4\",\"parentReference\":{\"id\":\"F\"}}"
+     }
+    ]
+   ],
+   "out": {
+    "id": "3",
+    "cTag": "c4",
+    "hash": "h4"
+   }
+  },
+  {
+   "name": "替换：只知道 eTag 的，对面真的变了",
+   "do": {
+    "replace": "茶.md",
+    "over": {
+     "id": "3",
+     "eTag": "ec3x",
+     "cTag": null,
+     "hash": "h9"
+    },
+    "text": "新茶"
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/3/createUploadSession",
+      "headers": {
+       "if-match": "ec3x"
+      },
+      "body": "{\"item\":{\"@microsoft.graph.conflictBehavior\":\"replace\"}}"
+     },
+     {
+      "status": 412,
+      "body": "{\"error\":{\"code\":\"preconditionFailed\"}}"
+     }
+    ],
+    [
+     {
+      "method": "GET",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/3"
+     },
+     {
+      "status": 200,
+      "body": "{\"id\":\"3\",\"name\":\"茶.md\",\"file\":{\"hashes\":{\"quickXorHash\":\"h8\"}},\"size\":6,\"eTag\":\"ec4x\",\"parentReference\":{\"id\":\"F\"}}"
+     }
+    ]
+   ],
+   "refused": true
+  },
+  {
+   "name": "替换：只知道 eTag 的文字，散列看着没变也不算没变",
+   "do": {
+    "replace": "茶.md",
+    "over": {
+     "id": "3",
+     "eTag": "ec3x",
+     "cTag": null,
+     "hash": "h9"
+    },
+    "text": "新茶"
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/3/createUploadSession",
+      "headers": {
+       "if-match": "ec3x"
+      },
+      "body": "{\"item\":{\"@microsoft.graph.conflictBehavior\":\"replace\"}}"
+     },
+     {
+      "status": 412,
+      "body": "{\"error\":{\"code\":\"preconditionFailed\"}}"
+     }
+    ],
+    [
+     {
+      "method": "GET",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/3"
+     },
+     {
+      "status": 200,
+      "body": "{\"id\":\"3\",\"name\":\"茶.md\",\"file\":{\"hashes\":{\"quickXorHash\":\"h9\"}},\"size\":6,\"eTag\":\"ec4x\",\"parentReference\":{\"id\":\"F\"}}"
+     }
+    ]
+   ],
+   "refused": true
+  },
+  {
+   "name": "删：只知道 eTag 的，用它核对",
+   "do": {
+    "remove": "茶.md",
+    "over": {
+     "id": "3",
+     "eTag": "ec3x",
+     "cTag": null,
+     "hash": "h9"
+    }
+   },
+   "exchanges": [
+    [
+     {
+      "method": "DELETE",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/3",
+      "headers": {
+       "if-match": "ec3x"
+      }
+     },
+     {
+      "status": 204,
+      "body": null
+     }
+    ]
+   ],
+   "out": true
+  },
+  {
+   "name": "一片一片传：替换",
+   "do": {
+    "replace": "录音.m4a",
+    "over": {
+     "id": "1",
+     "cTag": "c3",
+     "hash": "h3"
+    },
+    "size": 800000,
+    "slice": 327680
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/1/createUploadSession",
+      "headers": {
+       "if-match": "c3"
+      },
+      "body": "{\"item\":{\"@microsoft.graph.conflictBehavior\":\"replace\"}}"
+     },
+     {
+      "status": 200,
+      "body": "{\"uploadUrl\":\"https://up.example/s\"}"
+     }
+    ],
+    [
+     {
+      "method": "PUT",
+      "url": "https://up.example/s",
+      "headers": {
+       "content-range": "bytes 0-327679/800000",
+       "authorization": null
+      },
+      "part": [
+       0,
+       327680
+      ]
+     },
+     {
+      "status": 202,
+      "body": "{\"expirationDateTime\":\"2027-01-01T00:00:00Z\",\"nextExpectedRanges\":[\"327680-\"]}"
+     }
+    ],
+    [
+     {
+      "method": "PUT",
+      "url": "https://up.example/s",
+      "headers": {
+       "content-range": "bytes 327680-655359/800000",
+       "authorization": null
+      },
+      "part": [
+       327680,
+       655360
+      ]
+     },
+     {
+      "status": 202,
+      "body": "{\"expirationDateTime\":\"2027-01-01T00:00:00Z\",\"nextExpectedRanges\":[\"655360-\"]}"
+     }
+    ],
+    [
+     {
+      "method": "PUT",
+      "url": "https://up.example/s",
+      "headers": {
+       "content-range": "bytes 655360-799999/800000",
+       "authorization": null
+      },
+      "part": [
+       655360,
+       800000
+      ]
+     },
+     {
+      "status": 200,
+      "body": "{\"id\":\"1\",\"name\":\"录音.m4a\",\"file\":{\"hashes\":{\"quickXorHash\":\"h4\"}},\"size\":800000,\"eTag\":\"ec4\",\"cTag\":\"c4\",\"parentReference\":{\"id\":\"F\"}}"
+     }
+    ]
+   ],
+   "out": {
+    "id": "1",
+    "cTag": "c4",
+    "hash": "h4"
+   }
+  },
+  {
+   "name": "一片一片传：新建",
+   "do": {
+    "create": "录音.m4a",
+    "in": "F",
+    "size": 800000,
+    "slice": 327680
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/F:/%E5%BD%95%E9%9F%B3.m4a:/createUploadSession",
+      "body": "{\"item\":{\"@microsoft.graph.conflictBehavior\":\"fail\"}}"
+     },
+     {
+      "status": 200,
+      "body": "{\"uploadUrl\":\"https://up.example/s\"}"
+     }
+    ],
+    [
+     {
+      "method": "PUT",
+      "url": "https://up.example/s",
+      "headers": {
+       "content-range": "bytes 0-327679/800000",
+       "authorization": null
+      },
+      "part": [
+       0,
+       327680
+      ]
+     },
+     {
+      "status": 202,
+      "body": "{\"expirationDateTime\":\"2027-01-01T00:00:00Z\",\"nextExpectedRanges\":[\"327680-\"]}"
+     }
+    ],
+    [
+     {
+      "method": "PUT",
+      "url": "https://up.example/s",
+      "headers": {
+       "content-range": "bytes 327680-655359/800000",
+       "authorization": null
+      },
+      "part": [
+       327680,
+       655360
+      ]
+     },
+     {
+      "status": 202,
+      "body": "{\"expirationDateTime\":\"2027-01-01T00:00:00Z\",\"nextExpectedRanges\":[\"655360-\"]}"
+     }
+    ],
+    [
+     {
+      "method": "PUT",
+      "url": "https://up.example/s",
+      "headers": {
+       "content-range": "bytes 655360-799999/800000",
+       "authorization": null
+      },
+      "part": [
+       655360,
+       800000
+      ]
+     },
+     {
+      "status": 201,
+      "body": "{\"id\":\"5\",\"name\":\"录音.m4a\",\"file\":{\"hashes\":{\"quickXorHash\":\"h5\"}},\"size\":800000,\"eTag\":\"ec5\",\"cTag\":\"c5\",\"parentReference\":{\"id\":\"F\"}}"
+     }
+    ]
+   ],
+   "out": {
+    "id": "5",
+    "cTag": "c5",
+    "hash": "h5"
+   }
+  },
+  {
+   "name": "一片一片传：新建，传完了才说名字刚被占",
+   "do": {
+    "create": "录音.m4a",
+    "in": "F",
+    "size": 800000,
+    "slice": 327680
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/F:/%E5%BD%95%E9%9F%B3.m4a:/createUploadSession",
+      "body": "{\"item\":{\"@microsoft.graph.conflictBehavior\":\"fail\"}}"
+     },
+     {
+      "status": 200,
+      "body": "{\"uploadUrl\":\"https://up.example/s\"}"
+     }
+    ],
+    [
+     {
+      "method": "PUT",
+      "url": "https://up.example/s",
+      "headers": {
+       "content-range": "bytes 0-327679/800000",
+       "authorization": null
+      },
+      "part": [
+       0,
+       327680
+      ]
+     },
+     {
+      "status": 202,
+      "body": "{\"expirationDateTime\":\"2027-01-01T00:00:00Z\",\"nextExpectedRanges\":[\"327680-\"]}"
+     }
+    ],
+    [
+     {
+      "method": "PUT",
+      "url": "https://up.example/s",
+      "headers": {
+       "content-range": "bytes 327680-655359/800000",
+       "authorization": null
+      },
+      "part": [
+       327680,
+       655360
+      ]
+     },
+     {
+      "status": 202,
+      "body": "{\"expirationDateTime\":\"2027-01-01T00:00:00Z\",\"nextExpectedRanges\":[\"655360-\"]}"
+     }
+    ],
+    [
+     {
+      "method": "PUT",
+      "url": "https://up.example/s",
+      "headers": {
+       "content-range": "bytes 655360-799999/800000",
+       "authorization": null
+      },
+      "part": [
+       655360,
+       800000
+      ]
+     },
+     {
+      "status": 409,
+      "body": "{\"error\":{\"code\":\"nameAlreadyExists\"}}"
+     }
+    ]
+   ],
+   "refused": true
+  },
+  {
+   "name": "一片一片传：那一片它已经有了，问清楚从哪里接着",
+   "do": {
+    "replace": "录音.m4a",
+    "over": {
+     "id": "1",
+     "cTag": "c3",
+     "hash": "h3"
+    },
+    "size": 800000,
+    "slice": 327680
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/1/createUploadSession",
+      "headers": {
+       "if-match": "c3"
+      },
+      "body": "{\"item\":{\"@microsoft.graph.conflictBehavior\":\"replace\"}}"
+     },
+     {
+      "status": 200,
+      "body": "{\"uploadUrl\":\"https://up.example/s\"}"
+     }
+    ],
+    [
+     {
+      "method": "PUT",
+      "url": "https://up.example/s",
+      "headers": {
+       "content-range": "bytes 0-327679/800000",
+       "authorization": null
+      },
+      "part": [
+       0,
+       327680
+      ]
+     },
+     {
+      "status": 202,
+      "body": "{\"expirationDateTime\":\"2027-01-01T00:00:00Z\",\"nextExpectedRanges\":[\"327680-\"]}"
+     }
+    ],
+    [
+     {
+      "method": "PUT",
+      "url": "https://up.example/s",
+      "headers": {
+       "content-range": "bytes 327680-655359/800000",
+       "authorization": null
+      },
+      "part": [
+       327680,
+       655360
+      ]
+     },
+     {
+      "status": 416,
+      "body": "{\"error\":{\"code\":\"invalidRange\"}}"
+     }
+    ],
+    [
+     {
+      "method": "GET",
+      "url": "https://up.example/s",
+      "headers": {
+       "authorization": null
+      }
+     },
+     {
+      "status": 200,
+      "body": "{\"expirationDateTime\":\"2027-01-01T00:00:00Z\",\"nextExpectedRanges\":[\"655360-\"]}"
+     }
+    ],
+    [
+     {
+      "method": "PUT",
+      "url": "https://up.example/s",
+      "headers": {
+       "content-range": "bytes 655360-799999/800000",
+       "authorization": null
+      },
+      "part": [
+       655360,
+       800000
+      ]
+     },
+     {
+      "status": 200,
+      "body": "{\"id\":\"1\",\"name\":\"录音.m4a\",\"file\":{\"hashes\":{\"quickXorHash\":\"h4\"}},\"size\":800000,\"eTag\":\"ec4\",\"cTag\":\"c4\",\"parentReference\":{\"id\":\"F\"}}"
+     }
+    ]
+   ],
+   "out": {
+    "id": "1",
+    "cTag": "c4",
+    "hash": "h4"
+   }
+  },
+  {
+   "name": "一片一片传：中间一片服务器出错，问清楚再传那一片",
+   "do": {
+    "replace": "录音.m4a",
+    "over": {
+     "id": "1",
+     "cTag": "c3",
+     "hash": "h3"
+    },
+    "size": 800000,
+    "slice": 327680
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/1/createUploadSession",
+      "headers": {
+       "if-match": "c3"
+      },
+      "body": "{\"item\":{\"@microsoft.graph.conflictBehavior\":\"replace\"}}"
+     },
+     {
+      "status": 200,
+      "body": "{\"uploadUrl\":\"https://up.example/s\"}"
+     }
+    ],
+    [
+     {
+      "method": "PUT",
+      "url": "https://up.example/s",
+      "headers": {
+       "content-range": "bytes 0-327679/800000",
+       "authorization": null
+      },
+      "part": [
+       0,
+       327680
+      ]
+     },
+     {
+      "status": 202,
+      "body": "{\"expirationDateTime\":\"2027-01-01T00:00:00Z\",\"nextExpectedRanges\":[\"327680-\"]}"
+     }
+    ],
+    [
+     {
+      "method": "PUT",
+      "url": "https://up.example/s",
+      "headers": {
+       "content-range": "bytes 327680-655359/800000",
+       "authorization": null
+      },
+      "part": [
+       327680,
+       655360
+      ]
+     },
+     {
+      "status": 502,
+      "body": ""
+     }
+    ],
+    [
+     {
+      "method": "GET",
+      "url": "https://up.example/s",
+      "headers": {
+       "authorization": null
+      }
+     },
+     {
+      "status": 200,
+      "body": "{\"expirationDateTime\":\"2027-01-01T00:00:00Z\",\"nextExpectedRanges\":[\"327680-\"]}"
+     }
+    ],
+    [
+     {
+      "method": "PUT",
+      "url": "https://up.example/s",
+      "headers": {
+       "content-range": "bytes 327680-655359/800000",
+       "authorization": null
+      },
+      "part": [
+       327680,
+       655360
+      ]
+     },
+     {
+      "status": 202,
+      "body": "{\"expirationDateTime\":\"2027-01-01T00:00:00Z\",\"nextExpectedRanges\":[\"655360-\"]}"
+     }
+    ],
+    [
+     {
+      "method": "PUT",
+      "url": "https://up.example/s",
+      "headers": {
+       "content-range": "bytes 655360-799999/800000",
+       "authorization": null
+      },
+      "part": [
+       655360,
+       800000
+      ]
+     },
+     {
+      "status": 200,
+      "body": "{\"id\":\"1\",\"name\":\"录音.m4a\",\"file\":{\"hashes\":{\"quickXorHash\":\"h4\"}},\"size\":800000,\"eTag\":\"ec4\",\"cTag\":\"c4\",\"parentReference\":{\"id\":\"F\"}}"
+     }
+    ]
+   ],
+   "out": {
+    "id": "1",
+    "cTag": "c4",
+    "hash": "h4"
+   }
+  },
+  {
+   "name": "一片一片传：中间一片断了，其实到了，从后一片接着",
+   "do": {
+    "replace": "录音.m4a",
+    "over": {
+     "id": "1",
+     "cTag": "c3",
+     "hash": "h3"
+    },
+    "size": 800000,
+    "slice": 327680
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/1/createUploadSession",
+      "headers": {
+       "if-match": "c3"
+      },
+      "body": "{\"item\":{\"@microsoft.graph.conflictBehavior\":\"replace\"}}"
+     },
+     {
+      "status": 200,
+      "body": "{\"uploadUrl\":\"https://up.example/s\"}"
+     }
+    ],
+    [
+     {
+      "method": "PUT",
+      "url": "https://up.example/s",
+      "headers": {
+       "content-range": "bytes 0-327679/800000",
+       "authorization": null
+      },
+      "part": [
+       0,
+       327680
+      ]
+     },
+     {
+      "status": 202,
+      "body": "{\"expirationDateTime\":\"2027-01-01T00:00:00Z\",\"nextExpectedRanges\":[\"327680-\"]}"
+     }
+    ],
+    [
+     {
+      "method": "PUT",
+      "url": "https://up.example/s",
+      "headers": {
+       "content-range": "bytes 327680-655359/800000",
+       "authorization": null
+      },
+      "part": [
+       327680,
+       655360
+      ]
+     },
+     {
+      "lost": true
+     }
+    ],
+    [
+     {
+      "method": "GET",
+      "url": "https://up.example/s",
+      "headers": {
+       "authorization": null
+      }
+     },
+     {
+      "status": 200,
+      "body": "{\"expirationDateTime\":\"2027-01-01T00:00:00Z\",\"nextExpectedRanges\":[\"655360-\"]}"
+     }
+    ],
+    [
+     {
+      "method": "PUT",
+      "url": "https://up.example/s",
+      "headers": {
+       "content-range": "bytes 655360-799999/800000",
+       "authorization": null
+      },
+      "part": [
+       655360,
+       800000
+      ]
+     },
+     {
+      "status": 200,
+      "body": "{\"id\":\"1\",\"name\":\"录音.m4a\",\"file\":{\"hashes\":{\"quickXorHash\":\"h4\"}},\"size\":800000,\"eTag\":\"ec4\",\"cTag\":\"c4\",\"parentReference\":{\"id\":\"F\"}}"
+     }
+    ]
+   ],
+   "out": {
+    "id": "1",
+    "cTag": "c4",
+    "hash": "h4"
+   }
+  },
+  {
+   "name": "一片一片传：传到一半让歇，歇够了接着同一场传，不从头来",
+   "do": {
+    "replace": "录音.m4a",
+    "over": {
+     "id": "1",
+     "cTag": "c3",
+     "hash": "h3"
+    },
+    "size": 800000,
+    "slice": 327680
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/1/createUploadSession",
+      "headers": {
+       "if-match": "c3"
+      },
+      "body": "{\"item\":{\"@microsoft.graph.conflictBehavior\":\"replace\"}}"
+     },
+     {
+      "status": 200,
+      "body": "{\"uploadUrl\":\"https://up.example/s\"}"
+     }
+    ],
+    [
+     {
+      "method": "PUT",
+      "url": "https://up.example/s",
+      "headers": {
+       "content-range": "bytes 0-327679/800000",
+       "authorization": null
+      },
+      "part": [
+       0,
+       327680
+      ]
+     },
+     {
+      "status": 202,
+      "body": "{\"expirationDateTime\":\"2027-01-01T00:00:00Z\",\"nextExpectedRanges\":[\"327680-\"]}"
+     }
+    ],
+    [
+     {
+      "method": "PUT",
+      "url": "https://up.example/s",
+      "headers": {
+       "content-range": "bytes 327680-655359/800000",
+       "authorization": null
+      },
+      "part": [
+       327680,
+       655360
+      ]
+     },
+     {
+      "status": 429,
+      "headers": {
+       "retry-after": "7"
+      },
+      "body": ""
+     }
+    ]
+   ],
+   "error": "slow",
+   "wait": 7,
+   "then": [
+    {
+     "after": 8,
+     "do": {
+      "replace": "录音.m4a",
+      "over": {
+       "id": "1",
+       "cTag": "c3",
+       "hash": "h3"
+      },
+      "size": 800000,
+      "slice": 327680
+     },
+     "exchanges": [
+      [
+       {
+        "method": "GET",
+        "url": "https://up.example/s",
+        "headers": {
+         "authorization": null
+        }
+       },
+       {
+        "status": 200,
+        "body": "{\"expirationDateTime\":\"2027-01-01T00:00:00Z\",\"nextExpectedRanges\":[\"327680-\"]}"
+       }
+      ],
+      [
+       {
+        "method": "PUT",
+        "url": "https://up.example/s",
+        "headers": {
+         "content-range": "bytes 327680-655359/800000",
+         "authorization": null
+        },
+        "part": [
+         327680,
+         655360
+        ]
+       },
+       {
+        "status": 202,
+        "body": "{\"expirationDateTime\":\"2027-01-01T00:00:00Z\",\"nextExpectedRanges\":[\"655360-\"]}"
+       }
+      ],
+      [
+       {
+        "method": "PUT",
+        "url": "https://up.example/s",
+        "headers": {
+         "content-range": "bytes 655360-799999/800000",
+         "authorization": null
+        },
+        "part": [
+         655360,
+         800000
+        ]
+       },
+       {
+        "status": 200,
+        "body": "{\"id\":\"1\",\"name\":\"录音.m4a\",\"file\":{\"hashes\":{\"quickXorHash\":\"h4\"}},\"size\":800000,\"eTag\":\"ec4\",\"cTag\":\"c4\",\"parentReference\":{\"id\":\"F\"}}"
+       }
+      ]
+     ],
+     "out": {
+      "id": "1",
+      "cTag": "c4",
+      "hash": "h4"
+     }
+    }
+   ]
+  },
+  {
+   "name": "一片一片传：歇着的时候内容又改了，那一场不能接着用",
+   "do": {
+    "replace": "录音.m4a",
+    "over": {
+     "id": "1",
+     "cTag": "c3",
+     "hash": "h3"
+    },
+    "size": 800000,
+    "slice": 327680
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/1/createUploadSession",
+      "headers": {
+       "if-match": "c3"
+      },
+      "body": "{\"item\":{\"@microsoft.graph.conflictBehavior\":\"replace\"}}"
+     },
+     {
+      "status": 200,
+      "body": "{\"uploadUrl\":\"https://up.example/s\"}"
+     }
+    ],
+    [
+     {
+      "method": "PUT",
+      "url": "https://up.example/s",
+      "headers": {
+       "content-range": "bytes 0-327679/800000",
+       "authorization": null
+      },
+      "part": [
+       0,
+       327680
+      ]
+     },
+     {
+      "status": 202,
+      "body": "{\"expirationDateTime\":\"2027-01-01T00:00:00Z\",\"nextExpectedRanges\":[\"327680-\"]}"
+     }
+    ],
+    [
+     {
+      "method": "PUT",
+      "url": "https://up.example/s",
+      "headers": {
+       "content-range": "bytes 327680-655359/800000",
+       "authorization": null
+      },
+      "part": [
+       327680,
+       655360
+      ]
+     },
+     {
+      "status": 503,
+      "headers": {
+       "retry-after": "7"
+      },
+      "body": ""
+     }
+    ]
+   ],
+   "error": "slow",
+   "wait": 7,
+   "then": [
+    {
+     "after": 8,
+     "do": {
+      "replace": "录音.m4a",
+      "over": {
+       "id": "1",
+       "cTag": "c3",
+       "hash": "h3"
+      },
+      "size": 800001,
+      "slice": 327680
+     },
+     "exchanges": [
+      [
+       {
+        "method": "POST",
+        "url": "https://graph.microsoft.com/v1.0/me/drive/items/1/createUploadSession",
+        "headers": {
+         "if-match": "c3"
+        },
+        "body": "{\"item\":{\"@microsoft.graph.conflictBehavior\":\"replace\"}}"
+       },
+       {
+        "status": 200,
+        "body": "{\"uploadUrl\":\"https://up.example/s\"}"
+       }
+      ],
+      [
+       {
+        "method": "PUT",
+        "url": "https://up.example/s",
+        "headers": {
+         "content-range": "bytes 0-327679/800001",
+         "authorization": null
+        },
+        "part": [
+         0,
+         327680
+        ]
+       },
+       {
+        "status": 202,
+        "body": "{\"expirationDateTime\":\"2027-01-01T00:00:00Z\",\"nextExpectedRanges\":[\"327680-\"]}"
+       }
+      ],
+      [
+       {
+        "method": "PUT",
+        "url": "https://up.example/s",
+        "headers": {
+         "content-range": "bytes 327680-655359/800001",
+         "authorization": null
+        },
+        "part": [
+         327680,
+         655360
+        ]
+       },
+       {
+        "status": 202,
+        "body": "{\"expirationDateTime\":\"2027-01-01T00:00:00Z\",\"nextExpectedRanges\":[\"655360-\"]}"
+       }
+      ],
+      [
+       {
+        "method": "PUT",
+        "url": "https://up.example/s",
+        "headers": {
+         "content-range": "bytes 655360-800000/800001",
+         "authorization": null
+        },
+        "part": [
+         655360,
+         800001
+        ]
+       },
+       {
+        "status": 200,
+        "body": "{\"id\":\"1\",\"name\":\"录音.m4a\",\"file\":{\"hashes\":{\"quickXorHash\":\"h4\"}},\"size\":800001,\"eTag\":\"ec4\",\"cTag\":\"c4\",\"parentReference\":{\"id\":\"F\"}}"
+       }
+      ]
+     ],
+     "out": {
+      "id": "1",
+      "cTag": "c4",
+      "hash": "h4"
+     }
+    }
+   ]
+  },
+  {
+   "name": "一片一片传：歇着的时候内容又改了，长短一样，那一场也不能接着用",
+   "do": {
+    "replace": "录音.m4a",
+    "over": {
+     "id": "1",
+     "cTag": "c3",
+     "hash": "h3"
+    },
+    "size": 800000,
+    "slice": 327680
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/1/createUploadSession",
+      "headers": {
+       "if-match": "c3"
+      },
+      "body": "{\"item\":{\"@microsoft.graph.conflictBehavior\":\"replace\"}}"
+     },
+     {
+      "status": 200,
+      "body": "{\"uploadUrl\":\"https://up.example/s\"}"
+     }
+    ],
+    [
+     {
+      "method": "PUT",
+      "url": "https://up.example/s",
+      "headers": {
+       "content-range": "bytes 0-327679/800000",
+       "authorization": null
+      },
+      "part": [
+       0,
+       327680
+      ]
+     },
+     {
+      "status": 202,
+      "body": "{\"expirationDateTime\":\"2027-01-01T00:00:00Z\",\"nextExpectedRanges\":[\"327680-\"]}"
+     }
+    ],
+    [
+     {
+      "method": "PUT",
+      "url": "https://up.example/s",
+      "headers": {
+       "content-range": "bytes 327680-655359/800000",
+       "authorization": null
+      },
+      "part": [
+       327680,
+       655360
+      ]
+     },
+     {
+      "status": 503,
+      "headers": {
+       "retry-after": "7"
+      },
+      "body": ""
+     }
+    ]
+   ],
+   "error": "slow",
+   "wait": 7,
+   "then": [
+    {
+     "after": 8,
+     "do": {
+      "replace": "录音.m4a",
+      "over": {
+       "id": "1",
+       "cTag": "c3",
+       "hash": "h3"
+      },
+      "size": 800000,
+      "slice": 327680,
+      "seed": 1
+     },
+     "exchanges": [
+      [
+       {
+        "method": "POST",
+        "url": "https://graph.microsoft.com/v1.0/me/drive/items/1/createUploadSession",
+        "headers": {
+         "if-match": "c3"
+        },
+        "body": "{\"item\":{\"@microsoft.graph.conflictBehavior\":\"replace\"}}"
+       },
+       {
+        "status": 200,
+        "body": "{\"uploadUrl\":\"https://up.example/s2\"}"
+       }
+      ],
+      [
+       {
+        "method": "PUT",
+        "url": "https://up.example/s2",
+        "headers": {
+         "content-range": "bytes 0-327679/800000",
+         "authorization": null
+        },
+        "part": [
+         0,
+         327680
+        ]
+       },
+       {
+        "status": 202,
+        "body": "{\"expirationDateTime\":\"2027-01-01T00:00:00Z\",\"nextExpectedRanges\":[\"327680-\"]}"
+       }
+      ],
+      [
+       {
+        "method": "PUT",
+        "url": "https://up.example/s2",
+        "headers": {
+         "content-range": "bytes 327680-655359/800000",
+         "authorization": null
+        },
+        "part": [
+         327680,
+         655360
+        ]
+       },
+       {
+        "status": 202,
+        "body": "{\"expirationDateTime\":\"2027-01-01T00:00:00Z\",\"nextExpectedRanges\":[\"655360-\"]}"
+       }
+      ],
+      [
+       {
+        "method": "PUT",
+        "url": "https://up.example/s2",
+        "headers": {
+         "content-range": "bytes 655360-799999/800000",
+         "authorization": null
+        },
+        "part": [
+         655360,
+         800000
+        ]
+       },
+       {
+        "status": 200,
+        "body": "{\"id\":\"1\",\"name\":\"录音.m4a\",\"file\":{\"hashes\":{\"quickXorHash\":\"h4\"}},\"size\":800000,\"eTag\":\"ec4\",\"cTag\":\"c4\",\"parentReference\":{\"id\":\"F\"}}"
+       }
+      ]
+     ],
+     "out": {
+      "id": "1",
+      "cTag": "c4",
+      "hash": "h4"
+     }
+    }
+   ]
+  },
+  {
+   "name": "一片一片传：歇着的时候对面换了一版，内容没变，那一场也不能接着用",
+   "known": {
+    "files": {
+     "录音.m4a": {
+      "id": "1",
+      "cTag": "c3",
+      "hash": "h3"
+     }
+    },
+    "folders": {
+     "F": [
+      "",
+      null
+     ]
+    }
+   },
+   "do": {
+    "list": "https://graph.microsoft.com/v1.0/me/drive/root/delta?token=A"
+   },
+   "exchanges": [
+    [
+     {
+      "method": "GET",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/root/delta?token=A"
+     },
+     {
+      "status": 200,
+      "body": "{\"value\":[],\"@odata.deltaLink\":\"https://graph.microsoft.com/v1.0/me/drive/root/delta?token=B\"}"
+     }
+    ]
+   ],
+   "out": {
+    "files": {
+     "录音.m4a": {
+      "id": "1",
+      "cTag": "c3",
+      "hash": "h3"
+     }
+    },
+    "cursor": "https://graph.microsoft.com/v1.0/me/drive/root/delta?token=B",
+    "folders": {
+     "F": [
+      "",
+      null
+     ]
+    }
+   },
+   "then": [
+    {
+     "after": 0,
+     "do": {
+      "replace": "录音.m4a",
+      "over": {
+       "id": "1",
+       "cTag": "c3",
+       "hash": "h3"
+      },
+      "size": 800000,
+      "slice": 327680
+     },
+     "exchanges": [
+      [
+       {
+        "method": "POST",
+        "url": "https://graph.microsoft.com/v1.0/me/drive/items/1/createUploadSession",
+        "headers": {
+         "if-match": "c3"
+        },
+        "body": "{\"item\":{\"@microsoft.graph.conflictBehavior\":\"replace\"}}"
+       },
+       {
+        "status": 200,
+        "body": "{\"uploadUrl\":\"https://up.example/s\"}"
+       }
+      ],
+      [
+       {
+        "method": "PUT",
+        "url": "https://up.example/s",
+        "headers": {
+         "content-range": "bytes 0-327679/800000",
+         "authorization": null
+        },
+        "part": [
+         0,
+         327680
+        ]
+       },
+       {
+        "status": 202,
+        "body": "{\"expirationDateTime\":\"2027-01-01T00:00:00Z\",\"nextExpectedRanges\":[\"327680-\"]}"
+       }
+      ],
+      [
+       {
+        "method": "PUT",
+        "url": "https://up.example/s",
+        "headers": {
+         "content-range": "bytes 327680-655359/800000",
+         "authorization": null
+        },
+        "part": [
+         327680,
+         655360
+        ]
+       },
+       {
+        "status": 503,
+        "headers": {
+         "retry-after": "7"
+        },
+        "body": ""
+       }
+      ]
+     ],
+     "error": "slow",
+     "wait": 7
+    },
+    {
+     "after": 8,
+     "do": {
+      "list": "https://graph.microsoft.com/v1.0/me/drive/root/delta?token=B"
+     },
+     "exchanges": [
+      [
+       {
+        "method": "GET",
+        "url": "https://graph.microsoft.com/v1.0/me/drive/root/delta?token=B"
+       },
+       {
+        "status": 200,
+        "body": "{\"value\":[{\"id\":\"1\",\"name\":\"录音.m4a\",\"file\":{\"hashes\":{\"quickXorHash\":\"h4\"}},\"size\":6,\"eTag\":\"ec4\",\"cTag\":\"c4\",\"parentReference\":{\"id\":\"F\"}}],\"@odata.deltaLink\":\"https://graph.microsoft.com/v1.0/me/drive/root/delta?token=C\"}"
+       }
+      ]
+     ],
+     "out": {
+      "files": {
+       "录音.m4a": {
+        "id": "1",
+        "cTag": "c4",
+        "hash": "h4"
+       }
+      },
+      "cursor": "https://graph.microsoft.com/v1.0/me/drive/root/delta?token=C",
+      "folders": {
+       "F": [
+        "",
+        null
+       ]
+      }
+     }
+    },
+    {
+     "after": 0,
+     "do": {
+      "replace": "录音.m4a",
+      "over": {
+       "id": "1",
+       "cTag": "c4",
+       "hash": "h4"
+      },
+      "size": 800000,
+      "slice": 327680
+     },
+     "exchanges": [
+      [
+       {
+        "method": "POST",
+        "url": "https://graph.microsoft.com/v1.0/me/drive/items/1/createUploadSession",
+        "headers": {
+         "if-match": "c4"
+        },
+        "body": "{\"item\":{\"@microsoft.graph.conflictBehavior\":\"replace\"}}"
+       },
+       {
+        "status": 200,
+        "body": "{\"uploadUrl\":\"https://up.example/s2\"}"
+       }
+      ],
+      [
+       {
+        "method": "PUT",
+        "url": "https://up.example/s2",
+        "headers": {
+         "content-range": "bytes 0-327679/800000",
+         "authorization": null
+        },
+        "part": [
+         0,
+         327680
+        ]
+       },
+       {
+        "status": 202,
+        "body": "{\"expirationDateTime\":\"2027-01-01T00:00:00Z\",\"nextExpectedRanges\":[\"327680-\"]}"
+       }
+      ],
+      [
+       {
+        "method": "PUT",
+        "url": "https://up.example/s2",
+        "headers": {
+         "content-range": "bytes 327680-655359/800000",
+         "authorization": null
+        },
+        "part": [
+         327680,
+         655360
+        ]
+       },
+       {
+        "status": 202,
+        "body": "{\"expirationDateTime\":\"2027-01-01T00:00:00Z\",\"nextExpectedRanges\":[\"655360-\"]}"
+       }
+      ],
+      [
+       {
+        "method": "PUT",
+        "url": "https://up.example/s2",
+        "headers": {
+         "content-range": "bytes 655360-799999/800000",
+         "authorization": null
+        },
+        "part": [
+         655360,
+         800000
+        ]
+       },
+       {
+        "status": 200,
+        "body": "{\"id\":\"1\",\"name\":\"录音.m4a\",\"file\":{\"hashes\":{\"quickXorHash\":\"h5\"}},\"size\":800000,\"eTag\":\"ec5\",\"cTag\":\"c5\",\"parentReference\":{\"id\":\"F\"}}"
+       }
+      ]
+     ],
+     "out": {
+      "id": "1",
+      "cTag": "c5",
+      "hash": "h5"
+     }
+    }
+   ]
+  },
+  {
+   "name": "一片一片传：歇够了那一场已经没有了，重新开一场",
+   "do": {
+    "replace": "录音.m4a",
+    "over": {
+     "id": "1",
+     "cTag": "c3",
+     "hash": "h3"
+    },
+    "size": 800000,
+    "slice": 327680
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/1/createUploadSession",
+      "headers": {
+       "if-match": "c3"
+      },
+      "body": "{\"item\":{\"@microsoft.graph.conflictBehavior\":\"replace\"}}"
+     },
+     {
+      "status": 200,
+      "body": "{\"uploadUrl\":\"https://up.example/s\"}"
+     }
+    ],
+    [
+     {
+      "method": "PUT",
+      "url": "https://up.example/s",
+      "headers": {
+       "content-range": "bytes 0-327679/800000",
+       "authorization": null
+      },
+      "part": [
+       0,
+       327680
+      ]
+     },
+     {
+      "status": 202,
+      "body": "{\"expirationDateTime\":\"2027-01-01T00:00:00Z\",\"nextExpectedRanges\":[\"327680-\"]}"
+     }
+    ],
+    [
+     {
+      "method": "PUT",
+      "url": "https://up.example/s",
+      "headers": {
+       "content-range": "bytes 327680-655359/800000",
+       "authorization": null
+      },
+      "part": [
+       327680,
+       655360
+      ]
+     },
+     {
+      "status": 429,
+      "headers": {
+       "retry-after": "7"
+      },
+      "body": ""
+     }
+    ]
+   ],
+   "error": "slow",
+   "wait": 7,
+   "then": [
+    {
+     "after": 8,
+     "do": {
+      "replace": "录音.m4a",
+      "over": {
+       "id": "1",
+       "cTag": "c3",
+       "hash": "h3"
+      },
+      "size": 800000,
+      "slice": 327680
+     },
+     "exchanges": [
+      [
+       {
+        "method": "GET",
+        "url": "https://up.example/s",
+        "headers": {
+         "authorization": null
+        }
+       },
+       {
+        "status": 404,
+        "body": "{\"error\":{\"code\":\"itemNotFound\"}}"
+       }
+      ],
+      [
+       {
+        "method": "POST",
+        "url": "https://graph.microsoft.com/v1.0/me/drive/items/1/createUploadSession",
+        "headers": {
+         "if-match": "c3"
+        },
+        "body": "{\"item\":{\"@microsoft.graph.conflictBehavior\":\"replace\"}}"
+       },
+       {
+        "status": 200,
+        "body": "{\"uploadUrl\":\"https://up.example/t\"}"
+       }
+      ],
+      [
+       {
+        "method": "PUT",
+        "url": "https://up.example/t",
+        "headers": {
+         "content-range": "bytes 0-327679/800000",
+         "authorization": null
+        },
+        "part": [
+         0,
+         327680
+        ]
+       },
+       {
+        "status": 202,
+        "body": "{\"expirationDateTime\":\"2027-01-01T00:00:00Z\",\"nextExpectedRanges\":[\"327680-\"]}"
+       }
+      ],
+      [
+       {
+        "method": "PUT",
+        "url": "https://up.example/t",
+        "headers": {
+         "content-range": "bytes 327680-655359/800000",
+         "authorization": null
+        },
+        "part": [
+         327680,
+         655360
+        ]
+       },
+       {
+        "status": 202,
+        "body": "{\"expirationDateTime\":\"2027-01-01T00:00:00Z\",\"nextExpectedRanges\":[\"655360-\"]}"
+       }
+      ],
+      [
+       {
+        "method": "PUT",
+        "url": "https://up.example/t",
+        "headers": {
+         "content-range": "bytes 655360-799999/800000",
+         "authorization": null
+        },
+        "part": [
+         655360,
+         800000
+        ]
+       },
+       {
+        "status": 200,
+        "body": "{\"id\":\"1\",\"name\":\"录音.m4a\",\"file\":{\"hashes\":{\"quickXorHash\":\"h4\"}},\"size\":800000,\"eTag\":\"ec4\",\"cTag\":\"c4\",\"parentReference\":{\"id\":\"F\"}}"
+       }
+      ]
+     ],
+     "out": {
+      "id": "1",
+      "cTag": "c4",
+      "hash": "h4"
+     }
+    }
+   ]
+  },
+  {
+   "name": "一片一片传：传到一半会话没有了，这一次不算",
+   "do": {
+    "replace": "录音.m4a",
+    "over": {
+     "id": "1",
+     "cTag": "c3",
+     "hash": "h3"
+    },
+    "size": 800000,
+    "slice": 327680
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/1/createUploadSession",
+      "headers": {
+       "if-match": "c3"
+      },
+      "body": "{\"item\":{\"@microsoft.graph.conflictBehavior\":\"replace\"}}"
+     },
+     {
+      "status": 200,
+      "body": "{\"uploadUrl\":\"https://up.example/s\"}"
+     }
+    ],
+    [
+     {
+      "method": "PUT",
+      "url": "https://up.example/s",
+      "headers": {
+       "content-range": "bytes 0-327679/800000",
+       "authorization": null
+      },
+      "part": [
+       0,
+       327680
+      ]
+     },
+     {
+      "status": 202,
+      "body": "{\"expirationDateTime\":\"2027-01-01T00:00:00Z\",\"nextExpectedRanges\":[\"327680-\"]}"
+     }
+    ],
+    [
+     {
+      "method": "PUT",
+      "url": "https://up.example/s",
+      "headers": {
+       "content-range": "bytes 327680-655359/800000",
+       "authorization": null
+      },
+      "part": [
+       327680,
+       655360
+      ]
+     },
+     {
+      "status": 404,
+      "body": "{\"error\":{\"code\":\"itemNotFound\"}}"
+     }
+    ]
+   ],
+   "error": "badServer"
+  },
+  {
+   "name": "删：带着 eTag，名字、位置变过的删不掉",
+   "do": {
+    "remove": "茶.md",
+    "over": {
+     "id": "1",
+     "eTag": "ec3",
+     "cTag": "c3",
+     "hash": "h3"
+    }
+   },
+   "exchanges": [
+    [
+     {
+      "method": "DELETE",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/1",
+      "headers": {
+       "if-match": "ec3"
+      }
+     },
+     {
+      "status": 204,
+      "body": null
+     }
+    ]
+   ],
+   "out": true
+  },
+  {
+   "name": "删：回来的是 200 加一张网页，没删成",
+   "do": {
+    "remove": "茶.md",
+    "over": {
+     "id": "1",
+     "eTag": "ec3",
+     "cTag": "c3",
+     "hash": "h3"
+    }
+   },
+   "exchanges": [
+    [
+     {
+      "method": "DELETE",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/1",
+      "headers": {
+       "if-match": "ec3"
+      }
+     },
+     {
+      "status": 200,
+      "headers": {
+       "content-type": "text/html"
+      },
+      "body": "<html><body>请登录</body></html>"
+     }
+    ]
+   ],
+   "error": "badServer"
+  },
+  {
+   "name": "删：eTag 自己长了，看一眼名字、位置、内容都没变，换上新的再删",
+   "do": {
+    "remove": "茶.md",
+    "over": {
+     "id": "1",
+     "eTag": "ec3",
+     "cTag": "c3",
+     "hash": "h3"
+    }
+   },
+   "exchanges": [
+    [
+     {
+      "method": "DELETE",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/1",
+      "headers": {
+       "if-match": "ec3"
+      }
+     },
+     {
+      "status": 412,
+      "body": "{\"error\":{\"code\":\"preconditionFailed\"}}"
+     }
+    ],
+    [
+     {
+      "method": "GET",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/1"
+     },
+     {
+      "status": 200,
+      "body": "{\"id\":\"1\",\"name\":\"茶.md\",\"file\":{\"hashes\":{\"quickXorHash\":\"h3\"}},\"size\":6,\"eTag\":\"ec4\",\"cTag\":\"c3\",\"parentReference\":{\"id\":\"F\"}}"
+     }
+    ],
+    [
+     {
+      "method": "DELETE",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/1",
+      "headers": {
+       "if-match": "ec4"
+      }
+     },
+     {
+      "status": 204,
+      "body": null
+     }
+    ]
+   ],
+   "out": true
+  },
+  {
+   "name": "删：eTag 一直在长，再看一眼，换 cTag",
+   "do": {
+    "remove": "茶.md",
+    "over": {
+     "id": "1",
+     "eTag": "ec3",
+     "cTag": "c3",
+     "hash": "h3"
+    }
+   },
+   "exchanges": [
+    [
+     {
+      "method": "DELETE",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/1",
+      "headers": {
+       "if-match": "ec3"
+      }
+     },
+     {
+      "status": 412,
+      "body": "{\"error\":{\"code\":\"preconditionFailed\"}}"
+     }
+    ],
+    [
+     {
+      "method": "GET",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/1"
+     },
+     {
+      "status": 200,
+      "body": "{\"id\":\"1\",\"name\":\"茶.md\",\"file\":{\"hashes\":{\"quickXorHash\":\"h3\"}},\"size\":6,\"eTag\":\"ec4\",\"cTag\":\"c3\",\"parentReference\":{\"id\":\"F\"}}"
+     }
+    ],
+    [
+     {
+      "method": "DELETE",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/1",
+      "headers": {
+       "if-match": "ec4"
+      }
+     },
+     {
+      "status": 412,
+      "body": "{\"error\":{\"code\":\"preconditionFailed\"}}"
+     }
+    ],
+    [
+     {
+      "method": "GET",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/1"
+     },
+     {
+      "status": 200,
+      "body": "{\"id\":\"1\",\"name\":\"茶.md\",\"file\":{\"hashes\":{\"quickXorHash\":\"h3\"}},\"size\":6,\"eTag\":\"ec5\",\"cTag\":\"c3\",\"parentReference\":{\"id\":\"F\"}}"
+     }
+    ],
+    [
+     {
+      "method": "DELETE",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/1",
+      "headers": {
+       "if-match": "c3"
+      }
+     },
+     {
+      "status": 204,
+      "body": null
+     }
+    ]
+   ],
+   "out": true
+  },
+  {
+   "name": "删：别人刚给它换了名字，不删",
+   "do": {
+    "remove": "茶.md",
+    "over": {
+     "id": "1",
+     "eTag": "ec3",
+     "cTag": "c3",
+     "hash": "h3"
+    }
+   },
+   "exchanges": [
+    [
+     {
+      "method": "DELETE",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/1",
+      "headers": {
+       "if-match": "ec3"
+      }
+     },
+     {
+      "status": 412,
+      "body": "{\"error\":{\"code\":\"preconditionFailed\"}}"
+     }
+    ],
+    [
+     {
+      "method": "GET",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/1"
+     },
+     {
+      "status": 200,
+      "body": "{\"id\":\"1\",\"name\":\"岩茶.md\",\"file\":{\"hashes\":{\"quickXorHash\":\"h3\"}},\"size\":6,\"eTag\":\"ec4\",\"cTag\":\"c3\",\"parentReference\":{\"id\":\"F\"}}"
+     }
+    ]
+   ],
+   "refused": true
+  },
+  {
+   "name": "删：别人刚把它挪走了，不删",
+   "do": {
+    "remove": "茶.md",
+    "over": {
+     "id": "1",
+     "eTag": "ec3",
+     "cTag": "c3",
+     "hash": "h3"
+    }
+   },
+   "exchanges": [
+    [
+     {
+      "method": "DELETE",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/1",
+      "headers": {
+       "if-match": "ec3"
+      }
+     },
+     {
+      "status": 412,
+      "body": "{\"error\":{\"code\":\"preconditionFailed\"}}"
+     }
+    ],
+    [
+     {
+      "method": "GET",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/1"
+     },
+     {
+      "status": 200,
+      "body": "{\"id\":\"1\",\"name\":\"茶.md\",\"file\":{\"hashes\":{\"quickXorHash\":\"h3\"}},\"size\":6,\"eTag\":\"ec4\",\"cTag\":\"c3\",\"parentReference\":{\"id\":\"X\"}}"
+     }
+    ]
+   ],
+   "refused": true
+  },
+  {
+   "name": "删：别人刚改过，不删",
+   "do": {
+    "remove": "茶.md",
+    "over": {
+     "id": "1",
+     "eTag": "ec3",
+     "cTag": "c3",
+     "hash": "h3"
+    }
+   },
+   "exchanges": [
+    [
+     {
+      "method": "DELETE",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/1",
+      "headers": {
+       "if-match": "ec3"
+      }
+     },
+     {
+      "status": 412,
+      "body": "{\"error\":{\"code\":\"preconditionFailed\"}}"
+     }
+    ],
+    [
+     {
+      "method": "GET",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/1"
+     },
+     {
+      "status": 200,
+      "body": "{\"id\":\"1\",\"name\":\"茶.md\",\"file\":{\"hashes\":{\"quickXorHash\":\"h4\"}},\"size\":6,\"eTag\":\"ec4\",\"cTag\":\"c4\",\"parentReference\":{\"id\":\"F\"}}"
+     }
+    ]
+   ],
+   "refused": true
+  },
+  {
+   "name": "改名：带着 eTag；回来的没给 cTag，内容没动，还是原来那一版",
+   "do": {
+    "move": "茶.md",
+    "to": "酒.md",
+    "in": "F",
+    "over": {
+     "id": "1",
+     "eTag": "ec3",
+     "cTag": "c3",
+     "hash": "h3"
+    }
+   },
+   "exchanges": [
+    [
+     {
+      "method": "PATCH",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/1?@microsoft.graph.conflictBehavior=fail",
+      "headers": {
+       "if-match": "ec3"
+      },
+      "body": "{\"parentReference\":{\"id\":\"F\"},\"name\":\"酒.md\"}"
+     },
+     {
+      "status": 200,
+      "body": "{\"id\":\"1\",\"name\":\"酒.md\",\"file\":{\"hashes\":{\"quickXorHash\":\"h3\"}},\"size\":6,\"eTag\":\"ec4\",\"parentReference\":{\"id\":\"F\"}}"
+     }
+    ]
+   ],
+   "out": {
+    "id": "1",
+    "eTag": "ec4",
+    "cTag": "c3",
+    "hash": "h3"
+   }
+  },
+  {
+   "name": "改名：eTag 自己长了，看一眼再改",
+   "do": {
+    "move": "茶.md",
+    "to": "酒.md",
+    "in": "F",
+    "over": {
+     "id": "1",
+     "eTag": "ec3",
+     "cTag": "c3",
+     "hash": "h3"
+    }
+   },
+   "exchanges": [
+    [
+     {
+      "method": "PATCH",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/1?@microsoft.graph.conflictBehavior=fail",
+      "headers": {
+       "if-match": "ec3"
+      },
+      "body": "{\"parentReference\":{\"id\":\"F\"},\"name\":\"酒.md\"}"
+     },
+     {
+      "status": 412,
+      "body": "{\"error\":{\"code\":\"preconditionFailed\"}}"
+     }
+    ],
+    [
+     {
+      "method": "GET",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/1"
+     },
+     {
+      "status": 200,
+      "body": "{\"id\":\"1\",\"name\":\"茶.md\",\"file\":{\"hashes\":{\"quickXorHash\":\"h3\"}},\"size\":6,\"eTag\":\"ec4\",\"cTag\":\"c3\",\"parentReference\":{\"id\":\"F\"}}"
+     }
+    ],
+    [
+     {
+      "method": "PATCH",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/1?@microsoft.graph.conflictBehavior=fail",
+      "headers": {
+       "if-match": "ec4"
+      },
+      "body": "{\"parentReference\":{\"id\":\"F\"},\"name\":\"酒.md\"}"
+     },
+     {
+      "status": 200,
+      "body": "{\"id\":\"1\",\"name\":\"酒.md\",\"file\":{\"hashes\":{\"quickXorHash\":\"h3\"}},\"size\":6,\"eTag\":\"ec5\",\"cTag\":\"c3\",\"parentReference\":{\"id\":\"F\"}}"
+     }
+    ]
+   ],
+   "out": {
+    "id": "1",
+    "eTag": "ec5",
+    "cTag": "c3",
+    "hash": "h3"
+   }
+  },
+  {
+   "name": "改名：eTag 一直在长，再看一眼，换 cTag",
+   "do": {
+    "move": "茶.md",
+    "to": "酒.md",
+    "in": "F",
+    "over": {
+     "id": "1",
+     "eTag": "ec3",
+     "cTag": "c3",
+     "hash": "h3"
+    }
+   },
+   "exchanges": [
+    [
+     {
+      "method": "PATCH",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/1?@microsoft.graph.conflictBehavior=fail",
+      "headers": {
+       "if-match": "ec3"
+      },
+      "body": "{\"parentReference\":{\"id\":\"F\"},\"name\":\"酒.md\"}"
+     },
+     {
+      "status": 412,
+      "body": "{\"error\":{\"code\":\"preconditionFailed\"}}"
+     }
+    ],
+    [
+     {
+      "method": "GET",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/1"
+     },
+     {
+      "status": 200,
+      "body": "{\"id\":\"1\",\"name\":\"茶.md\",\"file\":{\"hashes\":{\"quickXorHash\":\"h3\"}},\"size\":6,\"eTag\":\"ec4\",\"cTag\":\"c3\",\"parentReference\":{\"id\":\"F\"}}"
+     }
+    ],
+    [
+     {
+      "method": "PATCH",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/1?@microsoft.graph.conflictBehavior=fail",
+      "headers": {
+       "if-match": "ec4"
+      },
+      "body": "{\"parentReference\":{\"id\":\"F\"},\"name\":\"酒.md\"}"
+     },
+     {
+      "status": 412,
+      "body": "{\"error\":{\"code\":\"preconditionFailed\"}}"
+     }
+    ],
+    [
+     {
+      "method": "GET",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/1"
+     },
+     {
+      "status": 200,
+      "body": "{\"id\":\"1\",\"name\":\"茶.md\",\"file\":{\"hashes\":{\"quickXorHash\":\"h3\"}},\"size\":6,\"eTag\":\"ec5\",\"cTag\":\"c3\",\"parentReference\":{\"id\":\"F\"}}"
+     }
+    ],
+    [
+     {
+      "method": "PATCH",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/1?@microsoft.graph.conflictBehavior=fail",
+      "headers": {
+       "if-match": "c3"
+      },
+      "body": "{\"parentReference\":{\"id\":\"F\"},\"name\":\"酒.md\"}"
+     },
+     {
+      "status": 200,
+      "body": "{\"id\":\"1\",\"name\":\"酒.md\",\"file\":{\"hashes\":{\"quickXorHash\":\"h3\"}},\"size\":6,\"eTag\":\"ec6\",\"cTag\":\"c3\",\"parentReference\":{\"id\":\"F\"}}"
+     }
+    ]
+   ],
+   "out": {
+    "id": "1",
+    "eTag": "ec6",
+    "cTag": "c3",
+    "hash": "h3"
+   }
+  },
+  {
+   "name": "改名：别人刚把它挪走了，不跟过去改",
+   "do": {
+    "move": "茶.md",
+    "to": "酒.md",
+    "in": "F",
+    "over": {
+     "id": "1",
+     "eTag": "ec3",
+     "cTag": "c3",
+     "hash": "h3"
+    }
+   },
+   "exchanges": [
+    [
+     {
+      "method": "PATCH",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/1?@microsoft.graph.conflictBehavior=fail",
+      "headers": {
+       "if-match": "ec3"
+      },
+      "body": "{\"parentReference\":{\"id\":\"F\"},\"name\":\"酒.md\"}"
+     },
+     {
+      "status": 412,
+      "body": "{\"error\":{\"code\":\"preconditionFailed\"}}"
+     }
+    ],
+    [
+     {
+      "method": "GET",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/1"
+     },
+     {
+      "status": 200,
+      "body": "{\"id\":\"1\",\"name\":\"茶.md\",\"file\":{\"hashes\":{\"quickXorHash\":\"h3\"}},\"size\":6,\"eTag\":\"ec4\",\"cTag\":\"c3\",\"parentReference\":{\"id\":\"X\"}}"
+     }
+    ]
+   ],
+   "refused": true
   }
  ]
 }

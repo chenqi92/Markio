@@ -5,7 +5,9 @@ internal sealed class Key(string secret, SignIn signIn)
 {
     private readonly Lock gate = new();
     private Grant? grant = Grant.Of(secret);
-    private Task<string>? renewing;
+
+    /// <summary>正在换的那一次，换的是哪一张。不管哪一张都要用掉续期令牌，所以一次只换一张。</summary>
+    private (string? Host, Task<bool> Task)? renewing;
 
     /// <summary>换到了新的，还没存进密钥库。旧的已经作废，丢了就要重新登录，所以先留着，存好才用。</summary>
     private bool isUnsaved;
@@ -35,71 +37,86 @@ internal sealed class Key(string secret, SignIn signIn)
     public Trouble Rejected() => IsGrant ? Tokens.Expired() : new Trouble(TroubleCode.BadCredentials, "账号或令牌不对");
 
     /// <summary>这会儿能用的。快到期的先换好。</summary>
-    public async Task<string> Ready(CancellationToken cancel)
+    public async Task<string> Ready(CancellationToken cancel) => await Take(null, null, cancel) ?? secret;
+
+    /// <summary>对面不认 <paramref name="refused"/>：换一次，或者用别人刚换好的。没得换就是空的。</summary>
+    public Task<string?> Again(string refused, CancellationToken cancel) => Take(null, refused, cancel);
+
+    /// <summary>说过不带令牌不行的那台 SharePoint。没有就是空的。</summary>
+    public string? Host
     {
-        Task<string> turn;
-        string? spare;
-        lock (gate)
+        get
         {
-            if (grant is not { Inside: var inside }) return secret;
-            var now = signIn.Now().ToUnixTimeSeconds();
-            if (renewing is null && !isUnsaved && (!Tokens.IsDue(inside.Until, now) || inside.Refresh is null)) return inside.Access;
-            spare = !isUnsaved && inside.Until > now ? inside.Access : null;
-            turn = renewing ??= Renew();
-        }
-        try
-        {
-            return await turn.WaitAsync(cancel);
-        }
-        catch (Trouble trouble) when (spare is not null && (trouble.IsAway || trouble.Code == TroubleCode.BadServer))
-        {
-            // 没换成，旧的还有几分钟。
-            return spare;
+            lock (gate) return grant?.Inside.Site?.Host;
         }
     }
 
-    /// <summary>对面不认 <paramref name="refused"/>：换一次，或者用别人刚换好的。没得换就是空的。</summary>
-    public async Task<string?> Again(string refused, CancellationToken cancel)
+    /// <summary>只给那一台 SharePoint 用的。没得换就是空的。</summary>
+    /// <param name="host">要先查过就是这个账号的盘在的那一台。</param>
+    /// <param name="refused">它刚不认的那一张。</param>
+    public Task<string?> For(string host, string? refused, CancellationToken cancel) => Take(host, refused, cancel);
+
+    /// <param name="host">空的是接口用的那一张。</param>
+    private async Task<string?> Take(string? host, string? refused, CancellationToken cancel)
     {
-        Task<string> turn;
-        lock (gate)
+        for (var isDone = false; ;)
         {
-            if (grant is not { Inside: var inside }) return null;
-            if (renewing is null && !isUnsaved)
+            (string? Host, Task<bool> Task) turn;
+            string? spare;
+            lock (gate)
             {
-                if (inside.Access != refused) return inside.Access;
-                if (inside.Refresh is null) return null;
+                if (grant is not { Inside: var inside }) return null;
+                var now = signIn.Now().ToUnixTimeSeconds();
+                var (access, until) = host is null ? (inside.Access, inside.Until) : inside.Site is { } site && site.Host == host ? (site.Access, site.Until) : (null, null);
+                if (renewing is null && !isUnsaved)
+                {
+                    if (access is not null && (isDone || access != refused && !Tokens.IsDue(until, now))) return access;
+                    if (inside.Refresh is null) return refused is null ? access : null;
+                }
+                spare = refused is null && !isUnsaved && until > now ? access : null;
+                turn = renewing ??= (host, Renew(host));
             }
-            turn = renewing ??= Renew();
+            try
+            {
+                isDone = await turn.Task.WaitAsync(cancel) && turn.Host == host;
+            }
+            // 没换成，旧的还有几分钟。
+            catch (Trouble trouble) when (spare is not null && (trouble.IsAway || trouble.Code == TroubleCode.BadServer))
+            {
+                return spare;
+            }
+            // 没换成的是另外那一张，和这里要的没有关系。
+            catch (Exception) when (turn.Host != host && !cancel.IsCancellationRequested)
+            {
+                isDone = false;
+            }
         }
-        return await turn.WaitAsync(cancel);
     }
 
     /// <summary>正在换的那一次有了结果、新的存好了。没有在换的马上就好。</summary>
     public async Task Settled()
     {
         Task? turn;
-        lock (gate) turn = renewing;
+        lock (gate) turn = renewing?.Task;
         if (turn is not null) await Crowd.Ended(turn);
     }
 
     /// <summary>开始换了就换到底，等的人走了也不停：对面一换，旧的两个都作废，回音不能丢。</summary>
-    private async Task<string> Renew()
+    /// <returns>真的换了一次；上次换好没存上的，这次只是补存。</returns>
+    private async Task<bool> Renew(string? host)
     {
         await Task.Yield();
         try
         {
-            if (!isUnsaved)
+            var isFresh = !isUnsaved;
+            if (isFresh)
             {
-                var fresh = await signIn.Renew(grant!, CancellationToken.None).ConfigureAwait(false);
+                var fresh = await signIn.Renew(grant!, CancellationToken.None, host).ConfigureAwait(false);
                 lock (gate) (grant, isUnsaved) = (fresh, true);
             }
             Store?.Invoke(Secret);
-            lock (gate)
-            {
-                isUnsaved = false;
-                return grant!.Inside.Access;
-            }
+            lock (gate) isUnsaved = false;
+            return isFresh;
         }
         finally
         {

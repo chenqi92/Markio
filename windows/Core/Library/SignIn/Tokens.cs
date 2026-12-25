@@ -69,8 +69,39 @@ internal static class Tokens
         var answer = Answer(body);
         if (answer.GetValueOrDefault("access_token") is not { Length: > 0 } access) throw Expired(answer.GetValueOrDefault("error"));
         var refresh = answer.GetValueOrDefault("refresh_token") is { Length: > 0 } fresh ? fresh : before?.Inside.Refresh;
-        return new Grant(new Grant.Shape(service.Id, app, access, refresh, Number(answer, "expires_in") is { } left ? at + left : null, answer.GetValueOrDefault("account_id") ?? before?.Inside.Account));
+        return new Grant(new Grant.Shape(service.Id, app, access, refresh, Number(answer, "expires_in") is { } left ? at + left : null, answer.GetValueOrDefault("account_id") ?? before?.Inside.Account, before?.Inside.Site));
     }
+
+    /// <summary>要一台 SharePoint 的令牌时写的权限：登记时勾了哪些就是哪些。一次只能要一台主机的。</summary>
+    public static string Site(string host) => $"https://{host}/.default offline_access";
+
+    /// <summary>换回来的是一台 SharePoint 的：接口用的那一张不动，新的续期令牌接过来。</summary>
+    public static Grant Site(byte[] body, long at, string host, Grant before)
+    {
+        var answer = Answer(body);
+        if (answer.GetValueOrDefault("access_token") is not { Length: > 0 } access) throw Denied(answer.GetValueOrDefault("error"), IsConsent(body, answer));
+        var refresh = answer.GetValueOrDefault("refresh_token") is { Length: > 0 } fresh ? fresh : before.Inside.Refresh;
+        return new Grant(before.Inside with { Refresh = refresh, Site = new Grant.Site(host, access, Number(answer, "expires_in") is { } left ? at + left : null) });
+    }
+
+    /// <summary>
+    /// 没换来那台 SharePoint 的令牌。写明了没人同意的、登记时没勾的，重新登录也没用；续期令牌不认了（改过密码、到了头）、要人再验一次的，重新登录就好。
+    /// </summary>
+    private static Trouble Denied(string? error, bool isConsent) => error switch
+    {
+        null => new Trouble(TroubleCode.BadServer, "登录的服务器回的看不懂"),
+        "server_error" or "temporarily_unavailable" => Expired(error),
+        "invalid_grant" or "interaction_required" when !isConsent => Expired(error),
+        _ => Barred(),
+    };
+
+    /// <summary>不许写那台 SharePoint：登记时没勾、管理员没同意。</summary>
+    public static Trouble Barred() => new(TroubleCode.BadCredentials, "这个单位账号要先允许 Markio 写 SharePoint");
+
+    /// <summary>说的是没有人同意过。细的那个原因不一定给，编号、说明里也写着。</summary>
+    private static bool IsConsent(byte[] body, Dictionary<string, string> answer) => answer.GetValueOrDefault("suberror") == "consent_required"
+        || answer.GetValueOrDefault("error_description")?.StartsWith("AADSTS65001", StringComparison.Ordinal) == true
+        || Json.Maybe(body)?.Get("error_codes") is { ValueKind: JsonValueKind.Array } codes && codes.EnumerateArray().Any(code => code.ValueKind == JsonValueKind.Number && code.TryGetInt32(out var number) && number == 65001);
 
     private static long? Number(Dictionary<string, string> answer, string name) =>
         double.TryParse(answer.GetValueOrDefault(name), NumberStyles.Float, CultureInfo.InvariantCulture, out var value) && value is > 0 and < 1e12 ? (long)value : null;

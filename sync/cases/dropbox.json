@@ -1,5 +1,5 @@
 {
- "about": "Dropbox：做一件事要发哪些请求、回来以后算什么。来源是 /笔记。写法和 onedrive.json 一样；hash 是 content_hash。",
+ "about": "Dropbox：做一件事要发哪些请求、回来以后算什么。来源是 /笔记。写法和 onedrive.json 一样；hash 是 content_hash。Dropbox-API-Arg 比内容，不比先后和空格，可是里面只能有 ASCII。只改大小写的，中转的名字是 .markio-case- 加新名字；写到一半的草稿是 .markio-tmp-，两样分开。别的设备挪到一半的，头一次看见只当成说不清，隔一趟还在才替它挪完。listen 是拿着这个标记挂着等，out 里的 changes 是要不要去问一次，backoff 是再挂以前要歇的秒数；标记作废了也算要去问。写的几样一次一个，不能一起发，scenes.json 里看得出来。分片交的时候没收下，带来的那一片可能已经在里面了：照它说的地方再交，正文可以是空的。",
  "cases": [
   {
    "name": "第一次：说没有了才算列全",
@@ -15,7 +15,7 @@
      },
      {
       "status": 200,
-      "body": "{\"entries\":[{\".tag\":\"folder\",\"name\":\"笔记\",\"path_lower\":\"/笔记\",\"path_display\":\"/笔记\"},{\".tag\":\"file\",\"name\":\"茶.md\",\"path_lower\":\"/笔记/茶.md\",\"path_display\":\"/笔记/茶.md\",\"rev\":\"r1\",\"content_hash\":\"h1\",\"size\":3}],\"cursor\":\"c1\",\"has_more\":true}"
+      "body": "{\"entries\":[{\".tag\":\"folder\",\"name\":\"笔记\",\"path_lower\":\"/笔记\",\"path_display\":\"/笔记\"},{\".tag\":\"file\",\"name\":\"茶.md\",\"path_lower\":\"/笔记/茶.md\",\"path_display\":\"/笔记/茶.md\",\"rev\":\"r1\",\"content_hash\":\"h1\",\"size\":6}],\"cursor\":\"c1\",\"has_more\":true}"
      }
     ],
     [
@@ -26,7 +26,7 @@
      },
      {
       "status": 200,
-      "body": "{\"entries\":[{\".tag\":\"file\",\"name\":\"酒.md\",\"path_lower\":\"/笔记/深/酒.md\",\"path_display\":\"/笔记/深/酒.md\",\"rev\":\"r2\",\"content_hash\":\"h2\",\"size\":3},{\".tag\":\"file\",\"name\":\"在线.paper\",\"path_lower\":\"/笔记/在线.paper\",\"path_display\":\"/笔记/在线.paper\",\"rev\":\"r3\",\"content_hash\":\"h3\",\"size\":3,\"is_downloadable\":false}],\"cursor\":\"c2\",\"has_more\":false}"
+      "body": "{\"entries\":[{\".tag\":\"file\",\"name\":\"酒.md\",\"path_lower\":\"/笔记/深/酒.md\",\"path_display\":\"/笔记/深/酒.md\",\"rev\":\"r2\",\"content_hash\":\"h2\",\"size\":6},{\".tag\":\"file\",\"name\":\"在线.paper\",\"path_lower\":\"/笔记/在线.paper\",\"path_display\":\"/笔记/在线.paper\",\"rev\":\"r3\",\"content_hash\":\"h3\",\"size\":6,\"is_downloadable\":false}],\"cursor\":\"c2\",\"has_more\":false}"
      }
     ]
    ],
@@ -77,7 +77,7 @@
      },
      {
       "status": 200,
-      "body": "{\"entries\":[{\".tag\":\"deleted\",\"name\":\"深\",\"path_lower\":\"/笔记/深\",\"path_display\":\"/笔记/深\"},{\".tag\":\"file\",\"name\":\"茶.md\",\"path_lower\":\"/笔记/茶.md\",\"path_display\":\"/笔记/茶.md\",\"rev\":\"r6\",\"content_hash\":\"h6\",\"size\":3}],\"cursor\":\"c3\",\"has_more\":false}"
+      "body": "{\"entries\":[{\".tag\":\"deleted\",\"name\":\"深\",\"path_lower\":\"/笔记/深\",\"path_display\":\"/笔记/深\"},{\".tag\":\"file\",\"name\":\"茶.md\",\"path_lower\":\"/笔记/茶.md\",\"path_display\":\"/笔记/茶.md\",\"rev\":\"r6\",\"content_hash\":\"h6\",\"size\":6}],\"cursor\":\"c3\",\"has_more\":false}"
      }
     ]
    ],
@@ -124,7 +124,7 @@
      },
      {
       "status": 200,
-      "body": "{\"entries\":[{\".tag\":\"file\",\"name\":\"茶.md\",\"path_lower\":\"/笔记/茶.md\",\"path_display\":\"/笔记/茶.md\",\"rev\":\"r1\",\"content_hash\":\"h1\",\"size\":3}],\"cursor\":\"c9\",\"has_more\":false}"
+      "body": "{\"entries\":[{\".tag\":\"file\",\"name\":\"茶.md\",\"path_lower\":\"/笔记/茶.md\",\"path_display\":\"/笔记/茶.md\",\"rev\":\"r1\",\"content_hash\":\"h1\",\"size\":6}],\"cursor\":\"c9\",\"has_more\":false}"
      }
     ]
    ],
@@ -177,7 +177,7 @@
      },
      {
       "status": 200,
-      "body": "{\"name\":\"𠮷茶.md\",\"path_lower\":\"/笔记/𠮷茶.md\",\"path_display\":\"/笔记/𠮷茶.md\",\"rev\":\"r7\",\"content_hash\":\"h7\",\"size\":3}"
+      "body": "{\"name\":\"𠮷茶.md\",\"path_lower\":\"/笔记/𠮷茶.md\",\"path_display\":\"/笔记/𠮷茶.md\",\"rev\":\"r7\",\"content_hash\":\"h7\",\"size\":6}"
      }
     ]
    ],
@@ -208,7 +208,7 @@
      },
      {
       "status": 200,
-      "body": "{\"name\":\"茶.md\",\"path_lower\":\"/笔记/茶.md\",\"path_display\":\"/笔记/茶.md\",\"rev\":\"r8\",\"content_hash\":\"h8\",\"size\":3}"
+      "body": "{\"name\":\"茶.md\",\"path_lower\":\"/笔记/茶.md\",\"path_display\":\"/笔记/茶.md\",\"rev\":\"r8\",\"content_hash\":\"h8\",\"size\":6}"
      }
     ]
    ],
@@ -263,7 +263,7 @@
      },
      {
       "status": 200,
-      "body": "{\"metadata\":{\".tag\":\"file\",\"name\":\"茶.md\",\"path_lower\":\"/笔记/茶.md\",\"path_display\":\"/笔记/茶.md\",\"rev\":\"r1\",\"content_hash\":\"h1\",\"size\":3}}"
+      "body": "{\"metadata\":{\".tag\":\"file\",\"name\":\"茶.md\",\"path_lower\":\"/笔记/茶.md\",\"path_display\":\"/笔记/茶.md\",\"rev\":\"r1\",\"content_hash\":\"h1\",\"size\":6}}"
      }
     ]
    ],
@@ -309,22 +309,22 @@
      {
       "method": "POST",
       "url": "https://api.dropboxapi.com/2/files/move_v2",
-      "body": "{\"from_path\":\"/笔记/tea.md\",\"to_path\":\"/笔记/.markio-tmp-Tea.md\",\"autorename\":false,\"allow_ownership_transfer\":false}"
+      "body": "{\"from_path\":\"/笔记/tea.md\",\"to_path\":\"/笔记/.markio-case-Tea.md\",\"autorename\":false,\"allow_ownership_transfer\":false}"
      },
      {
       "status": 200,
-      "body": "{\"metadata\":{\".tag\":\"file\",\"name\":\".markio-tmp-Tea.md\",\"path_lower\":\"/笔记/.markio-tmp-tea.md\",\"path_display\":\"/笔记/.markio-tmp-Tea.md\",\"rev\":\"r2\",\"content_hash\":\"h1\",\"size\":3}}"
+      "body": "{\"metadata\":{\".tag\":\"file\",\"name\":\".markio-case-Tea.md\",\"path_lower\":\"/笔记/.markio-case-tea.md\",\"path_display\":\"/笔记/.markio-case-Tea.md\",\"rev\":\"r2\",\"content_hash\":\"h1\",\"size\":6}}"
      }
     ],
     [
      {
       "method": "POST",
       "url": "https://api.dropboxapi.com/2/files/move_v2",
-      "body": "{\"from_path\":\"/笔记/.markio-tmp-Tea.md\",\"to_path\":\"/笔记/Tea.md\",\"autorename\":false,\"allow_ownership_transfer\":false}"
+      "body": "{\"from_path\":\"/笔记/.markio-case-Tea.md\",\"to_path\":\"/笔记/Tea.md\",\"autorename\":false,\"allow_ownership_transfer\":false}"
      },
      {
       "status": 200,
-      "body": "{\"metadata\":{\".tag\":\"file\",\"name\":\"Tea.md\",\"path_lower\":\"/笔记/tea.md\",\"path_display\":\"/笔记/Tea.md\",\"rev\":\"r3\",\"content_hash\":\"h1\",\"size\":3}}"
+      "body": "{\"metadata\":{\".tag\":\"file\",\"name\":\"Tea.md\",\"path_lower\":\"/笔记/tea.md\",\"path_display\":\"/笔记/Tea.md\",\"rev\":\"r3\",\"content_hash\":\"h1\",\"size\":6}}"
      }
     ]
    ],
@@ -362,6 +362,2282 @@
    ],
    "error": "slow",
    "wait": 5
+  },
+  {
+   "name": "没说后面还有没有：没列全",
+   "do": {
+    "list": null
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://api.dropboxapi.com/2/files/list_folder",
+      "body": "{\"path\":\"/笔记\",\"recursive\":true,\"include_deleted\":false,\"limit\":2000}"
+     },
+     {
+      "status": 200,
+      "body": "{\"entries\":[{\".tag\":\"file\",\"name\":\"茶.md\",\"path_lower\":\"/笔记/茶.md\",\"path_display\":\"/笔记/茶.md\",\"rev\":\"r1\",\"content_hash\":\"h1\",\"size\":6}],\"cursor\":\"c1\"}"
+     }
+    ]
+   ],
+   "error": "badServer"
+  },
+  {
+   "name": "没给接着问的标记：没列全",
+   "known": {
+    "files": {
+     "茶.md": {
+      "rev": "r1",
+      "hash": "h1"
+     }
+    }
+   },
+   "do": {
+    "list": "c2"
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://api.dropboxapi.com/2/files/list_folder/continue",
+      "body": "{\"cursor\":\"c2\"}"
+     },
+     {
+      "status": 200,
+      "body": "{\"entries\":[],\"has_more\":false}"
+     }
+    ]
+   ],
+   "error": "badServer"
+  },
+  {
+   "name": "回了一张登录页：没列成",
+   "known": {
+    "files": {
+     "茶.md": {
+      "rev": "r1",
+      "hash": "h1"
+     }
+    }
+   },
+   "do": {
+    "list": "c2"
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://api.dropboxapi.com/2/files/list_folder/continue",
+      "body": "{\"cursor\":\"c2\"}"
+     },
+     {
+      "status": 200,
+      "headers": {
+       "content-type": "text/html"
+      },
+      "body": "<html><body>请登录</body></html>"
+     }
+    ]
+   ],
+   "error": "badServer"
+  },
+  {
+   "name": "删掉的文件夹又建起来：早先在里面的不能冒出来",
+   "known": {
+    "files": {
+     "茶.md": {
+      "rev": "r1",
+      "hash": "h1"
+     },
+     "深/一.md": {
+      "rev": "r2",
+      "hash": "h2"
+     },
+     "深/a/二.md": {
+      "rev": "r5",
+      "hash": "h5"
+     }
+    }
+   },
+   "do": {
+    "list": "c2"
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://api.dropboxapi.com/2/files/list_folder/continue",
+      "body": "{\"cursor\":\"c2\"}"
+     },
+     {
+      "status": 200,
+      "body": "{\"entries\":[{\".tag\":\"deleted\",\"name\":\"深\",\"path_lower\":\"/笔记/深\",\"path_display\":\"/笔记/深\"},{\".tag\":\"folder\",\"name\":\"深\",\"path_lower\":\"/笔记/深\",\"path_display\":\"/笔记/深\"}],\"cursor\":\"c3\",\"has_more\":true}"
+     }
+    ],
+    [
+     {
+      "method": "POST",
+      "url": "https://api.dropboxapi.com/2/files/list_folder/continue",
+      "body": "{\"cursor\":\"c3\"}"
+     },
+     {
+      "status": 200,
+      "body": "{\"entries\":[{\".tag\":\"file\",\"name\":\"三.md\",\"path_lower\":\"/笔记/深/三.md\",\"path_display\":\"/笔记/深/三.md\",\"rev\":\"r9\",\"content_hash\":\"h9\",\"size\":6}],\"cursor\":\"c4\",\"has_more\":false}"
+     }
+    ]
+   ],
+   "out": {
+    "files": {
+     "茶.md": {
+      "rev": "r1",
+      "hash": "h1"
+     },
+     "深/三.md": {
+      "rev": "r9",
+      "hash": "h9"
+     }
+    },
+    "cursor": "c4"
+   }
+  },
+  {
+   "name": "文件夹换成了同名的文件：里面的都没了",
+   "known": {
+    "files": {
+     "深/一.md": {
+      "rev": "r1",
+      "hash": "h1"
+     },
+     "深处.md": {
+      "rev": "r2",
+      "hash": "h2"
+     }
+    }
+   },
+   "do": {
+    "list": "c2"
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://api.dropboxapi.com/2/files/list_folder/continue",
+      "body": "{\"cursor\":\"c2\"}"
+     },
+     {
+      "status": 200,
+      "body": "{\"entries\":[{\".tag\":\"file\",\"name\":\"深\",\"path_lower\":\"/笔记/深\",\"path_display\":\"/笔记/深\",\"rev\":\"r9\",\"content_hash\":\"h9\",\"size\":6}],\"cursor\":\"c3\",\"has_more\":false}"
+     }
+    ]
+   ],
+   "out": {
+    "files": {
+     "深": {
+      "rev": "r9",
+      "hash": "h9"
+     },
+     "深处.md": {
+      "rev": "r2",
+      "hash": "h2"
+     }
+    },
+    "cursor": "c3"
+   }
+  },
+  {
+   "name": "列到一半标记作废了：从头列，前面看到的不算",
+   "known": {
+    "files": {
+     "茶.md": {
+      "rev": "r1",
+      "hash": "h1"
+     }
+    }
+   },
+   "do": {
+    "list": "c2"
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://api.dropboxapi.com/2/files/list_folder/continue",
+      "body": "{\"cursor\":\"c2\"}"
+     },
+     {
+      "status": 200,
+      "body": "{\"entries\":[{\".tag\":\"deleted\",\"name\":\"茶.md\",\"path_lower\":\"/笔记/茶.md\",\"path_display\":\"/笔记/茶.md\"}],\"cursor\":\"c3\",\"has_more\":true}"
+     }
+    ],
+    [
+     {
+      "method": "POST",
+      "url": "https://api.dropboxapi.com/2/files/list_folder/continue",
+      "body": "{\"cursor\":\"c3\"}"
+     },
+     {
+      "status": 409,
+      "body": "{\"error_summary\":\"reset/..\",\"error\":{\".tag\":\"reset\"}}"
+     }
+    ],
+    [
+     {
+      "method": "POST",
+      "url": "https://api.dropboxapi.com/2/files/list_folder",
+      "body": "{\"path\":\"/笔记\",\"recursive\":true,\"include_deleted\":false,\"limit\":2000}"
+     },
+     {
+      "status": 200,
+      "body": "{\"entries\":[{\".tag\":\"file\",\"name\":\"茶.md\",\"path_lower\":\"/笔记/茶.md\",\"path_display\":\"/笔记/茶.md\",\"rev\":\"r1\",\"content_hash\":\"h1\",\"size\":6}],\"cursor\":\"c9\",\"has_more\":false}"
+     }
+    ]
+   ],
+   "out": {
+    "files": {
+     "茶.md": {
+      "rev": "r1",
+      "hash": "h1"
+     }
+    },
+    "cursor": "c9"
+   }
+  },
+  {
+   "name": "取：是哪一版写在回来的头里",
+   "do": {
+    "read": "茶.md",
+    "over": {
+     "rev": "r1",
+     "hash": "h1"
+    }
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://content.dropboxapi.com/2/files/download",
+      "headers": {
+       "dropbox-api-arg": "{\"path\":\"/\\u7b14\\u8bb0/\\u8336.md\"}"
+      }
+     },
+     {
+      "status": 200,
+      "headers": {
+       "dropbox-api-result": "{\"name\":\"\\u8336.md\",\"path_lower\":\"/\\u7b14\\u8bb0/\\u8336.md\",\"path_display\":\"/\\u7b14\\u8bb0/\\u8336.md\",\"rev\":\"r1\",\"content_hash\":\"h1\",\"size\":6}"
+      },
+      "body": "春茶"
+     }
+    ]
+   ],
+   "out": {
+    "text": "春茶"
+   }
+  },
+  {
+   "name": "取：回来的没有那个头，是登录页，不当真",
+   "do": {
+    "read": "茶.md",
+    "over": {
+     "rev": "r1",
+     "hash": "h1"
+    }
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://content.dropboxapi.com/2/files/download",
+      "headers": {
+       "dropbox-api-arg": "{\"path\":\"/\\u7b14\\u8bb0/\\u8336.md\"}"
+      }
+     },
+     {
+      "status": 200,
+      "headers": {
+       "content-type": "text/html"
+      },
+      "body": "<html><body>请登录</body></html>"
+     }
+    ]
+   ],
+   "error": "badServer"
+  },
+  {
+   "name": "新建：回来的没给散列，照样算成",
+   "do": {
+    "create": "茶.md",
+    "text": "春茶"
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://content.dropboxapi.com/2/files/upload",
+      "headers": {
+       "dropbox-api-arg": "{\"path\":\"/\\u7b14\\u8bb0/\\u8336.md\",\"mode\":\"add\",\"autorename\":false,\"strict_conflict\":true,\"mute\":true}",
+       "content-type": "application/octet-stream"
+      },
+      "body": "春茶"
+     },
+     {
+      "status": 200,
+      "body": "{\"name\":\"茶.md\",\"path_lower\":\"/笔记/茶.md\",\"rev\":\"r7\",\"size\":6}"
+     }
+    ]
+   ],
+   "out": {
+    "rev": "r7",
+    "hash": null
+   }
+  },
+  {
+   "name": "替换：那一份已经被删了，不悄悄放回去",
+   "do": {
+    "replace": "茶.md",
+    "over": {
+     "rev": "r1",
+     "hash": "h1"
+    },
+    "text": "新茶"
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://content.dropboxapi.com/2/files/upload",
+      "headers": {
+       "dropbox-api-arg": "{\"path\":\"/\\u7b14\\u8bb0/\\u8336.md\",\"mode\":{\".tag\":\"update\",\"update\":\"r1\"},\"autorename\":false,\"strict_conflict\":true,\"mute\":true}",
+       "content-type": "application/octet-stream"
+      },
+      "body": "新茶"
+     },
+     {
+      "status": 409,
+      "body": "{\"error_summary\":\"path/conflict/file/..\",\"error\":{\".tag\":\"path\",\"reason\":{\".tag\":\"conflict\",\"conflict\":{\".tag\":\"file\"}},\"upload_session_id\":\"x\"}}"
+     }
+    ]
+   ],
+   "refused": true
+  },
+  {
+   "name": "没有空间了",
+   "do": {
+    "create": "茶.md",
+    "text": "春茶"
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://content.dropboxapi.com/2/files/upload",
+      "headers": {
+       "dropbox-api-arg": "{\"path\":\"/\\u7b14\\u8bb0/\\u8336.md\",\"mode\":\"add\",\"autorename\":false,\"strict_conflict\":true,\"mute\":true}",
+       "content-type": "application/octet-stream"
+      },
+      "body": "春茶"
+     },
+     {
+      "status": 409,
+      "body": "{\"error_summary\":\"path/insufficient_space/..\",\"error\":{\".tag\":\"path\",\"reason\":{\".tag\":\"insufficient_space\"},\"upload_session_id\":\"x\"}}"
+     }
+    ]
+   ],
+   "error": "full"
+  },
+  {
+   "name": "团队文件夹没有空间了，也是没有空间",
+   "do": {
+    "create": "茶.md",
+    "text": "春茶"
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://content.dropboxapi.com/2/files/upload",
+      "headers": {
+       "dropbox-api-arg": "{\"path\":\"/\\u7b14\\u8bb0/\\u8336.md\",\"mode\":\"add\",\"autorename\":false,\"strict_conflict\":true,\"mute\":true}",
+       "content-type": "application/octet-stream"
+      },
+      "body": "春茶"
+     },
+     {
+      "status": 409,
+      "body": "{\"error_summary\":\"path/team_folder_insufficient_space/..\",\"error\":{\".tag\":\"path\",\"reason\":{\".tag\":\"team_folder_insufficient_space\"},\"upload_session_id\":\"x\"}}"
+     }
+    ]
+   ],
+   "error": "full"
+  },
+  {
+   "name": "挪的时候额度不够",
+   "do": {
+    "move": "茶.md",
+    "to": "酒.md",
+    "over": {
+     "rev": "r1",
+     "hash": "h1"
+    }
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://api.dropboxapi.com/2/files/move_v2",
+      "body": "{\"from_path\":\"/笔记/茶.md\",\"to_path\":\"/笔记/酒.md\",\"autorename\":false,\"allow_ownership_transfer\":false}"
+     },
+     {
+      "status": 409,
+      "body": "{\"error_summary\":\"insufficient_quota/..\",\"error\":{\".tag\":\"insufficient_quota\"}}"
+     }
+    ]
+   ],
+   "error": "full"
+  },
+  {
+   "name": "这个月的上传流量用完了，也算放不下",
+   "do": {
+    "create": "茶.md",
+    "text": "春茶"
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://content.dropboxapi.com/2/files/upload",
+      "headers": {
+       "dropbox-api-arg": "{\"path\":\"/\\u7b14\\u8bb0/\\u8336.md\",\"mode\":\"add\",\"autorename\":false,\"strict_conflict\":true,\"mute\":true}",
+       "content-type": "application/octet-stream"
+      },
+      "body": "春茶"
+     },
+     {
+      "status": 409,
+      "body": "{\"error_summary\":\"path/upload_traffic_limit_reached/..\",\"error\":{\".tag\":\"path\",\"reason\":{\".tag\":\"upload_traffic_limit_reached\"},\"upload_session_id\":\"x\"}}"
+     }
+    ]
+   ],
+   "error": "full"
+  },
+  {
+   "name": "没有写的权限",
+   "do": {
+    "create": "茶.md",
+    "text": "春茶"
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://content.dropboxapi.com/2/files/upload",
+      "headers": {
+       "dropbox-api-arg": "{\"path\":\"/\\u7b14\\u8bb0/\\u8336.md\",\"mode\":\"add\",\"autorename\":false,\"strict_conflict\":true,\"mute\":true}",
+       "content-type": "application/octet-stream"
+      },
+      "body": "春茶"
+     },
+     {
+      "status": 409,
+      "body": "{\"error_summary\":\"path/no_write_permission/..\",\"error\":{\".tag\":\"path\",\"reason\":{\".tag\":\"no_write_permission\"},\"upload_session_id\":\"x\"}}"
+     }
+    ]
+   ],
+   "error": "noPermission"
+  },
+  {
+   "name": "不收这个名字",
+   "do": {
+    "create": "茶.md",
+    "text": "春茶"
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://content.dropboxapi.com/2/files/upload",
+      "headers": {
+       "dropbox-api-arg": "{\"path\":\"/\\u7b14\\u8bb0/\\u8336.md\",\"mode\":\"add\",\"autorename\":false,\"strict_conflict\":true,\"mute\":true}",
+       "content-type": "application/octet-stream"
+      },
+      "body": "春茶"
+     },
+     {
+      "status": 409,
+      "body": "{\"error_summary\":\"path/disallowed_name/..\",\"error\":{\".tag\":\"path\",\"reason\":{\".tag\":\"disallowed_name\"},\"upload_session_id\":\"x\"}}"
+     }
+    ]
+   ],
+   "error": "badName"
+  },
+  {
+   "name": "太大了不收",
+   "do": {
+    "create": "茶.md",
+    "text": "春茶"
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://content.dropboxapi.com/2/files/upload",
+      "headers": {
+       "dropbox-api-arg": "{\"path\":\"/\\u7b14\\u8bb0/\\u8336.md\",\"mode\":\"add\",\"autorename\":false,\"strict_conflict\":true,\"mute\":true}",
+       "content-type": "application/octet-stream"
+      },
+      "body": "春茶"
+     },
+     {
+      "status": 409,
+      "body": "{\"error_summary\":\"payload_too_large/..\",\"error\":{\".tag\":\"payload_too_large\"}}"
+     }
+    ]
+   ],
+   "error": "tooLarge"
+  },
+  {
+   "name": "几个一起写撞上了，说在 409 里：整处歇一会儿，不是对面变了",
+   "do": {
+    "create": "茶.md",
+    "text": "春茶"
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://content.dropboxapi.com/2/files/upload",
+      "headers": {
+       "dropbox-api-arg": "{\"path\":\"/\\u7b14\\u8bb0/\\u8336.md\",\"mode\":\"add\",\"autorename\":false,\"strict_conflict\":true,\"mute\":true}",
+       "content-type": "application/octet-stream"
+      },
+      "body": "春茶"
+     },
+     {
+      "status": 409,
+      "body": "{\"error_summary\":\"path/too_many_write_operations/..\",\"error\":{\".tag\":\"path\",\"reason\":{\".tag\":\"too_many_write_operations\"},\"upload_session_id\":\"x\"}}"
+     }
+    ]
+   ],
+   "error": "slow",
+   "wait": 5
+  },
+  {
+   "name": "几个一起写撞上了，说在 429 里，歇几秒写在正文里",
+   "do": {
+    "remove": "茶.md",
+    "over": {
+     "rev": "r1",
+     "hash": "h1"
+    }
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://api.dropboxapi.com/2/files/delete_v2",
+      "body": "{\"path\":\"/笔记/茶.md\",\"parent_rev\":\"r1\"}"
+     },
+     {
+      "status": 429,
+      "body": "{\"error\":{\"reason\":{\".tag\":\"too_many_write_operations\"},\"retry_after\":3}}"
+     }
+    ]
+   ],
+   "error": "slow",
+   "wait": 3
+  },
+  {
+   "name": "删：别人刚改过",
+   "do": {
+    "remove": "茶.md",
+    "over": {
+     "rev": "r1",
+     "hash": "h1"
+    }
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://api.dropboxapi.com/2/files/delete_v2",
+      "body": "{\"path\":\"/笔记/茶.md\",\"parent_rev\":\"r1\"}"
+     },
+     {
+      "status": 409,
+      "body": "{\"error_summary\":\"path_write/conflict/file/..\",\"error\":{\".tag\":\"path_write\",\"path_write\":{\".tag\":\"conflict\",\"conflict\":{\".tag\":\"file\"}}}}"
+     }
+    ]
+   ],
+   "refused": true
+  },
+  {
+   "name": "删：已经没了也算删了",
+   "do": {
+    "remove": "茶.md",
+    "over": {
+     "rev": "r1",
+     "hash": "h1"
+    }
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://api.dropboxapi.com/2/files/delete_v2",
+      "body": "{\"path\":\"/笔记/茶.md\",\"parent_rev\":\"r1\"}"
+     },
+     {
+      "status": 409,
+      "body": "{\"error_summary\":\"path_lookup/not_found/..\",\"error\":{\".tag\":\"path_lookup\",\"path_lookup\":{\".tag\":\"not_found\"}}}"
+     }
+    ]
+   ],
+   "out": true
+  },
+  {
+   "name": "删：回来的是 200 加一张网页，没删成",
+   "do": {
+    "remove": "茶.md",
+    "over": {
+     "rev": "r1",
+     "hash": "h1"
+    }
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://api.dropboxapi.com/2/files/delete_v2",
+      "body": "{\"path\":\"/笔记/茶.md\",\"parent_rev\":\"r1\"}"
+     },
+     {
+      "status": 200,
+      "headers": {
+       "content-type": "text/html"
+      },
+      "body": "<html><body>请登录</body></html>"
+     }
+    ]
+   ],
+   "error": "badServer"
+  },
+  {
+   "name": "改名：成了，版本换了，内容还是那一份",
+   "do": {
+    "move": "茶.md",
+    "to": "酒.md",
+    "over": {
+     "rev": "r1",
+     "hash": "h1"
+    }
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://api.dropboxapi.com/2/files/move_v2",
+      "body": "{\"from_path\":\"/笔记/茶.md\",\"to_path\":\"/笔记/酒.md\",\"autorename\":false,\"allow_ownership_transfer\":false}"
+     },
+     {
+      "status": 200,
+      "body": "{\"metadata\":{\".tag\":\"file\",\"name\":\"酒.md\",\"path_lower\":\"/笔记/酒.md\",\"path_display\":\"/笔记/酒.md\",\"rev\":\"r2\",\"content_hash\":\"h1\",\"size\":6}}"
+     }
+    ]
+   ],
+   "out": {
+    "rev": "r2",
+    "hash": "h1"
+   }
+  },
+  {
+   "name": "改名：那一篇刚没了",
+   "do": {
+    "move": "茶.md",
+    "to": "酒.md",
+    "over": {
+     "rev": "r1",
+     "hash": "h1"
+    }
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://api.dropboxapi.com/2/files/move_v2",
+      "body": "{\"from_path\":\"/笔记/茶.md\",\"to_path\":\"/笔记/酒.md\",\"autorename\":false,\"allow_ownership_transfer\":false}"
+     },
+     {
+      "status": 409,
+      "body": "{\"error_summary\":\"from_lookup/not_found/..\",\"error\":{\".tag\":\"from_lookup\",\"from_lookup\":{\".tag\":\"not_found\"}}}"
+     }
+    ]
+   ],
+   "refused": true
+  },
+  {
+   "name": "只改大小写断在半路：头一次看见先等一等，隔一趟还在就替它挪完",
+   "known": {
+    "files": {
+     "tea.md": {
+      "rev": "r1",
+      "hash": "h1"
+     },
+     "茶.md": {
+      "rev": "r5",
+      "hash": "h5"
+     }
+    }
+   },
+   "do": {
+    "list": "c2"
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://api.dropboxapi.com/2/files/list_folder/continue",
+      "body": "{\"cursor\":\"c2\"}"
+     },
+     {
+      "status": 200,
+      "body": "{\"entries\":[{\".tag\":\"deleted\",\"name\":\"tea.md\",\"path_lower\":\"/笔记/tea.md\",\"path_display\":\"/笔记/tea.md\"},{\".tag\":\"file\",\"name\":\".markio-case-Tea.md\",\"path_lower\":\"/笔记/.markio-case-tea.md\",\"path_display\":\"/笔记/.markio-case-Tea.md\",\"rev\":\"r2\",\"content_hash\":\"h1\",\"size\":6}],\"cursor\":\"c3\",\"has_more\":false}"
+     }
+    ]
+   ],
+   "out": {
+    "files": {
+     "茶.md": {
+      "rev": "r5",
+      "hash": "h5"
+     }
+    },
+    "unclear": [
+     "Tea.md"
+    ],
+    "cursor": "c3"
+   },
+   "then": [
+    {
+     "after": 60,
+     "do": {
+      "list": "c3"
+     },
+     "exchanges": [
+      [
+       {
+        "method": "POST",
+        "url": "https://api.dropboxapi.com/2/files/list_folder/continue",
+        "body": "{\"cursor\":\"c3\"}"
+       },
+       {
+        "status": 200,
+        "body": "{\"entries\":[],\"cursor\":\"c4\",\"has_more\":false}"
+       }
+      ],
+      [
+       {
+        "method": "POST",
+        "url": "https://api.dropboxapi.com/2/files/get_metadata",
+        "optional": true,
+        "body": "{\"path\":\"/笔记/Tea.md\"}"
+       },
+       {
+        "status": 409,
+        "body": "{\"error_summary\":\"path/not_found/..\",\"error\":{\".tag\":\"path\",\"path\":{\".tag\":\"not_found\"}}}"
+       }
+      ],
+      [
+       {
+        "method": "POST",
+        "url": "https://api.dropboxapi.com/2/files/move_v2",
+        "body": "{\"from_path\":\"/笔记/.markio-case-Tea.md\",\"to_path\":\"/笔记/Tea.md\",\"autorename\":false,\"allow_ownership_transfer\":false}"
+       },
+       {
+        "status": 200,
+        "body": "{\"metadata\":{\".tag\":\"file\",\"name\":\"Tea.md\",\"path_lower\":\"/笔记/tea.md\",\"path_display\":\"/笔记/Tea.md\",\"rev\":\"r3\",\"content_hash\":\"h1\",\"size\":6}}"
+       }
+      ]
+     ],
+     "out": {
+      "files": {
+       "Tea.md": {
+        "rev": "r3",
+        "hash": "h1"
+       },
+       "茶.md": {
+        "rev": "r5",
+        "hash": "h5"
+       }
+      },
+      "cursor": "c4"
+     }
+    }
+   ]
+  },
+  {
+   "name": "只改大小写断在半路：隔一趟再看，别人已经挪完了",
+   "known": {
+    "files": {
+     "tea.md": {
+      "rev": "r1",
+      "hash": "h1"
+     }
+    }
+   },
+   "do": {
+    "list": "c2"
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://api.dropboxapi.com/2/files/list_folder/continue",
+      "body": "{\"cursor\":\"c2\"}"
+     },
+     {
+      "status": 200,
+      "body": "{\"entries\":[{\".tag\":\"deleted\",\"name\":\"tea.md\",\"path_lower\":\"/笔记/tea.md\",\"path_display\":\"/笔记/tea.md\"},{\".tag\":\"file\",\"name\":\".markio-case-Tea.md\",\"path_lower\":\"/笔记/.markio-case-tea.md\",\"path_display\":\"/笔记/.markio-case-Tea.md\",\"rev\":\"r2\",\"content_hash\":\"h1\",\"size\":6}],\"cursor\":\"c3\",\"has_more\":false}"
+     }
+    ]
+   ],
+   "out": {
+    "files": {},
+    "unclear": [
+     "Tea.md"
+    ],
+    "cursor": "c3"
+   },
+   "then": [
+    {
+     "after": 60,
+     "do": {
+      "list": "c3"
+     },
+     "exchanges": [
+      [
+       {
+        "method": "POST",
+        "url": "https://api.dropboxapi.com/2/files/list_folder/continue",
+        "body": "{\"cursor\":\"c3\"}"
+       },
+       {
+        "status": 200,
+        "body": "{\"entries\":[{\".tag\":\"deleted\",\"name\":\".markio-case-Tea.md\",\"path_lower\":\"/笔记/.markio-case-tea.md\",\"path_display\":\"/笔记/.markio-case-Tea.md\"},{\".tag\":\"file\",\"name\":\"Tea.md\",\"path_lower\":\"/笔记/tea.md\",\"path_display\":\"/笔记/Tea.md\",\"rev\":\"r3\",\"content_hash\":\"h1\",\"size\":6}],\"cursor\":\"c4\",\"has_more\":false}"
+       }
+      ]
+     ],
+     "out": {
+      "files": {
+       "Tea.md": {
+        "rev": "r3",
+        "hash": "h1"
+       }
+      },
+      "cursor": "c4"
+     }
+    }
+   ]
+  },
+  {
+   "name": "别的程序写到一半的草稿不是改名：看见几次都不动它",
+   "known": {
+    "files": {
+     "茶.md": {
+      "rev": "r1",
+      "hash": "h1"
+     }
+    }
+   },
+   "do": {
+    "list": "c2"
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://api.dropboxapi.com/2/files/list_folder/continue",
+      "body": "{\"cursor\":\"c2\"}"
+     },
+     {
+      "status": 200,
+      "body": "{\"entries\":[{\".tag\":\"file\",\"name\":\".markio-tmp-Tea.md\",\"path_lower\":\"/笔记/.markio-tmp-tea.md\",\"path_display\":\"/笔记/.markio-tmp-Tea.md\",\"rev\":\"r2\",\"content_hash\":\"h2\",\"size\":6}],\"cursor\":\"c3\",\"has_more\":false}"
+     }
+    ]
+   ],
+   "out": {
+    "files": {
+     "茶.md": {
+      "rev": "r1",
+      "hash": "h1"
+     }
+    },
+    "cursor": "c3"
+   },
+   "then": [
+    {
+     "after": 60,
+     "do": {
+      "list": "c3"
+     },
+     "exchanges": [
+      [
+       {
+        "method": "POST",
+        "url": "https://api.dropboxapi.com/2/files/list_folder/continue",
+        "body": "{\"cursor\":\"c3\"}"
+       },
+       {
+        "status": 200,
+        "body": "{\"entries\":[],\"cursor\":\"c4\",\"has_more\":false}"
+       }
+      ]
+     ],
+     "out": {
+      "files": {
+       "茶.md": {
+        "rev": "r1",
+        "hash": "h1"
+       }
+      },
+      "cursor": "c4"
+     }
+    }
+   ]
+  },
+  {
+   "name": "一片一片传：开头就带第一片，最后一片连着名字和版本一起交",
+   "do": {
+    "create": "录音.m4a",
+    "size": 800000,
+    "slice": 327680
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://content.dropboxapi.com/2/files/upload_session/start",
+      "headers": {
+       "dropbox-api-arg": "{\"close\":false}",
+       "content-type": "application/octet-stream"
+      },
+      "part": [
+       0,
+       327680
+      ]
+     },
+     {
+      "status": 200,
+      "body": "{\"session_id\":\"s1\"}"
+     }
+    ],
+    [
+     {
+      "method": "POST",
+      "url": "https://content.dropboxapi.com/2/files/upload_session/append_v2",
+      "headers": {
+       "dropbox-api-arg": "{\"cursor\":{\"session_id\":\"s1\",\"offset\":327680},\"close\":false}",
+       "content-type": "application/octet-stream"
+      },
+      "part": [
+       327680,
+       655360
+      ]
+     },
+     {
+      "status": 200,
+      "body": "null"
+     }
+    ],
+    [
+     {
+      "method": "POST",
+      "url": "https://content.dropboxapi.com/2/files/upload_session/finish",
+      "headers": {
+       "dropbox-api-arg": "{\"cursor\":{\"session_id\":\"s1\",\"offset\":655360},\"commit\":{\"path\":\"/\\u7b14\\u8bb0/\\u5f55\\u97f3.m4a\",\"mode\":\"add\",\"autorename\":false,\"strict_conflict\":true,\"mute\":true}}",
+       "content-type": "application/octet-stream"
+      },
+      "part": [
+       655360,
+       800000
+      ]
+     },
+     {
+      "status": 200,
+      "body": "{\"name\":\"录音.m4a\",\"path_lower\":\"/笔记/录音.m4a\",\"path_display\":\"/笔记/录音.m4a\",\"rev\":\"r7\",\"content_hash\":\"h7\",\"size\":800000}"
+     }
+    ]
+   ],
+   "out": {
+    "rev": "r7",
+    "hash": "h7"
+   }
+  },
+  {
+   "name": "一片一片传：替换的，交的时候才核对那一版",
+   "do": {
+    "replace": "录音.m4a",
+    "over": {
+     "rev": "r1",
+     "hash": "h1"
+    },
+    "size": 800000,
+    "slice": 327680
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://content.dropboxapi.com/2/files/upload_session/start",
+      "headers": {
+       "dropbox-api-arg": "{\"close\":false}",
+       "content-type": "application/octet-stream"
+      },
+      "part": [
+       0,
+       327680
+      ]
+     },
+     {
+      "status": 200,
+      "body": "{\"session_id\":\"s1\"}"
+     }
+    ],
+    [
+     {
+      "method": "POST",
+      "url": "https://content.dropboxapi.com/2/files/upload_session/append_v2",
+      "headers": {
+       "dropbox-api-arg": "{\"cursor\":{\"session_id\":\"s1\",\"offset\":327680},\"close\":false}",
+       "content-type": "application/octet-stream"
+      },
+      "part": [
+       327680,
+       655360
+      ]
+     },
+     {
+      "status": 200,
+      "body": "null"
+     }
+    ],
+    [
+     {
+      "method": "POST",
+      "url": "https://content.dropboxapi.com/2/files/upload_session/finish",
+      "headers": {
+       "dropbox-api-arg": "{\"cursor\":{\"session_id\":\"s1\",\"offset\":655360},\"commit\":{\"path\":\"/\\u7b14\\u8bb0/\\u5f55\\u97f3.m4a\",\"mode\":{\".tag\":\"update\",\"update\":\"r1\"},\"autorename\":false,\"strict_conflict\":true,\"mute\":true}}",
+       "content-type": "application/octet-stream"
+      },
+      "part": [
+       655360,
+       800000
+      ]
+     },
+     {
+      "status": 409,
+      "body": "{\"error_summary\":\"path/conflict/file/..\",\"error\":{\".tag\":\"path\",\"path\":{\".tag\":\"conflict\",\"conflict\":{\".tag\":\"file\"}}}}"
+     }
+    ]
+   ],
+   "refused": true
+  },
+  {
+   "name": "一片一片传：那一片其实到了，照它说的地方接着",
+   "do": {
+    "create": "录音.m4a",
+    "size": 800000,
+    "slice": 327680
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://content.dropboxapi.com/2/files/upload_session/start",
+      "headers": {
+       "dropbox-api-arg": "{\"close\":false}",
+       "content-type": "application/octet-stream"
+      },
+      "part": [
+       0,
+       327680
+      ]
+     },
+     {
+      "status": 200,
+      "body": "{\"session_id\":\"s1\"}"
+     }
+    ],
+    [
+     {
+      "method": "POST",
+      "url": "https://content.dropboxapi.com/2/files/upload_session/append_v2",
+      "headers": {
+       "dropbox-api-arg": "{\"cursor\":{\"session_id\":\"s1\",\"offset\":327680},\"close\":false}",
+       "content-type": "application/octet-stream"
+      },
+      "part": [
+       327680,
+       655360
+      ]
+     },
+     {
+      "status": 409,
+      "body": "{\"error_summary\":\"incorrect_offset/..\",\"error\":{\".tag\":\"incorrect_offset\",\"correct_offset\":655360}}"
+     }
+    ],
+    [
+     {
+      "method": "POST",
+      "url": "https://content.dropboxapi.com/2/files/upload_session/finish",
+      "headers": {
+       "dropbox-api-arg": "{\"cursor\":{\"session_id\":\"s1\",\"offset\":655360},\"commit\":{\"path\":\"/\\u7b14\\u8bb0/\\u5f55\\u97f3.m4a\",\"mode\":\"add\",\"autorename\":false,\"strict_conflict\":true,\"mute\":true}}",
+       "content-type": "application/octet-stream"
+      },
+      "part": [
+       655360,
+       800000
+      ]
+     },
+     {
+      "status": 200,
+      "body": "{\"name\":\"录音.m4a\",\"path_lower\":\"/笔记/录音.m4a\",\"path_display\":\"/笔记/录音.m4a\",\"rev\":\"r7\",\"content_hash\":\"h7\",\"size\":800000}"
+     }
+    ]
+   ],
+   "out": {
+    "rev": "r7",
+    "hash": "h7"
+   }
+  },
+  {
+   "name": "一片一片传：中间一片断了，再传那一片，它说已经有了",
+   "do": {
+    "create": "录音.m4a",
+    "size": 800000,
+    "slice": 327680
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://content.dropboxapi.com/2/files/upload_session/start",
+      "headers": {
+       "dropbox-api-arg": "{\"close\":false}",
+       "content-type": "application/octet-stream"
+      },
+      "part": [
+       0,
+       327680
+      ]
+     },
+     {
+      "status": 200,
+      "body": "{\"session_id\":\"s1\"}"
+     }
+    ],
+    [
+     {
+      "method": "POST",
+      "url": "https://content.dropboxapi.com/2/files/upload_session/append_v2",
+      "headers": {
+       "dropbox-api-arg": "{\"cursor\":{\"session_id\":\"s1\",\"offset\":327680},\"close\":false}",
+       "content-type": "application/octet-stream"
+      },
+      "part": [
+       327680,
+       655360
+      ]
+     },
+     {
+      "lost": true
+     }
+    ],
+    [
+     {
+      "method": "POST",
+      "url": "https://content.dropboxapi.com/2/files/upload_session/append_v2",
+      "headers": {
+       "dropbox-api-arg": "{\"cursor\":{\"session_id\":\"s1\",\"offset\":327680},\"close\":false}",
+       "content-type": "application/octet-stream"
+      },
+      "part": [
+       327680,
+       655360
+      ]
+     },
+     {
+      "status": 409,
+      "body": "{\"error_summary\":\"incorrect_offset/..\",\"error\":{\".tag\":\"incorrect_offset\",\"correct_offset\":655360}}"
+     }
+    ],
+    [
+     {
+      "method": "POST",
+      "url": "https://content.dropboxapi.com/2/files/upload_session/finish",
+      "headers": {
+       "dropbox-api-arg": "{\"cursor\":{\"session_id\":\"s1\",\"offset\":655360},\"commit\":{\"path\":\"/\\u7b14\\u8bb0/\\u5f55\\u97f3.m4a\",\"mode\":\"add\",\"autorename\":false,\"strict_conflict\":true,\"mute\":true}}",
+       "content-type": "application/octet-stream"
+      },
+      "part": [
+       655360,
+       800000
+      ]
+     },
+     {
+      "status": 200,
+      "body": "{\"name\":\"录音.m4a\",\"path_lower\":\"/笔记/录音.m4a\",\"path_display\":\"/笔记/录音.m4a\",\"rev\":\"r7\",\"content_hash\":\"h7\",\"size\":800000}"
+     }
+    ]
+   ],
+   "out": {
+    "rev": "r7",
+    "hash": "h7"
+   }
+  },
+  {
+   "name": "一片一片传：中间一片服务器出错，再传那一片",
+   "do": {
+    "create": "录音.m4a",
+    "size": 800000,
+    "slice": 327680
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://content.dropboxapi.com/2/files/upload_session/start",
+      "headers": {
+       "dropbox-api-arg": "{\"close\":false}",
+       "content-type": "application/octet-stream"
+      },
+      "part": [
+       0,
+       327680
+      ]
+     },
+     {
+      "status": 200,
+      "body": "{\"session_id\":\"s1\"}"
+     }
+    ],
+    [
+     {
+      "method": "POST",
+      "url": "https://content.dropboxapi.com/2/files/upload_session/append_v2",
+      "headers": {
+       "dropbox-api-arg": "{\"cursor\":{\"session_id\":\"s1\",\"offset\":327680},\"close\":false}",
+       "content-type": "application/octet-stream"
+      },
+      "part": [
+       327680,
+       655360
+      ]
+     },
+     {
+      "status": 500,
+      "body": ""
+     }
+    ],
+    [
+     {
+      "method": "POST",
+      "url": "https://content.dropboxapi.com/2/files/upload_session/append_v2",
+      "headers": {
+       "dropbox-api-arg": "{\"cursor\":{\"session_id\":\"s1\",\"offset\":327680},\"close\":false}",
+       "content-type": "application/octet-stream"
+      },
+      "part": [
+       327680,
+       655360
+      ]
+     },
+     {
+      "status": 200,
+      "body": "null"
+     }
+    ],
+    [
+     {
+      "method": "POST",
+      "url": "https://content.dropboxapi.com/2/files/upload_session/finish",
+      "headers": {
+       "dropbox-api-arg": "{\"cursor\":{\"session_id\":\"s1\",\"offset\":655360},\"commit\":{\"path\":\"/\\u7b14\\u8bb0/\\u5f55\\u97f3.m4a\",\"mode\":\"add\",\"autorename\":false,\"strict_conflict\":true,\"mute\":true}}",
+       "content-type": "application/octet-stream"
+      },
+      "part": [
+       655360,
+       800000
+      ]
+     },
+     {
+      "status": 200,
+      "body": "{\"name\":\"录音.m4a\",\"path_lower\":\"/笔记/录音.m4a\",\"path_display\":\"/笔记/录音.m4a\",\"rev\":\"r7\",\"content_hash\":\"h7\",\"size\":800000}"
+     }
+    ]
+   ],
+   "out": {
+    "rev": "r7",
+    "hash": "h7"
+   }
+  },
+  {
+   "name": "一片一片传：传到一半让歇，歇够了接着同一场传",
+   "do": {
+    "create": "录音.m4a",
+    "size": 800000,
+    "slice": 327680
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://content.dropboxapi.com/2/files/upload_session/start",
+      "headers": {
+       "dropbox-api-arg": "{\"close\":false}",
+       "content-type": "application/octet-stream"
+      },
+      "part": [
+       0,
+       327680
+      ]
+     },
+     {
+      "status": 200,
+      "body": "{\"session_id\":\"s1\"}"
+     }
+    ],
+    [
+     {
+      "method": "POST",
+      "url": "https://content.dropboxapi.com/2/files/upload_session/append_v2",
+      "headers": {
+       "dropbox-api-arg": "{\"cursor\":{\"session_id\":\"s1\",\"offset\":327680},\"close\":false}",
+       "content-type": "application/octet-stream"
+      },
+      "part": [
+       327680,
+       655360
+      ]
+     },
+     {
+      "status": 429,
+      "headers": {
+       "retry-after": "7"
+      },
+      "body": ""
+     }
+    ]
+   ],
+   "error": "slow",
+   "wait": 7,
+   "then": [
+    {
+     "after": 8,
+     "do": {
+      "create": "录音.m4a",
+      "size": 800000,
+      "slice": 327680
+     },
+     "exchanges": [
+      [
+       {
+        "method": "POST",
+        "url": "https://content.dropboxapi.com/2/files/upload_session/append_v2",
+        "headers": {
+         "dropbox-api-arg": "{\"cursor\":{\"session_id\":\"s1\",\"offset\":327680},\"close\":false}",
+         "content-type": "application/octet-stream"
+        },
+        "part": [
+         327680,
+         655360
+        ]
+       },
+       {
+        "status": 200,
+        "body": "null"
+       }
+      ],
+      [
+       {
+        "method": "POST",
+        "url": "https://content.dropboxapi.com/2/files/upload_session/finish",
+        "headers": {
+         "dropbox-api-arg": "{\"cursor\":{\"session_id\":\"s1\",\"offset\":655360},\"commit\":{\"path\":\"/\\u7b14\\u8bb0/\\u5f55\\u97f3.m4a\",\"mode\":\"add\",\"autorename\":false,\"strict_conflict\":true,\"mute\":true}}",
+         "content-type": "application/octet-stream"
+        },
+        "part": [
+         655360,
+         800000
+        ]
+       },
+       {
+        "status": 200,
+        "body": "{\"name\":\"录音.m4a\",\"path_lower\":\"/笔记/录音.m4a\",\"path_display\":\"/笔记/录音.m4a\",\"rev\":\"r7\",\"content_hash\":\"h7\",\"size\":800000}"
+       }
+      ]
+     ],
+     "out": {
+      "rev": "r7",
+      "hash": "h7"
+     }
+    }
+   ]
+  },
+  {
+   "name": "一片一片传：会话没有了，这一次不算，下次从头来",
+   "do": {
+    "create": "录音.m4a",
+    "size": 800000,
+    "slice": 327680
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://content.dropboxapi.com/2/files/upload_session/start",
+      "headers": {
+       "dropbox-api-arg": "{\"close\":false}",
+       "content-type": "application/octet-stream"
+      },
+      "part": [
+       0,
+       327680
+      ]
+     },
+     {
+      "status": 200,
+      "body": "{\"session_id\":\"s1\"}"
+     }
+    ],
+    [
+     {
+      "method": "POST",
+      "url": "https://content.dropboxapi.com/2/files/upload_session/append_v2",
+      "headers": {
+       "dropbox-api-arg": "{\"cursor\":{\"session_id\":\"s1\",\"offset\":327680},\"close\":false}",
+       "content-type": "application/octet-stream"
+      },
+      "part": [
+       327680,
+       655360
+      ]
+     },
+     {
+      "status": 409,
+      "body": "{\"error_summary\":\"not_found/..\",\"error\":{\".tag\":\"not_found\"}}"
+     }
+    ]
+   ],
+   "error": "badServer",
+   "then": [
+    {
+     "after": 0,
+     "do": {
+      "create": "录音.m4a",
+      "size": 800000,
+      "slice": 327680
+     },
+     "exchanges": [
+      [
+       {
+        "method": "POST",
+        "url": "https://content.dropboxapi.com/2/files/upload_session/start",
+        "headers": {
+         "dropbox-api-arg": "{\"close\":false}",
+         "content-type": "application/octet-stream"
+        },
+        "part": [
+         0,
+         327680
+        ]
+       },
+       {
+        "status": 200,
+        "body": "{\"session_id\":\"s1\"}"
+       }
+      ],
+      [
+       {
+        "method": "POST",
+        "url": "https://content.dropboxapi.com/2/files/upload_session/append_v2",
+        "headers": {
+         "dropbox-api-arg": "{\"cursor\":{\"session_id\":\"s1\",\"offset\":327680},\"close\":false}",
+         "content-type": "application/octet-stream"
+        },
+        "part": [
+         327680,
+         655360
+        ]
+       },
+       {
+        "status": 200,
+        "body": "null"
+       }
+      ],
+      [
+       {
+        "method": "POST",
+        "url": "https://content.dropboxapi.com/2/files/upload_session/finish",
+        "headers": {
+         "dropbox-api-arg": "{\"cursor\":{\"session_id\":\"s1\",\"offset\":655360},\"commit\":{\"path\":\"/\\u7b14\\u8bb0/\\u5f55\\u97f3.m4a\",\"mode\":\"add\",\"autorename\":false,\"strict_conflict\":true,\"mute\":true}}",
+         "content-type": "application/octet-stream"
+        },
+        "part": [
+         655360,
+         800000
+        ]
+       },
+       {
+        "status": 200,
+        "body": "{\"name\":\"录音.m4a\",\"path_lower\":\"/笔记/录音.m4a\",\"path_display\":\"/笔记/录音.m4a\",\"rev\":\"r7\",\"content_hash\":\"h7\",\"size\":800000}"
+       }
+      ]
+     ],
+     "out": {
+      "rev": "r7",
+      "hash": "h7"
+     }
+    }
+   ]
+  },
+  {
+   "name": "一片一片传：最后一片它早就收下了，只是没交：再交一次，正文是空的",
+   "do": {
+    "create": "录音.m4a",
+    "size": 800000,
+    "slice": 327680
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://content.dropboxapi.com/2/files/upload_session/start",
+      "headers": {
+       "dropbox-api-arg": "{\"close\":false}",
+       "content-type": "application/octet-stream"
+      },
+      "part": [
+       0,
+       327680
+      ]
+     },
+     {
+      "status": 200,
+      "body": "{\"session_id\":\"s1\"}"
+     }
+    ],
+    [
+     {
+      "method": "POST",
+      "url": "https://content.dropboxapi.com/2/files/upload_session/append_v2",
+      "headers": {
+       "dropbox-api-arg": "{\"cursor\":{\"session_id\":\"s1\",\"offset\":327680},\"close\":false}",
+       "content-type": "application/octet-stream"
+      },
+      "part": [
+       327680,
+       655360
+      ]
+     },
+     {
+      "status": 200,
+      "body": "null"
+     }
+    ],
+    [
+     {
+      "method": "POST",
+      "url": "https://content.dropboxapi.com/2/files/upload_session/finish",
+      "headers": {
+       "dropbox-api-arg": "{\"cursor\":{\"session_id\":\"s1\",\"offset\":655360},\"commit\":{\"path\":\"/\\u7b14\\u8bb0/\\u5f55\\u97f3.m4a\",\"mode\":\"add\",\"autorename\":false,\"strict_conflict\":true,\"mute\":true}}",
+       "content-type": "application/octet-stream"
+      },
+      "part": [
+       655360,
+       800000
+      ]
+     },
+     {
+      "status": 409,
+      "body": "{\"error_summary\":\"lookup_failed/incorrect_offset/..\",\"error\":{\".tag\":\"lookup_failed\",\"lookup_failed\":{\".tag\":\"incorrect_offset\",\"correct_offset\":800000}}}"
+     }
+    ],
+    [
+     {
+      "method": "POST",
+      "url": "https://content.dropboxapi.com/2/files/upload_session/finish",
+      "headers": {
+       "dropbox-api-arg": "{\"cursor\":{\"session_id\":\"s1\",\"offset\":800000},\"commit\":{\"path\":\"/\\u7b14\\u8bb0/\\u5f55\\u97f3.m4a\",\"mode\":\"add\",\"autorename\":false,\"strict_conflict\":true,\"mute\":true}}",
+       "content-type": "application/octet-stream"
+      },
+      "part": [
+       800000,
+       800000
+      ]
+     },
+     {
+      "status": 200,
+      "body": "{\"name\":\"录音.m4a\",\"path_lower\":\"/笔记/录音.m4a\",\"path_display\":\"/笔记/录音.m4a\",\"rev\":\"r7\",\"content_hash\":\"h7\",\"size\":800000}"
+     }
+    ]
+   ],
+   "out": {
+    "rev": "r7",
+    "hash": "h7"
+   }
+  },
+  {
+   "name": "一片一片传：最后一片让歇，其实收下了：歇够了再交，从后面接",
+   "do": {
+    "create": "录音.m4a",
+    "size": 800000,
+    "slice": 327680
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://content.dropboxapi.com/2/files/upload_session/start",
+      "headers": {
+       "dropbox-api-arg": "{\"close\":false}",
+       "content-type": "application/octet-stream"
+      },
+      "part": [
+       0,
+       327680
+      ]
+     },
+     {
+      "status": 200,
+      "body": "{\"session_id\":\"s1\"}"
+     }
+    ],
+    [
+     {
+      "method": "POST",
+      "url": "https://content.dropboxapi.com/2/files/upload_session/append_v2",
+      "headers": {
+       "dropbox-api-arg": "{\"cursor\":{\"session_id\":\"s1\",\"offset\":327680},\"close\":false}",
+       "content-type": "application/octet-stream"
+      },
+      "part": [
+       327680,
+       655360
+      ]
+     },
+     {
+      "status": 200,
+      "body": "null"
+     }
+    ],
+    [
+     {
+      "method": "POST",
+      "url": "https://content.dropboxapi.com/2/files/upload_session/finish",
+      "headers": {
+       "dropbox-api-arg": "{\"cursor\":{\"session_id\":\"s1\",\"offset\":655360},\"commit\":{\"path\":\"/\\u7b14\\u8bb0/\\u5f55\\u97f3.m4a\",\"mode\":\"add\",\"autorename\":false,\"strict_conflict\":true,\"mute\":true}}",
+       "content-type": "application/octet-stream"
+      },
+      "part": [
+       655360,
+       800000
+      ]
+     },
+     {
+      "status": 429,
+      "headers": {
+       "retry-after": "7"
+      },
+      "body": ""
+     }
+    ]
+   ],
+   "error": "slow",
+   "wait": 7,
+   "then": [
+    {
+     "after": 8,
+     "do": {
+      "create": "录音.m4a",
+      "size": 800000,
+      "slice": 327680
+     },
+     "exchanges": [
+      [
+       {
+        "method": "POST",
+        "url": "https://content.dropboxapi.com/2/files/upload_session/finish",
+        "headers": {
+         "dropbox-api-arg": "{\"cursor\":{\"session_id\":\"s1\",\"offset\":655360},\"commit\":{\"path\":\"/\\u7b14\\u8bb0/\\u5f55\\u97f3.m4a\",\"mode\":\"add\",\"autorename\":false,\"strict_conflict\":true,\"mute\":true}}",
+         "content-type": "application/octet-stream"
+        },
+        "part": [
+         655360,
+         800000
+        ]
+       },
+       {
+        "status": 409,
+        "body": "{\"error_summary\":\"lookup_failed/incorrect_offset/..\",\"error\":{\".tag\":\"lookup_failed\",\"lookup_failed\":{\".tag\":\"incorrect_offset\",\"correct_offset\":800000}}}"
+       }
+      ],
+      [
+       {
+        "method": "POST",
+        "url": "https://content.dropboxapi.com/2/files/upload_session/finish",
+        "headers": {
+         "dropbox-api-arg": "{\"cursor\":{\"session_id\":\"s1\",\"offset\":800000},\"commit\":{\"path\":\"/\\u7b14\\u8bb0/\\u5f55\\u97f3.m4a\",\"mode\":\"add\",\"autorename\":false,\"strict_conflict\":true,\"mute\":true}}",
+         "content-type": "application/octet-stream"
+        },
+        "part": [
+         800000,
+         800000
+        ]
+       },
+       {
+        "status": 200,
+        "body": "{\"name\":\"录音.m4a\",\"path_lower\":\"/笔记/录音.m4a\",\"path_display\":\"/笔记/录音.m4a\",\"rev\":\"r7\",\"content_hash\":\"h7\",\"size\":800000}"
+       }
+      ]
+     ],
+     "out": {
+      "rev": "r7",
+      "hash": "h7"
+     }
+    }
+   ]
+  },
+  {
+   "name": "一片一片传：交的时候说会话没有了，这一次不算，下次从头来",
+   "do": {
+    "create": "录音.m4a",
+    "size": 800000,
+    "slice": 327680
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://content.dropboxapi.com/2/files/upload_session/start",
+      "headers": {
+       "dropbox-api-arg": "{\"close\":false}",
+       "content-type": "application/octet-stream"
+      },
+      "part": [
+       0,
+       327680
+      ]
+     },
+     {
+      "status": 200,
+      "body": "{\"session_id\":\"s1\"}"
+     }
+    ],
+    [
+     {
+      "method": "POST",
+      "url": "https://content.dropboxapi.com/2/files/upload_session/append_v2",
+      "headers": {
+       "dropbox-api-arg": "{\"cursor\":{\"session_id\":\"s1\",\"offset\":327680},\"close\":false}",
+       "content-type": "application/octet-stream"
+      },
+      "part": [
+       327680,
+       655360
+      ]
+     },
+     {
+      "status": 200,
+      "body": "null"
+     }
+    ],
+    [
+     {
+      "method": "POST",
+      "url": "https://content.dropboxapi.com/2/files/upload_session/finish",
+      "headers": {
+       "dropbox-api-arg": "{\"cursor\":{\"session_id\":\"s1\",\"offset\":655360},\"commit\":{\"path\":\"/\\u7b14\\u8bb0/\\u5f55\\u97f3.m4a\",\"mode\":\"add\",\"autorename\":false,\"strict_conflict\":true,\"mute\":true}}",
+       "content-type": "application/octet-stream"
+      },
+      "part": [
+       655360,
+       800000
+      ]
+     },
+     {
+      "status": 409,
+      "body": "{\"error_summary\":\"lookup_failed/not_found/..\",\"error\":{\".tag\":\"lookup_failed\",\"lookup_failed\":{\".tag\":\"not_found\"}}}"
+     }
+    ]
+   ],
+   "error": "badServer",
+   "then": [
+    {
+     "after": 0,
+     "do": {
+      "create": "录音.m4a",
+      "size": 800000,
+      "slice": 327680
+     },
+     "exchanges": [
+      [
+       {
+        "method": "POST",
+        "url": "https://content.dropboxapi.com/2/files/upload_session/start",
+        "headers": {
+         "dropbox-api-arg": "{\"close\":false}",
+         "content-type": "application/octet-stream"
+        },
+        "part": [
+         0,
+         327680
+        ]
+       },
+       {
+        "status": 200,
+        "body": "{\"session_id\":\"s1\"}"
+       }
+      ],
+      [
+       {
+        "method": "POST",
+        "url": "https://content.dropboxapi.com/2/files/upload_session/append_v2",
+        "headers": {
+         "dropbox-api-arg": "{\"cursor\":{\"session_id\":\"s1\",\"offset\":327680},\"close\":false}",
+         "content-type": "application/octet-stream"
+        },
+        "part": [
+         327680,
+         655360
+        ]
+       },
+       {
+        "status": 200,
+        "body": "null"
+       }
+      ],
+      [
+       {
+        "method": "POST",
+        "url": "https://content.dropboxapi.com/2/files/upload_session/finish",
+        "headers": {
+         "dropbox-api-arg": "{\"cursor\":{\"session_id\":\"s1\",\"offset\":655360},\"commit\":{\"path\":\"/\\u7b14\\u8bb0/\\u5f55\\u97f3.m4a\",\"mode\":\"add\",\"autorename\":false,\"strict_conflict\":true,\"mute\":true}}",
+         "content-type": "application/octet-stream"
+        },
+        "part": [
+         655360,
+         800000
+        ]
+       },
+       {
+        "status": 200,
+        "body": "{\"name\":\"录音.m4a\",\"path_lower\":\"/笔记/录音.m4a\",\"path_display\":\"/笔记/录音.m4a\",\"rev\":\"r7\",\"content_hash\":\"h7\",\"size\":800000}"
+       }
+      ]
+     ],
+     "out": {
+      "rev": "r7",
+      "hash": "h7"
+     }
+    }
+   ]
+  },
+  {
+   "name": "一片一片传：歇着的时候内容又改了，长短一样，那一场也不能接着用",
+   "do": {
+    "create": "录音.m4a",
+    "size": 800000,
+    "slice": 327680
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://content.dropboxapi.com/2/files/upload_session/start",
+      "headers": {
+       "dropbox-api-arg": "{\"close\":false}",
+       "content-type": "application/octet-stream"
+      },
+      "part": [
+       0,
+       327680
+      ]
+     },
+     {
+      "status": 200,
+      "body": "{\"session_id\":\"s1\"}"
+     }
+    ],
+    [
+     {
+      "method": "POST",
+      "url": "https://content.dropboxapi.com/2/files/upload_session/append_v2",
+      "headers": {
+       "dropbox-api-arg": "{\"cursor\":{\"session_id\":\"s1\",\"offset\":327680},\"close\":false}",
+       "content-type": "application/octet-stream"
+      },
+      "part": [
+       327680,
+       655360
+      ]
+     },
+     {
+      "status": 429,
+      "headers": {
+       "retry-after": "7"
+      },
+      "body": ""
+     }
+    ]
+   ],
+   "error": "slow",
+   "wait": 7,
+   "then": [
+    {
+     "after": 8,
+     "do": {
+      "create": "录音.m4a",
+      "size": 800000,
+      "slice": 327680,
+      "seed": 1
+     },
+     "exchanges": [
+      [
+       {
+        "method": "POST",
+        "url": "https://content.dropboxapi.com/2/files/upload_session/start",
+        "headers": {
+         "dropbox-api-arg": "{\"close\":false}",
+         "content-type": "application/octet-stream"
+        },
+        "part": [
+         0,
+         327680
+        ]
+       },
+       {
+        "status": 200,
+        "body": "{\"session_id\":\"s2\"}"
+       }
+      ],
+      [
+       {
+        "method": "POST",
+        "url": "https://content.dropboxapi.com/2/files/upload_session/append_v2",
+        "headers": {
+         "dropbox-api-arg": "{\"cursor\":{\"session_id\":\"s2\",\"offset\":327680},\"close\":false}",
+         "content-type": "application/octet-stream"
+        },
+        "part": [
+         327680,
+         655360
+        ]
+       },
+       {
+        "status": 200,
+        "body": "null"
+       }
+      ],
+      [
+       {
+        "method": "POST",
+        "url": "https://content.dropboxapi.com/2/files/upload_session/finish",
+        "headers": {
+         "dropbox-api-arg": "{\"cursor\":{\"session_id\":\"s2\",\"offset\":655360},\"commit\":{\"path\":\"/\\u7b14\\u8bb0/\\u5f55\\u97f3.m4a\",\"mode\":\"add\",\"autorename\":false,\"strict_conflict\":true,\"mute\":true}}",
+         "content-type": "application/octet-stream"
+        },
+        "part": [
+         655360,
+         800000
+        ]
+       },
+       {
+        "status": 200,
+        "body": "{\"name\":\"录音.m4a\",\"path_lower\":\"/笔记/录音.m4a\",\"path_display\":\"/笔记/录音.m4a\",\"rev\":\"r7\",\"content_hash\":\"h7\",\"size\":800000}"
+       }
+      ]
+     ],
+     "out": {
+      "rev": "r7",
+      "hash": "h7"
+     }
+    }
+   ]
+  },
+  {
+   "name": "令牌过期：换新的再问一次；没给新的续期令牌，原来的接着留着",
+   "do": {
+    "read": "茶.md",
+    "over": {
+     "rev": "r1",
+     "hash": "h1"
+    }
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://content.dropboxapi.com/2/files/download",
+      "headers": {
+       "dropbox-api-arg": "{\"path\":\"/\\u7b14\\u8bb0/\\u8336.md\"}"
+      }
+     },
+     {
+      "status": 401,
+      "body": "{\"error_summary\":\"expired_access_token/..\",\"error\":{\".tag\":\"expired_access_token\"}}"
+     }
+    ],
+    [
+     {
+      "method": "POST",
+      "url": "https://api.dropboxapi.com/oauth2/token",
+      "headers": {
+       "authorization": null
+      },
+      "body": "client_id=APP&grant_type=refresh_token&refresh_token=R1"
+     },
+     {
+      "status": 200,
+      "body": "{\"access_token\":\"T2\",\"token_type\":\"bearer\",\"expires_in\":14400}"
+     }
+    ],
+    [
+     {
+      "method": "POST",
+      "url": "https://content.dropboxapi.com/2/files/download",
+      "headers": {
+       "dropbox-api-arg": "{\"path\":\"/\\u7b14\\u8bb0/\\u8336.md\"}",
+       "authorization": "Bearer T2"
+      }
+     },
+     {
+      "status": 200,
+      "headers": {
+       "dropbox-api-result": "{\"name\":\"\\u8336.md\",\"path_lower\":\"/\\u7b14\\u8bb0/\\u8336.md\",\"path_display\":\"/\\u7b14\\u8bb0/\\u8336.md\",\"rev\":\"r1\",\"content_hash\":\"h1\",\"size\":6}"
+      },
+      "body": "春茶"
+     }
+    ]
+   ],
+   "out": {
+    "text": "春茶"
+   },
+   "stored": {
+    "access": "T2",
+    "refresh": "R1"
+   }
+  },
+  {
+   "name": "令牌过期又换不成：请人重新登录",
+   "do": {
+    "read": "茶.md",
+    "over": {
+     "rev": "r1",
+     "hash": "h1"
+    }
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://content.dropboxapi.com/2/files/download",
+      "headers": {
+       "dropbox-api-arg": "{\"path\":\"/\\u7b14\\u8bb0/\\u8336.md\"}"
+      }
+     },
+     {
+      "status": 401,
+      "body": "{\"error_summary\":\"expired_access_token/..\",\"error\":{\".tag\":\"expired_access_token\"}}"
+     }
+    ],
+    [
+     {
+      "method": "POST",
+      "url": "https://api.dropboxapi.com/oauth2/token",
+      "headers": {
+       "authorization": null
+      },
+      "body": "client_id=APP&grant_type=refresh_token&refresh_token=R1"
+     },
+     {
+      "status": 400,
+      "body": "{\"error\":\"invalid_grant\",\"error_description\":\"refresh token is invalid or revoked\"}"
+     }
+    ]
+   ],
+   "error": "badCredentials",
+   "stored": {
+    "access": "T1",
+    "refresh": "R1"
+   }
+  },
+  {
+   "name": "只改大小写：挪到旁边以后挪不回来，旧名字已经没了，不能说成对面什么都没动",
+   "do": {
+    "move": "tea.md",
+    "to": "Tea.md",
+    "over": {
+     "rev": "r1",
+     "hash": "h1"
+    }
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://api.dropboxapi.com/2/files/move_v2",
+      "body": "{\"from_path\":\"/笔记/tea.md\",\"to_path\":\"/笔记/.markio-case-Tea.md\",\"autorename\":false,\"allow_ownership_transfer\":false}"
+     },
+     {
+      "status": 200,
+      "body": "{\"metadata\":{\".tag\":\"file\",\"name\":\".markio-case-Tea.md\",\"path_lower\":\"/笔记/.markio-case-tea.md\",\"path_display\":\"/笔记/.markio-case-Tea.md\",\"rev\":\"r2\",\"content_hash\":\"h1\",\"size\":6}}"
+     }
+    ],
+    [
+     {
+      "method": "POST",
+      "url": "https://api.dropboxapi.com/2/files/move_v2",
+      "body": "{\"from_path\":\"/笔记/.markio-case-Tea.md\",\"to_path\":\"/笔记/Tea.md\",\"autorename\":false,\"allow_ownership_transfer\":false}"
+     },
+     {
+      "status": 409,
+      "body": "{\"error_summary\":\"to/conflict/file/..\",\"error\":{\".tag\":\"to\",\"to\":{\".tag\":\"conflict\",\"conflict\":{\".tag\":\"file\"}}}}"
+     }
+    ]
+   ],
+   "error": "moved",
+   "gone": true
+  },
+  {
+   "name": "挂着等：变了",
+   "do": {
+    "listen": "c2"
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://notify.dropboxapi.com/2/files/list_folder/longpoll",
+      "headers": {
+       "authorization": null
+      },
+      "body": "{\"cursor\":\"c2\",\"timeout\":60}"
+     },
+     {
+      "status": 200,
+      "body": "{\"changes\":true}"
+     }
+    ]
+   ],
+   "out": {
+    "changes": true,
+    "backoff": 0
+   }
+  },
+  {
+   "name": "挂着等：到点了没变，还说了要歇",
+   "do": {
+    "listen": "c2"
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://notify.dropboxapi.com/2/files/list_folder/longpoll",
+      "headers": {
+       "authorization": null
+      },
+      "body": "{\"cursor\":\"c2\",\"timeout\":60}"
+     },
+     {
+      "status": 200,
+      "body": "{\"changes\":false,\"backoff\":60}"
+     }
+    ]
+   ],
+   "out": {
+    "changes": false,
+    "backoff": 60
+   }
+  },
+  {
+   "name": "挂着等：标记作废了，去问一次就会从头列",
+   "do": {
+    "listen": "c2"
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://notify.dropboxapi.com/2/files/list_folder/longpoll",
+      "headers": {
+       "authorization": null
+      },
+      "body": "{\"cursor\":\"c2\",\"timeout\":60}"
+     },
+     {
+      "status": 409,
+      "body": "{\"error_summary\":\"reset/..\",\"error\":{\".tag\":\"reset\"}}"
+     }
+    ]
+   ],
+   "out": {
+    "changes": true,
+    "backoff": 0
+   }
+  },
+  {
+   "name": "挂着等：没说变没变，不当真",
+   "do": {
+    "listen": "c2"
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://notify.dropboxapi.com/2/files/list_folder/longpoll",
+      "headers": {
+       "authorization": null
+      },
+      "body": "{\"cursor\":\"c2\",\"timeout\":60}"
+     },
+     {
+      "status": 200,
+      "headers": {
+       "content-type": "text/html"
+      },
+      "body": "<html><body>请登录</body></html>"
+     }
+    ]
+   ],
+   "error": "badServer"
+  },
+  {
+   "name": "挂着等：让歇，整处都歇",
+   "do": {
+    "listen": "c2"
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://notify.dropboxapi.com/2/files/list_folder/longpoll",
+      "headers": {
+       "authorization": null
+      },
+      "body": "{\"cursor\":\"c2\",\"timeout\":60}"
+     },
+     {
+      "status": 429,
+      "headers": {
+       "retry-after": "30"
+      },
+      "body": ""
+     }
+    ]
+   ],
+   "error": "slow",
+   "wait": 30
   }
  ]
 }

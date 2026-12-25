@@ -59,8 +59,16 @@ internal sealed class Caller(string name, string service, Key key, ITransport tr
 {
     private readonly Breather breather = new(name);
 
-    /// <summary>带着令牌问。让转到别处去取的跟过去，不带令牌。</summary>
-    public async Task<HttpReply> Ask(HttpAsk ask, CancellationToken cancel)
+    /// <summary>单位的盘在哪一台 SharePoint 上。问不出来的是空的。只有 OneDrive 有。</summary>
+    public Func<CancellationToken, Task<string?>>? Home { get; init; }
+
+    /// <summary>那一家的 SharePoint 都叫这个结尾。</summary>
+    public string Family { get; init; } = "";
+
+    /// <summary>带着令牌问。</summary>
+    public Task<HttpReply> Ask(HttpAsk ask, CancellationToken cancel) => Ask(ask, isFollowing: true, cancel);
+
+    private async Task<HttpReply> Ask(HttpAsk ask, bool isFollowing, CancellationToken cancel)
     {
         breather.Check();
         // 人自己填的密码也不行：那是给别的服务器的。
@@ -71,17 +79,66 @@ internal sealed class Caller(string name, string service, Key key, ITransport tr
         if (reply.Status == 401 && await key.Again(secret, cancel) is { } fresh) reply = await Go(fresh);
         return reply.Status == 401 ? throw key.Rejected() : Heard(reply);
 
-        Task<HttpReply> Go(string secret) => new Server(new Uri(ask.Url.GetLeftPart(UriPartial.Authority)), transport, one =>
-            one with { Headers = new Dictionary<string, string>(one.Headers, StringComparer.OrdinalIgnoreCase) { ["Authorization"] = $"Bearer {secret}" } }).Send(ask, cancel);
+        Task<HttpReply> Go(string secret) => !isFollowing ? transport.Send(Signed(ask, secret), cancel)
+            : new Server(new Uri(ask.Url.GetLeftPart(UriPartial.Authority)), transport, one => Signed(one, secret)).Send(ask, cancel);
     }
 
-    /// <summary>不带令牌的：上传的地址本身就是凭据，带了反而不认。</summary>
+    private static HttpAsk Signed(HttpAsk ask, string? secret) => secret is null ? ask
+        : ask with { Headers = new Dictionary<string, string>(ask.Headers, StringComparer.OrdinalIgnoreCase) { ["Authorization"] = $"Bearer {secret}" } };
+
+    /// <summary>取内容：有的直接给，有的转到接口自己的地址（照带令牌），有的转到自己就是凭据的地址，单位的转到那台 SharePoint。</summary>
+    public async Task<HttpReply> Fetch(HttpAsk ask, CancellationToken cancel)
+    {
+        ask = ask with { Headers = new Dictionary<string, string>(ask.Headers, StringComparer.OrdinalIgnoreCase) { ["Accept-Encoding"] = "identity" } };
+        for (var turn = 0; turn < 6; turn++)
+        {
+            var isOurs = IsOurs(ask.Url);
+            var reply = isOurs ? await Ask(ask, isFollowing: false, cancel) : await Bare(ask, cancel);
+            // 转到别处去取的，那里不认，和这边的账号没有关系：不能叫人重新登录，也不用换令牌。
+            if (reply.Status == 401 && !isOurs) throw Refused.No(TroubleCode.BadServer, $"{ask.Url.Host} 不让取，下次再试");
+            if (reply.Status is not (301 or 302 or 303 or 307 or 308) || reply.Header("Location") is not { } to) return reply;
+            var next = to.Contains("://", StringComparison.Ordinal) ? Percent.Exact(to) : Uri.TryCreate(ask.Url, to, out var near) ? near : null;
+            ask = ask with { Url = next ?? throw Json.Broken() };
+        }
+        throw new Trouble(TroubleCode.BadServer, "服务器让来回转个不停");
+    }
+
+    /// <summary>
+    /// 不带令牌的：上传、下载的地址本身就是凭据，带了反而不认。单位的盘以后不给这种地址，要带那台 SharePoint 自己的令牌：它说不认了，又真是这个账号的盘在的那一台，才去换一张。
+    /// 接口的令牌、那一张令牌，都绝不送给别的主机。
+    /// </summary>
     public async Task<HttpReply> Bare(HttpAsk ask, CancellationToken cancel)
     {
         breather.Check();
-        if (ask.Url.Scheme != "https") throw new Trouble(TroubleCode.BadServer, $"{name} 给的地址不加密，没有传过去");
-        return Heard(await transport.Send(ask, cancel));
+        if (ask.Url.Scheme != "https") throw new Trouble(TroubleCode.BadServer, $"{name} 给的地址不加密，没有跟过去");
+        // 说过一次要带的，以后直接带。地址里写着 tempauth 的，还是它自己算数。
+        var isKnown = IsSite(ask.Url) && ask.Url.Host.Equals(key.Host, StringComparison.OrdinalIgnoreCase) && !ask.Url.Query.Contains("tempauth=", StringComparison.OrdinalIgnoreCase);
+        var secret = isKnown ? await key.For(key.Host!, null, cancel) : null;
+        var reply = await transport.Send(Signed(ask, secret), cancel);
+        if (reply.Status == 401 && await IsHome(ask.Url, cancel))
+        {
+            // 刚换来的那一张，两次都不认：是权限不够，再换多少张也一样。一篇换一次的话，几千篇就把登录的服务器问烦了。
+            if (secret is not null && secret == spurned) throw Tokens.Barred();
+            if (await key.For(ask.Url.Host.ToLowerInvariant(), secret, cancel) is not { } fresh) return Heard(reply);
+            reply = await transport.Send(Signed(ask, fresh), cancel);
+            spurned = reply.Status == 401 ? fresh : null;
+        }
+        else if (secret is not null && reply.Status != 401) spurned = null;
+        return Heard(reply);
     }
+
+    /// <summary>刚换来，头一次用就被退回来的那一张。</summary>
+    private volatile string? spurned;
+
+    /// <summary>样子像那一家的 SharePoint。</summary>
+    private bool IsSite(Uri url) => Family.Length > 0 && url.Scheme == "https" && url.IsDefaultPort && url.UserInfo.Length == 0 && url.Host.Length > Family.Length && url.Host.EndsWith(Family, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>问到过的，不用再问。</summary>
+    private string? home;
+
+    /// <summary>就是这个账号的盘在的那一台。光看名字像不行：别的单位的也是这个结尾。</summary>
+    private async Task<bool> IsHome(Uri url, CancellationToken cancel) =>
+        IsSite(url) && Home is not null && url.Host.Equals(home ??= await Home(cancel), StringComparison.OrdinalIgnoreCase);
 
     public bool IsOurs(Uri url) => url.Scheme == "https" && url.IsDefaultPort && hosts.Contains(url.Host, StringComparer.OrdinalIgnoreCase);
 

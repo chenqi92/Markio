@@ -32,6 +32,24 @@ public class CloudNameTests : CloudBench
         Assert.Contains("400", OneDriveNames.Problem(deep, "很长的位置"));
     }
 
+    /// <summary>forms 只有盘的最外面不让用。那里已经有这一夹的，是它自己收过的，往里放不拦。</summary>
+    [GitFact]
+    public async Task 最外面不能叫的名字()
+    {
+        var server = Cloud(isOne: true);
+        var whole = new Origin.OneDrive("").Remote(server.Secret, server)!;
+        Assert.Equal(TroubleCode.InvalidName, (await Assert.ThrowsAsync<Trouble>(() => ((IBrowsing)whole).MakeFolder("Forms", default))).Code);
+        Assert.Equal(TroubleCode.InvalidName, whole.Objection("forms/茶.md", 6)?.Code);
+        Assert.DoesNotContain(server.Requests, ask => ask.Method == "POST");
+        Assert.Equal("Forms", (await ((IBrowsing)server.Over(server)).MakeFolder("Forms", default)).Name);
+        using var ledger = new Ledger(Scratch().File("同步.sqlite"));
+        ledger.SetThings([new Thing("F", null, "", Thing.Sort.Folder), new Thing("S", "F", "Forms", Thing.Sort.Folder)], [], "上次的");
+        var there = new Origin.OneDrive("F").Remote("", server)!;
+        there.Use(ledger, isWriting: true);
+        Assert.Null(there.Objection("Forms/茶.md", 6));
+        Assert.Null(there.Objection("forms/深/茶.md", 6));
+    }
+
     /// <summary>不收的说出来，一个请求都不发；别的照传。改成了不收的名字，对面原来那份留着，改回来才跟着动。</summary>
     [GitTheory, Clouds]
     public async Task 不收的名字说出来别的照传(bool isOne)
@@ -170,7 +188,7 @@ public class CloudNameTests : CloudBench
         server.Plan = ask => FakeCloud.IsMove(ask) && ++moves > 1 || moves > 1 ? new Fault.Lost() : null;
         await one.TrySync();
         server.Plan = null;
-        Assert.Equal([".markio-tmp-Tea.md"], server.Leftovers);
+        Assert.Equal([".markio-case-Tea.md"], server.Leftovers);
         Assert.Equal(["tea.md"], (await two.Sync()).Untouched.Select(it => it.Path.ToLowerInvariant()));
         Assert.Equal(2, two.Disk.All().Count);
         await Fine(two);

@@ -120,11 +120,11 @@ public class CloudTests(ITestOutputHelper output) : CloudBench
         Assert.Equal(6, server.All.Count);
     }
 
-    /// <summary>对面给一整夹改了名、挪了地方：里面的一个都不会说，照样跟得上，一篇都不删、不重新取。</summary>
-    [GitTheory, InlineData(false), InlineData(true)]
-    public async Task 对面给一夹改名里面的跟着走(bool isDeep)
+    /// <summary>对面给一整夹改了名、挪了地方：OneDrive 里面的一个都不会说，Dropbox 说成旧的都没了、新的都来了。照样跟得上，一篇都不删。</summary>
+    [GitTheory, CloudsAnd(false, true)]
+    public async Task 对面给一夹改名里面的跟着走(bool isOne, bool isDeep)
     {
-        var server = Cloud(isOne: true);
+        var server = Cloud(isOne);
         var one = Device(server);
         for (var at = 0; at < 8; at++) one.Put($"旧/里面/{at}.md", Handy.Lines(at * 10, at * 10 + 6));
         one.Put("别的.md", "不动的\n");

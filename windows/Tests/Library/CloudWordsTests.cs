@@ -76,7 +76,7 @@ public class CloudWordsTests : CloudBench
     [GitFact]
     public async Task 只有标记变了又有要传的也记最新的()
     {
-        var server = Own(new FakeCloud(isOne: true) { IsWork = true, IsMute = true });
+        var server = Own(new FakeCloud(isOne: true, isWork: true, isMute: true));
         var one = Device(server);
         const string start = "开头\n第二段\n结尾\n";
         for (var at = 0; at < 5; at++) server.Put(Handy.Lines(at * 10, at * 10 + 6), $"{at}.md");
@@ -477,12 +477,12 @@ public class CloudWordsTests : CloudBench
 
     // 别的程序留下的草稿
 
-    /// <summary>别的程序写到一半留下的草稿也叫那个开头，后面是一串编号：不是改名改到一半，别替它换成看得见的文件。</summary>
-    [GitTheory, InlineData("N"), InlineData("D")]
-    public async Task 留下的草稿不当成改名改到一半(string format)
+    /// <summary>别的程序写到一半留下的草稿，后面像不像名字都不是改名改到一半，别替它换成看得见的文件。</summary>
+    [GitTheory, InlineData("0f1e2d3c4b5a69788796a5b4c3d2e1f0"), InlineData("茶.md")]
+    public async Task 留下的草稿不当成改名改到一半(string name)
     {
         var (server, one, two) = await Five(isOne: false);
-        server.Put("半篇草稿", ".markio-tmp-" + Guid.NewGuid().ToString(format));
+        server.Put("半篇草稿", ".markio-tmp-" + name);
         server.ForgetRequests();
         for (var turn = 0; turn < 3; turn++) foreach (var device in (Rig[])[one, two]) await Fine(device);
         Assert.Equal((5, 5, 5), (server.All.Count, one.Disk.All().Count, two.Disk.All().Count));

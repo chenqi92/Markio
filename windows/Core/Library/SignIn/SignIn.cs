@@ -98,12 +98,15 @@ internal sealed class SignIn(ITransport transport)
     }
 
     /// <summary>拿续期令牌换一套新的。</summary>
-    public async Task<Grant> Renew(Grant old, CancellationToken cancel)
+    /// <param name="host">只要这一台 SharePoint 的。空的是换接口用的。</param>
+    public async Task<Grant> Renew(Grant old, CancellationToken cancel, string? host = null)
     {
         var inside = old.Inside;
         if (Services.Find(inside.Service) is not { } service || inside.Refresh is not { } refresh) throw Tokens.Expired();
-        var body = await Ask(service.Token, Tokens.Refresh(inside.App, refresh, service.Id is "onedrive" or "onedrive-cn" ? service.Scope : null), cancel);
-        return Tokens.Read(body, Now().ToUnixTimeSeconds(), service, inside.App, old);
+        var scope = host is not null ? Tokens.Site(host) : service.Id is "onedrive" or "onedrive-cn" ? service.Scope : null;
+        var body = await Ask(service.Token, Tokens.Refresh(inside.App, refresh, scope), cancel);
+        var now = Now().ToUnixTimeSeconds();
+        return host is null ? Tokens.Read(body, now, service, inside.App, old) : Tokens.Site(body, now, host, old);
     }
 
     private async Task<byte[]> Ask(string address, string form, CancellationToken cancel)

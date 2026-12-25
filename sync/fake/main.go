@@ -13,7 +13,10 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -45,7 +48,26 @@ type room struct {
 	mu     sync.Mutex
 	faults []*Fault
 	asked  []string
+	leaks  []string
 	serve  http.Handler
+	// 接下来几次问变了什么，都当成还没听说。
+	late func(times int)
+}
+
+// leak 记一笔令牌送错了地方的。只记送到哪里，不记令牌。
+func (r *room) leak(what string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.leaks = append(r.leaks, what)
+}
+
+// take 拿走攒下的一串。
+func (r *room) take(list *[]string) []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := append([]string{}, *list...)
+	*list = nil
+	return out
 }
 
 func (r *room) fault(q *http.Request) *Fault {
@@ -122,34 +144,124 @@ type house struct {
 	base  string
 }
 
-func (h *house) make(kind, format string) (string, error) {
+// manner 是要一处新的时候说好的脾气，写在地址的问号后面。
+type manner struct {
+	kind, format string
+	// 列目录一页给几个。within 是列一夹的时候给几个：没说的照真的来，两百个。
+	page, within int
+	// 单位的盘：增量里不给 cTag。mute 是列一夹的时候也不给。
+	work, mute bool
+	// 单位的上传地址要带这个主机的令牌，空的是地址自己就是凭据。
+	host string
+	// 取内容时怎么给：空的转到自带凭据的地址，direct 直接给，graph 转到接口自己的地址，host 转到 host 那里。
+	content string
+	// 换令牌：rotate 是用过的续期令牌当场作废，refuse 是不给 host 的令牌。
+	rotate, refuse bool
+	// Dropbox 几个一起写的，后来的拦下来。
+	busy bool
+	// longpoll 最多真的等这么久，零是照它要的等。
+	poll time.Duration
+}
+
+// belongs 是每一家认识的开关。
+var belongs = map[string]string{
+	"git":      "format",
+	"onedrive": "page work mute host content rotate refuse",
+	"dropbox":  "page busy poll",
+}
+
+// read 看懂开关。写错名字、写错值、写了别家的都不收：悄悄当成没开，测的就不是想测的那一样。
+func read(q url.Values) (m manner, err error) {
+	m.page, m.within = 5, 200
+	own, ok := belongs[q.Get("kind")]
+	if !ok {
+		return m, fmt.Errorf("没有这一家：%q", q.Get("kind"))
+	}
+	for key, values := range q {
+		if key != "kind" && !slices.Contains(strings.Fields(own), key) || len(values) != 1 {
+			return m, fmt.Errorf("%s 没有这个开关，或者写了两遍：%q", q.Get("kind"), key)
+		}
+		v, on := values[0], false
+		switch key {
+		case "page", "poll":
+			n, bad := strconv.Atoi(v)
+			if bad != nil || n < 1 {
+				return m, fmt.Errorf("%s 要是正整数：%q", key, v)
+			}
+			if key == "page" {
+				m.page, m.within = n, min(n, 200)
+			} else {
+				m.poll = time.Duration(n) * time.Millisecond
+			}
+			continue
+		case "work", "mute", "rotate", "refuse", "busy":
+			if v != "1" && v != "0" {
+				return m, fmt.Errorf("%s 只有 1 和 0：%q", key, v)
+			}
+			on = v == "1"
+		}
+		switch key {
+		case "kind":
+			m.kind = v
+		case "format":
+			m.format = v
+		case "host":
+			m.host = v
+		case "content":
+			m.content = v
+		case "work":
+			m.work = on
+		case "mute":
+			m.mute = on
+		case "rotate":
+			m.rotate = on
+		case "refuse":
+			m.refuse = on
+		case "busy":
+			m.busy = on
+		}
+	}
+	if !slices.Contains([]string{"", "direct", "graph", "host"}, m.content) || m.content == "host" && m.host == "" {
+		return m, fmt.Errorf("content 只有 direct、graph、host，host 还要说是哪个主机：%q", m.content)
+	}
+	return m, nil
+}
+
+func (h *house) make(m manner) (string, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	name := fmt.Sprintf("%s%d", kind, len(h.rooms)+1)
+	name := fmt.Sprintf("%s%d", m.kind, len(h.rooms)+1)
 	base := h.base + "/" + name
-	var serve http.Handler
-	switch kind {
+	r := &room{}
+	switch m.kind {
 	case "git":
-		g, err := newGit(h.root, name, format)
+		g, err := newGit(h.root, name, m.format)
 		if err != nil {
 			return "", err
 		}
-		serve = g
+		r.serve = g
 	case "onedrive":
-		serve = newOneDrive(base)
+		d := newOneDrive(base, m, r.leak)
+		r.serve, r.late = d, d.late
 	case "dropbox":
-		serve = newDropbox()
+		b := newDropbox(m, r.leak)
+		r.serve, r.late = b, b.late
 	default:
-		return "", fmt.Errorf("没有这一家：%q", kind)
+		return "", fmt.Errorf("没有这一家：%q", m.kind)
 	}
-	h.rooms[name] = &room{serve: http.StripPrefix("/"+name, serve)}
+	r.serve = http.StripPrefix("/"+name, r.serve)
+	h.rooms[name] = r
 	return name, nil
 }
 
 func (h *house) ServeHTTP(w http.ResponseWriter, q *http.Request) {
 	name, rest, _ := strings.Cut(strings.TrimPrefix(q.URL.Path, "/"), "/")
 	if name == "new" && q.Method == http.MethodPost {
-		made, err := h.make(q.URL.Query().Get("kind"), q.URL.Query().Get("format"))
+		m, err := read(q.URL.Query())
+		made := ""
+		if err == nil {
+			made, err = h.make(m)
+		}
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
@@ -165,7 +277,9 @@ func (h *house) ServeHTTP(w http.ResponseWriter, q *http.Request) {
 		http.NotFound(w, q)
 	case rest == "fault" && q.Method == http.MethodPost:
 		var f Fault
-		if err := json.NewDecoder(q.Body).Decode(&f); err != nil {
+		in := json.NewDecoder(q.Body)
+		in.DisallowUnknownFields()
+		if err := in.Decode(&f); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
@@ -174,11 +288,15 @@ func (h *house) ServeHTTP(w http.ResponseWriter, q *http.Request) {
 		r.mu.Unlock()
 	case rest == "asked":
 		// 问过些什么，问完就清掉。
-		r.mu.Lock()
-		asked := r.asked
-		r.asked = nil
-		r.mu.Unlock()
-		tell(w, http.StatusOK, append([]string{}, asked...))
+		tell(w, http.StatusOK, r.take(&r.asked))
+	case rest == "lag" && q.Method == http.MethodPost && r.late != nil:
+		times, err := strconv.Atoi(q.URL.Query().Get("times"))
+		if err != nil {
+			times = 1
+		}
+		r.late(times)
+	case rest == "leaks":
+		tell(w, http.StatusOK, r.take(&r.leaks))
 	default:
 		r.ServeHTTP(w, q)
 	}

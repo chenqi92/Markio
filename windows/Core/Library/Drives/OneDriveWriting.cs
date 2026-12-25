@@ -6,6 +6,9 @@ internal sealed partial class OneDrive
     /// <summary>一次传这么多。要是 320 KiB 的整数倍，还要小于 60 MiB。</summary>
     internal const int Slice = 32 * 320 * 1024;
 
+    /// <summary>现在用的一片多大。只有测试会改小。</summary>
+    internal int Piece { get; set; } = Slice;
+
     /// <summary>一片断了接着传，最多断这么多次。</summary>
     private const int Patience = 5;
 
@@ -19,7 +22,7 @@ internal sealed partial class OneDrive
 
     /// <summary>已经在对面的，名字就是它收过的。</summary>
     public Trouble? Objection(string path, long size) => atlas.Find(path) is not null ? null
-        : OneDriveNames.Problem(path, origin.Path) is { } problem ? new Trouble(TroubleCode.InvalidName, problem)
+        : OneDriveNames.Problem(path, origin.Path, atlas.FolderAt(path.Split('/')[0]) is not null) is { } problem ? new Trouble(TroubleCode.InvalidName, problem)
         // 有的名字它会建到别处去，还说建好了。再传一次，别处就再多一个。
         : strayed.ContainsKey(path) ? new Trouble(TroubleCode.BadServer, $"{Name} 把“{Paths.Name(path)}”存到了别处，换个名字再传") : null;
 
@@ -71,7 +74,7 @@ internal sealed partial class OneDrive
         var folder = await Enter(Paths.Folder(path), cancel);
         if (!isSure && await Get(Item(folder, name), doing, cancel) is not null) throw Refused.Changed();
         HttpReply? reply;
-        if (data.Length <= Slice)
+        if (data.Length <= Piece)
         {
             // 不写明的话，已经有的会被直接盖掉。
             reply = await caller.Ask(new HttpAsk("PUT", Url($"{Item(folder, name)}:/content{Keep}"), HttpAsk.Table(("Content-Type", "application/octet-stream")), data), cancel);
@@ -146,7 +149,7 @@ internal sealed partial class OneDrive
     private Task<HttpReply> Send(Uri url, byte[] part, int at, int all, CancellationToken cancel) =>
         caller.Bare(new HttpAsk("PUT", url, HttpAsk.Table(("Content-Range", $"bytes {at}-{at + part.Length - 1}/{all}"), ("Content-Type", "application/octet-stream")), part), cancel);
 
-    /// <summary>一片一片按顺序传，不带令牌。最后那一片的回音丢了，成没成都有可能。</summary>
+    /// <summary>一片一片按顺序传，不带接口的令牌。最后那一片的回音丢了，成没成都有可能。</summary>
     /// <param name="at">从哪里传起。</param>
     private async Task<HttpReply> Upload(Uri url, byte[] data, string path, string? over, int at, string doing, CancellationToken cancel)
     {
@@ -155,7 +158,7 @@ internal sealed partial class OneDrive
         {
             while (true)
             {
-                var size = Math.Min(Slice, data.Length - at);
+                var size = Math.Min(Piece, data.Length - at);
                 var isLast = at + size == data.Length;
                 HttpReply? reply = null;
                 Trouble? why = null;
@@ -192,7 +195,7 @@ internal sealed partial class OneDrive
                 return reply.IsDone && reply.Status == 202 ? throw Json.Broken() : reply;
             }
         }
-        catch (Trouble) when (data.Length > Slice && !isGone)
+        catch (Trouble) when (data.Length > Piece && !isGone)
         {
             halves[path] = new Half(url, Digest.Version(data), over);
             throw;
@@ -387,7 +390,7 @@ internal sealed partial class OneDrive
         var second = Read(Json.Read(put.Body));
         var isHeld = isLate && second.Tag != first.Tag && (await Open(first, first.Tag)).Status == 412;
         var stays = (await Ask("DELETE", Item(first.Id), null, first.Tag, cancel)).Status == 412;
-        var content = await caller.Ask(new HttpAsk("GET", Url($"{Item(first.Id)}/content"), HttpAsk.Table()), cancel);
+        var content = await caller.Fetch(new HttpAsk("GET", Url($"{Item(first.Id)}/content"), HttpAsk.Table()), cancel);
         var isWhole = content.IsDone && content.Body.AsSpan().SequenceEqual(two);
         // 换名字，新名字上有东西的换不成；空着的换得成。
         var other = await New("b.md");

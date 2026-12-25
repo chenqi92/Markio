@@ -184,7 +184,7 @@ internal sealed class FakeGit : IFakeServer, IDisposable
                 var end = Array.IndexOf(output, (byte)'\n', at);
                 var size = int.Parse(Encoding.ASCII.GetString(output, at, end - at).Split(' ')[2]);
                 var name = folder.Length == 0 ? path : path[(folder.Length + 1)..];
-                if (!Skipped.HidesPath(name) && !all.TryAdd(name, Encoding.UTF8.GetString(output, end + 1, size))) all[name] = "两个名字看起来一样";
+                if (!Skipped.HidesPath(name) && !all.TryAdd(name, output[(end + 1)..(end + 1 + size)].Exactly())) all[name] = "两个名字看起来一样";
                 at = end + 1 + size + 1;
             }
             last = (head, all);

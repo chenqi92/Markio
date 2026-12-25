@@ -39,7 +39,7 @@ internal sealed class Scratch : IDisposable
         if (!Directory.Exists(root)) return all;
         foreach (var item in new Folder(root).List().Items)
         {
-            if (!all.TryAdd(item.Path, Encoding.UTF8.GetString(System.IO.File.ReadAllBytes(Path.Combine(root, item.Path))))) all[item.Path] = "两个名字看起来一样";
+            if (!all.TryAdd(item.Path, System.IO.File.ReadAllBytes(Path.Combine(root, item.Path)).Exactly())) all[item.Path] = "两个名字看起来一样";
         }
         return all;
     }
@@ -92,12 +92,30 @@ internal static class Handy
 
     public static string Text(this byte[] data) => Encoding.UTF8.GetString(data);
 
+    private static readonly UTF8Encoding Strict = new(false, throwOnInvalidBytes: true);
+
+    /// <summary>拿来比一样不一样的。不是文字的写成多大、什么散列：硬当成文字念，坏掉的和好的念出来一个样。</summary>
+    public static string Exactly(this byte[] data)
+    {
+        try
+        {
+            return Strict.GetString(data);
+        }
+        catch (DecoderFallbackException)
+        {
+            return $"{data.Length} 个字节，{Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(data))}";
+        }
+    }
+
     /// <summary>两份文件一样不一样，不一样的列出来。</summary>
     public static void Same(IReadOnlyDictionary<string, string> want, IReadOnlyDictionary<string, string> got)
     {
         var odd = want.Keys.Union(got.Keys, Paths.It).Where(path => want.GetValueOrDefault(path) != got.GetValueOrDefault(path))
-            .Select(path => $"{path}：要 {want.GetValueOrDefault(path) ?? "没有"}，是 {got.GetValueOrDefault(path) ?? "没有"}");
+            .Select(path => $"{path}：要 {Brief(want.GetValueOrDefault(path))}，是 {Brief(got.GetValueOrDefault(path))}");
         Assert.True(!odd.Any(), string.Join('\n', odd));
+
+        // 几十兆的不整个印出来。
+        static string Brief(string? text) => text is null ? "没有" : text.Length <= 4_000 ? text : $"{text[..40]}……（{text.Length} 个字，{Digest.Version(text.Bytes())}）";
     }
 
     /// <summary>等到成立为止，等太久就算错。</summary>

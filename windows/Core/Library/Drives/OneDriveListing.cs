@@ -15,8 +15,8 @@ internal sealed partial class OneDrive
     /// <summary>最多这么多，再多就是别的用处的盘，不是笔记。</summary>
     private const int Most = 200_000;
 
-    /// <summary>公司的盘不给 <c>cTag</c>，一趟里最多为它单独问这么多夹、这么多个。</summary>
-    private const int MostAsked = 200;
+    /// <summary>公司的盘不给 <c>cTag</c>，一趟里最多为它单独问这么多夹、这么多个。只有测试会改小。</summary>
+    internal int MostAsked { get; set; } = 200;
 
     public async Task<RemoteListing> List(CancellationToken cancel)
     {
@@ -209,8 +209,8 @@ internal sealed partial class OneDrive
                     tellsInside = inside.Count == 0 || inside.Exists(thing => thing.CTag is not null);
                     inside.ForEach(Note);
                 }
-                // 列一夹时不给的，只问看着没改、标记却长了的那几个：省得取一遍。
-                else if (tellsAlone)
+                // 列一夹时也不给的，再单独问看着没改、标记却长了的那几个：省得取一遍。
+                if ((isFew || !tellsInside) && tellsAlone)
                 {
                     foreach (var thing in folder.Where(thing => isFew || old.GetValueOrDefault(thing.Id) is { Hash: not null } before && before.Hash == thing.Hash && before.Size == thing.Size))
                     {

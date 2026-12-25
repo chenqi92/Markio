@@ -97,7 +97,7 @@ internal sealed partial class WebDav : IListening
             foreach (var path in said.Paths)
             {
                 // 来源只是库里的一夹：别处变了不用管，上面几层变了就全看。
-                if (below.Length > 0 && Paths.IsInside(below, path)) 
+                if (below.Length > 0 && Paths.IsInside(below, path))
                 {
                     Void();
                     isOurs = true;

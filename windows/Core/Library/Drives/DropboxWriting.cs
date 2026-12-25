@@ -8,6 +8,9 @@ internal sealed partial class Dropbox
     /// <summary>一次最多收 150 MB。再小一点就分片传，断了不用从头来。</summary>
     internal const int Slice = 8 << 20, Large = 32 << 20;
 
+    /// <summary>现在用的一片多大、多大才分片。只有测试会改小。</summary>
+    internal (int Piece, int Whole) Pieces { get; set; } = (Slice, Large);
+
     private const int Patience = 5;
 
     public Trouble? Objection(string path, long size) => atlas.Find(path) is null && Problem(path) is { } problem ? new Trouble(TroubleCode.InvalidName, problem) : null;
@@ -44,7 +47,7 @@ internal sealed partial class Dropbox
             var mode = old is null ? "\"add\"" : $"{{\".tag\":\"update\",\"update\":{Json.Quote(old.Tag!)}}}";
             // 内容一样也要报，不然看不出是撞上了；已经删了的也要报，不能悄悄放回去。
             var commit = $"{{\"path\":{Json.Quote(Full(path), isPlain: true)},\"mode\":{mode},\"autorename\":false,\"strict_conflict\":true,\"mute\":true}}";
-            var reply = data.Length <= Large ? await Carry("upload", commit, data, cancel) : await Upload(data, commit, path, doing, cancel);
+            var reply = data.Length <= Pieces.Whole ? await Carry("upload", commit, data, cancel) : await Upload(data, commit, path, doing, cancel);
             if (reply.Status != 200) throw Refusal(reply, doing);
             var thing = Read(Json.Read(reply.Body));
             if (!Paths.Same(thing.Name.ToLowerInvariant(), Paths.Name(path).ToLowerInvariant())) throw new Trouble(TroubleCode.BadServer, $"{doing}：{Name} 存成了别的名字");
@@ -79,7 +82,7 @@ internal sealed partial class Dropbox
         {
             while (true)
             {
-                var size = Math.Min(Slice, data.Length - at);
+                var size = Math.Min(Pieces.Piece, data.Length - at);
                 var isLast = session is not null && at + size == data.Length;
                 HttpReply reply;
                 try
@@ -98,7 +101,13 @@ internal sealed partial class Dropbox
                     await Caller.Pause(tries++, cancel);
                     continue;
                 }
-                if (isLast) return reply;
+                // 那一片其实到了，照它说的接着传。最后一片也会：上一趟收下了，没来得及交，剩下的是空的，还要再交一次。
+                if (session is not null && Correct(reply) is { } right && right > at && right <= data.Length && tries++ < Patience)
+                {
+                    at = right;
+                    continue;
+                }
+                if (isLast && !Tags(reply).Contains("lookup_failed")) return reply;
                 if (session is null)
                 {
                     if (reply.Status != 200) return reply;
@@ -109,12 +118,6 @@ internal sealed partial class Dropbox
                 if (reply.Status == 200)
                 {
                     at += size;
-                    continue;
-                }
-                // 那一片其实到了，照它说的接着传。
-                if (Correct(reply) is { } right && right > at && right < data.Length && tries++ < Patience)
-                {
-                    at = right;
                     continue;
                 }
                 // 会话没了、说不通的，整个重来。
@@ -171,7 +174,16 @@ internal sealed partial class Dropbox
         var aside = Paths.Join(Paths.Folder(from), Aside + Paths.Name(to));
         await Shift(from, aside, thing, traits.GuardsNewMove, cancel);
         if (atlas.Find(aside) is not { } parked) throw Json.Broken();
-        var now = await Shift(aside, to, parked, traits.GuardsNewMove, cancel);
+        RemoteVersion now;
+        try
+        {
+            now = await Shift(aside, to, parked, traits.GuardsNewMove, cancel);
+        }
+        catch (Refused no)
+        {
+            // 旧名字已经是我挪走的，不能说成“对面什么都没动”。
+            throw new Trouble(no.Trouble.Code, no.Trouble.Message);
+        }
         return now.Tag is not null && atlas.Find(to)?.Hash == thing.Hash ? now : RemoteVersion.Unknown;
     }
 

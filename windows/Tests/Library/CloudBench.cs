@@ -58,9 +58,7 @@ public abstract class CloudBench : Bench
     private protected static IRemote Paced(FakeCloud server, Func<long> clock, ITransport? over = null)
     {
         var remote = server.Over(over ?? server);
-        var caller = remote.GetType().GetField("caller", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(remote)!;
-        var field = caller.GetType().GetField("breather", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
-        field.SetValue(caller, new Breather(server.IsOne ? "OneDrive" : "Dropbox") { Clock = clock });
+        DriveCases.Pace(remote, clock);
         return remote;
     }
 

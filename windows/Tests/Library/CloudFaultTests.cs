@@ -160,7 +160,7 @@ public class CloudFaultTests : CloudBench
     public async Task 标记自己长了不当成别人改过(int how, int isMute)
     {
         // 公司的盘列目录时不给只跟内容的那个标记，单独问也不给的，只好拿会自己长的那个去核对。
-        var server = Own(new FakeCloud(isOne: true) { IsWork = true, IsMute = isMute == 1 });
+        var server = Own(new FakeCloud(isOne: true, isWork: true, isMute == 1));
         var (one, two) = (Device(server), Device(server, "手机"));
         for (var at = 0; at < 5; at++) server.Put(Handy.Lines(at * 10, at * 10 + 6), $"{at}.md");
         await Fine(one);
@@ -176,8 +176,8 @@ public class CloudFaultTests : CloudBench
             return null;
         };
         await Fine(one);
-        // 自己动的这一台，一个字都不用取回来看。怎么问都不给的，分不清是谁改的，只好看一眼。
-        Assert.InRange(Count(server, FakeCloud.IsRead), 0, isMute);
+        // 自己动的这一台，一个字都不用取回来看。列目录、列一夹都不给的，头一回分不清是谁改的，只好每篇看一眼。
+        Assert.InRange(Count(server, FakeCloud.IsRead), 0, isMute * 5);
         for (var turn = 0; turn < 2; turn++) foreach (var device in (Rig[])[one, two]) await Fine(device);
         // 另一台只取真的改过的那一篇。
         if (isMute == 0) Assert.Equal(how == 0 ? 1 : 0, Count(server, FakeCloud.IsRead));
@@ -185,13 +185,21 @@ public class CloudFaultTests : CloudBench
         Same(server, one, two);
         Assert.Equal(how == 1 ? 4 : 5, server.All.Count);
         Assert.DoesNotContain(server.All.Keys, path => path.Contains('（'));
+        // 单独问到过的，以后标记再怎么长都不用取。刚从对面取来的那一篇，还差问一次。
+        for (var turn = 0; turn < 2; turn++)
+        {
+            server.Bump();
+            server.ForgetRequests();
+            foreach (var device in (Rig[])[one, two]) await Fine(device);
+            Assert.InRange(Count(server, FakeCloud.IsRead), 0, turn == 0 ? isMute : 0);
+        }
     }
 
     /// <summary>公司的盘：标记长了、内容没变的，单独问一句就知道，不重新取；自己传的也不取回来。</summary>
     [GitFact]
     public async Task 公司的盘标记长了不重新取()
     {
-        var server = Own(new FakeCloud(isOne: true) { IsWork = true });
+        var server = Own(new FakeCloud(isOne: true, isWork: true));
         var one = Device(server);
         for (var at = 0; at < 5; at++) one.Put($"{at}.md", Handy.Lines(at * 10, at * 10 + 6));
         // 一直开着的。

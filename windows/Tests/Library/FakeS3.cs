@@ -66,7 +66,7 @@ internal sealed partial class FakeS3(FakeS3.Manner? given = null, string prefix 
             lock (gate)
             {
                 return new Dictionary<string, string>(stored.Where(one => one.Key.StartsWith(prefix + "/", StringComparison.Ordinal) && !Paths.Name(one.Key).StartsWith('.'))
-                    .Select(one => KeyValuePair.Create(one.Key[(prefix.Length + 1)..], one.Value.Data.Text())), Paths.It);
+                    .Select(one => KeyValuePair.Create(one.Key[(prefix.Length + 1)..], one.Value.Data.Exactly())), Paths.It);
             }
         }
     }

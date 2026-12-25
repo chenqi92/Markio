@@ -133,12 +133,11 @@ internal sealed partial class Dropbox
 
     // 只改大小写：先挪到旁边，再挪回来
 
-    /// <summary>挪到旁边的那一份叫这个开头，后面是它要换成的名字。</summary>
-    internal const string Aside = ".markio-tmp-";
+    /// <summary>挪到旁边的那一份叫这个开头，后面是它要换成的名字。几端一样，哪一台都认得出别人挪到一半的。</summary>
+    internal const string Aside = ".markio-case-";
 
-    /// <summary>要换成的名字。写到一半的草稿也是这个开头，后面是一串编号：那不是名字，换成看得见的，谁都会多出半篇来。</summary>
-    private static string? Aim(Thing thing) =>
-        thing.IsFile && thing.Name.StartsWith(Aside, StringComparison.Ordinal) && thing.Name[Aside.Length..] is { Length: > 0 } name && !Guid.TryParse(name, out _) ? name : null;
+    /// <summary>要换成的名字。写到一半的草稿是另一个开头，换成看得见的，谁都会多出半篇来。</summary>
+    private static string? Aim(Thing thing) => thing.IsFile && thing.Name.StartsWith(Aside, StringComparison.Ordinal) && thing.Name[Aside.Length..] is { Length: > 0 } name ? name : null;
 
     /// <summary>正挪到一半的。</summary>
     private List<(string Path, Thing Thing)> Halfway => atlas.All.FindAll(one => Aim(one.Thing) is not null);

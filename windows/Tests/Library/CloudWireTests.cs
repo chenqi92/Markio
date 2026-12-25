@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Text.Json.Nodes;
 using Xunit;
 
 namespace Markio.Tests.Library;
@@ -177,19 +176,17 @@ public class CloudWireTests : CloudBench
     public async Task 笔记本里面的也不碰()
     {
         var (server, one, _) = await Five(isOne: true);
+        server.MakeBook("本子");
         server.Put("分区", "本子/快速笔记.one");
         server.Put("更深的", "本子/分区/深.one");
-        // 笔记本自己不算文件夹。
-        var line = new Meddler(server, (ask, reply) => ask.Url.Host != "graph.microsoft.com" || !reply.Body.Text().Contains("本子") ? reply
-            : reply with { Body = System.Text.RegularExpressions.Regex.Replace(reply.Body.Text(), "\"folder\":\\{\\}(?=[^{}]*(\\{[^{}]*\\}[^{}]*)*\"name\":\"本子\")", "\"package\":{\"type\":\"oneNote\"}").Bytes() });
-        var report = await one.Sync(over: line);
+        var report = await one.Sync();
         Assert.Equal(["本子"], report.Untouched.Select(it => it.Path));
         Assert.Equal((5, false), (one.Disk.All().Count, Directory.Exists(one.Disk.File("本子"))));
         one.Disk.Put("本地的", "本子/快速笔记.one");
-        await one.Sync(over: line);
+        await one.Sync();
         File.Delete(one.Disk.File("本子/快速笔记.one"));
         server.ForgetRequests();
-        for (var turn = 0; turn < 2; turn++) await one.Sync(over: line);
+        for (var turn = 0; turn < 2; turn++) await one.Sync();
         Assert.Equal((0, 7), (Count(server, FakeCloud.IsRemoval), server.All.Count));
     }
 
@@ -267,7 +264,7 @@ public class CloudWireTests : CloudBench
     [GitFact]
     public async Task 一次只写一个()
     {
-        var server = Own(new FakeCloud(isOne: false) { IsLocking = true });
+        var server = Own(new FakeCloud(isOne: false, isBusy: true));
         var one = Device(server, width: 4);
         for (var at = 0; at < 24; at++) one.Put($"{at}.md", $"第 {at} 篇\n");
         await Fine(one);
@@ -294,41 +291,23 @@ public class CloudWireTests : CloudBench
         Assert.Empty(server.Requests);
     }
 
-    // 假的对面自己
+    // 接线
 
-    /// <summary>假的对面要和文档一样挑剔，不然 Core 里写错了也试不出来。</summary>
+    /// <summary>几台主机各接各的：令牌送错了地方记得下来，送错了主机是没有。照不照文档挑剔，假的那边自己有测试。</summary>
     [GitFact]
-    public async Task 假的对面照文档挑剔()
+    public async Task 送错了地方看得出来()
     {
         var (one, box) = (Cloud(isOne: true), Cloud(isOne: false));
-        const string graph = "https://graph.microsoft.com/v1.0/me/drive/items/";
-        Task<HttpReply> Ask(FakeCloud server, string method, string url, string body, params ReadOnlySpan<(string, string)> headers)
-        {
-            var table = HttpAsk.Table(headers);
-            table["Authorization"] = "Bearer T1";
-            return server.Send(new HttpAsk(method, Percent.Exact(url)!, table, body.Bytes()), default);
-        }
-        // 开会话没写明是替换的，最后回 409。
-        one.Put("旧的\n", "茶.md");
-        var opened = await Ask(one, "POST", $"{graph}{one.IdOf("茶.md")}/createUploadSession", "{}");
-        var url = JsonNode.Parse(opened.Body)!["uploadUrl"]!.GetValue<string>();
-        Assert.Equal(409, (await one.Send(new HttpAsk("PUT", Percent.Exact(url)!, HttpAsk.Table(("Content-Range", "bytes 0-5/6")), "新的".Bytes()), default)).Status);
-        Assert.Equal("旧的\n", one.All["茶.md"]);
-        // 不收的名字，建文件夹、改名都不收。
-        foreach (var name in (string[])["a:b", "CON", " 空", "~$x"])
-        {
-            Assert.Equal(400, (await Ask(one, "POST", $"{graph}{one.Folder}/children", $"{{\"name\":\"{name}\",\"folder\":{{}}}}")).Status);
-            Assert.Equal(400, (await Ask(one, "PATCH", graph + one.IdOf("茶.md"), $"{{\"name\":\"{name}\"}}")).Status);
-        }
-        // 写在头里的参数只能是 ASCII，分片的那几步也一样；不认识的字段、写错的类型不收。
-        const string files = "https://content.dropboxapi.com/2/files/", api = "https://api.dropboxapi.com/2/files/";
-        var started = await Ask(box, "POST", files + "upload_session/start", "一", ("Dropbox-API-Arg", "{\"close\":false}"), ("Content-Type", "application/octet-stream"));
-        var session = JsonNode.Parse(started.Body)!["session_id"]!.GetValue<string>();
-        Assert.Equal(400, (await Ask(box, "POST", files + "upload_session/finish", "二", ("Content-Type", "application/octet-stream"),
-            ("Dropbox-API-Arg", $"{{\"cursor\":{{\"session_id\":\"{session}\",\"offset\":3}},\"commit\":{{\"path\":\"/笔记/录音.m4a\",\"mode\":\"add\"}}}}"))).Status);
-        Assert.Equal(400, (await Ask(box, "POST", files + "upload", "一", ("Content-Type", "application/octet-stream"), ("Dropbox-API-Arg", "{\"path\":\"/a.md\",\"strictconflict\":true}"))).Status);
-        Assert.Equal(400, (await Ask(box, "POST", api + "list_folder", "{\"path\":\"/\"}", ("Content-Type", "application/json"))).Status);
-        Assert.Equal(400, (await Ask(box, "POST", api + "list_folder", "{\"path\":\"\"}", ("Content-Type", "text/plain"))).Status);
-        Assert.Equal(400, (await box.Send(new HttpAsk("POST", new Uri("https://notify.dropboxapi.com/2/files/list_folder/longpoll"), HttpAsk.Table(("Content-Type", "application/json")), "{\"timeout\":5}".Bytes()), default)).Status);
+        Task<HttpReply> Ask(FakeCloud server, string method, string url, string body, params ReadOnlySpan<(string, string)> headers) =>
+            server.Send(new HttpAsk(method, Percent.Exact(url)!, HttpAsk.Table([.. headers, ("Authorization", "Bearer T1")]), body.Bytes()), default);
+        Assert.Equal(401, (await Ask(one, "PUT", "https://up.example/up/s1", "新的")).Status);
+        Assert.Equal(401, (await Ask(one, "PUT", $"https://{FakeCloud.Host}/up/s1", "新的")).Status);
+        Assert.Equal(2, one.Wrong.Count);
+        (string, string)[] about = [("Content-Type", "application/octet-stream"), ("Dropbox-API-Arg", "{\"path\":\"/笔记/a.md\"}")];
+        Assert.Equal(404, (await Ask(box, "POST", "https://api.dropboxapi.com/2/files/upload", "一", about)).Status);
+        // 头里只能是 ASCII。
+        Assert.Equal(400, (await Ask(box, "POST", "https://content.dropboxapi.com/2/files/upload", "一", about)).Status);
+        Assert.Equal(401, (await Ask(box, "POST", "https://notify.dropboxapi.com/2/files/list_folder/longpoll", "{\"cursor\":\"x\"}", ("Content-Type", "application/json"))).Status);
+        Assert.Single(box.Wrong);
     }
 }

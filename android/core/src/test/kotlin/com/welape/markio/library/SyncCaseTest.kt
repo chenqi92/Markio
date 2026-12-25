@@ -45,8 +45,8 @@ class SyncCaseTest {
     /** 哪个文件归谁跑。 */
     private val runs = mapOf<String, () -> Unit>("git.json" to ::git, "ignore.json" to ::ignoring, "login.json" to ::login, "push.json" to ::push)
 
-    /** 步骤二才接的两家。写明在这里，不是悄悄漏掉的。 */
-    private val later = listOf("dropbox.json", "onedrive.json")
+    /** 步骤二才接的网盘用例。写明在这里，不是悄悄漏掉的。 */
+    private val later = listOf("dropbox.json", "names.json", "onedrive.json", "pause.json", "scenes.json", "sharepoint.json")
 
     /** 磁盘上多出来一个没有人跑的，这一条就不过。 */
     @Test fun 没有哪一份用例漏了() = assertEquals(File(sync, "cases").list()!!.sorted(), (runs.keys + later).sorted())

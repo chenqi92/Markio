@@ -61,7 +61,7 @@ internal sealed class FakeDav(FakeDav.Manner? given = null, Func<DateTimeOffset>
     {
         get
         {
-            lock (gate) return new Dictionary<string, string>(stored.Where(one => !Paths.Name(one.Key).StartsWith('.')).Select(one => KeyValuePair.Create(one.Key, one.Value.Data.Text())), Paths.It);
+            lock (gate) return new Dictionary<string, string>(stored.Where(one => !Paths.Name(one.Key).StartsWith('.')).Select(one => KeyValuePair.Create(one.Key, one.Value.Data.Exactly())), Paths.It);
         }
     }
 

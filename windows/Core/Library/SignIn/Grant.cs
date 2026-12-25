@@ -9,9 +9,17 @@ public sealed class Grant
     /// <summary>存进密钥库的样子。</summary>
     /// <param name="Until">到什么时候，1970 年以来的秒数。没说的是空的。</param>
     /// <param name="Account">是谁登录的，对面给的编号。没说的是空的。</param>
-    internal sealed record Shape(string Service, string App, string Access, string? Refresh = null, long? Until = null, string? Account = null)
+    /// <param name="Site">单位的盘传内容、取内容要另外带的那一张。用不着的是空的。</param>
+    internal sealed record Shape(string Service, string App, string Access, string? Refresh = null, long? Until = null, string? Account = null, Site? Site = null)
     {
         /// <summary>打印出来也看不见里面。</summary>
+        public override string ToString() => "令牌";
+    }
+
+    /// <summary>只给一台 SharePoint 用的令牌。接口不认它，别的主机一律不给。</summary>
+    /// <param name="Host">哪一台主机。有这一张，就是那里说过不带不行。</param>
+    internal sealed record Site(string Host, string Access, long? Until = null)
+    {
         public override string ToString() => "令牌";
     }
 

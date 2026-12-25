@@ -1,0 +1,764 @@
+{
+ "about": "一台设备接上假的对面（fake/），一步一步地来，看最后两边各剩什么。on 是哪几家都要走一遍，/new 的时候都带 page=2；onedrive-work 再带 work=1&mute=1，dropbox 再带 busy=1。设备照平常那样一次做几件。每一条开始时两边都是空的。一步只写一样：write 在本机写这几篇，remove 在本机删，move 在本机改名 [原来, 现在]；there 里面同样的三样是别人在对面动的，folder 是整夹：删、挪都行，package 是放一个 OneNote 笔记本（只有 OneDrive），here 是这时候对面要正好是这几篇；lag 是接下来几次问变了什么，对面都当成还没听说（POST /lag）；bump 是没有人动，eTag 自己长了（只有 OneDrive）；sync 是同步一趟，要一件都没落下；stuck 也是同步一趟，正好这几篇过不去，都说得出来，整处不停；reads 是上一趟同步取了几篇内容；here 是这时候本机要正好是这几篇。走完了两边都要正好是 out，一篇副本都没有。没有假的对面时写明跳过。",
+ "scenes": [
+  {
+   "name": "刚传上去就撤回来，对面的列表慢了半拍：撤掉的不能回来（茶.md）",
+   "on": [
+    "onedrive",
+    "onedrive-work",
+    "dropbox"
+   ],
+   "steps": [
+    {
+     "write": {
+      "茶.md": "开头\n第二段\n结尾\n"
+     }
+    },
+    {
+     "sync": true
+    },
+    {
+     "sync": true
+    },
+    {
+     "write": {
+      "茶.md": "开头\n第二段\n多写的\n结尾\n"
+     }
+    },
+    {
+     "sync": true
+    },
+    {
+     "write": {
+      "茶.md": "开头\n第二段\n结尾\n"
+     }
+    },
+    {
+     "lag": 1
+    },
+    {
+     "sync": true
+    },
+    {
+     "here": {
+      "茶.md": "开头\n第二段\n结尾\n"
+     }
+    },
+    {
+     "sync": true
+    },
+    {
+     "sync": true
+    }
+   ],
+   "out": {
+    "茶.md": "开头\n第二段\n结尾\n"
+   }
+  },
+  {
+   "name": "刚传上去就撤回来，对面的列表慢了半拍：撤掉的不能回来（图.bin）",
+   "on": [
+    "onedrive",
+    "onedrive-work",
+    "dropbox"
+   ],
+   "steps": [
+    {
+     "write": {
+      "图.bin": "开头\n第二段\n结尾\n"
+     }
+    },
+    {
+     "sync": true
+    },
+    {
+     "sync": true
+    },
+    {
+     "write": {
+      "图.bin": "开头\n第二段\n多写的\n结尾\n"
+     }
+    },
+    {
+     "sync": true
+    },
+    {
+     "write": {
+      "图.bin": "开头\n第二段\n结尾\n"
+     }
+    },
+    {
+     "lag": 1
+    },
+    {
+     "sync": true
+    },
+    {
+     "here": {
+      "图.bin": "开头\n第二段\n结尾\n"
+     }
+    },
+    {
+     "sync": true
+    },
+    {
+     "sync": true
+    }
+   ],
+   "out": {
+    "图.bin": "开头\n第二段\n结尾\n"
+   }
+  },
+  {
+   "name": "刚删掉，对面的列表慢了半拍：不能又取回来",
+   "on": [
+    "onedrive",
+    "onedrive-work",
+    "dropbox"
+   ],
+   "steps": [
+    {
+     "write": {
+      "茶.md": "开头\n第二段\n结尾\n",
+      "酒.md": "黄酒\n"
+     }
+    },
+    {
+     "sync": true
+    },
+    {
+     "sync": true
+    },
+    {
+     "remove": [
+      "茶.md"
+     ]
+    },
+    {
+     "lag": 2
+    },
+    {
+     "sync": true
+    },
+    {
+     "sync": true
+    },
+    {
+     "here": {
+      "酒.md": "黄酒\n"
+     }
+    },
+    {
+     "sync": true
+    }
+   ],
+   "out": {
+    "酒.md": "黄酒\n"
+   }
+  },
+  {
+   "name": "别人把一夹删了又建起来：早先在里面的跟着没，新的取下来",
+   "on": [
+    "onedrive",
+    "onedrive-work",
+    "dropbox"
+   ],
+   "steps": [
+    {
+     "write": {
+      "深/一.md": "一\n",
+      "深/二.md": "二\n",
+      "茶.md": "开头\n第二段\n结尾\n"
+     }
+    },
+    {
+     "sync": true
+    },
+    {
+     "sync": true
+    },
+    {
+     "there": {
+      "folder": {
+       "remove": "深"
+      }
+     }
+    },
+    {
+     "there": {
+      "write": {
+       "深/三.md": "三\n"
+      }
+     }
+    },
+    {
+     "sync": true
+    },
+    {
+     "sync": true
+    }
+   ],
+   "out": {
+    "深/三.md": "三\n",
+    "茶.md": "开头\n第二段\n结尾\n"
+   }
+  },
+  {
+   "name": "别人给一夹换了名字，本机里面还有没传的：跟着走，字都在，不重新取",
+   "on": [
+    "onedrive",
+    "onedrive-work",
+    "dropbox"
+   ],
+   "steps": [
+    {
+     "write": {
+      "旧/一.md": "开头\n第二段\n结尾\n",
+      "旧/二.md": "二\n"
+     }
+    },
+    {
+     "sync": true
+    },
+    {
+     "sync": true
+    },
+    {
+     "write": {
+      "旧/一.md": "开头\n第二段\n多写的\n结尾\n"
+     }
+    },
+    {
+     "there": {
+      "folder": {
+       "move": [
+        "旧",
+        "新"
+       ]
+      }
+     }
+    },
+    {
+     "sync": true
+    },
+    {
+     "sync": true
+    }
+   ],
+   "out": {
+    "新/一.md": "开头\n第二段\n多写的\n结尾\n",
+    "新/二.md": "二\n"
+   }
+  },
+  {
+   "name": "清空一篇再写回来",
+   "on": [
+    "onedrive",
+    "onedrive-work",
+    "dropbox"
+   ],
+   "steps": [
+    {
+     "write": {
+      "茶.md": "开头\n第二段\n结尾\n"
+     }
+    },
+    {
+     "sync": true
+    },
+    {
+     "write": {
+      "茶.md": ""
+     }
+    },
+    {
+     "sync": true
+    },
+    {
+     "sync": true
+    },
+    {
+     "write": {
+      "茶.md": "开头\n第二段\n结尾\n"
+     }
+    },
+    {
+     "sync": true
+    },
+    {
+     "sync": true
+    }
+   ],
+   "out": {
+    "茶.md": "开头\n第二段\n结尾\n"
+   }
+  },
+  {
+   "name": "没有人动，标记自己长了：一篇都不重新取",
+   "on": [
+    "onedrive"
+   ],
+   "steps": [
+    {
+     "write": {
+      "一.md": "一\n",
+      "二.md": "二\n",
+      "三.md": "三\n",
+      "四.md": "四\n"
+     }
+    },
+    {
+     "sync": true
+    },
+    {
+     "sync": true
+    },
+    {
+     "bump": true
+    },
+    {
+     "sync": true
+    },
+    {
+     "reads": 0
+    }
+   ],
+   "out": {
+    "一.md": "一\n",
+    "二.md": "二\n",
+    "三.md": "三\n",
+    "四.md": "四\n"
+   }
+  },
+  {
+   "name": "改名带着内容一起改：对面跟着，只剩一篇",
+   "on": [
+    "onedrive",
+    "onedrive-work",
+    "dropbox"
+   ],
+   "steps": [
+    {
+     "write": {
+      "茶.md": "开头\n第二段\n结尾\n",
+      "酒.md": "黄酒\n"
+     }
+    },
+    {
+     "sync": true
+    },
+    {
+     "sync": true
+    },
+    {
+     "move": [
+      "茶.md",
+      "读书/岩茶.md"
+     ]
+    },
+    {
+     "write": {
+      "读书/岩茶.md": "开头\n第二段\n多写的\n结尾\n"
+     }
+    },
+    {
+     "sync": true
+    },
+    {
+     "sync": true
+    }
+   ],
+   "out": {
+    "读书/岩茶.md": "开头\n第二段\n多写的\n结尾\n",
+    "酒.md": "黄酒\n"
+   }
+  },
+  {
+   "name": "别人把隔着 160 个字节的两行对调了：散列、大小都没变，也要取下来看",
+   "on": [
+    "onedrive",
+    "onedrive-work"
+   ],
+   "steps": [
+    {
+     "write": {
+      "茶.md": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\nccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\n"
+     }
+    },
+    {
+     "sync": true
+    },
+    {
+     "sync": true
+    },
+    {
+     "there": {
+      "write": {
+       "茶.md": "ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\nbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n"
+      }
+     }
+    },
+    {
+     "sync": true
+    },
+    {
+     "reads": 1
+    },
+    {
+     "here": {
+      "茶.md": "ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\nbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n"
+     }
+    },
+    {
+     "sync": true
+    }
+   ],
+   "out": {
+    "茶.md": "ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\nbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n"
+   }
+  },
+  {
+   "name": "别人删了一篇，又放了一篇新的，只是两行对调了：散列、大小都一样，也不是改名",
+   "on": [
+    "onedrive",
+    "onedrive-work"
+   ],
+   "steps": [
+    {
+     "write": {
+      "茶.md": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\nccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\n",
+      "0.md": "第 0 篇\n",
+      "1.md": "第 1 篇\n",
+      "2.md": "第 2 篇\n",
+      "3.md": "第 3 篇\n"
+     }
+    },
+    {
+     "sync": true
+    },
+    {
+     "sync": true
+    },
+    {
+     "there": {
+      "remove": [
+       "茶.md"
+      ]
+     }
+    },
+    {
+     "there": {
+      "write": {
+       "酒.md": "ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\nbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n"
+      }
+     }
+    },
+    {
+     "sync": true
+    },
+    {
+     "here": {
+      "酒.md": "ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\nbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n",
+      "0.md": "第 0 篇\n",
+      "1.md": "第 1 篇\n",
+      "2.md": "第 2 篇\n",
+      "3.md": "第 3 篇\n"
+     }
+    },
+    {
+     "sync": true
+    }
+   ],
+   "out": {
+    "酒.md": "ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\nbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n",
+    "0.md": "第 0 篇\n",
+    "1.md": "第 1 篇\n",
+    "2.md": "第 2 篇\n",
+    "3.md": "第 3 篇\n"
+   }
+  },
+  {
+   "name": "一趟里传好几篇、删好几篇、挪好几篇：都做完，不让它嫌写得太多",
+   "on": [
+    "onedrive",
+    "onedrive-work",
+    "dropbox"
+   ],
+   "steps": [
+    {
+     "write": {
+      "0.md": "第 0 篇\n",
+      "1.md": "第 1 篇\n",
+      "2.md": "第 2 篇\n",
+      "3.md": "第 3 篇\n",
+      "4.md": "第 4 篇\n",
+      "5.md": "第 5 篇\n",
+      "6.md": "第 6 篇\n",
+      "7.md": "第 7 篇\n",
+      "8.md": "第 8 篇\n",
+      "9.md": "第 9 篇\n",
+      "10.md": "第 10 篇\n",
+      "11.md": "第 11 篇\n"
+     }
+    },
+    {
+     "sync": true
+    },
+    {
+     "sync": true
+    },
+    {
+     "write": {
+      "0.md": "第 0 篇\n改过\n",
+      "1.md": "第 1 篇\n改过\n",
+      "2.md": "第 2 篇\n改过\n",
+      "3.md": "第 3 篇\n改过\n",
+      "新.md": "新的\n"
+     }
+    },
+    {
+     "remove": [
+      "8.md",
+      "9.md"
+     ]
+    },
+    {
+     "move": [
+      "4.md",
+      "挪走/4.md"
+     ]
+    },
+    {
+     "move": [
+      "5.md",
+      "挪走/5.md"
+     ]
+    },
+    {
+     "move": [
+      "6.md",
+      "挪走/6.md"
+     ]
+    },
+    {
+     "move": [
+      "7.md",
+      "挪走/7.md"
+     ]
+    },
+    {
+     "sync": true
+    },
+    {
+     "sync": true
+    }
+   ],
+   "out": {
+    "0.md": "第 0 篇\n改过\n",
+    "1.md": "第 1 篇\n改过\n",
+    "2.md": "第 2 篇\n改过\n",
+    "3.md": "第 3 篇\n改过\n",
+    "挪走/4.md": "第 4 篇\n",
+    "挪走/5.md": "第 5 篇\n",
+    "挪走/6.md": "第 6 篇\n",
+    "挪走/7.md": "第 7 篇\n",
+    "10.md": "第 10 篇\n",
+    "11.md": "第 11 篇\n",
+    "新.md": "新的\n"
+   }
+  },
+  {
+   "name": "两边都只改了大小写，这边还改了一行：照原来的合，不留副本，不写成两行",
+   "on": [
+    "onedrive",
+    "onedrive-work"
+   ],
+   "steps": [
+    {
+     "write": {
+      "tea.md": "开头\n第二段\n结尾\n"
+     }
+    },
+    {
+     "sync": true
+    },
+    {
+     "sync": true
+    },
+    {
+     "move": [
+      "tea.md",
+      "Tea.md"
+     ]
+    },
+    {
+     "there": {
+      "move": [
+       "tea.md",
+       "Tea.md"
+      ]
+     }
+    },
+    {
+     "write": {
+      "Tea.md": "开头\n第二段改过\n结尾\n"
+     }
+    },
+    {
+     "sync": true
+    },
+    {
+     "sync": true
+    }
+   ],
+   "out": {
+    "Tea.md": "开头\n第二段改过\n结尾\n"
+   }
+  },
+  {
+   "name": "两边都只改了大小写（对面要挪两次），这边还改了一行：照原来的合，不留副本，不写成两行",
+   "on": [
+    "dropbox"
+   ],
+   "steps": [
+    {
+     "write": {
+      "tea.md": "开头\n第二段\n结尾\n"
+     }
+    },
+    {
+     "sync": true
+    },
+    {
+     "sync": true
+    },
+    {
+     "move": [
+      "tea.md",
+      "Tea.md"
+     ]
+    },
+    {
+     "there": {
+      "move": [
+       "tea.md",
+       "x.md"
+      ]
+     }
+    },
+    {
+     "there": {
+      "move": [
+       "x.md",
+       "Tea.md"
+      ]
+     }
+    },
+    {
+     "write": {
+      "Tea.md": "开头\n第二段改过\n结尾\n"
+     }
+    },
+    {
+     "sync": true
+    },
+    {
+     "sync": true
+    }
+   ],
+   "out": {
+    "Tea.md": "开头\n第二段改过\n结尾\n"
+   }
+  },
+  {
+   "name": "挪进了 OneNote 笔记本：那里放不进去，对面原来那一份一直留着，挪出来接着同步",
+   "on": [
+    "onedrive",
+    "onedrive-work"
+   ],
+   "steps": [
+    {
+     "write": {
+      "茶.md": "开头\n第二段\n结尾\n",
+      "酒.md": "黄酒\n"
+     }
+    },
+    {
+     "sync": true
+    },
+    {
+     "sync": true
+    },
+    {
+     "there": {
+      "package": "本子"
+     }
+    },
+    {
+     "sync": true
+    },
+    {
+     "move": [
+      "茶.md",
+      "本子/茶.md"
+     ]
+    },
+    {
+     "stuck": [
+      "茶.md",
+      "本子/茶.md"
+     ]
+    },
+    {
+     "there": {
+      "here": {
+       "茶.md": "开头\n第二段\n结尾\n",
+       "酒.md": "黄酒\n"
+      }
+     }
+    },
+    {
+     "write": {
+      "本子/茶.md": "开头\n第二段\n多写的\n结尾\n"
+     }
+    },
+    {
+     "stuck": [
+      "茶.md",
+      "本子/茶.md"
+     ]
+    },
+    {
+     "there": {
+      "here": {
+       "茶.md": "开头\n第二段\n结尾\n",
+       "酒.md": "黄酒\n"
+      }
+     }
+    },
+    {
+     "here": {
+      "本子/茶.md": "开头\n第二段\n多写的\n结尾\n",
+      "酒.md": "黄酒\n"
+     }
+    },
+    {
+     "move": [
+      "本子/茶.md",
+      "茶.md"
+     ]
+    },
+    {
+     "sync": true
+    },
+    {
+     "sync": true
+    }
+   ],
+   "out": {
+    "茶.md": "开头\n第二段\n多写的\n结尾\n",
+    "酒.md": "黄酒\n"
+   }
+  }
+ ]
+}

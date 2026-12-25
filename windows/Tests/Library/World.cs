@@ -349,10 +349,10 @@ internal sealed partial class World : IDisposable
         }
     }
 
-    /// <summary>有人在网页上给一整夹改名、挪地方，里面有什么都跟着走。</summary>
+    /// <summary>有人在网页上给一整夹改名、挪地方，里面有什么都跟着走。Dropbox 会当成旧的都没了、新的都来了。</summary>
     private void Shuffle()
     {
-        if (server is not FakeCloud { IsOne: true } cloud || isMixed || !Percent(20)) return;
+        if (server is not FakeCloud cloud || isMixed || !Percent(20)) return;
         var folders = cloud.Folders.Where(path => !Skipped.HidesPath(path)).ToList();
         if (folders.Count == 0) return;
         var (from, to) = (folders[dice.Roll(0, folders.Count - 1)], new[] { "读书", "网络", "日记", "图", "归档", "归档/旧的" }[dice.Roll(0, 5)]);
@@ -510,7 +510,7 @@ internal sealed partial class World : IDisposable
             var back = dead.Intersect(there.Values.SelectMany(Tokens)).Order().ToList();
             if (IsClean && back.Count > 0) throw new InvalidOperationException($"删掉的又回来了 {string.Join('、', back)}");
         }
-        if (server is FakeCloud { Wrong: { IsEmpty: false } wrong }) throw new InvalidOperationException(string.Join('\n', wrong));
+        if (server is FakeCloud { Wrong: { Count: > 0 } wrong }) throw new InvalidOperationException(string.Join('\n', wrong));
     }
 
     public async Task Play(int days = 30)

@@ -220,6 +220,45 @@ public class CloudPlaceTests : LibraryBench
         Assert.Empty(seen);
     }
 
+    /// <summary>单位的盘不让写 SharePoint 了：只有这一处停下来，说清楚要做什么；另一处照常，哪儿都看不见令牌。</summary>
+    [GitFact]
+    public async Task 不让写了只有这一处停下来()
+    {
+        var (office, box) = (Own(new FakeCloud(isOne: true, isWork: true, more: $"host={FakeCloud.Host}")), Cloud(isOne: false));
+        office.Put("春茶\n", "单位.md");
+        box.Put("春茶\n", "自己.md");
+        var isBarred = false;
+        var secrets = new Secrets();
+        var library = Library(Scratch(), secrets, new Meddler(new Both(office, box), (ask, reply) => isBarred ? OfficeTests.Barred(ask, reply) : reply));
+        // 那台主机忽然不认手上的那一张了。
+        office.Plan = ask => isBarred && ask.Url.Host == FakeCloud.Host ? new Fault.Status(401) : null;
+        var (stuck, fine) = ((await library.AddRemote("单位", office.Origin, office.Secret)).Id, (await library.AddRemote("自己的", box.Origin, box.Secret)).Id);
+        foreach (var place in (PlaceId[])[stuck, fine]) await library.Refresh(place);
+        // 换来的那一张和新的续期令牌都存进了密钥库。
+        Assert.Contains(secrets.All.Values, secret => Grant.Of(secret)!.Inside is { Site.Host: FakeCloud.Host, Refresh: not "R1" });
+        isBarred = true;
+        var home = Scratch();
+        foreach (var path in (string[])["单位.md", "自己.md"]) await new Desk(library, stuck, home, home).Edit(path, "春茶一两\n");
+        var trouble = await Refuses(() => library.Refresh(stuck));
+        await library.Refresh(fine);
+        Assert.Equal((TroubleCode.BadCredentials, "这个单位账号要先允许 Markio 写 SharePoint"), (trouble.Code, trouble.Message));
+        var status = await library.Status(stuck);
+        Assert.Equal((trouble.Message, true, null), (status.Trouble, status.NeedsYou(), (await library.Status(fine)).Trouble));
+        Assert.Equal(("春茶\n", "春茶一两\n"), (office.All["单位.md"], box.All["自己.md"]));
+        Assert.DoesNotContain("Bearer", $"{trouble}");
+        Assert.Empty(office.Wrong);
+        // 同意了，点一下就接着传，字都在。
+        isBarred = false;
+        await library.Refresh(stuck);
+        Assert.Equal(("春茶一两\n", null), (office.All["单位.md"], (await library.Status(stuck)).Trouble));
+    }
+
+    /// <summary>照主机分给两处。</summary>
+    private sealed class Both(FakeCloud one, FakeCloud box) : ITransport
+    {
+        public Task<HttpReply> Send(HttpAsk ask, CancellationToken cancel) => (ask.Url.Host.EndsWith("dropboxapi.com", StringComparison.Ordinal) ? box : one).Send(ask, cancel);
+    }
+
     private sealed class Script(Func<HttpAsk, HttpReply> answer) : ITransport
     {
         public Task<HttpReply> Send(HttpAsk ask, CancellationToken cancel) => Task.FromResult(answer(ask));
@@ -250,7 +289,7 @@ public class CloudPlaceTests : LibraryBench
         var kit = await Connect(server);
         await kit.Library.SetReadOnly(kit.Place, true);
         server.Put("秋茶\n", "一.md");
-        if (!isOne) server.Put("挪到一半\n", ".markio-tmp-二.md");
+        if (!isOne) server.Put("挪到一半\n", ".markio-case-二.md");
         server.ForgetRequests();
         for (var turn = 0; turn < 3; turn++) await kit.Refresh();
         Assert.Equal("秋茶\n", (await kit.Library.Open(await kit.Desk.Id("一.md"))).Text);
@@ -312,11 +351,8 @@ public class CloudPlaceTests : LibraryBench
 
         async Task Stir(string text)
         {
-            server.Put(text, "一.md");
-            var waiting = server.Stirred;
-            server.Stirred = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            waiting.SetResult(true);
             await Task.Yield();
+            server.Put(text, "一.md");
         }
 
         await Stir("夏茶\n");

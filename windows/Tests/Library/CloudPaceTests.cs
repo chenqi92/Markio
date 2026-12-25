@@ -185,7 +185,7 @@ public class CloudPaceTests : CloudBench
     [GitTheory, InlineData(false, 5), InlineData(false, 120), InlineData(true, 5), InlineData(true, 30)]
     public async Task 公司的盘取下来的那台也不重新取(bool isMute, int count)
     {
-        var server = Own(new FakeCloud(isOne: true) { IsWork = true, IsMute = isMute });
+        var server = Own(new FakeCloud(isOne: true, isWork: true, isMute));
         var (one, two) = (Device(server), Device(server, "手机"));
         for (var at = 0; at < count; at++) server.Put(Handy.Lines(at * 10, at * 10 + 3), $"夹{at % 3}/{at}.md");
         using var ledger = two.Ledger();
@@ -215,7 +215,7 @@ public class CloudPaceTests : CloudBench
     [GitTheory, InlineData(403), InlineData(500)]
     public async Task 多问的问不成目录照样列(int status)
     {
-        var server = Own(new FakeCloud(isOne: true) { IsWork = true });
+        var server = Own(new FakeCloud(isOne: true, isWork: true));
         for (var at = 0; at < 8; at++) server.Put($"第 {at} 篇\n", at < 6 ? $"夹/{at}.md" : $"{at}.md");
         server.Plan = ask => ask.Method == "GET" && ask.Url.Host == "graph.microsoft.com" && ask.Url.AbsolutePath.Contains("/items/") && !ask.Url.AbsolutePath.EndsWith("/content", StringComparison.Ordinal) && ask.Url.AbsolutePath != $"/v1.0/me/drive/items/{server.Folder}"
             ? new Fault.Status(status) : null;

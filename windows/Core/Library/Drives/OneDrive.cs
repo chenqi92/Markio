@@ -28,7 +28,7 @@ internal sealed partial class OneDrive : IRemote, IBrowsing
         this.origin = origin;
         var host = origin.IsChina ? "microsoftgraph.chinacloudapi.cn" : "graph.microsoft.com";
         home = $"https://{host}/v1.0/me/drive";
-        caller = new Caller(Name, origin.IsChina ? Services.China.Id : "onedrive", key, transport, host);
+        caller = new Caller(Name, origin.IsChina ? Services.China.Id : "onedrive", key, transport, host) { Home = Home, Family = origin.IsChina ? ".sharepoint.cn" : ".sharepoint.com" };
         atlas = new Atlas(Own(origin.Id));
     }
 
@@ -76,6 +76,13 @@ internal sealed partial class OneDrive : IRemote, IBrowsing
         if (body is not null) headers["Content-Type"] = "application/json";
         if (tag is not null) headers["If-Match"] = tag;
         return caller.Ask(new HttpAsk(method, Url(rest), headers, body is null ? null : Encoding.UTF8.GetBytes(body)), cancel);
+    }
+
+    /// <summary>这个账号的盘在哪一台主机上。</summary>
+    private async Task<string?> Home(CancellationToken cancel)
+    {
+        var reply = await Ask("GET", "?$select=webUrl", null, null, cancel);
+        return reply.Status == 200 && Json.Maybe(reply.Body)?.Text("webUrl") is { } url && Percent.Exact(url) is { Scheme: "https" } at ? at.Host : null;
     }
 
     /// <summary>没做成的原因。</summary>
@@ -166,7 +173,7 @@ internal sealed partial class OneDrive : IRemote, IBrowsing
 
         async Task<(byte[] Data, bool IsPage)> Fetch()
         {
-            var reply = await caller.Ask(new HttpAsk("GET", Url($"{Item(thing.Id)}/content"), HttpAsk.Table()), cancel);
+            var reply = await caller.Fetch(new HttpAsk("GET", Url($"{Item(thing.Id)}/content"), HttpAsk.Table()), cancel);
             if (reply.Status == 404) throw Refused.Changed();
             if (reply.Status != 200) throw reply.IsDone ? Short() : Refusal(reply, doing);
             var isWeb = reply.Header("Content-Type")?.StartsWith("text/html", StringComparison.OrdinalIgnoreCase) == true && Paths.Extension(path).ToLowerInvariant() is not ("html" or "htm");
@@ -186,7 +193,7 @@ internal sealed partial class OneDrive : IRemote, IBrowsing
 
     public async Task<CloudFolder> MakeFolder(string name, CancellationToken cancel)
     {
-        if (name.Contains('/') || OneDriveNames.Problem(name) is not null) throw new Trouble(TroubleCode.InvalidName, OneDriveNames.Problem(name) ?? "名字里不能有 /");
+        if (name.Contains('/') || OneDriveNames.Problem(name, origin.Path) is not null) throw new Trouble(TroubleCode.InvalidName, OneDriveNames.Problem(name, origin.Path) ?? "名字里不能有 /");
         var reply = await Ask("POST", $"{Item(origin.Id.Length == 0 ? "root" : origin.Id)}/children", Folder(name), null, cancel);
         if (reply.Status == 404) throw Lost();
         if (reply.Status == 409) throw new Trouble(TroubleCode.Exists, $"已经有“{name}”了");
@@ -211,9 +218,12 @@ internal static class OneDriveNames
     private const int Longest = 400;
 
     /// <summary>不收的原因，收的是空的。</summary>
-    /// <param name="above">来源自己在盘里的位置，也算在长度里。</param>
-    public static string? Problem(string path, string above = "")
+    /// <param name="above">来源自己在盘里的位置，也算在长度里。空的就是整个盘。</param>
+    /// <param name="isThere">最外面的那一夹对面已经有了，就是它收过的。</param>
+    public static string? Problem(string path, string above = "", bool isThere = false)
     {
+        // 这一个只有盘的最外面不让用。
+        if (above.Length == 0 && !isThere && path.Split('/')[0] is var top && top.Equals("forms", StringComparison.OrdinalIgnoreCase)) return $"“{top}”是 OneDrive 留着自己用的名字";
         foreach (var name in path.Split('/'))
         {
             if (name.IndexOfAny(Unusable.ToCharArray()) is >= 0 and var at) return $"OneDrive 的名字里不能有 {name[at]}";
@@ -224,6 +234,6 @@ internal static class OneDriveNames
             }
             if (name.Length > 255) return "名字太长，OneDrive 放不下";
         }
-        return above.Length + 1 + path.Length > Longest ? $"连文件夹一共超过 {Longest} 个字，OneDrive 放不下" : null;
+        return (above.Length == 0 ? 0 : above.Length + 1) + path.Length > Longest ? $"连文件夹一共超过 {Longest} 个字，OneDrive 放不下" : null;
     }
 }

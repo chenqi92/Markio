@@ -1,0 +1,2666 @@
+{
+ "about": "单位的盘：2027 年 4 月起，上传、下载的地址不再自带凭据，要另外带那台 SharePoint 的令牌。写法和 onedrive.json 一样。先照现在的样子不带令牌；回 401，地址是 https、没有写端口、主机以 .sharepoint.com（世纪互联是 .sharepoint.cn）结尾、又和这个账号的盘的 webUrl 是同一台主机，才拿续期令牌去换一张只给那一台的，每一片都带上。T 开头的是接口的令牌，绝不送给 SharePoint；S 开头的是那一台的，只给换它的时候说的那一台：别的单位的 SharePoint、写了别的端口的都不给。两种都不能出现在日志、报的错里，每一条都查。now 是这会儿，1970 年以来的秒数，不写就是 1800000000。known 里的 site 是上次换来存着的那一张，那一台是那时候查过的，要不要再问一次 webUrl 随各端。stored 是做完以后密钥库里有什么：换来的新续期令牌要先存好，才许带着新的令牌发请求，每一条都查。say 是给人看的那句话。china 是世纪互联的账号。地址里带 tempauth 的，还是地址自己算数，不带令牌。换不来的时候：写明是没人同意（consent_required、65001）、登记时没勾的，说要先允许；续期令牌不认了、要人再验一次的，说要重新登录。刚换来的那一张头一次不认，只是这一篇没成；下一篇还是不认，就是没有写的权限，整处停下，不能一篇换一张。",
+ "cases": [
+  {
+   "name": "上传的地址不认了：查过是自己的盘在的那一台，换令牌，带着再传；以后直接带",
+   "do": {
+    "replace": "茶.md",
+    "over": {
+     "id": "1",
+     "cTag": "c3",
+     "hash": "h3"
+    },
+    "text": "新茶"
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/1/createUploadSession",
+      "headers": {
+       "if-match": "c3"
+      },
+      "body": "{\"item\":{\"@microsoft.graph.conflictBehavior\":\"replace\"}}"
+     },
+     {
+      "status": 200,
+      "body": "{\"uploadUrl\":\"https://chen-my.sharepoint.com/_api/v2.0/drives/b!1/items/1/uploadSession?guid=1\"}"
+     }
+    ],
+    [
+     {
+      "method": "PUT",
+      "url": "https://chen-my.sharepoint.com/_api/v2.0/drives/b!1/items/1/uploadSession?guid=1",
+      "headers": {
+       "content-range": "bytes 0-5/6",
+       "authorization": null
+      },
+      "body": "新茶"
+     },
+     {
+      "status": 401,
+      "body": ""
+     }
+    ],
+    [
+     {
+      "method": "GET",
+      "url": "https://graph.microsoft.com/v1.0/me/drive?$select=webUrl"
+     },
+     {
+      "status": 200,
+      "body": "{\"webUrl\":\"https://chen-my.sharepoint.com/personal/chen/Documents\"}"
+     }
+    ],
+    [
+     {
+      "method": "POST",
+      "url": "https://login.microsoftonline.com/common/oauth2/v2.0/token",
+      "headers": {
+       "authorization": null
+      },
+      "body": "client_id=APP&grant_type=refresh_token&refresh_token=R1&scope=https%3A%2F%2Fchen-my.sharepoint.com%2F.default%20offline_access"
+     },
+     {
+      "status": 200,
+      "body": "{\"token_type\":\"Bearer\",\"expires_in\":3600,\"access_token\":\"S1\",\"refresh_token\":\"R2\"}"
+     }
+    ],
+    [
+     {
+      "method": "PUT",
+      "url": "https://chen-my.sharepoint.com/_api/v2.0/drives/b!1/items/1/uploadSession?guid=1",
+      "headers": {
+       "content-range": "bytes 0-5/6",
+       "authorization": "Bearer S1"
+      },
+      "body": "新茶"
+     },
+     {
+      "status": 200,
+      "body": "{\"id\":\"1\",\"name\":\"茶.md\",\"file\":{\"hashes\":{\"quickXorHash\":\"h4\"}},\"size\":6,\"eTag\":\"ec4\",\"cTag\":\"c4\",\"parentReference\":{\"id\":\"F\"}}"
+     }
+    ]
+   ],
+   "out": {
+    "id": "1",
+    "cTag": "c4",
+    "hash": "h4"
+   },
+   "stored": {
+    "access": "T1",
+    "refresh": "R2",
+    "site": {
+     "host": "chen-my.sharepoint.com",
+     "access": "S1",
+     "until": 1800003600
+    }
+   },
+   "then": [
+    {
+     "after": 0,
+     "do": {
+      "replace": "茶.md",
+      "over": {
+       "id": "1",
+       "cTag": "c4",
+       "hash": "h4"
+      },
+      "text": "新茶"
+     },
+     "exchanges": [
+      [
+       {
+        "method": "POST",
+        "url": "https://graph.microsoft.com/v1.0/me/drive/items/1/createUploadSession",
+        "headers": {
+         "if-match": "c4"
+        },
+        "body": "{\"item\":{\"@microsoft.graph.conflictBehavior\":\"replace\"}}"
+       },
+       {
+        "status": 200,
+        "body": "{\"uploadUrl\":\"https://chen-my.sharepoint.com/_api/v2.0/drives/b!1/items/1/uploadSession?guid=10\"}"
+       }
+      ],
+      [
+       {
+        "method": "PUT",
+        "url": "https://chen-my.sharepoint.com/_api/v2.0/drives/b!1/items/1/uploadSession?guid=10",
+        "headers": {
+         "content-range": "bytes 0-5/6",
+         "authorization": "Bearer S1"
+        },
+        "body": "新茶"
+       },
+       {
+        "status": 200,
+        "body": "{\"id\":\"1\",\"name\":\"茶.md\",\"file\":{\"hashes\":{\"quickXorHash\":\"h5\"}},\"size\":6,\"eTag\":\"ec5\",\"cTag\":\"c5\",\"parentReference\":{\"id\":\"F\"}}"
+       }
+      ]
+     ],
+     "out": {
+      "id": "1",
+      "cTag": "c5",
+      "hash": "h5"
+     }
+    }
+   ]
+  },
+  {
+   "name": "一片一片传：换了以后每一片、问传到哪里都带",
+   "do": {
+    "replace": "录音.m4a",
+    "over": {
+     "id": "1",
+     "cTag": "c3",
+     "hash": "h3"
+    },
+    "size": 800000,
+    "slice": 327680
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/1/createUploadSession",
+      "headers": {
+       "if-match": "c3"
+      },
+      "body": "{\"item\":{\"@microsoft.graph.conflictBehavior\":\"replace\"}}"
+     },
+     {
+      "status": 200,
+      "body": "{\"uploadUrl\":\"https://chen-my.sharepoint.com/_api/v2.0/drives/b!1/items/1/uploadSession?guid=1\"}"
+     }
+    ],
+    [
+     {
+      "method": "PUT",
+      "url": "https://chen-my.sharepoint.com/_api/v2.0/drives/b!1/items/1/uploadSession?guid=1",
+      "headers": {
+       "content-range": "bytes 0-327679/800000",
+       "authorization": null
+      },
+      "part": [
+       0,
+       327680
+      ]
+     },
+     {
+      "status": 401,
+      "body": ""
+     }
+    ],
+    [
+     {
+      "method": "GET",
+      "url": "https://graph.microsoft.com/v1.0/me/drive?$select=webUrl"
+     },
+     {
+      "status": 200,
+      "body": "{\"webUrl\":\"https://chen-my.sharepoint.com/personal/chen/Documents\"}"
+     }
+    ],
+    [
+     {
+      "method": "POST",
+      "url": "https://login.microsoftonline.com/common/oauth2/v2.0/token",
+      "headers": {
+       "authorization": null
+      },
+      "body": "client_id=APP&grant_type=refresh_token&refresh_token=R1&scope=https%3A%2F%2Fchen-my.sharepoint.com%2F.default%20offline_access"
+     },
+     {
+      "status": 200,
+      "body": "{\"token_type\":\"Bearer\",\"expires_in\":3600,\"access_token\":\"S1\",\"refresh_token\":\"R2\"}"
+     }
+    ],
+    [
+     {
+      "method": "PUT",
+      "url": "https://chen-my.sharepoint.com/_api/v2.0/drives/b!1/items/1/uploadSession?guid=1",
+      "headers": {
+       "content-range": "bytes 0-327679/800000",
+       "authorization": "Bearer S1"
+      },
+      "part": [
+       0,
+       327680
+      ]
+     },
+     {
+      "status": 202,
+      "body": "{\"expirationDateTime\":\"2027-01-01T00:00:00Z\",\"nextExpectedRanges\":[\"327680-\"]}"
+     }
+    ],
+    [
+     {
+      "method": "PUT",
+      "url": "https://chen-my.sharepoint.com/_api/v2.0/drives/b!1/items/1/uploadSession?guid=1",
+      "headers": {
+       "content-range": "bytes 327680-655359/800000",
+       "authorization": "Bearer S1"
+      },
+      "part": [
+       327680,
+       655360
+      ]
+     },
+     {
+      "status": 502,
+      "body": ""
+     }
+    ],
+    [
+     {
+      "method": "GET",
+      "url": "https://chen-my.sharepoint.com/_api/v2.0/drives/b!1/items/1/uploadSession?guid=1",
+      "headers": {
+       "authorization": "Bearer S1"
+      }
+     },
+     {
+      "status": 200,
+      "body": "{\"expirationDateTime\":\"2027-01-01T00:00:00Z\",\"nextExpectedRanges\":[\"327680-\"]}"
+     }
+    ],
+    [
+     {
+      "method": "PUT",
+      "url": "https://chen-my.sharepoint.com/_api/v2.0/drives/b!1/items/1/uploadSession?guid=1",
+      "headers": {
+       "content-range": "bytes 327680-655359/800000",
+       "authorization": "Bearer S1"
+      },
+      "part": [
+       327680,
+       655360
+      ]
+     },
+     {
+      "status": 202,
+      "body": "{\"expirationDateTime\":\"2027-01-01T00:00:00Z\",\"nextExpectedRanges\":[\"655360-\"]}"
+     }
+    ],
+    [
+     {
+      "method": "PUT",
+      "url": "https://chen-my.sharepoint.com/_api/v2.0/drives/b!1/items/1/uploadSession?guid=1",
+      "headers": {
+       "content-range": "bytes 655360-799999/800000",
+       "authorization": "Bearer S1"
+      },
+      "part": [
+       655360,
+       800000
+      ]
+     },
+     {
+      "status": 200,
+      "body": "{\"id\":\"1\",\"name\":\"录音.m4a\",\"file\":{\"hashes\":{\"quickXorHash\":\"h4\"}},\"size\":800000,\"eTag\":\"ec4\",\"cTag\":\"c4\",\"parentReference\":{\"id\":\"F\"}}"
+     }
+    ]
+   ],
+   "out": {
+    "id": "1",
+    "cTag": "c4",
+    "hash": "h4"
+   },
+   "stored": {
+    "access": "T1",
+    "refresh": "R2",
+    "site": {
+     "host": "chen-my.sharepoint.com",
+     "access": "S1",
+     "until": 1800003600
+    }
+   }
+  },
+  {
+   "name": "上次存着的还能用：直接带",
+   "known": {
+    "site": {
+     "host": "chen-my.sharepoint.com",
+     "access": "S1",
+     "until": 1800003600
+    }
+   },
+   "do": {
+    "replace": "茶.md",
+    "over": {
+     "id": "1",
+     "cTag": "c3",
+     "hash": "h3"
+    },
+    "text": "新茶"
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/1/createUploadSession",
+      "headers": {
+       "if-match": "c3"
+      },
+      "body": "{\"item\":{\"@microsoft.graph.conflictBehavior\":\"replace\"}}"
+     },
+     {
+      "status": 200,
+      "body": "{\"uploadUrl\":\"https://chen-my.sharepoint.com/_api/v2.0/drives/b!1/items/1/uploadSession?guid=1\"}"
+     }
+    ],
+    [
+     {
+      "method": "PUT",
+      "url": "https://chen-my.sharepoint.com/_api/v2.0/drives/b!1/items/1/uploadSession?guid=1",
+      "headers": {
+       "content-range": "bytes 0-5/6",
+       "authorization": "Bearer S1"
+      },
+      "body": "新茶"
+     },
+     {
+      "status": 200,
+      "body": "{\"id\":\"1\",\"name\":\"茶.md\",\"file\":{\"hashes\":{\"quickXorHash\":\"h4\"}},\"size\":6,\"eTag\":\"ec4\",\"cTag\":\"c4\",\"parentReference\":{\"id\":\"F\"}}"
+     }
+    ]
+   ],
+   "out": {
+    "id": "1",
+    "cTag": "c4",
+    "hash": "h4"
+   },
+   "stored": {
+    "access": "T1",
+    "refresh": "R1",
+    "site": {
+     "host": "chen-my.sharepoint.com",
+     "access": "S1",
+     "until": 1800003600
+    }
+   }
+  },
+  {
+   "name": "上次存着的快到期了：先换好再传",
+   "known": {
+    "site": {
+     "host": "chen-my.sharepoint.com",
+     "access": "S1",
+     "until": 1800000200
+    }
+   },
+   "do": {
+    "replace": "茶.md",
+    "over": {
+     "id": "1",
+     "cTag": "c3",
+     "hash": "h3"
+    },
+    "text": "新茶"
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/1/createUploadSession",
+      "headers": {
+       "if-match": "c3"
+      },
+      "body": "{\"item\":{\"@microsoft.graph.conflictBehavior\":\"replace\"}}"
+     },
+     {
+      "status": 200,
+      "body": "{\"uploadUrl\":\"https://chen-my.sharepoint.com/_api/v2.0/drives/b!1/items/1/uploadSession?guid=1\"}"
+     }
+    ],
+    [
+     {
+      "method": "GET",
+      "url": "https://graph.microsoft.com/v1.0/me/drive?$select=webUrl",
+      "optional": true
+     },
+     {
+      "status": 200,
+      "body": "{\"webUrl\":\"https://chen-my.sharepoint.com/personal/chen/Documents\"}"
+     }
+    ],
+    [
+     {
+      "method": "POST",
+      "url": "https://login.microsoftonline.com/common/oauth2/v2.0/token",
+      "headers": {
+       "authorization": null
+      },
+      "body": "client_id=APP&grant_type=refresh_token&refresh_token=R1&scope=https%3A%2F%2Fchen-my.sharepoint.com%2F.default%20offline_access"
+     },
+     {
+      "status": 200,
+      "body": "{\"token_type\":\"Bearer\",\"expires_in\":3600,\"access_token\":\"S2\",\"refresh_token\":\"R2\"}"
+     }
+    ],
+    [
+     {
+      "method": "PUT",
+      "url": "https://chen-my.sharepoint.com/_api/v2.0/drives/b!1/items/1/uploadSession?guid=1",
+      "headers": {
+       "content-range": "bytes 0-5/6",
+       "authorization": "Bearer S2"
+      },
+      "body": "新茶"
+     },
+     {
+      "status": 200,
+      "body": "{\"id\":\"1\",\"name\":\"茶.md\",\"file\":{\"hashes\":{\"quickXorHash\":\"h4\"}},\"size\":6,\"eTag\":\"ec4\",\"cTag\":\"c4\",\"parentReference\":{\"id\":\"F\"}}"
+     }
+    ]
+   ],
+   "out": {
+    "id": "1",
+    "cTag": "c4",
+    "hash": "h4"
+   },
+   "stored": {
+    "access": "T1",
+    "refresh": "R2",
+    "site": {
+     "host": "chen-my.sharepoint.com",
+     "access": "S2",
+     "until": 1800003600
+    }
+   }
+  },
+  {
+   "name": "存着的那一张不认了：换一次再传同一片",
+   "known": {
+    "site": {
+     "host": "chen-my.sharepoint.com",
+     "access": "S1",
+     "until": 1800003600
+    }
+   },
+   "do": {
+    "replace": "茶.md",
+    "over": {
+     "id": "1",
+     "cTag": "c3",
+     "hash": "h3"
+    },
+    "text": "新茶"
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/1/createUploadSession",
+      "headers": {
+       "if-match": "c3"
+      },
+      "body": "{\"item\":{\"@microsoft.graph.conflictBehavior\":\"replace\"}}"
+     },
+     {
+      "status": 200,
+      "body": "{\"uploadUrl\":\"https://chen-my.sharepoint.com/_api/v2.0/drives/b!1/items/1/uploadSession?guid=1\"}"
+     }
+    ],
+    [
+     {
+      "method": "PUT",
+      "url": "https://chen-my.sharepoint.com/_api/v2.0/drives/b!1/items/1/uploadSession?guid=1",
+      "headers": {
+       "content-range": "bytes 0-5/6",
+       "authorization": "Bearer S1"
+      },
+      "body": "新茶"
+     },
+     {
+      "status": 401,
+      "body": ""
+     }
+    ],
+    [
+     {
+      "method": "GET",
+      "url": "https://graph.microsoft.com/v1.0/me/drive?$select=webUrl",
+      "optional": true
+     },
+     {
+      "status": 200,
+      "body": "{\"webUrl\":\"https://chen-my.sharepoint.com/personal/chen/Documents\"}"
+     }
+    ],
+    [
+     {
+      "method": "POST",
+      "url": "https://login.microsoftonline.com/common/oauth2/v2.0/token",
+      "headers": {
+       "authorization": null
+      },
+      "body": "client_id=APP&grant_type=refresh_token&refresh_token=R1&scope=https%3A%2F%2Fchen-my.sharepoint.com%2F.default%20offline_access"
+     },
+     {
+      "status": 200,
+      "body": "{\"token_type\":\"Bearer\",\"expires_in\":3600,\"access_token\":\"S2\",\"refresh_token\":\"R2\"}"
+     }
+    ],
+    [
+     {
+      "method": "PUT",
+      "url": "https://chen-my.sharepoint.com/_api/v2.0/drives/b!1/items/1/uploadSession?guid=1",
+      "headers": {
+       "content-range": "bytes 0-5/6",
+       "authorization": "Bearer S2"
+      },
+      "body": "新茶"
+     },
+     {
+      "status": 200,
+      "body": "{\"id\":\"1\",\"name\":\"茶.md\",\"file\":{\"hashes\":{\"quickXorHash\":\"h4\"}},\"size\":6,\"eTag\":\"ec4\",\"cTag\":\"c4\",\"parentReference\":{\"id\":\"F\"}}"
+     }
+    ]
+   ],
+   "out": {
+    "id": "1",
+    "cTag": "c4",
+    "hash": "h4"
+   },
+   "stored": {
+    "access": "T1",
+    "refresh": "R2",
+    "site": {
+     "host": "chen-my.sharepoint.com",
+     "access": "S2",
+     "until": 1800003600
+    }
+   }
+  },
+  {
+   "name": "换了还是不认：这一篇没成；下一篇还是不认，就是不许写，整处停下，不再换",
+   "known": {
+    "files": {
+     "酒.md": {
+      "id": "2",
+      "cTag": "c8",
+      "hash": "h8"
+     }
+    }
+   },
+   "do": {
+    "replace": "茶.md",
+    "over": {
+     "id": "1",
+     "cTag": "c3",
+     "hash": "h3"
+    },
+    "text": "新茶"
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/1/createUploadSession",
+      "headers": {
+       "if-match": "c3"
+      },
+      "body": "{\"item\":{\"@microsoft.graph.conflictBehavior\":\"replace\"}}"
+     },
+     {
+      "status": 200,
+      "body": "{\"uploadUrl\":\"https://chen-my.sharepoint.com/_api/v2.0/drives/b!1/items/1/uploadSession?guid=1\"}"
+     }
+    ],
+    [
+     {
+      "method": "PUT",
+      "url": "https://chen-my.sharepoint.com/_api/v2.0/drives/b!1/items/1/uploadSession?guid=1",
+      "headers": {
+       "content-range": "bytes 0-5/6",
+       "authorization": null
+      },
+      "body": "新茶"
+     },
+     {
+      "status": 401,
+      "body": ""
+     }
+    ],
+    [
+     {
+      "method": "GET",
+      "url": "https://graph.microsoft.com/v1.0/me/drive?$select=webUrl"
+     },
+     {
+      "status": 200,
+      "body": "{\"webUrl\":\"https://chen-my.sharepoint.com/personal/chen/Documents\"}"
+     }
+    ],
+    [
+     {
+      "method": "POST",
+      "url": "https://login.microsoftonline.com/common/oauth2/v2.0/token",
+      "headers": {
+       "authorization": null
+      },
+      "body": "client_id=APP&grant_type=refresh_token&refresh_token=R1&scope=https%3A%2F%2Fchen-my.sharepoint.com%2F.default%20offline_access"
+     },
+     {
+      "status": 200,
+      "body": "{\"token_type\":\"Bearer\",\"expires_in\":3600,\"access_token\":\"S1\",\"refresh_token\":\"R2\"}"
+     }
+    ],
+    [
+     {
+      "method": "PUT",
+      "url": "https://chen-my.sharepoint.com/_api/v2.0/drives/b!1/items/1/uploadSession?guid=1",
+      "headers": {
+       "content-range": "bytes 0-5/6",
+       "authorization": "Bearer S1"
+      },
+      "body": "新茶"
+     },
+     {
+      "status": 401,
+      "body": ""
+     }
+    ]
+   ],
+   "error": "badServer",
+   "stored": {
+    "access": "T1",
+    "refresh": "R2",
+    "site": {
+     "host": "chen-my.sharepoint.com",
+     "access": "S1",
+     "until": 1800003600
+    }
+   },
+   "then": [
+    {
+     "after": 0,
+     "do": {
+      "replace": "酒.md",
+      "over": {
+       "id": "2",
+       "cTag": "c8",
+       "hash": "h8"
+      },
+      "text": "新茶"
+     },
+     "exchanges": [
+      [
+       {
+        "method": "POST",
+        "url": "https://graph.microsoft.com/v1.0/me/drive/items/2/createUploadSession",
+        "headers": {
+         "if-match": "c8"
+        },
+        "body": "{\"item\":{\"@microsoft.graph.conflictBehavior\":\"replace\"}}"
+       },
+       {
+        "status": 200,
+        "body": "{\"uploadUrl\":\"https://chen-my.sharepoint.com/_api/v2.0/drives/b!1/items/1/uploadSession?guid=12\"}"
+       }
+      ],
+      [
+       {
+        "method": "PUT",
+        "url": "https://chen-my.sharepoint.com/_api/v2.0/drives/b!1/items/1/uploadSession?guid=12",
+        "headers": {
+         "content-range": "bytes 0-5/6",
+         "authorization": "Bearer S1"
+        },
+        "body": "新茶"
+       },
+       {
+        "status": 401,
+        "body": ""
+       }
+      ],
+      [
+       {
+        "method": "GET",
+        "url": "https://graph.microsoft.com/v1.0/me/drive?$select=webUrl",
+        "optional": true
+       },
+       {
+        "status": 200,
+        "body": "{\"webUrl\":\"https://chen-my.sharepoint.com/personal/chen/Documents\"}"
+       }
+      ]
+     ],
+     "error": "badCredentials",
+     "say": "这个单位账号要先允许 Markio 写 SharePoint",
+     "stored": {
+      "access": "T1",
+      "refresh": "R2",
+      "site": {
+       "host": "chen-my.sharepoint.com",
+       "access": "S1",
+       "until": 1800003600
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "换了还是不认，后来又认了：照常，不记着那一次",
+   "do": {
+    "replace": "茶.md",
+    "over": {
+     "id": "1",
+     "cTag": "c3",
+     "hash": "h3"
+    },
+    "text": "新茶"
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/1/createUploadSession",
+      "headers": {
+       "if-match": "c3"
+      },
+      "body": "{\"item\":{\"@microsoft.graph.conflictBehavior\":\"replace\"}}"
+     },
+     {
+      "status": 200,
+      "body": "{\"uploadUrl\":\"https://chen-my.sharepoint.com/_api/v2.0/drives/b!1/items/1/uploadSession?guid=1\"}"
+     }
+    ],
+    [
+     {
+      "method": "PUT",
+      "url": "https://chen-my.sharepoint.com/_api/v2.0/drives/b!1/items/1/uploadSession?guid=1",
+      "headers": {
+       "content-range": "bytes 0-5/6",
+       "authorization": null
+      },
+      "body": "新茶"
+     },
+     {
+      "status": 401,
+      "body": ""
+     }
+    ],
+    [
+     {
+      "method": "GET",
+      "url": "https://graph.microsoft.com/v1.0/me/drive?$select=webUrl"
+     },
+     {
+      "status": 200,
+      "body": "{\"webUrl\":\"https://chen-my.sharepoint.com/personal/chen/Documents\"}"
+     }
+    ],
+    [
+     {
+      "method": "POST",
+      "url": "https://login.microsoftonline.com/common/oauth2/v2.0/token",
+      "headers": {
+       "authorization": null
+      },
+      "body": "client_id=APP&grant_type=refresh_token&refresh_token=R1&scope=https%3A%2F%2Fchen-my.sharepoint.com%2F.default%20offline_access"
+     },
+     {
+      "status": 200,
+      "body": "{\"token_type\":\"Bearer\",\"expires_in\":3600,\"access_token\":\"S1\",\"refresh_token\":\"R2\"}"
+     }
+    ],
+    [
+     {
+      "method": "PUT",
+      "url": "https://chen-my.sharepoint.com/_api/v2.0/drives/b!1/items/1/uploadSession?guid=1",
+      "headers": {
+       "content-range": "bytes 0-5/6",
+       "authorization": "Bearer S1"
+      },
+      "body": "新茶"
+     },
+     {
+      "status": 401,
+      "body": ""
+     }
+    ]
+   ],
+   "error": "badServer",
+   "stored": {
+    "access": "T1",
+    "refresh": "R2",
+    "site": {
+     "host": "chen-my.sharepoint.com",
+     "access": "S1",
+     "until": 1800003600
+    }
+   },
+   "then": [
+    {
+     "after": 0,
+     "do": {
+      "replace": "茶.md",
+      "over": {
+       "id": "1",
+       "cTag": "c3",
+       "hash": "h3"
+      },
+      "text": "新茶"
+     },
+     "exchanges": [
+      [
+       {
+        "method": "POST",
+        "url": "https://graph.microsoft.com/v1.0/me/drive/items/1/createUploadSession",
+        "headers": {
+         "if-match": "c3"
+        },
+        "body": "{\"item\":{\"@microsoft.graph.conflictBehavior\":\"replace\"}}"
+       },
+       {
+        "status": 200,
+        "body": "{\"uploadUrl\":\"https://chen-my.sharepoint.com/_api/v2.0/drives/b!1/items/1/uploadSession?guid=12\"}"
+       }
+      ],
+      [
+       {
+        "method": "PUT",
+        "url": "https://chen-my.sharepoint.com/_api/v2.0/drives/b!1/items/1/uploadSession?guid=12",
+        "headers": {
+         "content-range": "bytes 0-5/6",
+         "authorization": "Bearer S1"
+        },
+        "body": "新茶"
+       },
+       {
+        "status": 200,
+        "body": "{\"id\":\"1\",\"name\":\"茶.md\",\"file\":{\"hashes\":{\"quickXorHash\":\"h4\"}},\"size\":6,\"eTag\":\"ec4\",\"cTag\":\"c4\",\"parentReference\":{\"id\":\"F\"}}"
+       }
+      ]
+     ],
+     "out": {
+      "id": "1",
+      "cTag": "c4",
+      "hash": "h4"
+     },
+     "stored": {
+      "access": "T1",
+      "refresh": "R2",
+      "site": {
+       "host": "chen-my.sharepoint.com",
+       "access": "S1",
+       "until": 1800003600
+      }
+     }
+    },
+    {
+     "after": 0,
+     "do": {
+      "replace": "茶.md",
+      "over": {
+       "id": "1",
+       "cTag": "c4",
+       "hash": "h4"
+      },
+      "text": "新茶"
+     },
+     "exchanges": [
+      [
+       {
+        "method": "POST",
+        "url": "https://graph.microsoft.com/v1.0/me/drive/items/1/createUploadSession",
+        "headers": {
+         "if-match": "c4"
+        },
+        "body": "{\"item\":{\"@microsoft.graph.conflictBehavior\":\"replace\"}}"
+       },
+       {
+        "status": 200,
+        "body": "{\"uploadUrl\":\"https://chen-my.sharepoint.com/_api/v2.0/drives/b!1/items/1/uploadSession?guid=13\"}"
+       }
+      ],
+      [
+       {
+        "method": "PUT",
+        "url": "https://chen-my.sharepoint.com/_api/v2.0/drives/b!1/items/1/uploadSession?guid=13",
+        "headers": {
+         "content-range": "bytes 0-5/6",
+         "authorization": "Bearer S1"
+        },
+        "body": "新茶"
+       },
+       {
+        "status": 401,
+        "body": ""
+       }
+      ],
+      [
+       {
+        "method": "GET",
+        "url": "https://graph.microsoft.com/v1.0/me/drive?$select=webUrl",
+        "optional": true
+       },
+       {
+        "status": 200,
+        "body": "{\"webUrl\":\"https://chen-my.sharepoint.com/personal/chen/Documents\"}"
+       }
+      ],
+      [
+       {
+        "method": "POST",
+        "url": "https://login.microsoftonline.com/common/oauth2/v2.0/token",
+        "headers": {
+         "authorization": null
+        },
+        "body": "client_id=APP&grant_type=refresh_token&refresh_token=R2&scope=https%3A%2F%2Fchen-my.sharepoint.com%2F.default%20offline_access"
+       },
+       {
+        "status": 200,
+        "body": "{\"token_type\":\"Bearer\",\"expires_in\":3600,\"access_token\":\"S2\",\"refresh_token\":\"R3\"}"
+       }
+      ],
+      [
+       {
+        "method": "PUT",
+        "url": "https://chen-my.sharepoint.com/_api/v2.0/drives/b!1/items/1/uploadSession?guid=13",
+        "headers": {
+         "content-range": "bytes 0-5/6",
+         "authorization": "Bearer S2"
+        },
+        "body": "新茶"
+       },
+       {
+        "status": 200,
+        "body": "{\"id\":\"1\",\"name\":\"茶.md\",\"file\":{\"hashes\":{\"quickXorHash\":\"h5\"}},\"size\":6,\"eTag\":\"ec5\",\"cTag\":\"c5\",\"parentReference\":{\"id\":\"F\"}}"
+       }
+      ]
+     ],
+     "out": {
+      "id": "1",
+      "cTag": "c5",
+      "hash": "h5"
+     },
+     "stored": {
+      "access": "T1",
+      "refresh": "R3",
+      "site": {
+       "host": "chen-my.sharepoint.com",
+       "access": "S2",
+       "until": 1800003600
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "接口的令牌后来也过期：用换过以后的那个续期令牌，那一台的留着",
+   "do": {
+    "replace": "茶.md",
+    "over": {
+     "id": "1",
+     "cTag": "c3",
+     "hash": "h3"
+    },
+    "text": "新茶"
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/1/createUploadSession",
+      "headers": {
+       "if-match": "c3"
+      },
+      "body": "{\"item\":{\"@microsoft.graph.conflictBehavior\":\"replace\"}}"
+     },
+     {
+      "status": 200,
+      "body": "{\"uploadUrl\":\"https://chen-my.sharepoint.com/_api/v2.0/drives/b!1/items/1/uploadSession?guid=1\"}"
+     }
+    ],
+    [
+     {
+      "method": "PUT",
+      "url": "https://chen-my.sharepoint.com/_api/v2.0/drives/b!1/items/1/uploadSession?guid=1",
+      "headers": {
+       "content-range": "bytes 0-5/6",
+       "authorization": null
+      },
+      "body": "新茶"
+     },
+     {
+      "status": 401,
+      "body": ""
+     }
+    ],
+    [
+     {
+      "method": "GET",
+      "url": "https://graph.microsoft.com/v1.0/me/drive?$select=webUrl"
+     },
+     {
+      "status": 200,
+      "body": "{\"webUrl\":\"https://chen-my.sharepoint.com/personal/chen/Documents\"}"
+     }
+    ],
+    [
+     {
+      "method": "POST",
+      "url": "https://login.microsoftonline.com/common/oauth2/v2.0/token",
+      "headers": {
+       "authorization": null
+      },
+      "body": "client_id=APP&grant_type=refresh_token&refresh_token=R1&scope=https%3A%2F%2Fchen-my.sharepoint.com%2F.default%20offline_access"
+     },
+     {
+      "status": 200,
+      "body": "{\"token_type\":\"Bearer\",\"expires_in\":3600,\"access_token\":\"S1\",\"refresh_token\":\"R2\"}"
+     }
+    ],
+    [
+     {
+      "method": "PUT",
+      "url": "https://chen-my.sharepoint.com/_api/v2.0/drives/b!1/items/1/uploadSession?guid=1",
+      "headers": {
+       "content-range": "bytes 0-5/6",
+       "authorization": "Bearer S1"
+      },
+      "body": "新茶"
+     },
+     {
+      "status": 200,
+      "body": "{\"id\":\"1\",\"name\":\"茶.md\",\"file\":{\"hashes\":{\"quickXorHash\":\"h4\"}},\"size\":6,\"eTag\":\"ec4\",\"cTag\":\"c4\",\"parentReference\":{\"id\":\"F\"}}"
+     }
+    ]
+   ],
+   "out": {
+    "id": "1",
+    "cTag": "c4",
+    "hash": "h4"
+   },
+   "stored": {
+    "access": "T1",
+    "refresh": "R2",
+    "site": {
+     "host": "chen-my.sharepoint.com",
+     "access": "S1",
+     "until": 1800003600
+    }
+   },
+   "then": [
+    {
+     "after": 0,
+     "do": {
+      "read": "茶.md",
+      "over": {
+       "id": "1",
+       "cTag": "c4",
+       "hash": "h4"
+      }
+     },
+     "exchanges": [
+      [
+       {
+        "method": "GET",
+        "url": "https://graph.microsoft.com/v1.0/me/drive/items/1/content"
+       },
+       {
+        "status": 401,
+        "body": ""
+       }
+      ],
+      [
+       {
+        "method": "POST",
+        "url": "https://login.microsoftonline.com/common/oauth2/v2.0/token",
+        "headers": {
+         "authorization": null
+        },
+        "body": "client_id=APP&grant_type=refresh_token&refresh_token=R2&scope=Files.ReadWrite%20offline_access"
+       },
+       {
+        "status": 200,
+        "body": "{\"token_type\":\"Bearer\",\"expires_in\":3600,\"access_token\":\"T2\",\"refresh_token\":\"R3\"}"
+       }
+      ],
+      [
+       {
+        "method": "GET",
+        "url": "https://graph.microsoft.com/v1.0/me/drive/items/1/content",
+        "headers": {
+         "authorization": "Bearer T2"
+        }
+       },
+       {
+        "status": 200,
+        "body": "新茶"
+       }
+      ]
+     ],
+     "out": {
+      "text": "新茶"
+     },
+     "stored": {
+      "access": "T2",
+      "refresh": "R3",
+      "site": {
+       "host": "chen-my.sharepoint.com",
+       "access": "S1",
+       "until": 1800003600
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "地址自己带着凭据的：存着令牌也不带",
+   "known": {
+    "site": {
+     "host": "chen-my.sharepoint.com",
+     "access": "S1",
+     "until": 1800003600
+    }
+   },
+   "do": {
+    "replace": "茶.md",
+    "over": {
+     "id": "1",
+     "cTag": "c3",
+     "hash": "h3"
+    },
+    "text": "新茶"
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/1/createUploadSession",
+      "headers": {
+       "if-match": "c3"
+      },
+      "body": "{\"item\":{\"@microsoft.graph.conflictBehavior\":\"replace\"}}"
+     },
+     {
+      "status": 200,
+      "body": "{\"uploadUrl\":\"https://chen-my.sharepoint.com/_api/v2.0/drives/b!1/items/1/uploadSession?guid=1&tempauth=v1.x\"}"
+     }
+    ],
+    [
+     {
+      "method": "PUT",
+      "url": "https://chen-my.sharepoint.com/_api/v2.0/drives/b!1/items/1/uploadSession?guid=1&tempauth=v1.x",
+      "headers": {
+       "content-range": "bytes 0-5/6",
+       "authorization": null
+      },
+      "body": "新茶"
+     },
+     {
+      "status": 200,
+      "body": "{\"id\":\"1\",\"name\":\"茶.md\",\"file\":{\"hashes\":{\"quickXorHash\":\"h4\"}},\"size\":6,\"eTag\":\"ec4\",\"cTag\":\"c4\",\"parentReference\":{\"id\":\"F\"}}"
+     }
+    ]
+   ],
+   "out": {
+    "id": "1",
+    "cTag": "c4",
+    "hash": "h4"
+   }
+  },
+  {
+   "name": "是别的单位的 SharePoint：什么令牌都不送",
+   "do": {
+    "replace": "茶.md",
+    "over": {
+     "id": "1",
+     "cTag": "c3",
+     "hash": "h3"
+    },
+    "text": "新茶"
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/1/createUploadSession",
+      "headers": {
+       "if-match": "c3"
+      },
+      "body": "{\"item\":{\"@microsoft.graph.conflictBehavior\":\"replace\"}}"
+     },
+     {
+      "status": 200,
+      "body": "{\"uploadUrl\":\"https://chen-my.sharepoint.com/_api/v2.0/drives/b!1/items/1/uploadSession?guid=1\"}"
+     }
+    ],
+    [
+     {
+      "method": "PUT",
+      "url": "https://chen-my.sharepoint.com/_api/v2.0/drives/b!1/items/1/uploadSession?guid=1",
+      "headers": {
+       "content-range": "bytes 0-5/6",
+       "authorization": null
+      },
+      "body": "新茶"
+     },
+     {
+      "status": 401,
+      "body": ""
+     }
+    ],
+    [
+     {
+      "method": "GET",
+      "url": "https://graph.microsoft.com/v1.0/me/drive?$select=webUrl"
+     },
+     {
+      "status": 200,
+      "body": "{\"webUrl\":\"https://zhou-my.sharepoint.com/personal/zhou/Documents\"}"
+     }
+    ]
+   ],
+   "error": "badServer",
+   "stored": {
+    "access": "T1",
+    "refresh": "R1"
+   }
+  },
+  {
+   "name": "盘在哪里问不出来：什么令牌都不送",
+   "do": {
+    "replace": "茶.md",
+    "over": {
+     "id": "1",
+     "cTag": "c3",
+     "hash": "h3"
+    },
+    "text": "新茶"
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/1/createUploadSession",
+      "headers": {
+       "if-match": "c3"
+      },
+      "body": "{\"item\":{\"@microsoft.graph.conflictBehavior\":\"replace\"}}"
+     },
+     {
+      "status": 200,
+      "body": "{\"uploadUrl\":\"https://chen-my.sharepoint.com/_api/v2.0/drives/b!1/items/1/uploadSession?guid=1\"}"
+     }
+    ],
+    [
+     {
+      "method": "PUT",
+      "url": "https://chen-my.sharepoint.com/_api/v2.0/drives/b!1/items/1/uploadSession?guid=1",
+      "headers": {
+       "content-range": "bytes 0-5/6",
+       "authorization": null
+      },
+      "body": "新茶"
+     },
+     {
+      "status": 401,
+      "body": ""
+     }
+    ],
+    [
+     {
+      "method": "GET",
+      "url": "https://graph.microsoft.com/v1.0/me/drive?$select=webUrl"
+     },
+     {
+      "status": 200,
+      "body": "{}"
+     }
+    ]
+   ],
+   "error": "badServer",
+   "stored": {
+    "access": "T1",
+    "refresh": "R1"
+   }
+  },
+  {
+   "name": "存着那一台的令牌，地址却是别的单位的：不带，也不换",
+   "known": {
+    "site": {
+     "host": "chen-my.sharepoint.com",
+     "access": "S1",
+     "until": 1800003600
+    }
+   },
+   "do": {
+    "replace": "茶.md",
+    "over": {
+     "id": "1",
+     "cTag": "c3",
+     "hash": "h3"
+    },
+    "text": "新茶"
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/1/createUploadSession",
+      "headers": {
+       "if-match": "c3"
+      },
+      "body": "{\"item\":{\"@microsoft.graph.conflictBehavior\":\"replace\"}}"
+     },
+     {
+      "status": 200,
+      "body": "{\"uploadUrl\":\"https://zhou-my.sharepoint.com/_api/v2.0/drives/b!2/items/1/uploadSession?guid=1\"}"
+     }
+    ],
+    [
+     {
+      "method": "PUT",
+      "url": "https://zhou-my.sharepoint.com/_api/v2.0/drives/b!2/items/1/uploadSession?guid=1",
+      "headers": {
+       "content-range": "bytes 0-5/6",
+       "authorization": null
+      },
+      "body": "新茶"
+     },
+     {
+      "status": 401,
+      "body": ""
+     }
+    ],
+    [
+     {
+      "method": "GET",
+      "url": "https://graph.microsoft.com/v1.0/me/drive?$select=webUrl",
+      "optional": true
+     },
+     {
+      "status": 200,
+      "body": "{\"webUrl\":\"https://chen-my.sharepoint.com/personal/chen/Documents\"}"
+     }
+    ]
+   ],
+   "error": "badServer",
+   "stored": {
+    "access": "T1",
+    "refresh": "R1",
+    "site": {
+     "host": "chen-my.sharepoint.com",
+     "access": "S1",
+     "until": 1800003600
+    }
+   }
+  },
+  {
+   "name": "存着那一台的令牌，地址写了别的端口：不带，也不换",
+   "known": {
+    "site": {
+     "host": "chen-my.sharepoint.com",
+     "access": "S1",
+     "until": 1800003600
+    }
+   },
+   "do": {
+    "replace": "茶.md",
+    "over": {
+     "id": "1",
+     "cTag": "c3",
+     "hash": "h3"
+    },
+    "text": "新茶"
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/1/createUploadSession",
+      "headers": {
+       "if-match": "c3"
+      },
+      "body": "{\"item\":{\"@microsoft.graph.conflictBehavior\":\"replace\"}}"
+     },
+     {
+      "status": 200,
+      "body": "{\"uploadUrl\":\"https://chen-my.sharepoint.com:8443/s\"}"
+     }
+    ],
+    [
+     {
+      "method": "PUT",
+      "url": "https://chen-my.sharepoint.com:8443/s",
+      "headers": {
+       "content-range": "bytes 0-5/6",
+       "authorization": null
+      },
+      "body": "新茶"
+     },
+     {
+      "status": 401,
+      "body": ""
+     }
+    ]
+   ],
+   "error": "badServer",
+   "stored": {
+    "access": "T1",
+    "refresh": "R1",
+    "site": {
+     "host": "chen-my.sharepoint.com",
+     "access": "S1",
+     "until": 1800003600
+    }
+   }
+  },
+  {
+   "name": "名字只是有点像：不去问，也不换",
+   "do": {
+    "replace": "茶.md",
+    "over": {
+     "id": "1",
+     "cTag": "c3",
+     "hash": "h3"
+    },
+    "text": "新茶"
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/1/createUploadSession",
+      "headers": {
+       "if-match": "c3"
+      },
+      "body": "{\"item\":{\"@microsoft.graph.conflictBehavior\":\"replace\"}}"
+     },
+     {
+      "status": 200,
+      "body": "{\"uploadUrl\":\"https://chen-my.sharepoint.com.evil.example/s\"}"
+     }
+    ],
+    [
+     {
+      "method": "PUT",
+      "url": "https://chen-my.sharepoint.com.evil.example/s",
+      "headers": {
+       "content-range": "bytes 0-5/6",
+       "authorization": null
+      },
+      "body": "新茶"
+     },
+     {
+      "status": 401,
+      "body": ""
+     }
+    ]
+   ],
+   "error": "badServer",
+   "stored": {
+    "access": "T1",
+    "refresh": "R1"
+   }
+  },
+  {
+   "name": "没有点隔开的也不算",
+   "do": {
+    "replace": "茶.md",
+    "over": {
+     "id": "1",
+     "cTag": "c3",
+     "hash": "h3"
+    },
+    "text": "新茶"
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/1/createUploadSession",
+      "headers": {
+       "if-match": "c3"
+      },
+      "body": "{\"item\":{\"@microsoft.graph.conflictBehavior\":\"replace\"}}"
+     },
+     {
+      "status": 200,
+      "body": "{\"uploadUrl\":\"https://evilsharepoint.com/s\"}"
+     }
+    ],
+    [
+     {
+      "method": "PUT",
+      "url": "https://evilsharepoint.com/s",
+      "headers": {
+       "content-range": "bytes 0-5/6",
+       "authorization": null
+      },
+      "body": "新茶"
+     },
+     {
+      "status": 401,
+      "body": ""
+     }
+    ]
+   ],
+   "error": "badServer",
+   "stored": {
+    "access": "T1",
+    "refresh": "R1"
+   }
+  },
+  {
+   "name": "写了别的端口的不算",
+   "do": {
+    "replace": "茶.md",
+    "over": {
+     "id": "1",
+     "cTag": "c3",
+     "hash": "h3"
+    },
+    "text": "新茶"
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/1/createUploadSession",
+      "headers": {
+       "if-match": "c3"
+      },
+      "body": "{\"item\":{\"@microsoft.graph.conflictBehavior\":\"replace\"}}"
+     },
+     {
+      "status": 200,
+      "body": "{\"uploadUrl\":\"https://chen-my.sharepoint.com:8443/s\"}"
+     }
+    ],
+    [
+     {
+      "method": "PUT",
+      "url": "https://chen-my.sharepoint.com:8443/s",
+      "headers": {
+       "content-range": "bytes 0-5/6",
+       "authorization": null
+      },
+      "body": "新茶"
+     },
+     {
+      "status": 401,
+      "body": ""
+     }
+    ]
+   ],
+   "error": "badServer",
+   "stored": {
+    "access": "T1",
+    "refresh": "R1"
+   }
+  },
+  {
+   "name": "平常的账号，地址是世纪互联的：不算",
+   "do": {
+    "replace": "茶.md",
+    "over": {
+     "id": "1",
+     "cTag": "c3",
+     "hash": "h3"
+    },
+    "text": "新茶"
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/1/createUploadSession",
+      "headers": {
+       "if-match": "c3"
+      },
+      "body": "{\"item\":{\"@microsoft.graph.conflictBehavior\":\"replace\"}}"
+     },
+     {
+      "status": 200,
+      "body": "{\"uploadUrl\":\"https://chen-my.sharepoint.cn/s\"}"
+     }
+    ],
+    [
+     {
+      "method": "PUT",
+      "url": "https://chen-my.sharepoint.cn/s",
+      "headers": {
+       "content-range": "bytes 0-5/6",
+       "authorization": null
+      },
+      "body": "新茶"
+     },
+     {
+      "status": 401,
+      "body": ""
+     }
+    ]
+   ],
+   "error": "badServer",
+   "stored": {
+    "access": "T1",
+    "refresh": "R1"
+   }
+  },
+  {
+   "name": "不加密的地址：一次都不送",
+   "do": {
+    "replace": "茶.md",
+    "over": {
+     "id": "1",
+     "cTag": "c3",
+     "hash": "h3"
+    },
+    "text": "新茶"
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/1/createUploadSession",
+      "headers": {
+       "if-match": "c3"
+      },
+      "body": "{\"item\":{\"@microsoft.graph.conflictBehavior\":\"replace\"}}"
+     },
+     {
+      "status": 200,
+      "body": "{\"uploadUrl\":\"http://chen-my.sharepoint.com/s\"}"
+     }
+    ]
+   ],
+   "error": "badServer",
+   "stored": {
+    "access": "T1",
+    "refresh": "R1"
+   }
+  },
+  {
+   "name": "管理员没同意：只有这一处停下来，说清楚要做什么",
+   "do": {
+    "replace": "茶.md",
+    "over": {
+     "id": "1",
+     "cTag": "c3",
+     "hash": "h3"
+    },
+    "text": "新茶"
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/1/createUploadSession",
+      "headers": {
+       "if-match": "c3"
+      },
+      "body": "{\"item\":{\"@microsoft.graph.conflictBehavior\":\"replace\"}}"
+     },
+     {
+      "status": 200,
+      "body": "{\"uploadUrl\":\"https://chen-my.sharepoint.com/_api/v2.0/drives/b!1/items/1/uploadSession?guid=1\"}"
+     }
+    ],
+    [
+     {
+      "method": "PUT",
+      "url": "https://chen-my.sharepoint.com/_api/v2.0/drives/b!1/items/1/uploadSession?guid=1",
+      "headers": {
+       "content-range": "bytes 0-5/6",
+       "authorization": null
+      },
+      "body": "新茶"
+     },
+     {
+      "status": 401,
+      "body": ""
+     }
+    ],
+    [
+     {
+      "method": "GET",
+      "url": "https://graph.microsoft.com/v1.0/me/drive?$select=webUrl"
+     },
+     {
+      "status": 200,
+      "body": "{\"webUrl\":\"https://chen-my.sharepoint.com/personal/chen/Documents\"}"
+     }
+    ],
+    [
+     {
+      "method": "POST",
+      "url": "https://login.microsoftonline.com/common/oauth2/v2.0/token",
+      "headers": {
+       "authorization": null
+      },
+      "body": "client_id=APP&grant_type=refresh_token&refresh_token=R1&scope=https%3A%2F%2Fchen-my.sharepoint.com%2F.default%20offline_access"
+     },
+     {
+      "status": 400,
+      "body": "{\"error\":\"invalid_grant\",\"suberror\":\"consent_required\",\"error_codes\":[65001],\"error_description\":\"AADSTS65001: R1\"}"
+     }
+    ]
+   ],
+   "error": "badCredentials",
+   "say": "这个单位账号要先允许 Markio 写 SharePoint",
+   "stored": {
+    "access": "T1",
+    "refresh": "R1"
+   }
+  },
+  {
+   "name": "登记的时候没勾这个权限：一样",
+   "do": {
+    "replace": "茶.md",
+    "over": {
+     "id": "1",
+     "cTag": "c3",
+     "hash": "h3"
+    },
+    "text": "新茶"
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/1/createUploadSession",
+      "headers": {
+       "if-match": "c3"
+      },
+      "body": "{\"item\":{\"@microsoft.graph.conflictBehavior\":\"replace\"}}"
+     },
+     {
+      "status": 200,
+      "body": "{\"uploadUrl\":\"https://chen-my.sharepoint.com/_api/v2.0/drives/b!1/items/1/uploadSession?guid=1\"}"
+     }
+    ],
+    [
+     {
+      "method": "PUT",
+      "url": "https://chen-my.sharepoint.com/_api/v2.0/drives/b!1/items/1/uploadSession?guid=1",
+      "headers": {
+       "content-range": "bytes 0-5/6",
+       "authorization": null
+      },
+      "body": "新茶"
+     },
+     {
+      "status": 401,
+      "body": ""
+     }
+    ],
+    [
+     {
+      "method": "GET",
+      "url": "https://graph.microsoft.com/v1.0/me/drive?$select=webUrl"
+     },
+     {
+      "status": 200,
+      "body": "{\"webUrl\":\"https://chen-my.sharepoint.com/personal/chen/Documents\"}"
+     }
+    ],
+    [
+     {
+      "method": "POST",
+      "url": "https://login.microsoftonline.com/common/oauth2/v2.0/token",
+      "headers": {
+       "authorization": null
+      },
+      "body": "client_id=APP&grant_type=refresh_token&refresh_token=R1&scope=https%3A%2F%2Fchen-my.sharepoint.com%2F.default%20offline_access"
+     },
+     {
+      "status": 400,
+      "body": "{\"error\":\"invalid_scope\"}"
+     }
+    ]
+   ],
+   "error": "badCredentials",
+   "say": "这个单位账号要先允许 Markio 写 SharePoint"
+  },
+  {
+   "name": "管理员没同意，细的原因没单独写，只写了编号",
+   "do": {
+    "replace": "茶.md",
+    "over": {
+     "id": "1",
+     "cTag": "c3",
+     "hash": "h3"
+    },
+    "text": "新茶"
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/1/createUploadSession",
+      "headers": {
+       "if-match": "c3"
+      },
+      "body": "{\"item\":{\"@microsoft.graph.conflictBehavior\":\"replace\"}}"
+     },
+     {
+      "status": 200,
+      "body": "{\"uploadUrl\":\"https://chen-my.sharepoint.com/_api/v2.0/drives/b!1/items/1/uploadSession?guid=1\"}"
+     }
+    ],
+    [
+     {
+      "method": "PUT",
+      "url": "https://chen-my.sharepoint.com/_api/v2.0/drives/b!1/items/1/uploadSession?guid=1",
+      "headers": {
+       "content-range": "bytes 0-5/6",
+       "authorization": null
+      },
+      "body": "新茶"
+     },
+     {
+      "status": 401,
+      "body": ""
+     }
+    ],
+    [
+     {
+      "method": "GET",
+      "url": "https://graph.microsoft.com/v1.0/me/drive?$select=webUrl"
+     },
+     {
+      "status": 200,
+      "body": "{\"webUrl\":\"https://chen-my.sharepoint.com/personal/chen/Documents\"}"
+     }
+    ],
+    [
+     {
+      "method": "POST",
+      "url": "https://login.microsoftonline.com/common/oauth2/v2.0/token",
+      "headers": {
+       "authorization": null
+      },
+      "body": "client_id=APP&grant_type=refresh_token&refresh_token=R1&scope=https%3A%2F%2Fchen-my.sharepoint.com%2F.default%20offline_access"
+     },
+     {
+      "status": 400,
+      "body": "{\"error\":\"invalid_grant\",\"error_codes\":[65001]}"
+     }
+    ]
+   ],
+   "error": "badCredentials",
+   "say": "这个单位账号要先允许 Markio 写 SharePoint"
+  },
+  {
+   "name": "续期令牌自己到了头：要重新登录",
+   "do": {
+    "replace": "茶.md",
+    "over": {
+     "id": "1",
+     "cTag": "c3",
+     "hash": "h3"
+    },
+    "text": "新茶"
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/1/createUploadSession",
+      "headers": {
+       "if-match": "c3"
+      },
+      "body": "{\"item\":{\"@microsoft.graph.conflictBehavior\":\"replace\"}}"
+     },
+     {
+      "status": 200,
+      "body": "{\"uploadUrl\":\"https://chen-my.sharepoint.com/_api/v2.0/drives/b!1/items/1/uploadSession?guid=1\"}"
+     }
+    ],
+    [
+     {
+      "method": "PUT",
+      "url": "https://chen-my.sharepoint.com/_api/v2.0/drives/b!1/items/1/uploadSession?guid=1",
+      "headers": {
+       "content-range": "bytes 0-5/6",
+       "authorization": null
+      },
+      "body": "新茶"
+     },
+     {
+      "status": 401,
+      "body": ""
+     }
+    ],
+    [
+     {
+      "method": "GET",
+      "url": "https://graph.microsoft.com/v1.0/me/drive?$select=webUrl"
+     },
+     {
+      "status": 200,
+      "body": "{\"webUrl\":\"https://chen-my.sharepoint.com/personal/chen/Documents\"}"
+     }
+    ],
+    [
+     {
+      "method": "POST",
+      "url": "https://login.microsoftonline.com/common/oauth2/v2.0/token",
+      "headers": {
+       "authorization": null
+      },
+      "body": "client_id=APP&grant_type=refresh_token&refresh_token=R1&scope=https%3A%2F%2Fchen-my.sharepoint.com%2F.default%20offline_access"
+     },
+     {
+      "status": 400,
+      "body": "{\"error\":\"invalid_grant\",\"error_codes\":[700082],\"error_description\":\"AADSTS700082: R1\"}"
+     }
+    ]
+   ],
+   "error": "badCredentials",
+   "say": "要重新登录（invalid_grant）",
+   "stored": {
+    "access": "T1",
+    "refresh": "R1"
+   }
+  },
+  {
+   "name": "改过密码，续期令牌跟着作废：要重新登录",
+   "do": {
+    "replace": "茶.md",
+    "over": {
+     "id": "1",
+     "cTag": "c3",
+     "hash": "h3"
+    },
+    "text": "新茶"
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/1/createUploadSession",
+      "headers": {
+       "if-match": "c3"
+      },
+      "body": "{\"item\":{\"@microsoft.graph.conflictBehavior\":\"replace\"}}"
+     },
+     {
+      "status": 200,
+      "body": "{\"uploadUrl\":\"https://chen-my.sharepoint.com/_api/v2.0/drives/b!1/items/1/uploadSession?guid=1\"}"
+     }
+    ],
+    [
+     {
+      "method": "PUT",
+      "url": "https://chen-my.sharepoint.com/_api/v2.0/drives/b!1/items/1/uploadSession?guid=1",
+      "headers": {
+       "content-range": "bytes 0-5/6",
+       "authorization": null
+      },
+      "body": "新茶"
+     },
+     {
+      "status": 401,
+      "body": ""
+     }
+    ],
+    [
+     {
+      "method": "GET",
+      "url": "https://graph.microsoft.com/v1.0/me/drive?$select=webUrl"
+     },
+     {
+      "status": 200,
+      "body": "{\"webUrl\":\"https://chen-my.sharepoint.com/personal/chen/Documents\"}"
+     }
+    ],
+    [
+     {
+      "method": "POST",
+      "url": "https://login.microsoftonline.com/common/oauth2/v2.0/token",
+      "headers": {
+       "authorization": null
+      },
+      "body": "client_id=APP&grant_type=refresh_token&refresh_token=R1&scope=https%3A%2F%2Fchen-my.sharepoint.com%2F.default%20offline_access"
+     },
+     {
+      "status": 400,
+      "body": "{\"error\":\"invalid_grant\",\"suberror\":\"bad_token\",\"error_codes\":[50173]}"
+     }
+    ]
+   ],
+   "error": "badCredentials",
+   "say": "要重新登录（invalid_grant）"
+  },
+  {
+   "name": "续期令牌不认了，原因一个字没写：要重新登录，不叫人去找管理员",
+   "do": {
+    "replace": "茶.md",
+    "over": {
+     "id": "1",
+     "cTag": "c3",
+     "hash": "h3"
+    },
+    "text": "新茶"
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/1/createUploadSession",
+      "headers": {
+       "if-match": "c3"
+      },
+      "body": "{\"item\":{\"@microsoft.graph.conflictBehavior\":\"replace\"}}"
+     },
+     {
+      "status": 200,
+      "body": "{\"uploadUrl\":\"https://chen-my.sharepoint.com/_api/v2.0/drives/b!1/items/1/uploadSession?guid=1\"}"
+     }
+    ],
+    [
+     {
+      "method": "PUT",
+      "url": "https://chen-my.sharepoint.com/_api/v2.0/drives/b!1/items/1/uploadSession?guid=1",
+      "headers": {
+       "content-range": "bytes 0-5/6",
+       "authorization": null
+      },
+      "body": "新茶"
+     },
+     {
+      "status": 401,
+      "body": ""
+     }
+    ],
+    [
+     {
+      "method": "GET",
+      "url": "https://graph.microsoft.com/v1.0/me/drive?$select=webUrl"
+     },
+     {
+      "status": 200,
+      "body": "{\"webUrl\":\"https://chen-my.sharepoint.com/personal/chen/Documents\"}"
+     }
+    ],
+    [
+     {
+      "method": "POST",
+      "url": "https://login.microsoftonline.com/common/oauth2/v2.0/token",
+      "headers": {
+       "authorization": null
+      },
+      "body": "client_id=APP&grant_type=refresh_token&refresh_token=R1&scope=https%3A%2F%2Fchen-my.sharepoint.com%2F.default%20offline_access"
+     },
+     {
+      "status": 400,
+      "body": "{\"error\":\"invalid_grant\"}"
+     }
+    ]
+   ],
+   "error": "badCredentials",
+   "say": "要重新登录（invalid_grant）"
+  },
+  {
+   "name": "要人再验一次的：要重新登录",
+   "do": {
+    "replace": "茶.md",
+    "over": {
+     "id": "1",
+     "cTag": "c3",
+     "hash": "h3"
+    },
+    "text": "新茶"
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/1/createUploadSession",
+      "headers": {
+       "if-match": "c3"
+      },
+      "body": "{\"item\":{\"@microsoft.graph.conflictBehavior\":\"replace\"}}"
+     },
+     {
+      "status": 200,
+      "body": "{\"uploadUrl\":\"https://chen-my.sharepoint.com/_api/v2.0/drives/b!1/items/1/uploadSession?guid=1\"}"
+     }
+    ],
+    [
+     {
+      "method": "PUT",
+      "url": "https://chen-my.sharepoint.com/_api/v2.0/drives/b!1/items/1/uploadSession?guid=1",
+      "headers": {
+       "content-range": "bytes 0-5/6",
+       "authorization": null
+      },
+      "body": "新茶"
+     },
+     {
+      "status": 401,
+      "body": ""
+     }
+    ],
+    [
+     {
+      "method": "GET",
+      "url": "https://graph.microsoft.com/v1.0/me/drive?$select=webUrl"
+     },
+     {
+      "status": 200,
+      "body": "{\"webUrl\":\"https://chen-my.sharepoint.com/personal/chen/Documents\"}"
+     }
+    ],
+    [
+     {
+      "method": "POST",
+      "url": "https://login.microsoftonline.com/common/oauth2/v2.0/token",
+      "headers": {
+       "authorization": null
+      },
+      "body": "client_id=APP&grant_type=refresh_token&refresh_token=R1&scope=https%3A%2F%2Fchen-my.sharepoint.com%2F.default%20offline_access"
+     },
+     {
+      "status": 400,
+      "body": "{\"error\":\"interaction_required\",\"error_codes\":[50076]}"
+     }
+    ]
+   ],
+   "error": "badCredentials",
+   "say": "要重新登录（interaction_required）"
+  },
+  {
+   "name": "登录的服务器出错了：这一次不算，下次再换",
+   "do": {
+    "replace": "茶.md",
+    "over": {
+     "id": "1",
+     "cTag": "c3",
+     "hash": "h3"
+    },
+    "text": "新茶"
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/1/createUploadSession",
+      "headers": {
+       "if-match": "c3"
+      },
+      "body": "{\"item\":{\"@microsoft.graph.conflictBehavior\":\"replace\"}}"
+     },
+     {
+      "status": 200,
+      "body": "{\"uploadUrl\":\"https://chen-my.sharepoint.com/_api/v2.0/drives/b!1/items/1/uploadSession?guid=1\"}"
+     }
+    ],
+    [
+     {
+      "method": "PUT",
+      "url": "https://chen-my.sharepoint.com/_api/v2.0/drives/b!1/items/1/uploadSession?guid=1",
+      "headers": {
+       "content-range": "bytes 0-5/6",
+       "authorization": null
+      },
+      "body": "新茶"
+     },
+     {
+      "status": 401,
+      "body": ""
+     }
+    ],
+    [
+     {
+      "method": "GET",
+      "url": "https://graph.microsoft.com/v1.0/me/drive?$select=webUrl"
+     },
+     {
+      "status": 200,
+      "body": "{\"webUrl\":\"https://chen-my.sharepoint.com/personal/chen/Documents\"}"
+     }
+    ],
+    [
+     {
+      "method": "POST",
+      "url": "https://login.microsoftonline.com/common/oauth2/v2.0/token",
+      "headers": {
+       "authorization": null
+      },
+      "body": "client_id=APP&grant_type=refresh_token&refresh_token=R1&scope=https%3A%2F%2Fchen-my.sharepoint.com%2F.default%20offline_access"
+     },
+     {
+      "status": 503,
+      "body": ""
+     }
+    ]
+   ],
+   "error": "badServer",
+   "stored": {
+    "access": "T1",
+    "refresh": "R1"
+   }
+  },
+  {
+   "name": "取：直接给了内容",
+   "do": {
+    "read": "茶.md",
+    "over": {
+     "id": "1",
+     "cTag": "c3",
+     "hash": "h3"
+    }
+   },
+   "exchanges": [
+    [
+     {
+      "method": "GET",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/1/content"
+     },
+     {
+      "status": 200,
+      "body": "春茶"
+     }
+    ]
+   ],
+   "out": {
+    "text": "春茶"
+   }
+  },
+  {
+   "name": "取：转到接口自己的地址，照样带接口的令牌",
+   "do": {
+    "read": "茶.md",
+    "over": {
+     "id": "1",
+     "cTag": "c3",
+     "hash": "h3"
+    }
+   },
+   "exchanges": [
+    [
+     {
+      "method": "GET",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/1/content"
+     },
+     {
+      "status": 302,
+      "headers": {
+       "location": "https://graph.microsoft.com/v1.0/drives/b!1/items/1/contentStream"
+      },
+      "body": ""
+     }
+    ],
+    [
+     {
+      "method": "GET",
+      "url": "https://graph.microsoft.com/v1.0/drives/b!1/items/1/contentStream"
+     },
+     {
+      "status": 200,
+      "body": "春茶"
+     }
+    ]
+   ],
+   "out": {
+    "text": "春茶"
+   }
+  },
+  {
+   "name": "取：转到 SharePoint，地址自己就是凭据，照现在的样子",
+   "do": {
+    "read": "茶.md",
+    "over": {
+     "id": "1",
+     "cTag": "c3",
+     "hash": "h3"
+    }
+   },
+   "exchanges": [
+    [
+     {
+      "method": "GET",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/1/content"
+     },
+     {
+      "status": 302,
+      "headers": {
+       "location": "https://chen-my.sharepoint.com/_layouts/15/download.aspx?UniqueId=1&tempauth=v1.x"
+      },
+      "body": ""
+     }
+    ],
+    [
+     {
+      "method": "GET",
+      "url": "https://chen-my.sharepoint.com/_layouts/15/download.aspx?UniqueId=1&tempauth=v1.x",
+      "headers": {
+       "authorization": null
+      }
+     },
+     {
+      "status": 200,
+      "body": "春茶"
+     }
+    ]
+   ],
+   "out": {
+    "text": "春茶"
+   }
+  },
+  {
+   "name": "取：转到 SharePoint 又不认：照上传那样换令牌",
+   "do": {
+    "read": "茶.md",
+    "over": {
+     "id": "1",
+     "cTag": "c3",
+     "hash": "h3"
+    }
+   },
+   "exchanges": [
+    [
+     {
+      "method": "GET",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/1/content"
+     },
+     {
+      "status": 302,
+      "headers": {
+       "location": "https://chen-my.sharepoint.com/x"
+      },
+      "body": ""
+     }
+    ],
+    [
+     {
+      "method": "GET",
+      "url": "https://chen-my.sharepoint.com/x",
+      "headers": {
+       "authorization": null
+      }
+     },
+     {
+      "status": 401,
+      "body": ""
+     }
+    ],
+    [
+     {
+      "method": "GET",
+      "url": "https://graph.microsoft.com/v1.0/me/drive?$select=webUrl"
+     },
+     {
+      "status": 200,
+      "body": "{\"webUrl\":\"https://chen-my.sharepoint.com/personal/chen/Documents\"}"
+     }
+    ],
+    [
+     {
+      "method": "POST",
+      "url": "https://login.microsoftonline.com/common/oauth2/v2.0/token",
+      "headers": {
+       "authorization": null
+      },
+      "body": "client_id=APP&grant_type=refresh_token&refresh_token=R1&scope=https%3A%2F%2Fchen-my.sharepoint.com%2F.default%20offline_access"
+     },
+     {
+      "status": 200,
+      "body": "{\"token_type\":\"Bearer\",\"expires_in\":3600,\"access_token\":\"S1\",\"refresh_token\":\"R2\"}"
+     }
+    ],
+    [
+     {
+      "method": "GET",
+      "url": "https://chen-my.sharepoint.com/x",
+      "headers": {
+       "authorization": "Bearer S1"
+      }
+     },
+     {
+      "status": 200,
+      "body": "春茶"
+     }
+    ]
+   ],
+   "out": {
+    "text": "春茶"
+   },
+   "stored": {
+    "access": "T1",
+    "refresh": "R2",
+    "site": {
+     "host": "chen-my.sharepoint.com",
+     "access": "S1",
+     "until": 1800003600
+    }
+   }
+  },
+  {
+   "name": "取：SharePoint 又转到别的主机：那一张不跟过去",
+   "known": {
+    "site": {
+     "host": "chen-my.sharepoint.com",
+     "access": "S1",
+     "until": 1800003600
+    }
+   },
+   "do": {
+    "read": "茶.md",
+    "over": {
+     "id": "1",
+     "cTag": "c3",
+     "hash": "h3"
+    }
+   },
+   "exchanges": [
+    [
+     {
+      "method": "GET",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/1/content"
+     },
+     {
+      "status": 302,
+      "headers": {
+       "location": "https://chen-my.sharepoint.com/x"
+      },
+      "body": ""
+     }
+    ],
+    [
+     {
+      "method": "GET",
+      "url": "https://chen-my.sharepoint.com/x",
+      "headers": {
+       "authorization": "Bearer S1"
+      }
+     },
+     {
+      "status": 302,
+      "headers": {
+       "location": "https://down.example/y"
+      },
+      "body": ""
+     }
+    ],
+    [
+     {
+      "method": "GET",
+      "url": "https://down.example/y",
+      "headers": {
+       "authorization": null
+      }
+     },
+     {
+      "status": 200,
+      "body": "春茶"
+     }
+    ]
+   ],
+   "out": {
+    "text": "春茶"
+   }
+  },
+  {
+   "name": "取：SharePoint 又转到别的单位的 SharePoint：那一张也不跟过去",
+   "known": {
+    "site": {
+     "host": "chen-my.sharepoint.com",
+     "access": "S1",
+     "until": 1800003600
+    }
+   },
+   "do": {
+    "read": "茶.md",
+    "over": {
+     "id": "1",
+     "cTag": "c3",
+     "hash": "h3"
+    }
+   },
+   "exchanges": [
+    [
+     {
+      "method": "GET",
+      "url": "https://graph.microsoft.com/v1.0/me/drive/items/1/content"
+     },
+     {
+      "status": 302,
+      "headers": {
+       "location": "https://chen-my.sharepoint.com/x"
+      },
+      "body": ""
+     }
+    ],
+    [
+     {
+      "method": "GET",
+      "url": "https://chen-my.sharepoint.com/x",
+      "headers": {
+       "authorization": "Bearer S1"
+      }
+     },
+     {
+      "status": 302,
+      "headers": {
+       "location": "https://zhou-my.sharepoint.com/y"
+      },
+      "body": ""
+     }
+    ],
+    [
+     {
+      "method": "GET",
+      "url": "https://zhou-my.sharepoint.com/y",
+      "headers": {
+       "authorization": null
+      }
+     },
+     {
+      "status": 200,
+      "body": "春茶"
+     }
+    ]
+   ],
+   "out": {
+    "text": "春茶"
+   }
+  },
+  {
+   "name": "世纪互联的：结尾、登录的地方、接口都是它自己的",
+   "china": true,
+   "do": {
+    "replace": "茶.md",
+    "over": {
+     "id": "1",
+     "cTag": "c3",
+     "hash": "h3"
+    },
+    "text": "新茶"
+   },
+   "exchanges": [
+    [
+     {
+      "method": "POST",
+      "url": "https://microsoftgraph.chinacloudapi.cn/v1.0/me/drive/items/1/createUploadSession",
+      "headers": {
+       "if-match": "c3"
+      },
+      "body": "{\"item\":{\"@microsoft.graph.conflictBehavior\":\"replace\"}}"
+     },
+     {
+      "status": 200,
+      "body": "{\"uploadUrl\":\"https://chen-my.sharepoint.cn/_api/v2.0/drives/b!1/items/1/uploadSession?guid=1\"}"
+     }
+    ],
+    [
+     {
+      "method": "PUT",
+      "url": "https://chen-my.sharepoint.cn/_api/v2.0/drives/b!1/items/1/uploadSession?guid=1",
+      "headers": {
+       "content-range": "bytes 0-5/6",
+       "authorization": null
+      },
+      "body": "新茶"
+     },
+     {
+      "status": 401,
+      "body": ""
+     }
+    ],
+    [
+     {
+      "method": "GET",
+      "url": "https://microsoftgraph.chinacloudapi.cn/v1.0/me/drive?$select=webUrl"
+     },
+     {
+      "status": 200,
+      "body": "{\"webUrl\":\"https://chen-my.sharepoint.cn/personal/chen/Documents\"}"
+     }
+    ],
+    [
+     {
+      "method": "POST",
+      "url": "https://login.chinacloudapi.cn/common/oauth2/v2.0/token",
+      "headers": {
+       "authorization": null
+      },
+      "body": "client_id=APP&grant_type=refresh_token&refresh_token=R1&scope=https%3A%2F%2Fchen-my.sharepoint.cn%2F.default%20offline_access"
+     },
+     {
+      "status": 200,
+      "body": "{\"token_type\":\"Bearer\",\"expires_in\":3600,\"access_token\":\"S1\",\"refresh_token\":\"R2\"}"
+     }
+    ],
+    [
+     {
+      "method": "PUT",
+      "url": "https://chen-my.sharepoint.cn/_api/v2.0/drives/b!1/items/1/uploadSession?guid=1",
+      "headers": {
+       "content-range": "bytes 0-5/6",
+       "authorization": "Bearer S1"
+      },
+      "body": "新茶"
+     },
+     {
+      "status": 200,
+      "body": "{\"id\":\"1\",\"name\":\"茶.md\",\"file\":{\"hashes\":{\"quickXorHash\":\"h4\"}},\"size\":6,\"eTag\":\"ec4\",\"cTag\":\"c4\",\"parentReference\":{\"id\":\"F\"}}"
+     }
+    ]
+   ],
+   "out": {
+    "id": "1",
+    "cTag": "c4",
+    "hash": "h4"
+   },
+   "stored": {
+    "access": "T1",
+    "refresh": "R2",
+    "site": {
+     "host": "chen-my.sharepoint.cn",
+     "access": "S1",
+     "until": 1800003600
+    }
+   }
+  }
+ ]
+}

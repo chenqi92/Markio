@@ -143,7 +143,7 @@ extension Analysis {
             "blocks": .list(blocks.map {
                 .fields([
                     "kind": .text($0.kind.rawValue), "text": .text($0.text), "section": $0.section.map { .number(Double($0)) } ?? .null,
-                    "span": cut($0.range),
+                    "span": cut($0.range), "id": JSON($0.id),
                 ])
             }),
         ])

@@ -23,6 +23,8 @@ extension BlockParser {
                 push(.html, at: line.head, mark: UInt16(type))
                 return true
             }
+        case u("%"): if startComment() { return true }
+        case u("^"): if !inParagraph, startBlockId() { return true }
         case u("["): if startFootnote() { return true }
         case u("="): if inParagraph, underline() { return true }
         case u("-"): if inParagraph && underline() || startRule() || startItem() { return true }
@@ -149,6 +151,46 @@ extension BlockParser {
         unclosedMath = (owner, .max)
         if outer == 0 { out.chunk.hasOpenMath = true }
         return false
+    }
+
+    static func isBlockIdUnit(_ unit: UInt16) -> Bool {
+        (unit >= u("a") && unit <= u("z")) || (unit >= u("A") && unit <= u("Z")) || (unit >= u("0") && unit <= u("9")) || unit == u("-")
+    }
+
+    static func findPercentClose(_ units: Units, from: Int, to: Int) -> Int? {
+        var i = from
+        while i + 1 < to {
+            if units.base[i] == u("\\") { i += 2; continue }
+            if units.base[i] == u("%"), units.base[i + 1] == u("%") { return i }
+            i += 1
+        }
+        return nil
+    }
+
+    private mutating func startComment() -> Bool {
+        guard text[line.head + 1] == u("%") else { return false }
+        if let close = Self.findPercentClose(text, from: line.head + 2, to: line.end) {
+            guard text.skipBlanks(close + 2, to: line.end) == line.end else { return false }
+            addLeaf(.comment, at: line.head, from: 0, to: 0)
+            return true
+        }
+        push(.comment, at: line.head)
+        if !isOver { line.skip(to: line.end) }
+        return true
+    }
+
+    private mutating func startBlockId() -> Bool {
+        let from = line.head + 1
+        var to = from
+        while to < line.end, Self.isBlockIdUnit(text.base[to]) { to += 1 }
+        guard to > from, text.skipBlanks(to, to: line.end) == line.end else { return false }
+        let name = text.string(from, to)
+        addLeaf(.blockId, at: line.head, from: 0, to: 0)
+        if !isOver {
+            out.nodes[out.nodes.count - 1].from = Int32(out.chunk.names.count)
+            out.chunk.names.append(name)
+        }
+        return true
     }
 
     private mutating func startFootnote() -> Bool {

@@ -99,6 +99,7 @@ private struct WebPen {
     private let page: WebPage
     private let whole: Units
     private var chunk = Chunk()
+    private var chunkIndex = 0
     private var text: Units
     private var out = ""
     private var frames: [Frame] = []
@@ -107,10 +108,76 @@ private struct WebPen {
     private var notes: [(name: String, chunk: Int, node: Int)] = []
     private var uses: [String: Int] = [:]
     private var links = 0
+    private var nodeIds: [Int: String] = [:]
+    private var knownBlockIds: Set<String> = []
 
     init(page: WebPage, text: Units) { (self.page, whole, self.text) = (page, text, text) }
 
+    private static func key(_ c: Int, _ n: Int) -> Int { (c << 20) | n }
+
+    private mutating func scanBlockIds() {
+        var lastTarget: (chunk: Int, node: Int, isHeading: Bool)?
+        for c in page.chunks.indices {
+            let ch = page.chunks[c], local = page.local(c, whole)
+            var stack: [(idx: Int, stop: Int, kind: Kind, isTight: Bool)] = []
+            for i in ch.nodes.indices {
+                while let top = stack.last, top.stop <= i {
+                    let popped = stack.removeLast()
+                    var isHeading = false
+                    if case .heading = popped.kind { isHeading = true }
+                    lastTarget = (c, popped.idx, isHeading)
+                }
+                let node = ch.nodes[i]
+                switch node.kind {
+                case .list:
+                    enter(chunk: c)
+                    stack.append((i, Int(node.stop), node.kind, isTight(i)))
+                case .quote, .callout, .paragraph, .heading, .table, .code, .indented, .math, .diagram:
+                    stack.append((i, Int(node.stop), node.kind, false))
+                case .item, .task:
+                    let parentTight = stack.last.map { $0.kind == .list && $0.isTight } ?? false
+                    stack.append((i, Int(node.stop), node.kind, parentTight))
+                case .blockIdSpan:
+                    let raw = ch.read(node, in: local) { $0.string(0, $0.count) }
+                    guard !raw.isEmpty else { continue }
+                    let full = "^" + raw
+                    knownBlockIds.insert(full)
+                    var target: Int?
+                    if let top = stack.last, top.kind == .paragraph {
+                        if stack.count >= 2, stack[stack.count - 2].isTight {
+                            target = stack[stack.count - 2].idx
+                        } else {
+                            target = top.idx
+                        }
+                    }
+                    if let target, nodeIds[Self.key(c, target)] == nil {
+                        nodeIds[Self.key(c, target)] = full
+                    }
+                case .blockId:
+                    let raw = ch.names[Int(node.from)]
+                    guard !raw.isEmpty else { continue }
+                    let full = "^" + raw
+                    knownBlockIds.insert(full)
+                    if let last = lastTarget, !last.isHeading, nodeIds[Self.key(last.chunk, last.node)] == nil {
+                        nodeIds[Self.key(last.chunk, last.node)] = full
+                    }
+                default: break
+                }
+            }
+            while let popped = stack.popLast() {
+                var isHeading = false
+                if case .heading = popped.kind { isHeading = true }
+                lastTarget = (c, popped.idx, isHeading)
+            }
+        }
+    }
+
+    private func idAttr(_ at: Int) -> String {
+        nodeIds[Self.key(chunkIndex, at)].map { " id=\"\($0.webSafe)\"" } ?? ""
+    }
+
     mutating func write() -> String {
+        scanBlockIds()
         // 垫在最底下的一层，放用户写在最外面的标签。
         frames = [Frame(stop: .max, end: "")]
         for at in page.chunks.indices {
@@ -123,7 +190,7 @@ private struct WebPen {
         return out
     }
 
-    private mutating func enter(chunk at: Int) { (chunk, text) = (page.chunks[at], page.local(at, whole)) }
+    private mutating func enter(chunk at: Int) { (chunkIndex, chunk, text) = (at, page.chunks[at], page.local(at, whole)) }
 
     private mutating func walk(_ from: Int, _ to: Int) {
         let bottom = frames.count
@@ -175,28 +242,28 @@ private struct WebPen {
         switch node.kind {
         case .paragraph:
             if chunk.isFormula(at) {
-                formula(words(chunk.nodes[at + 1]))
+                formula(at, words(chunk.nodes[at + 1]))
                 return Int(node.stop)
             }
-            if frames[frames.count - 1].isTight { frames.append(Frame(stop: Int(node.stop), end: "")) } else { block(at, "<p>", "</p>") }
+            if frames[frames.count - 1].isTight { frames.append(Frame(stop: Int(node.stop), end: "")) } else { block(at, "<p\(idAttr(at))>", "</p>") }
         case .heading(let level):
             let id = page.anchor(heading).map { " id=\"\($0.webSafe)\"" } ?? ""
             heading += 1
             block(at, "<h\(level)\(id)>", "</h\(level)>")
-        case .quote: block(at, "<blockquote>", "</blockquote>")
+        case .quote: block(at, "<blockquote\(idAttr(at))>", "</blockquote>")
         case .callout: callout(at, node)
         case .calloutTitle: break
         case .list: list(at, node)
-        case .item: block(at, "<li>", "</li>", isTight: frames[frames.count - 1].isTight)
+        case .item: block(at, "<li\(idAttr(at))>", "</li>", isTight: frames[frames.count - 1].isTight)
         case .task(let isDone):
-            block(at, "<li class=\"mk-task\"><input type=\"checkbox\"\(isDone ? " checked" : "") disabled> ", "</li>", isTight: frames[frames.count - 1].isTight)
+            block(at, "<li class=\"mk-task\"\(idAttr(at))><input type=\"checkbox\"\(isDone ? " checked" : "") disabled> ", "</li>", isTight: frames[frames.count - 1].isTight)
         case .table:
             table(at)
             return Int(node.stop)
         case .row, .cell: break
-        case .code, .indented: code(node)
-        case .diagram: diagram(node)
-        case .math: formula(words(node))
+        case .code, .indented: code(at, node)
+        case .diagram: diagram(at, node)
+        case .math: formula(at, words(node))
         case .html:
             line()
             html(Int(node.from), Int(node.to), isPooled: node.isPooled)
@@ -205,13 +272,14 @@ private struct WebPen {
             line()
             out += "<hr>\n"
         case .footnote: return Int(node.stop)
-        case .credential, .definition: return Int(node.stop)
+        case .credential, .definition, .comment, .blockId: return Int(node.stop)
         case .text, .escape: out += words(node).webSafe
         case .softBreak: if !joins(at) { out += "\n" }
         case .hardBreak: out += "<br>\n"
         case .codeSpan: out += "<code>\(words(node).webSafe)</code>"
-        case .mathSpan(let isDisplay): out += math(words(node), "span", isDisplay: isDisplay)
+        case .mathSpan(let isDisplay): out += math(words(node), "span", id: "", isDisplay: isDisplay)
         case .htmlSpan: html(Int(node.from), Int(node.to), isPooled: node.isPooled)
+        case .commentSpan, .blockIdSpan: break
         case .strong: inline(at, "strong")
         case .emphasis: inline(at, "em")
         case .strike: inline(at, "del")
@@ -238,7 +306,7 @@ private struct WebPen {
         let close = text.first(u("]"), from: Int(node.start), to: min(text.count, Int(node.end))) ?? 0
         let folds = text[close + 1] == u("-") || text[close + 1] == u("+")
         let (outer, inner) = folds ? ("details", "summary") : ("div", "div")
-        block(at, "<\(outer) class=\"mk-callout\" data-callout=\"\(name.webSafe)\"\(text[close + 1] == u("+") ? " open" : "")>\n", "</div></\(outer)>")
+        block(at, "<\(outer) class=\"mk-callout\"\(idAttr(at)) data-callout=\"\(name.webSafe)\"\(text[close + 1] == u("+") ? " open" : "")>\n", "</div></\(outer)>")
         out += "<\(inner) class=\"mk-callout-title\">"
         let hasTitle = next < Int(node.stop) && chunk.nodes[next].kind == .calloutTitle
         if hasTitle { frames.append(Frame(stop: Int(chunk.nodes[next].stop), end: "</\(inner)>\n<div class=\"mk-callout-body\">")) } else {
@@ -257,7 +325,7 @@ private struct WebPen {
         var end = start
         while end < text.count, isDigit(text.base[end]) { end += 1 }
         let number = Int(text.string(start, end)), tag = number == nil ? "ul" : "ol"
-        block(at, "<\(tag)\(number.map { $0 == 1 ? "" : " start=\"\($0)\"" } ?? "")>", "</\(tag)>", isTight: isTight(at))
+        block(at, "<\(tag)\(idAttr(at))\(number.map { $0 == 1 ? "" : " start=\"\($0)\"" } ?? "")>", "</\(tag)>", isTight: isTight(at))
     }
 
     /// 几项之间、一项里的几段之间都没有空行。
@@ -291,7 +359,7 @@ private struct WebPen {
 
     private mutating func table(_ at: Int) {
         line()
-        out += "<div class=\"mk-table\"><table>\n"
+        out += "<div class=\"mk-table\"><table\(idAttr(at))>\n"
         var isBody = false
         chunk.forChildren(of: at) { row in
             guard case .row(let isHead) = chunk.nodes[row].kind else { return }
@@ -316,10 +384,10 @@ private struct WebPen {
         out += "\(isBody ? "</tbody>" : "")</table></div>\n"
     }
 
-    private mutating func code(_ node: Node) {
+    private mutating func code(_ at: Int, _ node: Node) {
         let source = words(node), fence = node.kind == .code ? WebPage.fence(node, text) : ("", "")
         line()
-        out += "<pre\(Self.title(fence.1).map { " data-title=\"\($0.webSafe)\"" } ?? "")><code\(fence.0.isEmpty ? "" : " class=\"language-\(fence.0.webSafe)\"")>"
+        out += "<pre\(idAttr(at))\(Self.title(fence.1).map { " data-title=\"\($0.webSafe)\"" } ?? "")><code\(fence.0.isEmpty ? "" : " class=\"language-\(fence.0.webSafe)\"")>"
         let units = source.units
         units.withUnsafeBufferPointer { buffer in
             guard let base = buffer.baseAddress else { return }
@@ -355,25 +423,25 @@ private struct WebPen {
         return nil
     }
 
-    private mutating func diagram(_ node: Node) {
+    private mutating func diagram(_ at: Int, _ node: Node) {
         let source = words(node)
         line()
         if WebPage.fence(node, text).name == "mermaid", let drawing = page.diagram(source) {
-            out += "<figure class=\"mk-diagram\">\(drawing)</figure>\n"
+            out += "<figure class=\"mk-diagram\"\(idAttr(at))>\(drawing)</figure>\n"
         } else {
-            out += "<div class=\"mk-diagram\"><pre>\(source.webSafe)</pre></div>\n"
+            out += "<div class=\"mk-diagram\"\(idAttr(at))><pre>\(source.webSafe)</pre></div>\n"
         }
     }
 
-    private mutating func formula(_ source: String) {
+    private mutating func formula(_ at: Int, _ source: String) {
         line()
-        out += math(source, "div", isDisplay: true) + "\n"
+        out += math(source, "div", id: idAttr(at), isDisplay: true) + "\n"
     }
 
-    private func math(_ source: String, _ tag: String, isDisplay: Bool) -> String {
+    private func math(_ source: String, _ tag: String, id: String, isDisplay: Bool) -> String {
         let name = isDisplay ? "mk-math mk-math-display" : "mk-math"
-        guard let formula = Formula(source) else { return "<\(tag) class=\"\(name)\" data-tex=\"\(source.webSafe)\">\(source.webSafe)</\(tag)>" }
-        return "<\(tag) class=\"\(name)\">\(formula.web(source, isDisplay: isDisplay))</\(tag)>"
+        guard let formula = Formula(source) else { return "<\(tag) class=\"\(name)\"\(id) data-tex=\"\(source.webSafe)\">\(source.webSafe)</\(tag)>" }
+        return "<\(tag) class=\"\(name)\"\(id)>\(formula.web(source, isDisplay: isDisplay))</\(tag)>"
     }
 
     // MARK: 链接和图
@@ -408,6 +476,7 @@ private struct WebPen {
             return scheme.map(Self.schemes.contains) ?? link.target.url.hasPrefix("//") ? link.target.url : nil
         }
         guard link.target.path.isEmpty, let anchor = link.target.anchor else { return nil }
+        if anchor.hasPrefix("^"), knownBlockIds.contains(anchor) { return "#" + anchor }
         return page.anchor(anchor).map { "#" + $0 }
     }
 

@@ -101,13 +101,14 @@ struct InlineParser {
             if Self.isSpecial(unit) { step(unit) } else { at += 1 }
         }
         pairSigns(from: 0)
+        trailingBlockId(from: from)
         emit(from: from)
     }
 
-    /// `\n \ & < * _ ~ = $ [ ] ! : w @` 和反引号。
+    /// `\n \ & < * _ ~ = $ % [ ] ! : w @` 和反引号。
     @inline(__always) private static func isSpecial(_ unit: UInt16) -> Bool {
         guard unit < 128 else { return false }
-        let low: UInt64 = 1 << 10 | 1 << 38 | 1 << 60 | 1 << 42 | 1 << 61 | 1 << 36 | 1 << 33 | 1 << 58
+        let low: UInt64 = 1 << 10 | 1 << 37 | 1 << 38 | 1 << 60 | 1 << 42 | 1 << 61 | 1 << 36 | 1 << 33 | 1 << 58
         let high: UInt64 = 1 << 28 | 1 << 31 | 1 << 62 | 1 << 27 | 1 << 29 | 1 << 32 | 1 << 55 | 1 << 0
         return (unit < 64 ? low >> UInt64(unit) : high >> UInt64(unit - 64)) & 1 == 1
     }
@@ -118,6 +119,7 @@ struct InlineParser {
         case 10: lineBreak()
         case u("\\"): backslash()
         case u("`"): if !code() { at = start + text.run(of: unit, at: start) }
+        case u("%"): if !comment() { at = start + 1 }
         case u("$"): if !math() { at = max(at, start + 1) }
         case u("&"):
             if let entity = Entity.scan(text, at, to: text.count) {
@@ -182,6 +184,32 @@ struct InlineParser {
         }
         if ticks == nil { ticks = seen }
         return nil
+    }
+
+    private mutating func comment() -> Bool {
+        guard text[at + 1] == u("%"), let close = BlockParser.findPercentClose(text, from: at + 2, to: text.count) else { return false }
+        let start = at
+        at = close + 2
+        pieces.append(Piece(kind: .commentSpan, start: start, end: at, from: start + 2, to: close))
+        return true
+    }
+
+    private mutating func trailingBlockId(from minStart: Int) {
+        let end = text.count
+        var floor = max(minStart, max(pieces.last?.end ?? 0, entities.last?.end ?? 0))
+        for mark in marks where mark.end > floor { floor = mark.end }
+        var i = end
+        while i > floor, BlockParser.isBlockIdUnit(text.base[i - 1]) { i -= 1 }
+        guard i < end, i > floor, text.base[i - 1] == u("^") else { return }
+        let caret = i - 1
+        if caret > floor, isSpace(text.base[caret - 1]) {
+            var ws = caret - 1
+            while ws > floor, isSpace(text.base[ws - 1]) { ws -= 1 }
+            guard ws > minStart else { return }
+            pieces.append(Piece(kind: .blockIdSpan, start: ws, end: end, from: caret + 1, to: end))
+        } else if let last = pieces.last, (last.kind == .softBreak || last.kind == .hardBreak), last.end == caret, last.start > minStart {
+            pieces[pieces.count - 1] = Piece(kind: .blockIdSpan, start: last.start, end: end, from: caret + 1, to: end)
+        }
     }
 
     private mutating func code() -> Bool {

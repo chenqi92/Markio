@@ -10,7 +10,7 @@ namespace Markio.Text;
 /// </remarks>
 internal sealed partial class InlineParser(Units source, Names names)
 {
-    private static readonly SearchValues<char> Special = SearchValues.Create("\n\\&<*_~=$[]!:w@`");
+    private static readonly SearchValues<char> Special = SearchValues.Create("\n\\&<*_~=$%[]!:w@`");
 
     private Chunk chunk = new();
 
@@ -79,6 +79,7 @@ internal sealed partial class InlineParser(Units source, Names names)
             Step(text[at]);
         }
         PairSigns(0);
+        TrailingBlockId();
         Emit();
     }
 
@@ -90,6 +91,7 @@ internal sealed partial class InlineParser(Units source, Names names)
             case '\n': LineBreak(); break;
             case '\\': Backslash(); break;
             case '`': if (!Code()) at = from + text.Run(unit, from); break;
+            case '%': if (!Comment()) at = from + 1; break;
             case '$': if (!Math()) at = Max(at, from + 1); break;
             case '&':
                 if (Entity.Scan(text, at, text.Count) is { } entity)
@@ -159,6 +161,39 @@ internal sealed partial class InlineParser(Units source, Names names)
         }
         ticks ??= seen;
         return -1;
+    }
+
+    private bool Comment()
+    {
+        if (text[at + 1] != '%') return false;
+        var close = BlockParser.FindPercentClose(text, at + 2, text.Count);
+        if (close < 0) return false;
+        var from = at;
+        at = close + 2;
+        pieces.Add(new Piece(NodeKind.CommentSpan, from, at, from + 2, close));
+        return true;
+    }
+
+    private void TrailingBlockId()
+    {
+        var end = text.Count;
+        var minPos = Floor;
+        foreach (var mark in marks.All) if (mark.End > minPos) minPos = mark.End;
+        var i = end;
+        while (i > minPos && BlockParser.IsBlockIdChar(text[i - 1])) i--;
+        if (i == end || i <= minPos || text[i - 1] != '^') return;
+        var caret = i - 1;
+        if (caret > minPos && IsSpace(text[caret - 1]))
+        {
+            var ws = caret - 1;
+            while (ws > minPos && IsSpace(text[ws - 1])) ws--;
+            if (ws == 0) return;
+            pieces.Add(new Piece(NodeKind.BlockIdSpan, ws, end, caret + 1, end));
+        }
+        else if (!pieces.IsEmpty && pieces.Last is var last && (last.Kind is NodeKind.SoftBreak or NodeKind.HardBreak) && last.End == caret && last.Start > 0)
+        {
+            pieces.Last = new Piece(NodeKind.BlockIdSpan, last.Start, end, caret + 1, end);
+        }
     }
 
     private bool Code()

@@ -130,6 +130,56 @@
    "name": "实体",
    "html": "<p>&lt;a&gt;&nbsp;&amp;</p>",
    "out": "\\<a> &"
+  },
+  {
+   "name": "代码高亮的行号与按钮不要",
+   "html": "<figure class=\"highlight js\"><table><tr><td class=\"gutter\"><pre><span class=\"line\">1</span><br><span class=\"line\">2</span></pre></td><td class=\"code\"><pre><button class=\"hljs-button\">复制</button><span class=\"line\">const x = 1</span><br><span class=\"line\">return x</span></pre></td></tr></table></figure>",
+   "out": "```js\nconst x = 1\nreturn x\n```"
+  },
+  {
+   "name": "代码块里本来就有三个反引号",
+   "html": "<pre data-lang=\"md\"><code>```go\nx\n```</code></pre>",
+   "out": "````md\n```go\nx\n```\n````"
+  },
+  {
+   "name": "微信代码块按行拼接",
+   "html": "<section class=\"code-snippet__fix\"><ul class=\"code-snippet__line-index\"><li>1</li><li>2</li></ul><pre class=\"code-snippet__js\" data-lang=\"python\"><code>def f():</code><code>    return 1</code></pre></section>",
+   "out": "```python\ndef f():\n    return 1\n```"
+  },
+  {
+   "name": "KaTeX 行内与独行公式不重复",
+   "html": "<p>质能 <span class=\"katex\"><span class=\"katex-mathml\"><math><semantics><mrow><mi>E</mi></mrow><annotation encoding=\"application/x-tex\">E=mc^2</annotation></semantics></math></span><span class=\"katex-html\">E=mc2</span></span> 好</p><span class=\"katex-display\"><span class=\"katex\"><span class=\"katex-mathml\"><math><annotation encoding=\"application/x-tex\">x^2+y^2=1</annotation></math></span><span class=\"katex-html\">x2+y2=1</span></span></span>",
+   "out": "质能 $E=mc^2$ 好\n\n$$\nx^2+y^2=1\n$$"
+  },
+  {
+   "name": "MathJax 2 脚本与 MathJax 4 属性公式",
+   "html": "<p>甲 <script type=\"math/tex\">a+b</script> 乙</p><script type=\"math/tex; mode=display\">\\sum_{i=1}^n i</script><p>丙 <mjx-container><mjx-math data-latex=\"c^2\"><mjx-msup data-latex=\"c^2\"></mjx-msup></mjx-math></mjx-container></p>",
+   "out": "甲 $a+b$ 乙\n\n$$\n\\sum_{i=1}^n i\n$$\n\n丙 $c^2$"
+  },
+  {
+   "name": "知乎公式图片取 tex 参数",
+   "html": "<p>解 <img src=\"https://www.zhihu.com/equation?tex=x_1%2Bx_2\" alt=\"[公式]\"> 完</p>",
+   "out": "解 $x_1+x_2$ 完"
+  },
+  {
+   "name": "懒加载图片与带逗号的 srcset",
+   "html": "<p><img src=\"data:image/gif;base64,R0lGODlhAQABAAAAACw=\" data-src=\"https://mmbiz.qpic.cn/a/640?wx_fmt=png\" alt=\"微信\"></p><p><img srcset=\"https://cdn.example/img,small.jpg 400w, https://cdn.example/img,large.jpg 1200w\" alt=\"大图\"></p>",
+   "out": "![微信](https://mmbiz.qpic.cn/a/640?wx_fmt=png)\n\n![大图](https://cdn.example/img,large.jpg)"
+  },
+  {
+   "name": "合并单元格值放左上其余留空",
+   "html": "<table><tr><th>类</th><th colspan=\"2\">春茶</th></tr><tr><td rowspan=\"2\">绿</td><td>龙井</td><td>碧螺春</td></tr><tr><td>毛峰</td><td>瓜片</td></tr></table>",
+   "out": "| 类 | 春茶 |  |\n| --- | --- | --- |\n| 绿 | 龙井 | 碧螺春 |\n|  | 毛峰 | 瓜片 |"
+  },
+  {
+   "name": "加粗末尾紧跟中文标点并接汉字时挪出标点",
+   "html": "<p><b>重点：</b>后面接着写</p>",
+   "out": "**重点**：后面接着写"
+  },
+  {
+   "name": "标记高亮与折叠块",
+   "html": "<p>看<mark>这里</mark></p><details><summary>展开看</summary><p>内容</p></details>",
+   "out": "看==这里==\n\n**展开看**\n\n内容"
   }
  ]
 }

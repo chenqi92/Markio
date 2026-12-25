@@ -98,6 +98,9 @@ func (w *walker) here(kind text.LinkKind, target text.Target) place {
 	if at := w.index.Find(target.Anchor); at >= 0 {
 		return place{kind: here, url: w.headings[at].Anchor}
 	}
+	if strings.HasPrefix(target.Anchor, "^") && w.blockIDs[target.Anchor] {
+		return place{kind: here, url: target.Anchor}
+	}
 	// 不是标题，可能是自己写的 `<a id>`。双链只能指标题。
 	if kind != text.Wiki && isID(target.Anchor) {
 		return place{kind: here, url: target.Anchor}
@@ -105,8 +108,28 @@ func (w *walker) here(kind text.LinkKind, target text.Target) place {
 	return w.nowhere("mk-missing")
 }
 
+func isBlockAnchorID(s string) bool {
+	if s == "" || len(s) > 200 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-') {
+			return false
+		}
+	}
+	return true
+}
+
 func withAnchor(url string, target text.Target) string {
-	if !target.HasAnchor || strings.HasPrefix(target.Anchor, "^") || strings.Contains(url, "#") {
+	if !target.HasAnchor || strings.Contains(url, "#") {
+		return url
+	}
+	if strings.HasPrefix(target.Anchor, "^") {
+		id := strings.TrimSpace(target.Anchor[1:])
+		if isBlockAnchorID(id) {
+			return url + "#^" + id
+		}
 		return url
 	}
 	last := target.Anchor[strings.LastIndexByte(target.Anchor, '#')+1:]

@@ -119,7 +119,7 @@ struct BlockParser {
 
     var container: Kind? { depth == 0 ? nil : opens[depth - 1].kind }
 
-    private func isLiteral(_ kind: Kind?) -> Bool { kind == .code || kind == .math || kind == .html }
+    private func isLiteral(_ kind: Kind?) -> Bool { kind == .code || kind == .math || kind == .html || kind == .comment }
 
     /// 这一行还在前 `limit` 层的哪几层里面。空的是整行都用完了。
     mutating func match(_ limit: Int, looksAhead: Bool = false) -> Int? {
@@ -183,6 +183,11 @@ struct BlockParser {
         case .html:
             addLiteral()
             if HTMLScan.closes(Int(open.mark), text, line.head, to: line.end) { close(to: opens.count - 1) }
+        case .comment:
+            out.nodes[open.node].end = Int32(line.end)
+            if open.line != line.start, Self.findPercentClose(text, from: line.head, to: line.end) != nil {
+                close(to: opens.count - 1)
+            }
         case .paragraph:
             if !line.isBlank { addText() }
         default:

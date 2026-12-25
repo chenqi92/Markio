@@ -123,7 +123,7 @@ internal class BlockParser(val text: Units) {
         fill()
     }
 
-    private fun isLiteral(kind: Kind?): Boolean = kind == Kind.CODE || kind == Kind.MATH || kind == Kind.HTML
+    private fun isLiteral(kind: Kind?): Boolean = kind == Kind.CODE || kind == Kind.MATH || kind == Kind.HTML || kind == Kind.COMMENT
 
     /** 这一行还在前 `limit` 层的哪几层里面。整行都用完了是 -1。 */
     fun match(limit: Int, looksAhead: Boolean = false): Int {
@@ -196,6 +196,10 @@ internal class BlockParser(val text: Units) {
             Kind.HTML -> {
                 addLiteral()
                 if (HtmlScan.closes(open.length, text, line.head, line.end)) closeTo(opens.size - 1)
+            }
+            Kind.COMMENT -> {
+                out.nodes[open.node].end = line.end
+                if (open.line != line.start && findPercentClose(text, line.head, line.end) >= 0) closeTo(opens.size - 1)
             }
             Kind.PARAGRAPH -> if (!line.isBlank) addText()
             else -> if (!line.isBlank) {

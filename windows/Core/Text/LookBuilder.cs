@@ -83,6 +83,14 @@ internal sealed partial class LookBuilder(Chunk chunk, Units text)
                 Fill(start, end, node.Kind == NodeKind.Rule ? PaintKind.Rule.It : PaintKind.Credential.It);
                 Hide(start, end, start, end);
                 break;
+            case NodeKind.Comment:
+                Fill(start, end, PaintKind.Html.It);
+                Hide(start, end, start, end);
+                break;
+            case NodeKind.BlockId:
+                Mark(start, end, RunKind.Footnote.It);
+                Hide(start, end, start, end);
+                break;
             case NodeKind.Footnote:
                 ref var line = ref rows[RowAt(start)];
                 line.Kind = PaintKind.Footnote.It;
@@ -98,6 +106,14 @@ internal sealed partial class LookBuilder(Chunk chunk, Units text)
             case NodeKind.MathSpan or NodeKind.DisplaySpan when at < drawnStop: break;
             case NodeKind.MathSpan or NodeKind.DisplaySpan: AddFormula(node, start, end); break;
             case NodeKind.HtmlSpan: Mark(start, end, RunKind.Html.It); break;
+            case NodeKind.CommentSpan:
+                Mark(start, end, RunKind.Html.It);
+                Hide(start, end, start, end);
+                break;
+            case NodeKind.BlockIdSpan:
+                Mark(start, end, RunKind.Footnote.It);
+                Hide(start, end, start, end);
+                break;
             case NodeKind.Strong: AddInline(at, start, end, RunKind.Strong.It); break;
             case NodeKind.Emphasis: AddInline(at, start, end, RunKind.Emphasis.It); break;
             case NodeKind.Strike: AddInline(at, start, end, RunKind.Strike.It); break;

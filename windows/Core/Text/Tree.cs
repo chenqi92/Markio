@@ -31,6 +31,8 @@ internal enum NodeKind : byte
     Credential,
     /// <summary><see cref="Node.From"/> 是 <see cref="Chunk.Names"/> 里的名字。</summary>
     Footnote,
+    Comment,
+    BlockId,
 
     Text,
     SoftBreak,
@@ -41,6 +43,8 @@ internal enum NodeKind : byte
     /// <summary>写在字里的 <c>$$…$$</c>。</summary>
     DisplaySpan,
     HtmlSpan,
+    CommentSpan,
+    BlockIdSpan,
     Strong,
     Emphasis,
     Strike,
@@ -58,7 +62,7 @@ internal static class NodeKinds
 
     /// <summary>里面直接放文字的块。</summary>
     public static bool IsLeaf(this NodeKind kind) => kind is NodeKind.Paragraph or NodeKind.Heading or NodeKind.CalloutTitle or NodeKind.Table
-        or NodeKind.Code or NodeKind.Indented or NodeKind.Diagram or NodeKind.Math or NodeKind.Html or NodeKind.Credential;
+        or NodeKind.Code or NodeKind.Indented or NodeKind.Diagram or NodeKind.Math or NodeKind.Html or NodeKind.Credential or NodeKind.Comment or NodeKind.BlockId;
 }
 
 /// <summary>语法树的一个节点。整棵树按出现的先后排成一列，嵌套再深也不用递归。</summary>

@@ -84,7 +84,7 @@ internal sealed partial class BlockParser(Units text)
         var wasCallout = !opens.IsEmpty && opens.Last is { Kind: NodeKind.Callout, ChildEnd: null } && opens.Last.Line == last.Start;
         var mayBeLazy = !isAll && !line.IsBlank && (wasParagraph || wasCallout);
         var isNew = false;
-        while (Container is not (NodeKind.Code or NodeKind.Math or NodeKind.Html) && StartBlock(isLazy: !isNew && (wasParagraph || mayBeLazy)))
+        while (Container is not (NodeKind.Code or NodeKind.Math or NodeKind.Html or NodeKind.Comment) && StartBlock(isLazy: !isNew && (wasParagraph || mayBeLazy)))
         {
             if (isOver) return;
             isNew = true;
@@ -173,6 +173,10 @@ internal sealed partial class BlockParser(Units text)
             case NodeKind.Html:
                 AddLiteral();
                 if (HtmlScan.Closes(opens.Last.Mark, text, line.Head, line.End)) CloseTo(opens.Count - 1);
+                break;
+            case NodeKind.Comment:
+                sketch.Nodes[opens.Last.Node].End = line.End;
+                if (opens.Last.Line != line.Start && FindPercentClose(text, line.Head, line.End) >= 0) CloseTo(opens.Count - 1);
                 break;
             case NodeKind.Paragraph:
                 if (!line.IsBlank) AddText();

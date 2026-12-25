@@ -86,6 +86,7 @@ internal class InlineParser(private val source: Units, val names: Names, val chu
             if (unit.code < 128 && special[unit.code]) step(unit) else at++
         }
         pairSigns(0)
+        trailingBlockId()
         emit()
     }
 
@@ -95,6 +96,7 @@ internal class InlineParser(private val source: Units, val names: Names, val chu
             '\n' -> lineBreak()
             '\\' -> backslash()
             '`' -> if (!code()) at = start + text.run(unit, start)
+            '%' -> if (!comment()) at = start + 1
             '$' -> if (!math()) at = maxOf(at, start + 1)
             '&' -> {
                 val entity = Entity.scan(text, at, text.count)
@@ -163,6 +165,37 @@ internal class InlineParser(private val source: Units, val names: Names, val chu
         }
         if (ticks == null) ticks = seen
         return -1
+    }
+
+    private fun comment(): Boolean {
+        if (text[at + 1] != '%') return false
+        val close = findPercentClose(text, at + 2, text.count)
+        if (close < 0) return false
+        val start = at
+        at = close + 2
+        pieces.add(Piece(Kind.COMMENT_SPAN, start, at, start + 2, close))
+        return true
+    }
+
+    private fun trailingBlockId() {
+        val end = text.count
+        var minPos = floor
+        for (m in marks) if (m.end > minPos) minPos = m.end
+        var i = end
+        while (i > minPos && isBlockIdChar(text[i - 1])) i--
+        if (i == end || i <= minPos || text[i - 1] != '^') return
+        val caret = i - 1
+        if (caret > minPos && text[caret - 1].isSpace) {
+            var ws = caret - 1
+            while (ws > minPos && text[ws - 1].isSpace) ws--
+            if (ws == 0) return
+            pieces.add(Piece(Kind.BLOCK_ID_SPAN, ws, end, caret + 1, end))
+        } else if (pieces.isNotEmpty()) {
+            val last = pieces[pieces.size - 1]
+            if ((last.kind == Kind.SOFT_BREAK || last.kind == Kind.HARD_BREAK) && last.end == caret && last.start > 0) {
+                pieces[pieces.size - 1] = Piece(Kind.BLOCK_ID_SPAN, last.start, end, caret + 1, end)
+            }
+        }
     }
 
     private fun code(): Boolean {
@@ -263,6 +296,6 @@ internal class InlineParser(private val source: Units, val names: Names, val chu
 
     private companion object {
         /** 停下来看一眼的字，别的一路跳过去。 */
-        val special = BooleanArray(128).also { for (unit in "\n\\&<*_~=$[]!:w@`") it[unit.code] = true }
+        val special = BooleanArray(128).also { for (unit in "\n\\&<*_~=$%[]!:w@`") it[unit.code] = true }
     }
 }

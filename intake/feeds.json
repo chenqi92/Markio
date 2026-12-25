@@ -1,0 +1,81 @@
+{
+  "about": "订阅解析（RSS 2.0、RSS 1.0 RDF、Atom 1.0、JSON Feed 1.1）、OPML 2.0 进出与网页订阅发现共用用例。",
+  "feeds": [
+    {
+      "name": "RSS 2.0 优先取 content:encoded 并清理脚本",
+      "baseUrl": "https://tea.example.org/feed.xml",
+      "raw": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><rss version=\"2.0\" xmlns:content=\"http://purl.org/rss/1.0/modules/content/\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\"><channel><title>茶山周刊</title><link>https://tea.example.org/</link><item><guid>post-1</guid><title>明前茶采摘</title><link>https://tea.example.org/p/1</link><dc:creator>陆羽</dc:creator><pubDate>Wed, 24 Dec 2026 08:00:00 +0800</pubDate><description>简短摘要</description><content:encoded><![CDATA[<p>完整正文第一段。</p><script>evil()</script>]]></content:encoded></item></channel></rss>",
+      "expectTitle": "茶山周刊",
+      "expectSiteUrl": "https://tea.example.org/",
+      "expectItems": [
+        {
+          "id": "post-1",
+          "title": "明前茶采摘",
+          "url": "https://tea.example.org/p/1",
+          "author": "陆羽",
+          "contentHas": "完整正文第一段。",
+          "contentLacks": "evil()"
+        }
+      ]
+    },
+    {
+      "name": "RSS 1.0 RDF item 在 channel 外面同级",
+      "baseUrl": "https://rdf.example.org/index.rdf",
+      "raw": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\" xmlns=\"http://purl.org/rss/1.0/\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\"><channel rdf:about=\"https://rdf.example.org/\"><title>古籍札记</title><link>https://rdf.example.org/</link></channel><item rdf:about=\"https://rdf.example.org/a\"><title>茶录校注</title><link>https://rdf.example.org/a</link><dc:date>2026-12-23T10:00:00Z</dc:date><description>蔡襄茶录一卷。</description></item></rdf:RDF>",
+      "expectTitle": "古籍札记",
+      "expectSiteUrl": "https://rdf.example.org/",
+      "expectItems": [
+        {
+          "id": "https://rdf.example.org/a",
+          "title": "茶录校注",
+          "url": "https://rdf.example.org/a",
+          "contentHas": "蔡襄茶录一卷。"
+        }
+      ]
+    },
+    {
+      "name": "Atom 1.0 相对链接补全与 summary 回退",
+      "baseUrl": "https://atom.example.org/atom.xml",
+      "raw": "<?xml version=\"1.0\" encoding=\"utf-8\"?><feed xmlns=\"http://www.w3.org/2005/Atom\"><title>器物志</title><link href=\"https://atom.example.org/\" rel=\"alternate\"/><entry><id>tag:atom.example.org,2026:1</id><title>越窑青瓷</title><link rel=\"alternate\" href=\"/posts/celadon\"/><author><name>陈工</name></author><updated>2026-12-24T12:00:00Z</updated><content type=\"html\">&lt;p&gt;类玉类冰。&lt;/p&gt;</content></entry></feed>",
+      "expectTitle": "器物志",
+      "expectSiteUrl": "https://atom.example.org/",
+      "expectItems": [
+        {
+          "id": "tag:atom.example.org,2026:1",
+          "title": "越窑青瓷",
+          "url": "https://atom.example.org/posts/celadon",
+          "author": "陈工",
+          "contentHas": "类玉类冰。"
+        }
+      ]
+    },
+    {
+      "name": "JSON Feed 1.1",
+      "baseUrl": "https://jf.example.org/feed.json",
+      "raw": "{\"version\":\"https://jsonfeed.org/version/1.1\",\"title\":\"山居日常\",\"home_page_url\":\"https://jf.example.org/\",\"items\":[{\"id\":\"jf-1\",\"url\":\"https://jf.example.org/1\",\"title\":\"冬至煮茶\",\"authors\":[{\"name\":\"山人\"}],\"date_published\":\"2026-12-21T09:00:00+08:00\",\"content_html\":\"<p>炭火慢煨老白茶。</p>\"}]}",
+      "expectTitle": "山居日常",
+      "expectSiteUrl": "https://jf.example.org/",
+      "expectItems": [
+        {
+          "id": "jf-1",
+          "title": "冬至煮茶",
+          "url": "https://jf.example.org/1",
+          "author": "山人",
+          "contentHas": "炭火慢煨老白茶。"
+        }
+      ]
+    }
+  ],
+  "opml": {
+    "raw": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><opml version=\"2.0\"><head><title>订阅清单</title></head><body><outline text=\"茶事\" title=\"茶事\"><outline type=\"rss\" text=\"茶山周刊\" title=\"茶山周刊\" xmlUrl=\"https://tea.example.org/feed.xml\" htmlUrl=\"https://tea.example.org/\"/></outline><outline type=\"rss\" text=\"山居日常\" xmlUrl=\"https://jf.example.org/feed.json\" htmlUrl=\"https://jf.example.org/\"/></body></opml>",
+    "expectSubscriptions": [
+      {"title": "茶山周刊", "feedUrl": "https://tea.example.org/feed.xml", "siteUrl": "https://tea.example.org/", "group": "茶事"},
+      {"title": "山居日常", "feedUrl": "https://jf.example.org/feed.json", "siteUrl": "https://jf.example.org/", "group": ""}
+    ]
+  },
+  "discovery": {
+    "pageUrl": "https://blog.example.org/about/",
+    "html": "<html><head><link rel=\"alternate\" type=\"application/atom+xml\" title=\"Atom\" href=\"../atom.xml\"></head><body></body></html>",
+    "expectFeedUrl": "https://blog.example.org/atom.xml"
+  }
+}

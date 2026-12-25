@@ -62,7 +62,7 @@ private class InlineTree(private val from: InlineParser) {
                 node.to = 0
                 if (piece.from < piece.to) append(piece.from, piece.to)
             }
-            Kind.CODE_SPAN, Kind.MATH_SPAN, Kind.ESCAPE, Kind.HTML_SPAN -> setContent(node, piece.from, piece.to)
+            Kind.CODE_SPAN, Kind.MATH_SPAN, Kind.ESCAPE, Kind.HTML_SPAN, Kind.BLOCK_ID_SPAN -> setContent(node, piece.from, piece.to)
             else -> {}
         }
         node.stop = chunk.nodes.size

@@ -82,6 +82,7 @@ private class WebPen(private val page: WebPage) {
     private class Note(val name: String, val chunk: Int, val node: Int)
 
     private var chunk = Chunk()
+    private var chunkIndex = 0
     private var text = Units("")
     private val out = StringBuilder()
     private val frames = ArrayList<Frame>()
@@ -91,8 +92,74 @@ private class WebPen(private val page: WebPage) {
     private val notes = ArrayList<Note>()
     private val uses = HashMap<String, Int>()
     private var links = 0
+    private val nodeIds = HashMap<Int, String>()
+    private val knownBlockIds = HashSet<String>()
+
+    private fun key(c: Int, n: Int): Int = (c shl 20) or n
+
+    private fun scanBlockIds() {
+        class Box(val idx: Int, val stop: Int, val kind: Kind, val isTight: Boolean)
+        var lastChunk = -1
+        var lastNode = -1
+        var lastIsHeading = false
+        for (c in page.chunks.indices) {
+            val ch = page.chunks[c]
+            val local = page.text(c)
+            val stack = ArrayList<Box>()
+            for (i in ch.nodes.indices) {
+                while (stack.isNotEmpty() && stack.last().stop <= i) {
+                    val popped = stack.removeAt(stack.size - 1)
+                    lastChunk = c
+                    lastNode = popped.idx
+                    lastIsHeading = popped.kind == Kind.HEADING
+                }
+                val node = ch.nodes[i]
+                when (node.kind) {
+                    Kind.LIST -> {
+                        enter(c)
+                        stack.add(Box(i, node.stop, node.kind, isTight(i)))
+                    }
+                    Kind.QUOTE, Kind.CALLOUT, Kind.PARAGRAPH, Kind.HEADING, Kind.TABLE, Kind.CODE, Kind.INDENTED, Kind.MATH, Kind.DIAGRAM ->
+                        stack.add(Box(i, node.stop, node.kind, false))
+                    Kind.ITEM, Kind.TASK -> {
+                        val parentTight = stack.lastOrNull()?.let { it.kind == Kind.LIST && it.isTight } ?: false
+                        stack.add(Box(i, node.stop, node.kind, parentTight))
+                    }
+                    Kind.BLOCK_ID_SPAN -> {
+                        val raw = ch.words(node, local).string()
+                        if (raw.isEmpty()) continue
+                        val full = "^$raw"
+                        knownBlockIds.add(full)
+                        var target = -1
+                        val top = stack.lastOrNull()
+                        if (top != null && top.kind == Kind.PARAGRAPH) {
+                            target = if (stack.size >= 2 && stack[stack.size - 2].isTight) stack[stack.size - 2].idx else top.idx
+                        }
+                        if (target >= 0) nodeIds.putIfAbsent(key(c, target), full)
+                    }
+                    Kind.BLOCK_ID -> {
+                        val raw = ch.names[node.from]
+                        if (raw.isEmpty()) continue
+                        val full = "^$raw"
+                        knownBlockIds.add(full)
+                        if (lastChunk >= 0 && !lastIsHeading) nodeIds.putIfAbsent(key(lastChunk, lastNode), full)
+                    }
+                    else -> {}
+                }
+            }
+            while (stack.isNotEmpty()) {
+                val popped = stack.removeAt(stack.size - 1)
+                lastChunk = c
+                lastNode = popped.idx
+                lastIsHeading = popped.kind == Kind.HEADING
+            }
+        }
+    }
+
+    private fun idAttr(at: Int): String = nodeIds[key(chunkIndex, at)]?.let { " id=\"${it.webSafe}\"" }.orEmpty()
 
     fun write(): String {
+        scanBlockIds()
         // 垫在最底下的一层，放用户写在最外面的标签。
         frames += Frame(Int.MAX_VALUE, "")
         for (at in page.chunks.indices) {
@@ -105,6 +172,7 @@ private class WebPen(private val page: WebPage) {
     }
 
     private fun enter(at: Int) {
+        chunkIndex = at
         chunk = page.chunks[at]
         text = page.text(at)
     }
@@ -158,19 +226,19 @@ private class WebPen(private val page: WebPage) {
         val node = chunk.nodes[at]
         when (node.kind) {
             Kind.PARAGRAPH -> {
-                if (chunk.isFormula(at)) return node.stop.also { formula(words(chunk.nodes[at + 1])) }
-                if (frames.last().isTight) frames += Frame(node.stop, "") else block(at, "<p>", "</p>")
+                if (chunk.isFormula(at)) return node.stop.also { formula(at, words(chunk.nodes[at + 1])) }
+                if (frames.last().isTight) frames += Frame(node.stop, "") else block(at, "<p${idAttr(at)}>", "</p>")
             }
             Kind.HEADING -> block(at, "<h${node.detail}${page.anchor(heading++)?.let { " id=\"${it.webSafe}\"" }.orEmpty()}>", "</h${node.detail}>")
-            Kind.QUOTE -> block(at, "<blockquote>", "</blockquote>")
+            Kind.QUOTE -> block(at, "<blockquote${idAttr(at)}>", "</blockquote>")
             Kind.CALLOUT -> callout(at, node)
             Kind.LIST -> list(at, node)
-            Kind.ITEM -> block(at, "<li>", "</li>", frames.last().isTight)
-            Kind.TASK -> block(at, "<li class=\"mk-task\"><input type=\"checkbox\"${if (node.isOn) " checked" else ""} disabled> ", "</li>", frames.last().isTight)
+            Kind.ITEM -> block(at, "<li${idAttr(at)}>", "</li>", frames.last().isTight)
+            Kind.TASK -> block(at, "<li class=\"mk-task\"${idAttr(at)}><input type=\"checkbox\"${if (node.isOn) " checked" else ""} disabled> ", "</li>", frames.last().isTight)
             Kind.TABLE -> return node.stop.also { table(at) }
-            Kind.CODE, Kind.INDENTED -> code(node)
-            Kind.DIAGRAM -> diagram(node)
-            Kind.MATH -> formula(words(node))
+            Kind.CODE, Kind.INDENTED -> code(at, node)
+            Kind.DIAGRAM -> diagram(at, node)
+            Kind.MATH -> formula(at, words(node))
             Kind.HTML -> {
                 line()
                 html(chunk.words(node, text))
@@ -181,12 +249,12 @@ private class WebPen(private val page: WebPage) {
                 out.append("<hr>\n")
             }
             // 脚注等到最后一起写。
-            Kind.FOOTNOTE, Kind.CREDENTIAL -> return node.stop
+            Kind.FOOTNOTE, Kind.CREDENTIAL, Kind.COMMENT, Kind.BLOCK_ID -> return node.stop
             Kind.TEXT, Kind.ESCAPE -> out.append(words(node).webSafe)
             Kind.SOFT_BREAK -> if (!joins(at)) out.append('\n')
             Kind.HARD_BREAK -> out.append("<br>\n")
             Kind.CODE_SPAN -> out.append("<code>${words(node).webSafe}</code>")
-            Kind.MATH_SPAN -> out.append(math(words(node), "span", node.isOn))
+            Kind.MATH_SPAN -> out.append(math(words(node), "span", "", node.isOn))
             Kind.HTML_SPAN -> html(chunk.words(node, text))
             Kind.STRONG -> inline(at, "strong")
             Kind.EMPHASIS -> inline(at, "em")
@@ -194,7 +262,7 @@ private class WebPen(private val page: WebPage) {
             Kind.HIGHLIGHT -> inline(at, "mark")
             Kind.LINK -> return link(at, node)
             Kind.FOOTNOTE_MARK -> mark(node)
-            Kind.CALLOUT_TITLE, Kind.ROW, Kind.CELL -> {}
+            Kind.CALLOUT_TITLE, Kind.ROW, Kind.CELL, Kind.COMMENT_SPAN, Kind.BLOCK_ID_SPAN -> {}
         }
         return at + 1
     }
@@ -214,7 +282,7 @@ private class WebPen(private val page: WebPage) {
         // `]` 后面的加号、减号说它能不能折叠。
         val sign = text.find(']', node.start, node.end).let { if (it < 0) ' ' else text[it + 1] }
         val (outer, inner) = if (sign == '-' || sign == '+') "details" to "summary" else "div" to "div"
-        block(at, "<$outer class=\"mk-callout\" data-callout=\"${name.webSafe}\"${if (sign == '+') " open" else ""}>\n", "</div></$outer>")
+        block(at, "<$outer class=\"mk-callout\"${idAttr(at)} data-callout=\"${name.webSafe}\"${if (sign == '+') " open" else ""}>\n", "</div></$outer>")
         out.append("<$inner class=\"mk-callout-title\">")
         val title = chunk.nodes.getOrNull(at + 1)?.takeIf { at + 1 < node.stop && it.kind == Kind.CALLOUT_TITLE }
         val end = "</$inner>\n<div class=\"mk-callout-body\">"
@@ -226,7 +294,7 @@ private class WebPen(private val page: WebPage) {
         while (end < text.count && text[end].isAsciiDigit) end++
         val number = text.string(node.start, end).toIntOrNull()
         val tag = if (number == null) "ul" else "ol"
-        block(at, "<$tag${if (number == null || number == 1) "" else " start=\"$number\""}>", "</$tag>", isTight(at))
+        block(at, "<$tag${idAttr(at)}${if (number == null || number == 1) "" else " start=\"$number\""}>", "</$tag>", isTight(at))
     }
 
     /** 几项之间、一项里的几段之间都没有空行。 */
@@ -254,7 +322,7 @@ private class WebPen(private val page: WebPage) {
 
     private fun table(at: Int) {
         line()
-        out.append("<div class=\"mk-table\"><table>\n")
+        out.append("<div class=\"mk-table\"><table${idAttr(at)}>\n")
         var isBody = false
         chunk.forChildren(at) { row ->
             val isHead = chunk.nodes[row].isOn
@@ -274,11 +342,11 @@ private class WebPen(private val page: WebPage) {
         out.append(if (isBody) "</tbody></table></div>\n" else "</table></div>\n")
     }
 
-    private fun code(node: Node) {
+    private fun code(at: Int, node: Node) {
         val source = chunk.words(node, text)
         val (name, info) = if (node.kind == Kind.CODE) WebPage.fence(node, text) else "" to ""
         line()
-        out.append("<pre${title(info)?.let { " data-title=\"${it.webSafe}\"" }.orEmpty()}><code${if (name.isEmpty()) "" else " class=\"language-${name.webSafe}\""}>")
+        out.append("<pre${idAttr(at)}${title(info)?.let { " data-title=\"${it.webSafe}\"" }.orEmpty()}><code${if (name.isEmpty()) "" else " class=\"language-${name.webSafe}\""}>")
         var at = 0
         for (token in CodeLanguage.named(name)?.tokens(source).orEmpty()) {
             out.append(source.string(at, token.range.start).webSafe)
@@ -305,22 +373,22 @@ private class WebPen(private val page: WebPage) {
         return null
     }
 
-    private fun diagram(node: Node) {
+    private fun diagram(at: Int, node: Node) {
         val source = words(node)
         val drawing = if (WebPage.fence(node, text).first == "mermaid") page.diagram(source) else null
         line()
-        out.append(if (drawing != null) "<figure class=\"mk-diagram\">$drawing</figure>\n" else "<div class=\"mk-diagram\"><pre>${source.webSafe}</pre></div>\n")
+        out.append(if (drawing != null) "<figure class=\"mk-diagram\"${idAttr(at)}>$drawing</figure>\n" else "<div class=\"mk-diagram\"${idAttr(at)}><pre>${source.webSafe}</pre></div>\n")
     }
 
-    private fun formula(source: String) {
+    private fun formula(at: Int, source: String) {
         line()
-        out.append(math(source, "div", isDisplay = true)).append('\n')
+        out.append(math(source, "div", idAttr(at), isDisplay = true)).append('\n')
     }
 
-    private fun math(source: String, tag: String, isDisplay: Boolean): String {
+    private fun math(source: String, tag: String, id: String, isDisplay: Boolean): String {
         val name = if (isDisplay) "mk-math mk-math-display" else "mk-math"
-        val formula = Formula.of(source) ?: return "<$tag class=\"$name\" data-tex=\"${source.webSafe}\">${source.webSafe}</$tag>"
-        return "<$tag class=\"$name\">${WebMath.of(formula, source, isDisplay)}</$tag>"
+        val formula = Formula.of(source) ?: return "<$tag class=\"$name\"$id data-tex=\"${source.webSafe}\">${source.webSafe}</$tag>"
+        return "<$tag class=\"$name\"$id>${WebMath.of(formula, source, isDisplay)}</$tag>"
     }
 
     // endregion
@@ -345,7 +413,10 @@ private class WebPen(private val page: WebPage) {
     /** 单独一个文件里，连到别的文档的去不了，只剩文字。 */
     private fun address(target: Target): String? {
         if (target.isExternal) return target.url.takeIf { url -> Target.scheme(url)?.let { it.lowered() in SCHEMES } ?: url.startsWith("//") }
-        return if (target.path.isEmpty()) target.anchor?.let(page::anchor)?.let { "#$it" } else null
+        if (!target.path.isEmpty()) return null
+        val anchor = target.anchor ?: return null
+        if (anchor.startsWith("^") && anchor in knownBlockIds) return "#$anchor"
+        return page.anchor(anchor)?.let { "#$it" }
     }
 
     private fun isWeb(url: String) = Target.scheme(url)?.lowered().let { it == "http" || it == "https" }

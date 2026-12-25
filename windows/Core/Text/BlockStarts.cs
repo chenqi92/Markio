@@ -25,6 +25,8 @@ internal sealed partial class BlockParser
             '`' or '~' => StartFence(),
             '$' => StartMath(),
             '<' => StartHtml(inParagraph),
+            '%' => StartComment(),
+            '^' => !inParagraph && StartBlockId(),
             '[' => StartFootnote(),
             '=' => inParagraph && Underline(),
             '-' => inParagraph && Underline() || StartRule() || StartItem(),
@@ -175,6 +177,54 @@ internal sealed partial class BlockParser
         unclosedMath = (owner, int.MaxValue);
         sketch.Chunk.HasOpenMath |= outer == 0;
         return false;
+    }
+
+    internal static bool IsBlockIdChar(char c) =>
+        c is (>= 'a' and <= 'z') or (>= 'A' and <= 'Z') or (>= '0' and <= '9') or '-';
+
+    internal static int FindPercentClose(Units units, int from, int to)
+    {
+        for (var i = from; i + 1 < to; i++)
+        {
+            if (units[i] == '\\')
+            {
+                i++;
+                continue;
+            }
+            if (units[i] == '%' && units[i + 1] == '%') return i;
+        }
+        return -1;
+    }
+
+    private bool StartComment()
+    {
+        if (text[line.Head + 1] != '%') return false;
+        var close = FindPercentClose(text, line.Head + 2, line.End);
+        if (close >= 0)
+        {
+            if (text.SkipBlanks(close + 2, line.End) != line.End) return false;
+            AddLeaf(NodeKind.Comment, line.Head, default);
+            return true;
+        }
+        Push(NodeKind.Comment, line.Head);
+        if (!isOver) line.SkipTo(line.End);
+        return true;
+    }
+
+    private bool StartBlockId()
+    {
+        var from = line.Head + 1;
+        var to = from;
+        while (to < line.End && IsBlockIdChar(text[to])) to++;
+        if (to == from || text.SkipBlanks(to, line.End) != line.End) return false;
+        var name = text.Text(from, to);
+        AddLeaf(NodeKind.BlockId, line.Head, default);
+        if (!isOver)
+        {
+            sketch.Nodes.Last.From = sketch.Chunk.Names.Count;
+            sketch.Chunk.Names.Add(name);
+        }
+        return true;
     }
 
     private bool StartFootnote()

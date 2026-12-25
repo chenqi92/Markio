@@ -189,6 +189,14 @@
 {{else}}<div class="none"><p>还没有只给几个人看的文集。</p><p><a class="btn" href="/desk/books">去选一本</a></p></div>{{end}}
 {{template "set-end" .}}{{end}}
 
+{{define "wechat"}}{{template "set-top" .}}{{with .WeChat}}
+<form method="post" class="sheet" autocomplete="off">
+<p>客户端连上这台服务器后，能把排好的文章存进公众号草稿箱；发表仍在公众号后台由人自己点。先把这台服务器的公网 IP 加进公众号的 IP 白名单。</p>
+<label><span>AppID</span><input class="field" name="appid" value="{{.AppID}}" autocapitalize="none" spellcheck="false"></label>
+<label><span>AppSecret</span><input class="field" type="password" name="secret" autocomplete="off" placeholder="{{if .HasSecret}}已经填好，要换再填{{end}}"></label>
+<div class="acts"><button class="btn">保存</button><button class="btn ghost" name="do" value="try">试一试</button>{{if or .AppID .HasSecret}}<button class="btn ghost" name="do" value="forget">拿掉</button>{{end}}</div>
+</form>{{end}}{{template "set-end" .}}{{end}}
+
 {{define "backup"}}{{template "set-top" .}}
 <form method="post" class="sheet">
 <label><span>放在哪个文件夹</span><input class="field" name="folder" value="{{.Kept.Folder}}" placeholder="/volume1/备份/markio" autocapitalize="none" spellcheck="false"></label>

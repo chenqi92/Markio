@@ -101,6 +101,6 @@ fun Analysis.fields(text: String): Map<String, Any?> = mapOf(
     "tags" to tags.map { mapOf("name" to it.name, "span" to text.cut(it.range)) },
     "tasks" to tasks.map { mapOf("done" to it.isDone, "text" to it.text, "span" to text.cut(it.range), "mark" to text.cut(it.mark)) },
     "blocks" to blocks.map {
-        mapOf("kind" to it.kind.code, "text" to it.text, "section" to it.section?.toDouble(), "span" to text.cut(it.range))
+        mapOf("kind" to it.kind.code, "text" to it.text, "section" to it.section?.toDouble(), "span" to text.cut(it.range), "id" to it.id)
     },
 )

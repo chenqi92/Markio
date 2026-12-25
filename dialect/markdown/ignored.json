@@ -35,6 +35,41 @@
       "name": "转义过的",
       "text": "\\[[假]] \\#假 \\[a](b.md)",
       "analysis": {"links": [], "tags": [], "tasks": [], "headings": []}
+    },
+    {
+      "name": "百分号注释里",
+      "text": "%% [[假]] #假 [a](b.md) %%\n\n一 %% [[假]] #假 %% 二",
+      "analysis": {
+        "links": [],
+        "tags": [],
+        "tasks": [],
+        "headings": [],
+        "blocks": [{"kind": "paragraph", "text": "一  二"}]
+      },
+      "html": {"is": "<p>一  二</p>"}
+    },
+    {
+      "name": "跨行的百分号注释",
+      "text": "%%\n# 假\n[[假]] #假\n- [ ] 假\n%%\n\n真",
+      "analysis": {
+        "links": [],
+        "tags": [],
+        "tasks": [],
+        "headings": [],
+        "blocks": [{"kind": "paragraph", "text": "真"}]
+      },
+      "html": {"is": "<p>真</p>"}
+    },
+    {
+      "name": "没写结尾的百分号注释",
+      "text": "%% 没关\n\n[[假]] #假",
+      "analysis": {"links": [], "tags": [], "tasks": [], "headings": [], "blocks": []},
+      "html": {"is": ""}
+    },
+    {
+      "name": "代码和转义里的百分号不算注释",
+      "text": "`%% [[假]] %%` \\%% 真 #标签 %%",
+      "analysis": {"tags": [{"name": "标签", "span": "#标签"}]}
     }
   ]
 }

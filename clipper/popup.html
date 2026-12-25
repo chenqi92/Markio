@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>Markio 剪藏</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <main class="shell">
+    <header class="top">
+      <strong>Markio</strong>
+      <span id="conn" class="dot" aria-live="polite">未连接</span>
+    </header>
+
+    <section id="pair-box" class="box" hidden>
+      <button id="btn-pair-start" type="button" class="primary">配对本机 Markio</button>
+      <div id="code-row" class="code-row" hidden>
+        <input id="pair-code" type="text" inputmode="numeric" maxlength="6" placeholder="6 位配对码" aria-label="6 位配对码">
+        <button id="btn-pair-confirm" type="button" class="primary">确认</button>
+      </div>
+    </section>
+
+    <section id="clip-box" class="box" hidden>
+      <div class="modes" role="radiogroup" aria-label="收取范围">
+        <label class="mode"><input type="radio" name="mode" value="article" checked><span>只要正文</span></label>
+        <label class="mode"><input type="radio" name="mode" value="selection"><span>只要选中</span></label>
+        <label class="mode"><input type="radio" name="mode" value="full"><span>整页</span></label>
+      </div>
+
+      <label id="summary-row" class="check" hidden>
+        <input id="with-summary" type="checkbox">
+        <span>配一句话摘要</span>
+      </label>
+
+      <button id="btn-clip" type="button" class="primary">收进 Markio</button>
+
+      <div id="dup-box" class="dup" hidden>
+        <p id="dup-msg"></p>
+        <div class="dup-actions">
+          <button id="btn-replace" type="button" class="ghost">换掉正文</button>
+          <button id="btn-beside" type="button" class="primary">另放一篇</button>
+          <button id="btn-cancel-dup" type="button" class="ghost">不剪</button>
+        </div>
+      </div>
+    </section>
+
+    <p id="status" class="status" role="status"></p>
+  </main>
+  <script src="popup.js"></script>
+</body>
+</html>

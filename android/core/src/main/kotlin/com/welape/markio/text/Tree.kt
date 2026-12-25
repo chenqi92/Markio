@@ -38,9 +38,11 @@ internal enum class Kind {
 
     /** `from` 是 `names` 里的名字。 */
     FOOTNOTE,
+    COMMENT, BLOCK_ID,
 
     TEXT, SOFT_BREAK, HARD_BREAK, ESCAPE,
     CODE_SPAN, MATH_SPAN, HTML_SPAN,
+    COMMENT_SPAN, BLOCK_ID_SPAN,
     STRONG, EMPHASIS, STRIKE, HIGHLIGHT,
 
     /** `from` 是 `links` 里的下标。 */
@@ -53,7 +55,7 @@ internal enum class Kind {
     /** 里面直接放文字的块。 */
     val isLeaf: Boolean
         get() = when (this) {
-            PARAGRAPH, HEADING, CALLOUT_TITLE, TABLE, CODE, INDENTED, DIAGRAM, MATH, HTML, CREDENTIAL -> true
+            PARAGRAPH, HEADING, CALLOUT_TITLE, TABLE, CODE, INDENTED, DIAGRAM, MATH, HTML, CREDENTIAL, COMMENT, BLOCK_ID -> true
             else -> false
         }
 }

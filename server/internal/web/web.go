@@ -33,6 +33,7 @@ import (
 	"github.com/chenqi92/Markio/server/internal/skin"
 	"github.com/chenqi92/Markio/server/internal/talk"
 	"github.com/chenqi92/Markio/server/internal/tex"
+	"github.com/chenqi92/Markio/server/internal/wechat"
 )
 
 //go:embed static pages diagrams
@@ -89,6 +90,7 @@ type Server struct {
 	written           written
 
 	bell   *bell.Bell
+	wechat *wechat.Client
 	ringer ringer
 	keeper keeper
 	notes  notes
@@ -113,7 +115,7 @@ func Open(library *shelf.Library, folder string) (*Server, error) {
 	s := &Server{
 		folder: folder, shelf: books, talk: questions, keys: owner, settings: Settings{Name: "Markio", Skin: skin.All()[0].ID, Loose: "随手记"}, stirred: make(chan struct{}, 1),
 		asks: keys.NewLimit(12, 10*time.Minute), logins: keys.NewLimit(8, 5*time.Minute), devices: keys.NewLimit(20, 5*time.Minute), doors: keys.NewLimit(10, 10*time.Minute),
-		answers: keys.NewLimit(10, 10*time.Minute), everyone: keys.NewLimit(60, 10*time.Minute), answering: make(chan struct{}, 4), model: model.NewClient(), bell: bell.New(),
+		answers: keys.NewLimit(10, 10*time.Minute), everyone: keys.NewLimit(60, 10*time.Minute), answering: make(chan struct{}, 4), model: model.NewClient(), bell: bell.New(), wechat: wechat.NewClient(),
 		docs: library, started: time.Now(), news: newNews(),
 	}
 	if err := disk.Rescue(s.settingsFile(), &s.settings); err != nil {

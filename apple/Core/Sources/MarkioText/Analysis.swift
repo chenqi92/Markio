@@ -121,8 +121,9 @@ public struct Block: Equatable, Sendable {
     /// 所在小节：`headings` 里的下标。第一个标题之前是空的。
     public var section: Int?
     public var range: Range<Int>
+    public var id: String?
 
-    public init(kind: Kind, text: String, section: Int?, range: Range<Int>) {
-        (self.kind, self.text, self.section, self.range) = (kind, text, section, range)
+    public init(kind: Kind, text: String, section: Int?, range: Range<Int>, id: String? = nil) {
+        (self.kind, self.text, self.section, self.range, self.id) = (kind, text, section, range, id)
     }
 }

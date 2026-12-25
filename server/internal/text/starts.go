@@ -33,6 +33,10 @@ func (p *blockParser) startBlock(isLazy bool) bool {
 			p.push(HTML, line.head, 0, kind, 0)
 			isStarted = true
 		}
+	case '%':
+		isStarted = p.startComment()
+	case '^':
+		isStarted = !inParagraph && p.startBlockID()
 	case '[':
 		isStarted = p.startFootnote()
 	case '=':
@@ -198,6 +202,55 @@ func (p *blockParser) findMathEnd(outer, owner int) bool {
 	}
 	p.unclosedNode, p.unclosedEnd = owner, len(p.text)+1
 	return false
+}
+
+func isBlockIDByte(c byte) bool {
+	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-'
+}
+
+func findPercentClose(s string, from, end int) int {
+	for i := from; i+1 < end; i++ {
+		if s[i] == '\\' {
+			i++
+			continue
+		}
+		if s[i] == '%' && s[i+1] == '%' {
+			return i
+		}
+	}
+	return -1
+}
+
+func (p *blockParser) startComment() bool {
+	line := &p.line
+	if at(p.text, line.head+1) != '%' {
+		return false
+	}
+	close := findPercentClose(p.text, line.head+2, line.end)
+	if close >= 0 {
+		if skipBlanks(p.text, close+2, line.end) != line.end {
+			return false
+		}
+		p.addLeaf(Comment, line.head, 0, 0)
+		return true
+	}
+	p.push(Comment, line.head, 0, 0, 0)
+	line.skipTo(line.end)
+	return true
+}
+
+func (p *blockParser) startBlockID() bool {
+	line := &p.line
+	from := line.head + 1
+	to := from
+	for to < line.end && isBlockIDByte(p.text[to]) {
+		to++
+	}
+	if to == from || skipBlanks(p.text, to, line.end) != line.end {
+		return false
+	}
+	p.addLeaf(BlockID, line.head, 0, 0).Name = p.text[from:to]
+	return true
 }
 
 func (p *blockParser) startFootnote() bool {

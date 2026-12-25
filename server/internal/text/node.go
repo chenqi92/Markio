@@ -26,6 +26,8 @@ const (
 	Rule
 	Credential
 	Footnote
+	Comment
+	BlockID
 
 	Text
 	SoftBreak
@@ -34,6 +36,8 @@ const (
 	MathSpan
 	DisplaySpan
 	HTMLSpan
+	CommentSpan
+	BlockIDSpan
 	Strong
 	Emphasis
 	Strike
@@ -50,7 +54,7 @@ func (k Kind) holdsBlocks() bool {
 // isLeaf 是里面直接放文字的块。
 func (k Kind) isLeaf() bool {
 	switch k {
-	case Paragraph, HeadingBlock, CalloutTitle, Table, Code, Indented, Diagram, Math, HTML, Credential:
+	case Paragraph, HeadingBlock, CalloutTitle, Table, Code, Indented, Diagram, Math, HTML, Credential, Comment, BlockID:
 		return true
 	}
 	return false

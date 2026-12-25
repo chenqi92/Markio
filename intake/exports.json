@@ -1,0 +1,94 @@
+{
+  "about": "Word (.docx)、EPUB 3.3、PDF 大纲与部首字补丁、文件夹转静态网站以及关系图的共用验收用例。",
+  "docx": {
+    "title": "茶学讲义",
+    "markdown": "# 茶学讲义\n\n## 水温与器皿\n\n绿茶“八十五度”**最相宜**[^1]，参看 [官网](https://tea.example.org/)。\n\n1. 备器\n2. 投茶\n\n- [x] 温杯\n- [ ] 出汤\n\n| 茶类 | 水温 |\n| --- | :---: |\n| 绿茶 | 85℃ |\n\n> [!tip] 提示\n> 水沸声如松风。\n\n```go\ntemp := 85\n```\n\n质能 $E = \\frac{m}{2}$。\n\n```credential\npassword = top_secret_never_export\n```\n\n[^1]: 见《茶经·五之煮》。\n",
+    "requiredParts": [
+      "[Content_Types].xml",
+      "_rels/.rels",
+      "docProps/core.xml",
+      "word/document.xml",
+      "word/_rels/document.xml.rels",
+      "word/styles.xml",
+      "word/numbering.xml",
+      "word/settings.xml",
+      "word/footnotes.xml"
+    ],
+    "documentMustHave": [
+      "heading",
+      "w:eastAsia",
+      "w:numPr",
+      "w:tbl",
+      "m:oMath",
+      "m:f",
+      "w:footnoteReference"
+    ],
+    "documentMustLack": [
+      "top_secret_never_export"
+    ]
+  },
+  "epub": {
+    "title": "茶经选读",
+    "author": "陆羽",
+    "chapters": [
+      {"title": "一之源", "markdown": "# 一之源\n\n茶者，南方之嘉木也。\n"},
+      {"title": "五之煮", "markdown": "# 五之煮\n\n凡酌，置诸碗，令沫饽均。\n\n```credential\nsecret_epub_cred\n```\n"}
+    ],
+    "requiredParts": [
+      "mimetype",
+      "META-INF/container.xml",
+      "OEBPS/package.opf",
+      "OEBPS/nav.xhtml",
+      "OEBPS/toc.ncx",
+      "OEBPS/book.css",
+      "OEBPS/text/c001.xhtml",
+      "OEBPS/text/c002.xhtml"
+    ],
+    "forbidText": "secret_epub_cred"
+  },
+  "staticSite": {
+    "siteTitle": "茶馆文库",
+    "siteUrl": "https://tea.example.org",
+    "files": {
+      "index.md": "# 欢迎来到茶馆\n\n看 [[C# 笔记]] 与 [[茶/绿茶]]。\n",
+      "C# 笔记.md": "# C# 笔记\n\n百分号编码链接。\n",
+      "茶/绿茶.md": "# 绿茶\n\n明前龙井。\n\n```credential\nsite_secret_123\n```\n",
+      "茶/绿茶.markdown": "# 绿茶（另一篇）\n\n同名不同后缀不互相覆盖。\n",
+      "茶/私密草稿.md": "---\ndraft: true\n---\n# 不公开的草稿\n",
+      "茶/私人日记.md": "---\nprivate: true\n---\n# 私人日记\n"
+    },
+    "mustExist": [
+      ".nojekyll",
+      "index.html",
+      "404.html",
+      "search-data.js",
+      "search.js",
+      "feed.xml",
+      "sitemap.xml",
+      "C# 笔记.html",
+      "茶/绿茶.html",
+      "茶/绿茶-2.html"
+    ],
+    "mustNotExist": [
+      "茶/私密草稿.html",
+      "茶/私人日记.html"
+    ],
+    "indexHtmlMustHave": [
+      "C%23%20%E7%AC%94%E8%AE%B0.html"
+    ],
+    "forbidText": "site_secret_123"
+  },
+  "graph": {
+    "docs": {
+      "茶/总纲.md": "# 总纲\n\n见 [[绿茶]] 与 [[茶器/盖碗]]。 #茶\n",
+      "茶/绿茶.md": "# 绿茶\n\n配 [[茶器/盖碗]]。 #茶 #春茶\n",
+      "茶器/盖碗.md": "# 盖碗\n\n接着看 [[茶器/公道杯]]。\n",
+      "茶器/公道杯.md": "# 公道杯\n\n匀茶汤。\n",
+      "杂记/孤岛.md": "# 孤岛\n\n谁也没连。\n"
+    },
+    "center": "茶/总纲.md",
+    "expectHop1Nodes": ["茶/总纲.md", "茶/绿茶.md", "茶器/盖碗.md"],
+    "expectHop2Nodes": ["茶/总纲.md", "茶/绿茶.md", "茶器/盖碗.md", "茶器/公道杯.md"],
+    "expectIsolatedCount": 1
+  }
+}

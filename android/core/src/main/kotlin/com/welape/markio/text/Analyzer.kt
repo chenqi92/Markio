@@ -88,18 +88,34 @@ internal class Analyzer(private val document: Document) {
                 Kind.MATH -> addBlock(Block.Kind.MATH, plain.string(at), node, start)
                 Kind.DIAGRAM -> addBlock(Block.Kind.DIAGRAM, plain.string(at), node, start)
                 Kind.CREDENTIAL -> addBlock(Block.Kind.CREDENTIAL, "", node, start)
+                Kind.BLOCK_ID -> {
+                    val name = chunk.names[node.from]
+                    if (blocks.isNotEmpty() && blocks[blocks.size - 1].id == null) {
+                        blocks[blocks.size - 1] = blocks[blocks.size - 1].copy(id = name)
+                    }
+                }
                 Kind.PARAGRAPH, Kind.CALLOUT_TITLE -> {
                     val words = plain.string(at)
                     if (chunk.isFormula(at)) {
                         addBlock(Block.Kind.MATH, words.trimmed(), node, start)
                     } else {
-                        addBlock(container ?: Block.Kind.PARAGRAPH, words, node, start)
+                        addBlock(container ?: Block.Kind.PARAGRAPH, words, node, start, blockIdIn(chunk, at, local))
                     }
                 }
                 else -> {}
             }
         }
         frames.firstOrNull()?.let(::restore)
+    }
+
+    private fun blockIdIn(chunk: Chunk, at: Int, local: Units): String? {
+        for (k in (at + 1) until chunk.nodes[at].stop) {
+            if (chunk.nodes[k].kind == Kind.BLOCK_ID_SPAN) {
+                val id = chunk.words(chunk.nodes[k], local).string()
+                if (id.isNotEmpty()) return id
+            }
+        }
+        return null
     }
 
     private fun enter(node: Node, kind: Block.Kind) {
@@ -119,8 +135,8 @@ internal class Analyzer(private val document: Document) {
         return Span(from, end)
     }
 
-    private fun addBlock(kind: Block.Kind, words: String, node: Node, start: Int) {
-        blocks.add(Block(kind, words, section, trimmed(start + node.start, start + node.end)))
+    private fun addBlock(kind: Block.Kind, words: String, node: Node, start: Int, id: String? = null) {
+        blocks.add(Block(kind, words, section, trimmed(start + node.start, start + node.end), id))
     }
 
     private fun addHeading(node: Node, at: Int, start: Int, plain: PlainText) {
@@ -130,7 +146,9 @@ internal class Analyzer(private val document: Document) {
         if (node.detail == 1 && frames.isEmpty() && title == null) title = words.trimmed().ifEmpty { null }
         section = headings.size
         headings.add(Heading(node.detail, words, anchor, trimmed(start + node.start, start + node.end)))
-        addBlock(Block.Kind.HEADING, words, node, start)
+        val chunkIdx = document.starts.indexOf(start)
+        val id = if (chunkIdx >= 0) blockIdIn(document.chunks[chunkIdx], at, text.part(start, document.chunks[chunkIdx].length)) else null
+        addBlock(Block.Kind.HEADING, words, node, start, id)
     }
 
     /** 任务的文字只取它自己那一段，不含下面的子任务。 */

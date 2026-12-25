@@ -120,7 +120,7 @@ func (p *blockParser) readLine() {
 	mayBeLazy := !isAll && !p.line.blank && (wasParagraph || wasCallout)
 	isNew := false
 	for {
-		if kind := p.container(); kind == Code || kind == Math || kind == HTML {
+		if kind := p.container(); kind == Code || kind == Math || kind == HTML || kind == Comment {
 			break
 		}
 		if !p.startBlock(!isNew && (wasParagraph || mayBeLazy)) {
@@ -247,6 +247,11 @@ func (p *blockParser) fill() {
 	case HTML:
 		p.addLiteral()
 		if htmlCloses(p.last().mark, p.text[line.head:line.end]) {
+			p.closeTo(len(p.opens) - 1)
+		}
+	case Comment:
+		p.nodes[p.last().node].End = line.end
+		if p.last().line != line.start && findPercentClose(p.text, line.head, line.end) >= 0 {
 			p.closeTo(len(p.opens) - 1)
 		}
 	case Paragraph:

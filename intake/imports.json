@@ -1,0 +1,271 @@
+{
+  "about": "各家笔记导入共用小样本。container 为 zip / tar.gz / nested_zip 的由各端测试现压成包再喂给导入器，核对产出的文档、附件、导入记录告警与拒绝说明。",
+  "cases": [
+    {
+      "name": "通用文件夹与飞书链接及思维导图",
+      "kind": "folder",
+      "container": "folder",
+      "entries": {
+        "飞书笔记.md": "# 周会\n\n参考 [官网](https%3A%2F%2Fexample.com%2Fdocs) 与 ![图](Attachments/chart.png)。\n",
+        "Attachments/chart.png": {"hex": "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000a49444154789c63000100000500010d0a2db40000000049454e44ae426082"},
+        "大纲.mm": "<map version=\"1.0.1\"><node TEXT=\"春茶\"><node TEXT=\"绿茶\"><node TEXT=\"龙井\"/></node><node TEXT=\"乌龙\"/></node></map>"
+      },
+      "expectDocs": {
+        "飞书笔记.md": {
+          "has": ["[官网](https://example.com/docs)", "附件/chart.png"]
+        },
+        "大纲.md": {
+          "has": ["# 春茶", "绿茶", "龙井", "乌龙"]
+        }
+      },
+      "expectAttachments": ["附件/chart.png"]
+    },
+    {
+      "name": "Bear 备份包与加密零字节防丢",
+      "kind": "bear",
+      "container": "zip",
+      "archiveName": "backup.bear2bk",
+      "entries": {
+        "茶经手记.textbundle/info.json": "{\"version\":2,\"type\":\"net.daringfireball.markdown\",\"net.shinyfrog.bear\":{\"uniqueIdentifier\":\"bear-1\",\"creationDate\":\"2026-12-20T08:00:00Z\",\"modificationDate\":\"2026-12-21T09:00:00Z\",\"pinned\":1,\"archived\":0,\"trashed\":0,\"encrypted\":0,\"tags\":[\"茶/绿茶\"]}}",
+        "茶经手记.textbundle/text.md": "# 茶经手记\n\n这是 ~下划线~ 和 ~~删除~~，标签 #two words#。\n\n![](assets/cup.png)<!-- {\"width\":300} -->\n| 品名 | 水温 |\n| --- | --- |\n| 龙井 | 85 |\n",
+        "茶经手记.textbundle/assets/cup.png": {"hex": "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000a49444154789c63000100000500010d0a2db40000000049454e44ae426082"},
+        "旧笔记.textbundle/info.json": "{\"version\":2,\"net.shinyfrog.bear\":{\"uniqueIdentifier\":\"bear-2\",\"pinned\":0,\"archived\":1,\"trashed\":0,\"encrypted\":0}}",
+        "旧笔记.textbundle/text.md": "# 旧笔记\n\n归档的一篇。\n",
+        "废稿.textbundle/info.json": "{\"version\":2,\"net.shinyfrog.bear\":{\"uniqueIdentifier\":\"bear-3\",\"trashed\":1,\"encrypted\":0}}",
+        "废稿.textbundle/text.md": "# 废稿\n",
+        "私密账本.textbundle/info.json": "{\"version\":2,\"net.shinyfrog.bear\":{\"uniqueIdentifier\":\"bear-4\",\"trashed\":0,\"encrypted\":1}}",
+        "私密账本.textbundle/text.md": ""
+      },
+      "expectDocs": {
+        "茶经手记.md": {
+          "has": ["pinned: true", "<u>下划线</u>", "~~删除~~", "#two-words", "![|300](附件/cup.png)", "\n\n| 品名 | 水温 |"]
+        },
+        "归档/旧笔记.md": {
+          "has": ["归档的一篇"]
+        }
+      },
+      "forbidDocs": ["废稿.md", "私密账本.md"],
+      "expectWarnings": ["私密账本", "加密", "回收站"]
+    },
+    {
+      "name": "Obsidian 画布与行内脚注转换",
+      "kind": "obsidian",
+      "container": "folder",
+      "entries": {
+        ".obsidian/app.json": "{\"attachmentFolderPath\":\"./assets\"}",
+        "读书.md": "正文一句话^[这是行内脚注] 与 [[茶经#第一章#五之煮]]。\n\n```dataview\nTABLE status FROM \"书\"\n```\n",
+        "路线图.canvas": "{\"nodes\":[{\"id\":\"g1\",\"type\":\"group\",\"label\":\"第一阶段\",\"x\":0,\"y\":0,\"width\":400,\"height\":300},{\"id\":\"n1\",\"type\":\"text\",\"text\":\"先做解析器\",\"x\":20,\"y\":40,\"width\":160,\"height\":80},{\"id\":\"n2\",\"type\":\"file\",\"file\":\"读书.md\",\"x\":200,\"y\":40,\"width\":160,\"height\":80}],\"edges\":[{\"id\":\"e1\",\"fromNode\":\"n1\",\"toNode\":\"n2\",\"label\":\"接着\"}]}"
+      },
+      "expectDocs": {
+        "读书.md": {
+          "has": ["[^1]", "[[茶经#五之煮]]", "[^1]: 这是行内脚注"]
+        },
+        "路线图.md": {
+          "has": ["## 第一阶段", "先做解析器", "![[读书.md]]", "| 从 | 到 | 说明 |", "接着"]
+        }
+      },
+      "expectWarnings": ["dataview", "路线图.canvas"]
+    },
+    {
+      "name": "Word 标准样式与自动编号及公式",
+      "kind": "docx",
+      "container": "zip",
+      "archiveName": "茶学讲义.docx",
+      "entries": {
+        "[Content_Types].xml": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Default Extension=\"png\" ContentType=\"image/png\"/></Types>",
+        "_rels/.rels": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"word/document.xml\"/></Relationships>",
+        "word/_rels/document.xml.rels": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rIdStyles\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/><Relationship Id=\"rIdNum\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering\" Target=\"numbering.xml\"/><Relationship Id=\"rIdFoot\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/footnotes\" Target=\"footnotes.xml\"/><Relationship Id=\"rIdImg1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/image\" Target=\"media/image1.png\"/></Relationships>",
+        "word/styles.xml": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><w:styles xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:style w:type=\"paragraph\" w:styleId=\"a1\"><w:name w:val=\"heading 1\"/></w:style><w:style w:type=\"paragraph\" w:styleId=\"a2\"><w:name w:val=\"标题 2\"/></w:style></w:styles>",
+        "word/numbering.xml": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><w:numbering xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:abstractNum w:abstractNumId=\"0\"><w:lvl w:ilvl=\"0\"><w:start w:val=\"1\"/><w:numFmt w:val=\"chineseCounting\"/><w:lvlText w:val=\"%1、\"/></w:lvl></w:abstractNum><w:num w:numId=\"1\"><w:abstractNumId w:val=\"0\"/></w:num></w:numbering>",
+        "word/footnotes.xml": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><w:footnotes xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:footnote w:type=\"separator\" w:id=\"-1\"><w:p><w:r><w:separator/></w:r></w:p></w:footnote><w:footnote w:id=\"1\"><w:p><w:r><w:t>唐代陆羽所著。</w:t></w:r></w:p></w:footnote></w:footnotes>",
+        "word/document.xml": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\" xmlns:m=\"http://schemas.openxmlformats.org/officeDocument/2006/math\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" xmlns:wp=\"http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing\"><w:body><w:p><w:pPr><w:pStyle w:val=\"a1\"/></w:pPr><w:r><w:t>茶学讲义</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"a2\"/></w:pPr><w:r><w:t>源流</w:t></w:r></w:p><w:p><w:pPr><w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"1\"/></w:numPr></w:pPr><w:r><w:rPr><w:b/></w:rPr><w:t>茶</w:t></w:r><w:r><w:rPr><w:b/></w:rPr><w:t>经</w:t></w:r><w:footnoteReference w:id=\"1\"/><w:r><w:rPr><w:shd w:fill=\"FFF2CC\"/></w:rPr><w:t>八十五度</w:t></w:r></w:p><w:p><m:oMath><m:f><m:num><m:r><m:t>a</m:t></m:r></m:num><m:den><m:r><m:t>b</m:t></m:r></m:den></m:f></m:oMath></w:p><w:p><w:r><w:drawing><wp:inline><a:graphic><a:graphicData><pic:pic xmlns:pic=\"http://schemas.openxmlformats.org/drawingml/2006/picture\"><pic:blipFill><a:blip r:embed=\"rIdImg1\"/></pic:blipFill></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p></w:body></w:document>",
+        "word/media/image1.png": {"hex": "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000a49444154789c63000100000500010d0a2db40000000049454e44ae426082"}
+      },
+      "expectDocs": {
+        "茶学讲义.md": {
+          "has": ["# 茶学讲义", "## 源流", "一、**茶经**[^1]==八十五度==", "\\frac{a}{b}", "[^1]: 唐代陆羽所著。", "附件/"]
+        }
+      }
+    },
+    {
+      "name": "飞书无标题样式的 docx 按字号补标题",
+      "kind": "docx",
+      "container": "zip",
+      "archiveName": "飞书导出.docx",
+      "entries": {
+        "[Content_Types].xml": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/></Types>",
+        "_rels/.rels": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"word/document.xml\"/></Relationships>",
+        "word/document.xml": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body><w:p><w:r><w:rPr><w:b/><w:sz w:val=\"44\"/></w:rPr><w:t>飞书周报</w:t></w:r></w:p><w:p><w:r><w:rPr><w:b/><w:sz w:val=\"32\"/></w:rPr><w:t>本周进展</w:t></w:r></w:p><w:p><w:r><w:rPr><w:sz w:val=\"21\"/></w:rPr><w:t>完成了导入器验证。</w:t></w:r></w:p></w:body></w:document>"
+      },
+      "expectDocs": {
+        "飞书导出.md": {
+          "has": ["# 飞书周报", "## 本周进展", "完成了导入器验证。"]
+        }
+      }
+    },
+    {
+      "name": "旧版二进制 doc 明确拒绝并给出转存说明",
+      "kind": "docx",
+      "container": "file",
+      "fileName": "老文档.doc",
+      "bytesHex": "d0cf11e0a1b11ae10000000000000000",
+      "expectRejected": ".docx"
+    },
+    {
+      "name": "语雀 lakebook 读 body_asl 保留勾选公式与内部链接",
+      "kind": "lakebook",
+      "container": "tar.gz",
+      "archiveName": "茶书.lakebook",
+      "entries": {
+        "book/$meta.json": "{\"meta\":\"{\\\"book\\\":{\\\"tocYml\\\":\\\"- type: TITLE\\\\n  title: 第一章\\\\n  uuid: u1\\\\n- type: DOC\\\\n  title: 泡茶温度\\\\n  url: water\\\\n  parent_uuid: u1\\\\n  uuid: u2\\\\n- type: DOC\\\\n  title: 盖碗挑选\\\\n  url: bowl\\\\n  parent_uuid: u1\\\\n  uuid: u3\\\\n\\\"}}\"}",
+        "book/water.json": "{\"doc\":{\"title\":\"泡茶温度\",\"slug\":\"water\",\"created_at\":\"2026-12-20T01:00:00Z\",\"updated_at\":\"2026-12-22T02:00:00Z\",\"body\":\"<p>旧 body 没有勾选</p>\",\"body_asl\":\"<!doctype lake><p><card type=\\\"inline\\\" name=\\\"checkbox\\\" value=\\\"data:%7B%22checked%22%3Atrue%7D\\\"></card>烧水到 <card type=\\\"inline\\\" name=\\\"math\\\" value=\\\"data:%7B%22code%22%3A%2285%5E%5C%5Ccirc%22%7D\\\"></card></p><p>参看 <a href=\\\"https://www.yuque.com/tea/book/bowl\\\">盖碗</a></p><card type=\\\"block\\\" name=\\\"codeblock\\\" value=\\\"data:%7B%22mode%22%3A%22go%22%2C%22code%22%3A%22println(85)%22%7D\\\"></card>\"}}",
+        "book/bowl.json": "{\"doc\":{\"title\":\"盖碗挑选\",\"slug\":\"bowl\",\"body_asl\":\"<!doctype lake><p>白瓷最好。</p>\"}}"
+      },
+      "expectDocs": {
+        "第一章/泡茶温度.md": {
+          "has": ["- [x] 烧水到", "$85^\\circ$", "[[盖碗挑选|盖碗]]", "```go\nprintln(85)\n```"]
+        },
+        "第一章/盖碗挑选.md": {
+          "has": ["白瓷最好。"]
+        }
+      }
+    },
+    {
+      "name": "Notion 嵌套多分卷与数据库转查询块",
+      "kind": "notion",
+      "container": "nested_zip",
+      "archiveName": "NotionExport.zip",
+      "parts": {
+        "Export-11111111-2222-3333-4444-555555555555-Part-1.zip": {
+          "Export-11111111-2222-3333-4444-555555555555/首页 11111111111111111111111111111111.html": "<html><head><title>茶馆总览</title></head><body><article><h1>茶馆总览</h1><p>去 <a href=\"首页%2011111111111111111111111111111111/茶叶库%2022222222222222222222222222222222/龙井%2033333333333333333333333333333333.html\">龙井条目</a>，看图 <img src=\"首页%2011111111111111111111111111111111/My%20photo.png\"/></p></article></body></html>",
+          "Export-11111111-2222-3333-4444-555555555555/首页 11111111111111111111111111111111/My photo.png": {"hex": "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000a49444154789c63000100000500010d0a2db40000000049454e44ae426082"}
+        },
+        "Export-11111111-2222-3333-4444-555555555555-Part-2.zip": {
+          "Export-11111111-2222-3333-4444-555555555555/首页 11111111111111111111111111111111/茶叶库 22222222222222222222222222222222_all.csv": "\ufeffName,状态,color\r\n龙井,在喝,green\r\n",
+          "Export-11111111-2222-3333-4444-555555555555/首页 11111111111111111111111111111111/茶叶库 22222222222222222222222222222222/龙井 33333333333333333333333333333333.html": "<html><head><title>龙井</title></head><body><article><h1>龙井</h1><p>明前狮峰。</p></article></body></html>"
+        }
+      },
+      "expectDocs": {
+        "茶馆总览.md": {
+          "has": ["[[", "龙井", "My photo.png"]
+        },
+        "茶馆总览/茶叶库.md": {
+          "has": ["```查询", "来自"]
+        },
+        "茶馆总览/茶叶库/龙井.md": {
+          "has": ["状态: 在喝", "notion_color: green", "明前狮峰。"]
+        }
+      }
+    },
+    {
+      "name": "Evernote enex MD5 资源匹配与待办及加密占位",
+      "kind": "enex",
+      "container": "file",
+      "fileName": "笔记.enex",
+      "text": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE en-export SYSTEM \"http://xml.evernote.com/pub/evernote-export4.dtd\">\n<en-export><note><title>春茶采购</title><created>20261220T083000Z</created><updated>20261221T093000Z</updated><tag>茶</tag><content><![CDATA[<?xml version=\"1.0\" encoding=\"UTF-8\"?><!DOCTYPE en-note SYSTEM \"http://xml.evernote.com/pub/enml2.dtd\"><en-note><div>第一项&nbsp;说明</div><div><en-todo checked=\"true\"/>买龙井</div><ul style=\"--en-todo:true;\"><li style=\"--en-checked:false;\">洗盖碗</li></ul><div><en-media type=\"image/png\" hash=\"69a329523ce1ec88bf63061863d9cb14\"/></div><en-crypt cipher=\"AES\" length=\"128\">AAAA</en-crypt></en-note>]]></content><resource><data encoding=\"base64\">iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGMAAQAABQABDQottAAAAABJRU5ErkJggg==</data><mime>image/png</mime><resource-attributes><file-name>tea.png</file-name></resource-attributes></resource><task><title>复盘茶单</title><taskStatus>open</taskStatus><dueDate>20261228T100000Z</dueDate></task></note></en-export>",
+      "expectDocs": {
+        "春茶采购.md": {
+          "has": ["tags:", "茶", "第一项 说明", "- [x] 买龙井", "- [ ] 洗盖碗", "附件/tea.png", "- [ ] 复盘茶单 @2026-12-28"]
+        }
+      },
+      "expectWarnings": ["加密", "春茶采购"]
+    },
+    {
+      "name": "印象笔记加密 notes 文件不建乱码空文档",
+      "kind": "enex",
+      "container": "file",
+      "fileName": "印象备份.notes",
+      "text": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><yinxiang-export><note><title>账单</title><content encoding=\"base64:aes\">U2FsdGVkX18=</content></note></yinxiang-export>",
+      "expectRejected": ".enex"
+    },
+    {
+      "name": "思源笔记 sy.zip 两遍块引用还原",
+      "kind": "siyuan",
+      "container": "zip",
+      "archiveName": "siyuan.sy.zip",
+      "entries": {
+        "20261220102030-aaaa111.sy": "{\"ID\":\"20261220102030-aaaa111\",\"Type\":\"NodeDocument\",\"Properties\":{\"title\":\"水品\"},\"Children\":[{\"ID\":\"20261220102100-blk0001\",\"Type\":\"NodeParagraph\",\"Children\":[{\"Type\":\"NodeText\",\"Data\":\"山水上，江水中，井水下。\"}]},{\"ID\":\"20261220102200-blk0002\",\"Type\":\"NodeCodeBlock\",\"CodeBlockInfo\":\"Z28=\",\"Children\":[{\"Type\":\"NodeCodeBlockCode\",\"Data\":\" boil(85)\"}]}]}",
+        "20261221102030-bbbb222.sy": "{\"ID\":\"20261221102030-bbbb222\",\"Type\":\"NodeDocument\",\"Properties\":{\"title\":\"读茶经\"},\"Children\":[{\"ID\":\"20261221102100-blk0003\",\"Type\":\"NodeParagraph\",\"Children\":[{\"Type\":\"NodeText\",\"Data\":\"古人云：\"},{\"Type\":\"NodeTextMark\",\"TextMarkType\":\"block-ref\",\"TextMarkBlockRefID\":\"20261220102100-blk0001\",\"TextMarkTextContent\":\"水品第一段\"}]}]}"
+      },
+      "expectDocs": {
+        "水品.md": {
+          "has": ["山水上，江水中，井水下。 ^20261220102100-blk0001", "```go\n boil(85)\n```"]
+        },
+        "读茶经.md": {
+          "has": ["[[水品#^20261220102100-blk0001|水品第一段]]"]
+        }
+      }
+    },
+    {
+      "name": "flomo 导出包按天归并保留标签和图片",
+      "kind": "flomo",
+      "container": "zip",
+      "archiveName": "flomo.zip",
+      "entries": {
+        "flomo@20261224/index.html": "<html><body><div class=\"memo\"><div class=\"time\">2026-12-24 09:15:00</div><div class=\"content\"><p>#茶/品饮 今天试了太平猴魁。</p></div><div class=\"files\"><img src=\"file/ tea1.png\"/></div></div><div class=\"memo\"><div class=\"time\">2026-12-24 18:30:00</div><div class=\"content\"><p>晚上改喝熟普。</p></div></div></body></html>",
+        "flomo@20261224/file/tea1.png": {"hex": "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000a49444154789c63000100000500010d0a2db40000000049454e44ae426082"}
+      },
+      "expectDocs": {
+        "2026-12-24.md": {
+          "has": ["#茶/品饮", "今天试了太平猴魁", "晚上改喝熟普", "附件/tea1.png"]
+        }
+      }
+    },
+    {
+      "name": "微信读书划线与想法文本识别",
+      "kind": "weread",
+      "container": "file",
+      "fileName": "微信读书.txt",
+      "text": "《茶经》\n陆羽\n2个笔记\n\n◆ 第一章 一之源\n>> 茶者，南方之嘉木也。\n\n2026/12/24 发表想法\n开篇定调。\n>> 其巴山峡川有两人合抱者。\n",
+      "expectDocs": {
+        "茶经.md": {
+          "has": ["author: 陆羽", "## 第一章 一之源", "> 茶者，南方之嘉木也。", "开篇定调。"]
+        }
+      }
+    },
+    {
+      "name": "Logseq 文件版层级属性待办与跨页块引用",
+      "kind": "logseq",
+      "container": "folder",
+      "entries": {
+        "logseq/config.edn": "{:preferred-format \"Markdown\" :file/name-format :triple-lowbar}",
+        "pages/茶___绿茶.md": "title:: 绿茶笔记\ntags:: #茶, [[饮品]]\n\n- TODO [#A] 买狮峰龙井\n  SCHEDULED: <2026-12-26 Sat>\n  id:: 11111111-0000-4000-8000-000000000000\n\t- 看产地\n",
+        "journals/2026_12_24.md": "- 今天回看 ((11111111-0000-4000-8000-000000000000)) 很有用\n"
+      },
+      "expectDocs": {
+        "茶/绿茶.md": {
+          "has": ["title: 绿茶笔记", "- [ ] 买狮峰龙井 @2026-12-26 ^11111111", "- 看产地"]
+        },
+        "日记/2026-12-24.md": {
+          "has": ["[[茶/绿茶#^11111111]]"]
+        }
+      }
+    },
+    {
+      "name": "Logseq 数据库版识别并给出导出指引",
+      "kind": "logseq",
+      "container": "folder",
+      "entries": {
+        "db.sqlite": "SQLite format 3\u0000"
+      },
+      "expectRejected": "标准 Markdown"
+    },
+    {
+      "name": "Roam JSON 大纲待办高亮与跨页块引用",
+      "kind": "roam",
+      "container": "zip",
+      "archiveName": "roam-export.zip",
+      "entries": {
+        "roam.json": "[{\"title\":\"茶器\",\"create-time\":1735000000000,\"edit-time\":1735003600000,\"children\":[{\"uid\":\"uid000001\",\"string\":\"{{[[TODO]]}} 准备一只 ^^白瓷盖碗^^ 与 __公道杯__\",\"children\":[{\"uid\":\"uid000002\",\"string\":\"容量 120ml\"}]}]},{\"title\":\"泡法\",\"children\":[{\"uid\":\"uid000003\",\"string\":\"先看 ((uid000001)) 再动手\"}]}]"
+      },
+      "expectDocs": {
+        "茶器.md": {
+          "has": ["- [ ] 准备一只 ==白瓷盖碗== 与 *公道杯* ^uid000001", "  - 容量 120ml"]
+        },
+        "泡法.md": {
+          "has": ["[[茶器#^uid000001]]"]
+        }
+      }
+    }
+  ]
+}

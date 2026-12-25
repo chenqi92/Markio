@@ -88,15 +88,75 @@ type walker struct {
 	marks    map[int]noteMark
 	frames   []frame
 	inHeader bool
+	nodeIDs  map[int]string
+	blockIDs map[string]bool
 }
 
 func newWalker(doc *text.Document, analysis *text.Analysis, options Options) *walker {
-	w := &walker{doc: doc, options: options, headings: slices.Clone(analysis.Headings), censored: map[string]*secret{}}
+	w := &walker{doc: doc, options: options, headings: slices.Clone(analysis.Headings), censored: map[string]*secret{}, nodeIDs: map[int]string{}, blockIDs: map[string]bool{}}
 	w.index = text.NewHeadingIndex(analysis.Headings)
+	w.scanBlockIDs()
 	if options.Public {
 		w.publishAnchors(analysis.Headings)
 	}
 	return w
+}
+
+func (w *walker) scanBlockIDs() {
+	type box struct {
+		idx, stop int
+		kind      text.Kind
+		tight     bool
+	}
+	var stack []box
+	lastTarget := -1
+	for i := range w.doc.Nodes {
+		for len(stack) > 0 && stack[len(stack)-1].stop <= i {
+			lastTarget = stack[len(stack)-1].idx
+			stack = stack[:len(stack)-1]
+		}
+		node := &w.doc.Nodes[i]
+		switch node.Kind {
+		case text.List:
+			stack = append(stack, box{i, node.Stop, node.Kind, node.Tight})
+		case text.Quote, text.Callout:
+			stack = append(stack, box{i, node.Stop, node.Kind, false})
+		case text.Item, text.Task:
+			tight := len(stack) > 0 && stack[len(stack)-1].kind == text.List && stack[len(stack)-1].tight
+			stack = append(stack, box{i, node.Stop, node.Kind, tight})
+		case text.Paragraph, text.HeadingBlock:
+			stack = append(stack, box{i, node.Stop, node.Kind, false})
+		case text.Table, text.Code, text.Indented, text.Math, text.Diagram:
+			stack = append(stack, box{i, node.Stop, node.Kind, false})
+		case text.BlockIDSpan:
+			if node.Name == "" {
+				continue
+			}
+			full := "^" + node.Name
+			w.blockIDs[full] = true
+			target := -1
+			if n := len(stack); n > 0 {
+				top := stack[n-1]
+				if top.kind == text.Paragraph && n >= 2 && (stack[n-2].kind == text.Item || stack[n-2].kind == text.Task) && stack[n-2].tight {
+					target = stack[n-2].idx
+				} else if top.kind == text.Paragraph {
+					target = top.idx
+				}
+			}
+			if target >= 0 && w.nodeIDs[target] == "" {
+				w.nodeIDs[target] = full
+			}
+		case text.BlockID:
+			if node.Name == "" {
+				continue
+			}
+			full := "^" + node.Name
+			w.blockIDs[full] = true
+			if lastTarget >= 0 && w.nodeIDs[lastTarget] == "" && w.doc.Nodes[lastTarget].Kind != text.HeadingBlock {
+				w.nodeIDs[lastTarget] = full
+			}
+		}
+	}
 }
 
 // Words 返回一个函数，说出一个节点在网页上显示成什么字，和 Render 一样不带出内部的名字。
@@ -258,13 +318,13 @@ func (w *walker) visit(i int) int {
 	switch node.Kind {
 	case text.Paragraph:
 		if tex, ok := w.doc.Formula(i); ok {
-			w.formula(tex)
+			w.formula(i, tex)
 			return node.Stop
 		}
 		if w.isTight() {
 			w.enter(i, 0)
 		} else {
-			w.container(i, "p", "", false)
+			w.container(i, "p", attrs("").maybe("id", w.nodeIDs[i]), false)
 		}
 	case text.HeadingBlock:
 		var id attrs
@@ -273,7 +333,7 @@ func (w *walker) visit(i int) int {
 		}
 		w.container(i, "h"+strconv.Itoa(node.Level), id, false)
 	case text.Quote:
-		w.container(i, "blockquote", "", false)
+		w.container(i, "blockquote", attrs("").maybe("id", w.nodeIDs[i]), false)
 	case text.Callout:
 		w.callout(i, node)
 	case text.CalloutTitle:
@@ -281,7 +341,7 @@ func (w *walker) visit(i int) int {
 		w.enter(i, 1)
 		w.frames[len(w.frames)-1].opensBody = true
 	case text.List:
-		tag, start := "ul", attrs("")
+		tag, start := "ul", attrs("").maybe("id", w.nodeIDs[i])
 		if node.Level >= 0 {
 			tag = "ol"
 			if node.Level != 1 {
@@ -290,7 +350,7 @@ func (w *walker) visit(i int) int {
 		}
 		w.container(i, tag, start, node.Tight)
 	case text.Item:
-		w.container(i, "li", "", w.isTight())
+		w.container(i, "li", attrs("").maybe("id", w.nodeIDs[i]), w.isTight())
 	case text.Task:
 		w.task(i, node.Done)
 	case text.Table:
@@ -299,7 +359,7 @@ func (w *walker) visit(i int) int {
 			w.out.openBlock("div", class("mk-table"))
 			closes++
 		}
-		w.out.openBlock("table", "")
+		w.out.openBlock("table", attrs("").maybe("id", w.nodeIDs[i]))
 		w.enterBlock(i, closes, false)
 	case text.HeadRow, text.Row:
 		w.row(i, node.Kind == text.HeadRow)
@@ -313,11 +373,11 @@ func (w *walker) visit(i int) int {
 		}
 		w.container(i, tag, align, false)
 	case text.Code, text.Indented:
-		w.code(node)
+		w.code(i, node)
 	case text.Math:
-		w.formula(node.Text)
+		w.formula(i, node.Text)
 	case text.Diagram:
-		w.out.openBlock("div", class("mk-diagram").set("data-diagram", node.Name).set("data-source", node.Text))
+		w.out.openBlock("div", class("mk-diagram").maybe("id", w.nodeIDs[i]).set("data-diagram", node.Name).set("data-source", node.Text))
 		w.out.open("pre", "")
 		w.out.text(node.Text)
 		w.out.close()
@@ -332,6 +392,8 @@ func (w *walker) visit(i int) int {
 			w.out.close()
 			w.out.freshLine()
 		}
+	case text.Comment, text.BlockID:
+		return node.Stop
 	case text.Footnote:
 		// 脚注集中放到末尾。
 		return node.Stop
@@ -367,12 +429,13 @@ func (w *walker) visit(i int) int {
 	case text.FootnoteMark:
 		w.footnoteMark(i)
 	case text.MathSpan, text.DisplaySpan:
-		w.math("span", node.Text, node.Kind == text.DisplaySpan)
+		w.math("span", "", node.Text, node.Kind == text.DisplaySpan)
+	case text.CommentSpan, text.BlockIDSpan:
 	}
 	return i + 1
 }
 
-func (w *walker) math(tag, tex string, display bool) {
+func (w *walker) math(tag, id, tex string, display bool) {
 	name := "mk-math"
 	if display {
 		name += " mk-math-display"
@@ -383,24 +446,24 @@ func (w *walker) math(tag, tex string, display bool) {
 	}
 	if ok {
 		// 画出来了就不用再带着原文，MathML 里有一份给读屏和复制用。
-		w.out.open(tag, class(name))
+		w.out.open(tag, class(name).maybe("id", id))
 		w.out.raw(shown)
 	} else {
-		w.out.open(tag, class(name).set("data-tex", tex))
+		w.out.open(tag, class(name).maybe("id", id).set("data-tex", tex))
 		w.out.text(tex)
 	}
 	w.out.close()
 }
 
-func (w *walker) formula(tex string) {
+func (w *walker) formula(i int, tex string) {
 	w.out.endImplied("div")
 	w.out.freshLine()
-	w.math("div", tex, true)
+	w.math("div", w.nodeIDs[i], tex, true)
 	w.out.freshLine()
 }
 
 func (w *walker) callout(i int, node *text.Node) {
-	attributes := class("mk-callout").set("data-callout", node.Name)
+	attributes := class("mk-callout").maybe("id", w.nodeIDs[i]).set("data-callout", node.Name)
 	if node.Folds {
 		if node.Open {
 			attributes = attributes.set("open", "")
@@ -441,7 +504,7 @@ func calloutTitle(kind string) string {
 }
 
 func (w *walker) task(i int, done bool) {
-	w.container(i, "li", class("mk-task"), w.isTight())
+	w.container(i, "li", class("mk-task").maybe("id", w.nodeIDs[i]), w.isTight())
 	box := attrs("").set("type", "checkbox")
 	if !w.options.Public {
 		box = box.set("data-task", strconv.Itoa(w.tasks))
@@ -471,9 +534,10 @@ func (w *walker) row(i int, isHead bool) {
 	w.enterBlock(i, closes, false)
 }
 
-func (w *walker) code(node *text.Node) {
+func (w *walker) code(i int, node *text.Node) {
 	info := codeInfo(node.Info)
 	var frame, language attrs
+	frame = frame.maybe("id", w.nodeIDs[i])
 	if info.title != "" {
 		frame = frame.set("data-title", info.title)
 	}

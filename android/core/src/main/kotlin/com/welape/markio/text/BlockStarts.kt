@@ -19,6 +19,8 @@ internal fun BlockParser.startBlock(isLazy: Boolean): Boolean {
         '`', '~' -> startFence()
         '$' -> startMath()
         '<' -> startHtml(inParagraph)
+        '%' -> startComment()
+        '^' -> !inParagraph && startBlockId()
         '[' -> startFootnote()
         '=' -> inParagraph && underline()
         '-' -> inParagraph && underline() || startRule() || startItem()
@@ -160,6 +162,49 @@ private fun BlockParser.findMathEnd(outer: Int): Int {
         if (line.isMathFence) return -1
     }
     return Int.MAX_VALUE
+}
+
+internal fun isBlockIdChar(c: Char): Boolean =
+    c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9' || c == '-'
+
+internal fun findPercentClose(units: Units, from: Int, to: Int): Int {
+    var i = from
+    while (i + 1 < to) {
+        if (units[i] == '\\') {
+            i += 2
+            continue
+        }
+        if (units[i] == '%' && units[i + 1] == '%') return i
+        i++
+    }
+    return -1
+}
+
+private fun BlockParser.startComment(): Boolean {
+    if (text[line.head + 1] != '%') return false
+    val close = findPercentClose(text, line.head + 2, line.end)
+    if (close >= 0) {
+        if (text.skipBlanks(close + 2, line.end) != line.end) return false
+        addLeaf(Kind.COMMENT, line.head, Span.at(0))
+        return true
+    }
+    push(Kind.COMMENT, line.head)
+    if (!isOver) line.skipTo(line.end)
+    return true
+}
+
+private fun BlockParser.startBlockId(): Boolean {
+    val from = line.head + 1
+    var to = from
+    while (to < line.end && isBlockIdChar(text[to])) to++
+    if (to == from || text.skipBlanks(to, line.end) != line.end) return false
+    val name = text.string(from, to)
+    addLeaf(Kind.BLOCK_ID, line.head, Span.at(0))
+    if (!isOver) {
+        out.nodes[out.nodes.size - 1].from = out.chunk.names.size
+        out.chunk.names.add(name)
+    }
+    return true
 }
 
 private fun BlockParser.startFootnote(): Boolean {

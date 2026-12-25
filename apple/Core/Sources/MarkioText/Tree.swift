@@ -32,9 +32,12 @@ enum Kind: Equatable {
     case footnote
     /// 引用式链接的定义，不画也不进搜索。
     case definition
+    /// `%%…%%` 注释块与单独成行的 `^块编号`（`from` 是 `names` 里的编号）。
+    case comment, blockId
 
     case text, softBreak, hardBreak, escape
     case codeSpan, mathSpan(isDisplay: Bool), htmlSpan
+    case commentSpan, blockIdSpan
     case strong, emphasis, strike, highlight
     /// `from` 是 `links` 里的下标。
     case link
@@ -51,7 +54,7 @@ enum Kind: Equatable {
     /// 里面直接放文字的块。
     var isLeaf: Bool {
         switch self {
-        case .paragraph, .heading, .calloutTitle, .table, .code, .indented, .diagram, .math, .html, .credential: true
+        case .paragraph, .heading, .calloutTitle, .table, .code, .indented, .diagram, .math, .html, .credential, .comment, .blockId: true
         default: false
         }
     }

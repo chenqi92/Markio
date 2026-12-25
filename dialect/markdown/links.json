@@ -391,6 +391,43 @@
       "public_html": {
         "is": "<p><span class=\"mk-unavailable\">未公开的内容</span> <span class=\"mk-unavailable\">x</span> <span class=\"mk-unavailable\">图</span></p>"
       }
+    },
+    {
+      "name": "块编号与引用",
+      "text": "陆羽著《茶经》。 ^37066d\n\n- 买春茶 ^item-1\n\n| 茶 |\n| --- |\n| 龙井 |\n\n^tbl-1\n\n见 [[#^37066d]]、[[#^tbl-1|茶表]]、![[茶经#^37066d]]、[[#^没有]]。",
+      "analysis": {
+        "links": [
+          {"kind": "wiki", "target": "", "anchor": "^37066d", "label": null, "span": "[[#^37066d]]", "target_span": ""},
+          {"kind": "wiki", "target": "", "anchor": "^tbl-1", "label": "茶表", "span": "[[#^tbl-1|茶表]]", "target_span": ""},
+          {"kind": "embed", "target": "茶经", "anchor": "^37066d", "label": null, "span": "![[茶经#^37066d]]", "target_span": "茶经"},
+          {"kind": "wiki", "target": "", "anchor": "^没有", "label": null, "span": "[[#^没有]]", "target_span": ""}
+        ],
+        "blocks": [
+          {"kind": "paragraph", "text": "陆羽著《茶经》。", "id": "37066d"},
+          {"kind": "list_item", "text": "买春茶", "id": "item-1"},
+          {"kind": "table", "text": "茶\n龙井", "id": "tbl-1"},
+          {"kind": "paragraph", "text": "见 ^37066d、茶表、茶经 > ^37066d、^没有。", "id": null}
+        ]
+      },
+      "html": {
+        "has": [
+          "<p id=\"^37066d\">陆羽著《茶经》。</p>",
+          "<li id=\"^item-1\">买春茶</li>",
+          "<table id=\"^tbl-1\">",
+          "<a href=\"#^37066d\">^37066d</a>",
+          "<a href=\"#^tbl-1\">茶表</a>",
+          "<a class=\"mk-link mk-embed\" href=\"/茶经#^37066d\">茶经 &gt; ^37066d</a>",
+          "<span class=\"mk-missing\" data-target=\"\">^没有</span>"
+        ],
+        "lacks": ["。 ^37066d", "买春茶 ^item-1", "<p>^tbl-1</p>"]
+      }
+    },
+    {
+      "name": "代码和公式末尾的尖号不是块编号",
+      "text": "平方 $x ^2$ 与 `a ^123` 与 \\^456",
+      "analysis": {
+        "blocks": [{"kind": "paragraph", "text": "平方 x ^2 与 a ^123 与 ^456", "id": null}]
+      }
     }
   ]
 }

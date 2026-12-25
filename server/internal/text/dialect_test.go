@@ -83,6 +83,7 @@ func Test分析(t *testing.T) {
 						Text    string `json:"text"`
 						Section raw    `json:"section"`
 						Span    string `json:"span"`
+						ID      raw    `json:"id"`
 					} `json:"blocks"`
 					Front raw `json:"front"`
 					// 标签和任务只在客户端用。
@@ -150,6 +151,9 @@ func Test分析(t *testing.T) {
 								_ = json.Unmarshal(it.Section, &section)
 							}
 							same(t, "小节", got.Blocks[i].Section, section)
+						}
+						if it.ID != nil {
+							same(t, "块编号", got.Blocks[i].ID, words(t, it.ID))
 						}
 					}
 				}

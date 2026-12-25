@@ -100,6 +100,7 @@ data class Block(
     /** 所在小节：`headings` 里的下标。第一个标题之前是空的。 */
     val section: Int?,
     val range: Span,
+    val id: String? = null,
 ) {
     /** `code` 是几端共用的叫法。 */
     enum class Kind(val code: String) {

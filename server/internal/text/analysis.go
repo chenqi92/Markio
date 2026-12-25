@@ -29,6 +29,16 @@ type Block struct {
 	// Section 是所在小节：Headings 里的下标。第一个标题之前是 -1。
 	Section int
 	Node    int
+	ID      string
+}
+
+func (d *Document) blockIDIn(i int) string {
+	for k := i + 1; k < d.Nodes[i].Stop; k++ {
+		if d.Nodes[k].Kind == BlockIDSpan && d.Nodes[k].Name != "" {
+			return d.Nodes[k].Name
+		}
+	}
+	return ""
 }
 
 // Analyze 从一篇文档里取出标题、链接和内容块。
@@ -45,8 +55,8 @@ func (d *Document) Analyze() *Analysis {
 	}
 	var frames []frame
 	section, container := -1, BlockKind("")
-	block := func(kind BlockKind, words string, node int) {
-		out.Blocks = append(out.Blocks, Block{kind, words, section, node})
+	block := func(kind BlockKind, words string, node int, id string) {
+		out.Blocks = append(out.Blocks, Block{kind, words, section, node, id})
 	}
 	html := func(s string) {
 		htmlLinks(s, func(kind LinkKind, target Target, label string) {
@@ -81,7 +91,7 @@ func (d *Document) Analyze() *Analysis {
 			}
 			section = len(out.Headings)
 			out.Headings = append(out.Headings, Heading{node.Level, words, anchors.Assign(anchor.Of(i)), i})
-			block("heading", words, i)
+			block("heading", words, i, d.blockIDIn(i))
 		case LinkSpan:
 			label := node.Link.Label
 			switch node.Link.Kind {
@@ -98,26 +108,30 @@ func (d *Document) Analyze() *Analysis {
 		case HTMLSpan:
 			html(node.Text)
 		case HTML:
-			block("html", visibleText(node.Text), i)
+			block("html", visibleText(node.Text), i, "")
 			html(node.Text)
 		case Table:
-			block("table", plain.Of(i), i)
+			block("table", plain.Of(i), i, "")
 		case Code, Indented:
-			block("code", plain.Of(i), i)
+			block("code", plain.Of(i), i, "")
 		case Math:
-			block("math", plain.Of(i), i)
+			block("math", plain.Of(i), i, "")
 		case Diagram:
-			block("diagram", plain.Of(i), i)
+			block("diagram", plain.Of(i), i, "")
 		case Credential:
-			block("credential", "", i)
+			block("credential", "", i, "")
+		case BlockID:
+			if len(out.Blocks) > 0 && out.Blocks[len(out.Blocks)-1].ID == "" {
+				out.Blocks[len(out.Blocks)-1].ID = node.Name
+			}
 		case Paragraph, CalloutTitle:
 			switch {
 			case d.isFormula(i):
-				block("math", strings.TrimSpace(plain.Of(i)), i)
+				block("math", strings.TrimSpace(plain.Of(i)), i, "")
 			case container != "":
-				block(container, plain.Of(i), i)
+				block(container, plain.Of(i), i, d.blockIDIn(i))
 			default:
-				block("paragraph", plain.Of(i), i)
+				block("paragraph", plain.Of(i), i, d.blockIDIn(i))
 			}
 		}
 	}

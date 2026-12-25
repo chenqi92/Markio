@@ -79,7 +79,7 @@ internal sealed class Case(string file, JsonObject fields)
             }),
             ["tags"] = List(found.Tags, it => new JsonObject { ["name"] = it.Name, ["span"] = text.Cut(it.Range) }),
             ["tasks"] = List(found.Tasks, it => new JsonObject { ["done"] = it.IsDone, ["text"] = it.Text, ["span"] = text.Cut(it.Range), ["mark"] = text.Cut(it.Mark) }),
-            ["blocks"] = List(found.Blocks, it => new JsonObject { ["kind"] = NameOf(it.Kind), ["text"] = it.Text, ["section"] = it.Section, ["span"] = text.Cut(it.Range) }),
+            ["blocks"] = List(found.Blocks, it => new JsonObject { ["kind"] = NameOf(it.Kind), ["text"] = it.Text, ["section"] = it.Section, ["span"] = text.Cut(it.Range), ["id"] = it.Id }),
         };
 
         static JsonArray List<T>(IEnumerable<T> items, Func<T, JsonNode> write) => [.. items.Select(write)];

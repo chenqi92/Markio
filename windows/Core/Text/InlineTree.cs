@@ -66,7 +66,7 @@ internal sealed partial class InlineParser
                 chunk.Nodes.Add(node);
                 if (piece.From < piece.To) AddText(piece.From, piece.To);
                 break;
-            case NodeKind.CodeSpan or NodeKind.MathSpan or NodeKind.DisplaySpan or NodeKind.Escape or NodeKind.HtmlSpan:
+            case NodeKind.CodeSpan or NodeKind.MathSpan or NodeKind.DisplaySpan or NodeKind.Escape or NodeKind.HtmlSpan or NodeKind.BlockIdSpan:
                 SetContent(ref node, piece.From, piece.To);
                 chunk.Nodes.Add(node);
                 break;

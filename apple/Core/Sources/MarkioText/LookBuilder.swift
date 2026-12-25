@@ -94,6 +94,12 @@ struct LookBuilder {
         case .credential, .rule:
             paint(start, end, node.kind == .rule ? .rule : .credential)
             hide(start, end, start, end)
+        case .comment:
+            paint(start, end, .html)
+            hide(start, end, start, end)
+        case .blockId:
+            mark(start, end, .footnote)
+            hide(start, end, start, end)
         case .footnote:
             let row = line(at: start)
             rows[row].line.kind = .footnote
@@ -105,6 +111,12 @@ struct LookBuilder {
         case .mathSpan where at < drawnStop: break
         case .mathSpan: addFormula(node, start, end)
         case .htmlSpan: mark(start, end, .html)
+        case .commentSpan:
+            mark(start, end, .html)
+            hide(start, end, start, end)
+        case .blockIdSpan:
+            mark(start, end, .footnote)
+            hide(start, end, start, end)
         case .strong: addInline(at, start, end, .strong)
         case .emphasis: addInline(at, start, end, .emphasis)
         case .strike: addInline(at, start, end, .strike)

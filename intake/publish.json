@@ -1,0 +1,50 @@
+{
+  "about": "公众号四种浅色样式与知乎、掘金/CSDN、小红书发布格式共用用例。",
+  "sampleMarkdown": "---\ntitle: 春茶冲泡手记\n---\n# 春茶冲泡手记\n\n## 水温与器皿\n\n绿茶推荐 **85℃**，参看 [茶学资料](https://tea.example.org/water) 与 [公众号旧文](https://mp.weixin.qq.com/s/abc123)，还有内部 [[盖碗挑选]]。\n\n- 龙井\n  - 明前狮峰\n- [x] 温杯洁具\n\n> [!tip] 提示\n> 先温杯再投茶。\n\n```go\ntemp := 85\n```\n\n| 茶类 | 水温 |\n| --- | --- |\n| 绿茶 | 85℃ |\n\n质能公式 $E=mc^2$。\n\n```credential\napi_key = secret_should_never_leak\n```\n",
+  "wechat": {
+    "themes": ["warm_magazine", "clean_tech", "classic_ink", "minimal_prose"],
+    "expectTitle": "春茶冲泡手记",
+    "mustHave": [
+      "<section style=\"",
+      "&nbsp;</p>",
+      "<h2 style=\"",
+      "水温与器皿</h2>",
+      "https://mp.weixin.qq.com/s/abc123",
+      "[1]",
+      "引用链接",
+      "https://tea.example.org/water",
+      "盖碗挑选",
+      "data-ignore-width",
+      "<svg xmlns=\"http://www.w3.org/2000/svg\""
+    ],
+    "mustLack": [
+      "<h1",
+      "class=",
+      "id=",
+      "<style",
+      "!important",
+      "<ul",
+      "<blockquote",
+      "href=\"#",
+      "secret_should_never_leak",
+      "[[盖碗挑选]]"
+    ]
+  },
+  "zhihu": {
+    "mustHave": [
+      "<h2>水温与器皿</h2>",
+      "<a href=\"https://tea.example.org/water\">茶学资料</a>",
+      "Formula-image",
+      "data-eeimg=\"true\""
+    ],
+    "mustLack": [
+      "style=",
+      "secret_should_never_leak"
+    ]
+  },
+  "xiaohongshu": {
+    "expectTitle": "春茶冲泡手记",
+    "mustHave": ["水温与器皿", "绿茶推荐 85℃", "先温杯再投茶"],
+    "mustLack": ["secret_should_never_leak", "**85℃**", "```"]
+  }
+}

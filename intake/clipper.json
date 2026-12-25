@@ -1,0 +1,57 @@
+{
+  "about": "网页剪藏正文抽取、站点规则、网址归一与验证页拦截共用用例。",
+  "cases": [
+    {
+      "name": "微信公众号隐藏正文提取与原图替换及网址归一",
+      "url": "https://mp.weixin.qq.com/s?__biz=MzA1&mid=200&idx=1&sn=abc123&chksm=deadbeef&utm_source=timeline",
+      "status": 200,
+      "html": "<!doctype html><html><head><meta property=\"og:title\" content=\"春茶冲泡指南\"><meta name=\"author\" content=\"陆羽\"></head><body><h1 id=\"activity-name\">春茶冲泡指南</h1><a id=\"js_name\">茶山小记</a><script>var ct = \"1766534400\";</script><div id=\"js_content\" style=\"visibility: hidden; opacity: 0;\"><section><p>绿茶水温八十五度正好。</p></section><p><img data-src=\"https://mmbiz.qpic.cn/mmbiz_png/demo1/640?wx_fmt=png\" alt=\"茶汤\"/></p><section class=\"code-snippet__fix\"><ul class=\"code-snippet__line-index\"><li>1</li></ul><pre class=\"code-snippet__js\" data-lang=\"js\"><code>brew(85)</code></pre></section></div></body></html>",
+      "expectBlocked": false,
+      "expectNormalizedUrl": "https://mp.weixin.qq.com/s?__biz=MzA1&mid=200&idx=1&sn=abc123",
+      "expectTitle": "春茶冲泡指南",
+      "expectAuthor": "陆羽",
+      "expectSite": "茶山小记",
+      "expectPublished": "2025-12-24",
+      "expectMarkdownHas": ["绿茶水温八十五度正好。", "https://mmbiz.qpic.cn/mmbiz_png/demo1/0?wx_fmt=png", "```js\nbrew(85)\n```"],
+      "expectMarkdownLacks": ["brew(85)\n1", "visibility"]
+    },
+    {
+      "name": "微信公众号验证页不绕过直接友好提醒",
+      "url": "https://mp.weixin.qq.com/mp/wappoc_appmsgcaptcha?poc_token=xyz&target_url=https%3A%2F%2Fmp.weixin.qq.com%2Fs%2F123",
+      "status": 200,
+      "html": "<html><body><div class=\"weui-msg\"><h2>环境异常</h2><p>完成验证后即可继续访问</p></div></body></html>",
+      "expectBlocked": true,
+      "expectMessageHas": "浏览器里打开"
+    },
+    {
+      "name": "知乎回答抽取还原跳转外链与公式图片",
+      "url": "https://www.zhihu.com/question/100/answer/200?utm_campaign=share",
+      "status": 200,
+      "html": "<html><head><meta property=\"og:title\" content=\"如何泡好龙井？\"><meta name=\"author\" content=\"茶客\"></head><body><div class=\"RichContent\"><span class=\"RichText\"><p>先看 <a href=\"https://link.zhihu.com/?target=https%3A%2F%2Ftea.example.org%2Fguide\">产地说明</a>，热量满足 <img src=\"https://www.zhihu.com/equation?tex=Q%3Dcm%5CDelta+T\" alt=\"[公式]\"/>。</p><figure><noscript><img src=\"https://pic1.zhimg.com/dup.jpg\"/></noscript><img src=\"data:image/svg+xml;utf8,<svg></svg>\" data-original=\"https://pic1.zhimg.com/real_hd.jpg\" alt=\"狮峰\"/></figure></span></div></body></html>",
+      "expectBlocked": false,
+      "expectNormalizedUrl": "https://www.zhihu.com/question/100/answer/200",
+      "expectTitle": "如何泡好龙井？",
+      "expectMarkdownHas": ["[产地说明](https://tea.example.org/guide)", "$Q=cm\\Delta T$", "https://pic1.zhimg.com/real_hd.jpg"],
+      "expectMarkdownLacks": ["link.zhihu.com", "dup.jpg"]
+    },
+    {
+      "name": "CSDN 521 安全验证页直接提示浏览器分享",
+      "url": "https://blog.csdn.net/demo/article/details/123",
+      "status": 521,
+      "html": "<html><body>安全验证</body></html>",
+      "expectBlocked": true,
+      "expectMessageHas": "浏览器里打开"
+    },
+    {
+      "name": "普通中文博客走中文打分器去导航留正文",
+      "url": "https://blog.example.org/posts/tea?spm=1001.2014",
+      "status": 200,
+      "html": "<html><head><title>山泉煮茶记 - 山居笔记</title><meta property=\"og:title\" content=\"山泉煮茶记\"></head><body><nav><a href=\"/\">首页</a> <a href=\"/about\">关于</a> <a href=\"/rss\">订阅</a></nav><div class=\"main-wrap\"><div class=\"post-entry\"><p>清晨提桶去山涧取水，水色清冽，入壶微甘，用来煮三年陈白茶最相宜，汤色杏黄明亮，香气清幽持久。</p><p>第二道水沸声如松风，投茶三克，出汤快而匀，叶底舒展匀整，余味绵长回甘。</p></div><aside class=\"sidebar\">热门标签推荐链接汇总</aside></div><footer>版权所有</footer></body></html>",
+      "expectBlocked": false,
+      "expectNormalizedUrl": "https://blog.example.org/posts/tea",
+      "expectTitle": "山泉煮茶记",
+      "expectMarkdownHas": ["清晨提桶去山涧取水", "第二道水沸声如松风"],
+      "expectMarkdownLacks": ["热门标签推荐", "版权所有"]
+    }
+  ]
+}

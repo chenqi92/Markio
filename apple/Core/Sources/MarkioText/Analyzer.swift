@@ -84,13 +84,35 @@ struct Analyzer {
             case .math: addBlock(.math, plain.string(of: at), node, start)
             case .diagram: addBlock(.diagram, plain.string(of: at), node, start)
             case .credential: addBlock(.credential, "", node, start)
+            case .blockId:
+                let name = chunk.names[Int(node.from)]
+                if !analysis.blocks.isEmpty, analysis.blocks[analysis.blocks.count - 1].id == nil {
+                    analysis.blocks[analysis.blocks.count - 1].id = name
+                }
             case .paragraph, .calloutTitle:
                 let text = plain.string(of: at)
-                if chunk.isFormula(at) { addBlock(.math, text.trimmed, node, start) } else { addBlock(container ?? .paragraph, text, node, start) }
+                if chunk.isFormula(at) {
+                    addBlock(.math, text.trimmed, node, start)
+                } else {
+                    addBlock(container ?? .paragraph, text, node, start, id: Self.blockId(in: chunk, at: at, local: local))
+                }
             default: break
             }
         }
         if let first = frames.first { (section, container) = (first.section, first.container) }
+    }
+
+    private static func blockId(in chunk: Chunk, at: Int, local: Units) -> String? {
+        let stop = Int(chunk.nodes[at].stop)
+        var k = at + 1
+        while k < stop {
+            if chunk.nodes[k].kind == .blockIdSpan {
+                let id = chunk.read(chunk.nodes[k], in: local) { $0.string(0, $0.count) }
+                if !id.isEmpty { return id }
+            }
+            k += 1
+        }
+        return nil
     }
 
     private mutating func enter(_ stop: Int, _ kind: Block.Kind) {
@@ -109,9 +131,9 @@ struct Analyzer {
         return from..<to
     }
 
-    private mutating func addBlock(_ kind: Block.Kind, _ words: String, _ node: Node, _ start: Int) {
+    private mutating func addBlock(_ kind: Block.Kind, _ words: String, _ node: Node, _ start: Int, id: String? = nil) {
         let range = trimmed(start + Int(node.start), start + Int(node.end))
-        analysis.blocks.append(Block(kind: kind, text: words, section: section, range: range))
+        analysis.blocks.append(Block(kind: kind, text: words, section: section, range: range, id: id))
     }
 
     private mutating func addHeading(_ node: Node, _ at: Int, _ level: Int, _ start: Int, _ plain: inout PlainText) {
@@ -122,7 +144,8 @@ struct Analyzer {
         section = analysis.headings.count
         let range = trimmed(start + Int(node.start), start + Int(node.end))
         analysis.headings.append(Heading(level: level, text: words, anchor: anchor, range: range))
-        addBlock(.heading, words, node, start)
+        let local = Units(text.base + start, count: plain.chunk.length)
+        addBlock(.heading, words, node, start, id: Self.blockId(in: plain.chunk, at: at, local: local))
     }
 
     /// 任务的文字只取它自己那一段，不含下面的子任务。

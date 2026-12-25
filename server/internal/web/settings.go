@@ -19,6 +19,9 @@ type Secrets struct {
 	Ways bell.Ways `json:"ways,omitzero"`
 	// Seal 是锁备份里密码和密钥用的，从口令算出来，口令自己不存。
 	Seal *backup.Seal `json:"seal,omitempty"`
+	// 公众号草稿箱用的开发者凭据，不带出服务端。
+	WeChatAppID  string `json:"wechatAppId,omitempty"`
+	WeChatSecret string `json:"wechatSecret,omitempty"`
 }
 
 func (s *Server) secretsFile() string { return filepath.Join(s.folder, "secrets.json") }
@@ -46,13 +49,14 @@ func (s *Server) hide(how func(*Secrets)) error {
 }
 
 // sections 是设置里的几页。
-var sections = []choice{{ID: "answers", Name: "回答"}, {ID: "alerts", Name: "提醒"}, {ID: "people", Name: "来的人"}, {ID: "backup", Name: "备份"}, {ID: "state", Name: "运行情况"}}
+var sections = []choice{{ID: "answers", Name: "回答"}, {ID: "alerts", Name: "提醒"}, {ID: "people", Name: "来的人"}, {ID: "wechat", Name: "公众号"}, {ID: "backup", Name: "备份"}, {ID: "state", Name: "运行情况"}}
 
 func (s *Server) routeSettings(owner func(string, http.HandlerFunc)) {
 	owner("GET /desk/set", func(w http.ResponseWriter, r *http.Request) { back(w, r, "/desk/set/"+sections[0].ID) })
 	s.routeModel(owner)
 	s.routeAlerts(owner)
 	s.routePeople(owner)
+	s.routeWeChat(owner)
 	s.routeKeeping(owner)
 	owner("GET /desk/set/state", s.serveState)
 }

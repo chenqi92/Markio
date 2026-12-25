@@ -51,7 +51,7 @@ extension InlineParser {
             (node.from, node.to) = (Int32(piece.link), 0)
             chunk.nodes.append(node)
             if piece.from < piece.to { append(.text, piece.from, piece.to) }
-        case .codeSpan, .mathSpan, .escape, .htmlSpan:
+        case .codeSpan, .mathSpan, .escape, .htmlSpan, .blockIdSpan:
             setContent(&node, piece.from, piece.to)
             chunk.nodes.append(node)
         default: chunk.nodes.append(node)

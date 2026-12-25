@@ -112,6 +112,10 @@ func (s *Server) routeAPI(mux *http.ServeMux) {
 		}
 		return err
 	}, nil)
+	read("/wechat", s.apiWeChat)
+	mux.HandleFunc("POST "+apiBase+"/wechat/draft", s.apiOnly(func(w http.ResponseWriter, r *http.Request) {
+		s.reply(w, r, s.apiWeChatDraft)
+	}))
 	mux.HandleFunc("/", s.apiOnly(func(w http.ResponseWriter, r *http.Request) { s.apiFail(w, errAPIMissing) }))
 }
 
@@ -229,7 +233,8 @@ func (s *Server) apiSite(r *http.Request) (any, error) {
 		TakesAsks bool   `json:"takesQuestions"`
 		Answers   bool   `json:"answers"`
 		Waiting   int    `json:"waiting"`
-	}{1, Version, set.Name, s.address(r), !set.Closed, set.Answers.On, s.talk.Waiting()}, nil
+		WeChat    bool   `json:"wechat,omitempty"`
+	}{1, Version, set.Name, s.address(r), !set.Closed, set.Answers.On, s.talk.Waiting(), s.hasWeChat()}, nil
 }
 
 func (s *Server) apiVolume(r *http.Request, it shelf.Volume) apiBook {

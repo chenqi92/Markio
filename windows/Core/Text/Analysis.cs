@@ -97,4 +97,4 @@ public enum BlockKind : byte
 
 /// <param name="Text">去掉标记以后的纯文字，给搜索和引用用。</param>
 /// <param name="Section">所在小节：<see cref="Analysis.Headings"/> 里的下标。第一个标题之前是空的。</param>
-public sealed record Block(BlockKind Kind, string Text, int? Section, Span Range);
+public sealed record Block(BlockKind Kind, string Text, int? Section, Span Range, string? Id = null);

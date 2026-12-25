@@ -59,7 +59,7 @@ func (b *builder) parseInline(content string) {
 	}
 	p := inline{builder: b, s: content, lastSign: -1}
 	for {
-		next := strings.IndexAny(content[p.at:], "\n\\&<*_~=$[]!:w@`")
+		next := strings.IndexAny(content[p.at:], "\n\\&<*_~=$[]!:w@`%")
 		if next < 0 {
 			break
 		}
@@ -67,6 +67,7 @@ func (b *builder) parseInline(content string) {
 		p.step(content[p.at])
 	}
 	p.pairSigns(0)
+	p.trailingBlockID()
 	p.emit()
 }
 
@@ -80,6 +81,10 @@ func (p *inline) step(c byte) {
 	case '`':
 		if !p.code() {
 			p.at = from + run(p.s, c, from)
+		}
+	case '%':
+		if !p.comment() {
+			p.at = from + 1
 		}
 	case '$':
 		if !p.math() {
@@ -179,6 +184,54 @@ func (p *inline) closingTicks(length, from int) int {
 		p.ticks = seen
 	}
 	return -1
+}
+
+func (p *inline) comment() bool {
+	if at(p.s, p.at+1) != '%' {
+		return false
+	}
+	close := findPercentClose(p.s, p.at+2, len(p.s))
+	if close < 0 {
+		return false
+	}
+	start := p.at
+	p.at = close + 2
+	p.pieces = append(p.pieces, piece{kind: CommentSpan, start: start, end: p.at, from: start + 2, to: close})
+	return true
+}
+
+func (p *inline) trailingBlockID() {
+	end := len(p.s)
+	floor := p.floor()
+	for _, m := range p.marks {
+		floor = max(floor, m.end)
+	}
+	i := end
+	for i > floor && isBlockIDByte(p.s[i-1]) {
+		i--
+	}
+	if i == end || i <= floor || p.s[i-1] != '^' {
+		return
+	}
+	caret := i - 1
+	name := p.s[caret+1 : end]
+	if caret > floor && isSpace(p.s[caret-1]) {
+		ws := caret - 1
+		for ws > floor && isSpace(p.s[ws-1]) {
+			ws--
+		}
+		if ws == 0 {
+			return
+		}
+		p.pieces = append(p.pieces, piece{kind: BlockIDSpan, start: ws, end: end, from: caret + 1, to: end, name: name})
+		return
+	}
+	if n := len(p.pieces); n > 0 {
+		last := p.pieces[n-1]
+		if (last.kind == SoftBreak || last.kind == HardBreak) && last.end == caret && last.start > 0 {
+			p.pieces[n-1] = piece{kind: BlockIDSpan, start: last.start, end: end, from: caret + 1, to: end, name: name}
+		}
+	}
 }
 
 func (p *inline) code() bool {

@@ -110,13 +110,32 @@ internal sealed class Analyzer(Document document)
                 case NodeKind.Math: AddBlock(BlockKind.Math, plain.Of(at), node); break;
                 case NodeKind.Diagram: AddBlock(BlockKind.Diagram, plain.Of(at), node); break;
                 case NodeKind.Credential: AddBlock(BlockKind.Credential, "", node); break;
+                case NodeKind.BlockId:
+                    var blockName = chunk.Names[node.From];
+                    if (blocks.Count > 0 && blocks[^1].Id is null) blocks[^1] = blocks[^1] with { Id = blockName };
+                    break;
                 case NodeKind.Paragraph or NodeKind.CalloutTitle:
                     if (chunk.IsFormula(at)) AddBlock(BlockKind.Math, plain.Of(at).Trim(), node);
-                    else AddBlock(container ?? BlockKind.Paragraph, plain.Of(at), node);
+                    else AddBlock(container ?? BlockKind.Paragraph, plain.Of(at), node, BlockIdIn(at));
                     break;
             }
         }
         while (frames.Count > 0) Leave();
+    }
+
+    private string? BlockIdIn(int at)
+    {
+        var local = text.Part(start, chunk.Length);
+        for (var k = at + 1; k < chunk.Nodes[at].Stop; k++)
+        {
+            if (chunk.Nodes[k].Kind == NodeKind.BlockIdSpan)
+            {
+                var raw = chunk.Read(chunk.Nodes[k], local);
+                var str = raw.Text(0, raw.Count);
+                if (str.Length > 0) return str;
+            }
+        }
+        return null;
     }
 
     private void Enter(in Node node, BlockKind kind)
@@ -134,7 +153,8 @@ internal sealed class Analyzer(Document document)
         return new Span(start + from, start + to);
     }
 
-    private void AddBlock(BlockKind kind, string words, in Node node) => blocks.Add(new Block(kind, words, section, Trimmed(node.Start, node.End)));
+    private void AddBlock(BlockKind kind, string words, in Node node, string? id = null) =>
+        blocks.Add(new Block(kind, words, section, Trimmed(node.Start, node.End), id));
 
     private void AddHeading(int at, PlainText plain)
     {
@@ -144,7 +164,7 @@ internal sealed class Analyzer(Document document)
         if (node.Detail == 1 && frames.Count == 0 && title is null && words.Trim() is { Length: > 0 } name) title = name;
         section = headings.Count;
         headings.Add(new Heading(node.Detail, words, anchor, Trimmed(node.Start, node.End)));
-        AddBlock(BlockKind.Heading, words, node);
+        AddBlock(BlockKind.Heading, words, node, BlockIdIn(at));
     }
 
     /// <summary>任务的文字只取它自己那一段，不含下面的子任务。</summary>

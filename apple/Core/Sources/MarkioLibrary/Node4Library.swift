@@ -480,13 +480,22 @@ public enum EmbedResolver {
         return result
     }
 
-    /// 截取某一小节（含其下级子标题，直到同级或更高级标题为止）；`anchor` 为空时去掉 YAML 属性返回正文。
+    /// 截取某一小节（含其下级子标题，直到同级或更高级标题为止）或 `^块编号` 指定的那一块；`anchor` 为空时去掉 YAML 属性返回正文。
     public static func extractSection(from text: String, anchor: String?) -> String {
         let about = analyze(text)
         let units = Array(text.utf16)
         guard let anchor, !anchor.isEmpty else {
             let start = about.front.map { min(units.count, $0.range.upperBound + 1) } ?? 0
             return String(decoding: units[start...], as: UTF16.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        if anchor.hasPrefix("^") {
+            let blockId = String(anchor.dropFirst())
+            guard let block = about.blocks.first(where: { $0.id == blockId }) else { return "" }
+            var slice = String(decoding: units[block.range], as: UTF16.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            if let range = slice.range(of: "\\s+\\^\(NSRegularExpression.escapedPattern(for: blockId))$", options: .regularExpression) {
+                slice.removeSubrange(range)
+            }
+            return slice.trimmingCharacters(in: .whitespacesAndNewlines)
         }
         guard let idx = Links.heading(anchor, in: about.headings) else { return "" }
         let target = about.headings[idx]

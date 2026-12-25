@@ -54,6 +54,7 @@ type panel struct {
 	// 设置里那几页各自要用的。
 	Model   modelPanel
 	Ways    []wayPanel
+	WeChat  wechatPanel
 	Copies  []copied
 	Kept    keepPanel
 	State   []fact

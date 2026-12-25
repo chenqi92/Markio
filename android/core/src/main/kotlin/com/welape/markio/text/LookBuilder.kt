@@ -79,6 +79,14 @@ internal class LookBuilder(private val chunk: Chunk, private val text: Units) {
                 paint(start, end, if (node.kind == Kind.RULE) PaintKind.Rule else PaintKind.Credential)
                 hide(start, end, start, end)
             }
+            Kind.COMMENT -> {
+                paint(start, end, PaintKind.Html)
+                hide(start, end, start, end)
+            }
+            Kind.BLOCK_ID -> {
+                mark(start, end, PaintRun.Kind.Footnote)
+                hide(start, end, start, end)
+            }
             Kind.FOOTNOTE -> {
                 val row = rows[lineAt(start)]
                 row.kind = PaintKind.Footnote
@@ -91,6 +99,14 @@ internal class LookBuilder(private val chunk: Chunk, private val text: Units) {
             Kind.CODE_SPAN -> addQuoted(start, end, '`', PaintRun.Kind.Code)
             Kind.MATH_SPAN -> if (at >= drawnStop) addFormula(node, start, end)
             Kind.HTML_SPAN -> mark(start, end, PaintRun.Kind.Html)
+            Kind.COMMENT_SPAN -> {
+                mark(start, end, PaintRun.Kind.Html)
+                hide(start, end, start, end)
+            }
+            Kind.BLOCK_ID_SPAN -> {
+                mark(start, end, PaintRun.Kind.Footnote)
+                hide(start, end, start, end)
+            }
             Kind.STRONG -> addInline(at, start, end, PaintRun.Kind.Strong)
             Kind.EMPHASIS -> addInline(at, start, end, PaintRun.Kind.Emphasis)
             Kind.STRIKE -> addInline(at, start, end, PaintRun.Kind.Strike)

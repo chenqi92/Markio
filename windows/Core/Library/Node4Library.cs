@@ -431,6 +431,14 @@ public static class EmbedResolver
             var start = about.Front is { } f ? Math.Min(text.Length, f.Range.End + 1) : 0;
             return text[start..].Trim();
         }
+        if (anchor.StartsWith('^'))
+        {
+            var blockId = anchor[1..];
+            var block = about.Blocks.FirstOrDefault(b => b.Id == blockId);
+            if (block is null) return "";
+            var slice = text[block.Range.Start..block.Range.End].Trim();
+            return Regex.Replace(slice, @"\s+\^" + Regex.Escape(blockId) + "$", "").Trim();
+        }
         if (Links.Heading(anchor, about.Headings) is not { } idx) return "";
         var target = about.Headings[idx];
         var secStart = target.Range.Start;

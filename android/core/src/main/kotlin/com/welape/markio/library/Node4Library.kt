@@ -444,6 +444,12 @@ object EmbedResolver {
             val start = about.front?.let { minOf(text.length, it.range.end + 1) } ?: 0
             return text.substring(start).trim()
         }
+        if (anchor.startsWith("^")) {
+            val blockId = anchor.drop(1)
+            val block = about.blocks.firstOrNull { it.id == blockId } ?: return ""
+            val slice = text.substring(block.range.start, block.range.end).trim()
+            return slice.replace(Regex("\\s+\\^${Regex.escape(blockId)}$"), "").trim()
+        }
         val idx = Links.heading(anchor, about.headings) ?: return ""
         val target = about.headings[idx]
         val start = target.range.start

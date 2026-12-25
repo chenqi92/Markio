@@ -1,20 +1,47 @@
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace Markio.Text;
 
 /// <summary>
-/// 从网页、Word、电子表格拷来的 HTML 转成干净的 Markdown。
-/// 规则和用例在 <c>dialect/paste.json</c>。
+/// 从网页、剪藏、导入包、Word、电子表格转成干净的 Markdown。
+/// 规则和共用用例在 <c>dialect/paste.json</c> 与 <c>intake/</c>。
 /// </summary>
-public static class HtmlPaste
+public static partial class HtmlPaste
 {
-    public static string ToMarkdown(string html)
+    public readonly record struct Conversion(string Markdown, int MergedCells = 0);
+
+    [GeneratedRegex(@"<script\b([^>]*?\btype\s*=\s*[""']math/tex[^""']*[""'][^>]*)>([\s\S]*?)</script>", RegexOptions.IgnoreCase)]
+    private static partial Regex MathScriptRegex();
+
+    public static string ToMarkdown(string html, bool keepVisibilityHidden = false) =>
+        Convert(html, keepVisibilityHidden).Markdown;
+
+    public static Conversion Convert(string html, bool keepVisibilityHidden = false)
     {
-        if (string.IsNullOrEmpty(html)) return "";
-        var cleaned = StripCommentsAndConditionals(html);
+        if (string.IsNullOrEmpty(html)) return new Conversion("");
+        var rescued = RescueMathScripts(html);
+        var cleaned = StripCommentsAndConditionals(rescued);
         var root = MiniDom.Parse(cleaned);
-        var ctx = new Context();
-        return RenderBlocks(root.Children, ctx).Trim('\n');
+        var ctx = new Context { KeepVisibilityHidden = keepVisibilityHidden };
+        return new Conversion(RenderBlocks(root.Children, ctx).Trim('\n'), ctx.MergedCells);
+    }
+
+    private static string RescueMathScripts(string src)
+    {
+        if (!src.Contains("math/tex", StringComparison.OrdinalIgnoreCase)) return src;
+        return MathScriptRegex().Replace(src, m =>
+        {
+            var attrs = m.Groups[1].Value.ToLowerInvariant();
+            var isDisplay = attrs.Contains("mode=display", StringComparison.Ordinal) || attrs.Contains("mode = display", StringComparison.Ordinal);
+            var tex = m.Groups[2].Value.Trim();
+            var escaped = tex
+                .Replace("&", "&amp;", StringComparison.Ordinal)
+                .Replace("\"", "&quot;", StringComparison.Ordinal)
+                .Replace("<", "&lt;", StringComparison.Ordinal)
+                .Replace(">", "&gt;", StringComparison.Ordinal);
+            return $"<markio-math data-display=\"{(isDisplay ? "1" : "0")}\" data-tex=\"{escaped}\"></markio-math>";
+        });
     }
 
     private static string StripCommentsAndConditionals(string src)
@@ -50,11 +77,15 @@ public static class HtmlPaste
 
     private sealed class Context
     {
+        public bool KeepVisibilityHidden;
         public int BoldDepth;
         public int ItalicDepth;
         public int StrikeDepth;
+        public int HighlightDepth;
         public int ListDepth;
         public bool InTable;
+        public int MergedCells;
+        public string? PictureSourceUrl;
     }
 
     private static readonly HashSet<string> DroppedTags =
@@ -65,14 +96,37 @@ public static class HtmlPaste
     private static readonly HashSet<string> BlockTags =
     [
         "p", "div", "section", "article", "header", "footer", "main", "aside", "nav",
+        "figure", "details", "dl",
         "h1", "h2", "h3", "h4", "h5", "h6",
         "ul", "ol", "li", "blockquote", "pre", "table", "hr",
     ];
 
-    private static bool IsHidden(MiniDom.Element el)
+    private static readonly HashSet<string> CodeNoiseClasses =
+    [
+        "gutter", "lineno", "rouge-gutter", "lnt", "ln",
+        "react-syntax-highlighter-line-number", "code-snippet__line-index",
+        "hljs-button", "copy-button",
+    ];
+
+    private static string[] ClassTokens(MiniDom.Element el) =>
+        el.Attrs.TryGetValue("class", out var cls)
+            ? [.. cls.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Select(t => t.ToLowerInvariant())]
+            : [];
+
+    private static bool HasClass(MiniDom.Element el, string name) =>
+        ClassTokens(el).Contains(name.ToLowerInvariant(), StringComparer.Ordinal);
+
+    private static bool IsCodeNoise(MiniDom.Element el) =>
+        el.Tag is "button" or "svg" || ClassTokens(el).Any(CodeNoiseClasses.Contains);
+
+    private static bool IsHidden(MiniDom.Element el, bool keepVisibilityHidden)
     {
         if (el.Attrs.ContainsKey("hidden")) return true;
-        if (el.Attrs.TryGetValue("aria-hidden", out var ah) && ah.Equals("true", StringComparison.OrdinalIgnoreCase)) return true;
+        if (el.Attrs.TryGetValue("aria-hidden", out var ah) && ah.Equals("true", StringComparison.OrdinalIgnoreCase))
+        {
+            if (!HasClass(el, "katex") && !HasClass(el, "katex-display") && el.Tag is not ("mjx-container" or "mjx-math"))
+                return true;
+        }
         if (!el.Attrs.TryGetValue("style", out var styleRaw)) return false;
         var style = styleRaw.ToLowerInvariant();
         foreach (var decl in style.Split(';'))
@@ -81,15 +135,15 @@ public static class HtmlPaste
             if (parts.Length != 2) continue;
             var (k, v) = (parts[0].Trim(), parts[1].Trim());
             if (k == "display" && v == "none") return true;
-            if (k == "visibility" && v == "hidden") return true;
+            if (!keepVisibilityHidden && k == "visibility" && v == "hidden") return true;
         }
         return false;
     }
 
-    private static (bool Bold, bool Italic, bool Strike) StyleFlags(MiniDom.Element el)
+    private static (bool Bold, bool Italic, bool Strike, bool Highlight) StyleFlags(MiniDom.Element el)
     {
-        if (!el.Attrs.TryGetValue("style", out var styleRaw)) return (false, false, false);
-        var (b, i, s) = (false, false, false);
+        if (!el.Attrs.TryGetValue("style", out var styleRaw)) return (false, false, false, false);
+        var (b, i, s, h) = (false, false, false, false);
         foreach (var decl in styleRaw.ToLowerInvariant().Split(';'))
         {
             var parts = decl.Split(':', 2);
@@ -98,8 +152,9 @@ public static class HtmlPaste
             if (k == "font-weight" && (v is "bold" or "bolder" || (int.TryParse(v, out var w) && w >= 600))) b = true;
             else if (k == "font-style" && v is "italic" or "oblique") i = true;
             else if (k is "text-decoration" or "text-decoration-line" && v.Contains("line-through", StringComparison.Ordinal)) s = true;
+            else if (k == "background-color" && el.Tag == "span" && (v.Contains("yellow", StringComparison.Ordinal) || v.Contains("#ff", StringComparison.Ordinal) || v.Contains("rgb(255, 24", StringComparison.Ordinal) || v.Contains("rgb(254,", StringComparison.Ordinal))) h = true;
         }
-        return (b, i, s);
+        return (b, i, s, h);
     }
 
     private static bool IsWordListParagraph(MiniDom.Element el) =>
@@ -126,7 +181,13 @@ public static class HtmlPaste
                     inlineBuffer.Add(node);
                     break;
                 case MiniDom.Node.Elem(var el):
-                    if (DroppedTags.Contains(el.Tag) || IsHidden(el)) continue;
+                    if (ExtractMath(el) is { IsDisplay: true } math)
+                    {
+                        FlushInline();
+                        if (math.Tex.Length > 0) chunks.Add(($"$$\n{math.Tex}\n$$", false));
+                        continue;
+                    }
+                    if (DroppedTags.Contains(el.Tag) || IsCodeNoise(el) || IsHidden(el, ctx.KeepVisibilityHidden)) continue;
                     if (BlockTags.Contains(el.Tag))
                     {
                         FlushInline();
@@ -157,6 +218,9 @@ public static class HtmlPaste
 
     private static string? RenderBlockElement(MiniDom.Element el, Context ctx)
     {
+        if (ExtractHighlightedCodeBlock(el, ctx.KeepVisibilityHidden) is var (hlCode, hlLang))
+            return FormatFencedCode(hlCode, hlLang);
+
         switch (el.Tag)
         {
             case "h1" or "h2" or "h3" or "h4" or "h5" or "h6":
@@ -170,6 +234,12 @@ public static class HtmlPaste
                 var content = FinalizeParagraphLine(RenderInlines(el.Children, ctx));
                 return content.Length == 0 ? null : content;
             }
+            case "figure":
+                return RenderFigure(el, ctx);
+            case "details":
+                return RenderDetails(el, ctx);
+            case "dl":
+                return RenderDefinitionList(el, ctx);
             case "div" or "section" or "article" or "header" or "footer" or "main" or "aside" or "nav":
                 return RenderBlocks(el.Children, ctx);
             case "hr":
@@ -181,10 +251,8 @@ public static class HtmlPaste
             }
             case "pre":
             {
-                var (codeText, lang) = ExtractPreCode(el);
-                var body = codeText.EndsWith('\n') ? codeText[..^1] : codeText;
-                var fence = BacktickFence(body);
-                return $"{fence}{lang}\n{body}\n{fence}";
+                var (codeText, lang) = ExtractPreCode(el, "", ctx.KeepVisibilityHidden);
+                return FormatFencedCode(codeText, lang);
             }
             case "ul":
                 return RenderList(el, ordered: false, ctx);
@@ -200,6 +268,64 @@ public static class HtmlPaste
         }
     }
 
+    private static string FormatFencedCode(string codeText, string lang)
+    {
+        var body = codeText.EndsWith('\n') ? codeText[..^1] : codeText;
+        var fence = BacktickFence(body);
+        return $"{fence}{lang}\n{body}\n{fence}";
+    }
+
+    private static string? RenderFigure(MiniDom.Element el, Context ctx)
+    {
+        var bodyNodes = new List<MiniDom.Node>();
+        var captionText = "";
+        foreach (var child in el.Children)
+        {
+            if (child is MiniDom.Node.Elem(var sub) && sub.Tag == "figcaption")
+                captionText = FinalizeParagraphLine(RenderInlines(sub.Children, ctx));
+            else bodyNodes.Add(child);
+        }
+        var body = RenderBlocks(bodyNodes, ctx);
+        if (body.Length > 0 && captionText.Length > 0) return $"{body}\n\n*{captionText}*";
+        return body.Length > 0 ? body : (captionText.Length > 0 ? $"*{captionText}*" : null);
+    }
+
+    private static string? RenderDetails(MiniDom.Element el, Context ctx)
+    {
+        var summaryText = "";
+        var rest = new List<MiniDom.Node>();
+        foreach (var child in el.Children)
+        {
+            if (child is MiniDom.Node.Elem(var sub) && sub.Tag == "summary" && summaryText.Length == 0)
+                summaryText = FinalizeParagraphLine(RenderInlines(sub.Children, ctx), isHeading: true);
+            else rest.Add(child);
+        }
+        var body = RenderBlocks(rest, ctx);
+        if (summaryText.Length > 0 && body.Length > 0) return $"**{summaryText}**\n\n{body}";
+        if (summaryText.Length > 0) return $"**{summaryText}**";
+        return body.Length == 0 ? null : body;
+    }
+
+    private static string? RenderDefinitionList(MiniDom.Element el, Context ctx)
+    {
+        var parts = new List<string>();
+        foreach (var child in el.Children)
+        {
+            if (child is not MiniDom.Node.Elem(var sub)) continue;
+            if (sub.Tag == "dt")
+            {
+                var term = FinalizeParagraphLine(RenderInlines(sub.Children, ctx), isHeading: true);
+                if (term.Length > 0) parts.Add($"**{term}**");
+            }
+            else if (sub.Tag == "dd")
+            {
+                var desc = RenderBlocks(sub.Children, ctx);
+                if (desc.Length > 0) parts.Add(desc);
+            }
+        }
+        return parts.Count == 0 ? null : string.Join("\n\n", parts);
+    }
+
     private static string? RenderList(MiniDom.Element listEl, bool ordered, Context ctx)
     {
         var startNum = ordered && listEl.Attrs.TryGetValue("start", out var st) && int.TryParse(st, out var sn) ? sn : 1;
@@ -209,7 +335,7 @@ public static class HtmlPaste
 
         foreach (var child in listEl.Children)
         {
-            if (child is not MiniDom.Node.Elem(var li) || li.Tag != "li" || IsHidden(li)) continue;
+            if (child is not MiniDom.Node.Elem(var li) || li.Tag != "li" || IsHidden(li, ctx.KeepVisibilityHidden)) continue;
             var checkboxPrefix = "";
             var inlineChildren = new List<MiniDom.Node>();
             var nestedLists = new List<MiniDom.Element>();
@@ -218,7 +344,7 @@ public static class HtmlPaste
             {
                 if (sub is MiniDom.Node.Elem(var subEl))
                 {
-                    if (DroppedTags.Contains(subEl.Tag) || IsHidden(subEl)) continue;
+                    if (DroppedTags.Contains(subEl.Tag) || IsHidden(subEl, ctx.KeepVisibilityHidden)) continue;
                     if (subEl.Tag == "input" && subEl.Attrs.TryGetValue("type", out var tp) && tp.Equals("checkbox", StringComparison.OrdinalIgnoreCase))
                     {
                         var isChecked = subEl.Attrs.TryGetValue("checked", out var cv) && !cv.Equals("false", StringComparison.OrdinalIgnoreCase);
@@ -253,30 +379,72 @@ public static class HtmlPaste
     private static string? RenderTable(MiniDom.Element tableEl, Context ctx)
     {
         var rows = new List<List<MiniDom.Element>>();
-        CollectTableRows(tableEl, rows);
+        CollectTableRows(tableEl, ctx.KeepVisibilityHidden, rows);
         if (rows.Count == 0) return null;
-        var colCount = rows.Max(r => r.Count);
-        if (colCount <= 0) return null;
 
         var prevInTable = ctx.InTable;
         ctx.InTable = true;
         try
         {
-            string FormatRow(List<MiniDom.Element> cells)
+            var grid = new List<List<string>>();
+            var occupied = new HashSet<int>();
+            static int CellKey(int r, int c) => (r << 16) | c;
+            void SetCell(int r, int c, string v)
             {
-                var parts = new List<string>(colCount);
-                for (var c = 0; c < colCount; c++)
+                while (grid.Count <= r) grid.Add([]);
+                while (grid[r].Count <= c) grid[r].Add("");
+                grid[r][c] = v;
+            }
+
+            var maxCols = 0;
+            for (var r = 0; r < rows.Count; r++)
+            {
+                var col = 0;
+                foreach (var cell in rows[r])
                 {
-                    var raw = c < cells.Count ? RenderInlines(cells[c].Children, ctx) : "";
+                    while (occupied.Contains(CellKey(r, col)))
+                    {
+                        SetCell(r, col, "");
+                        col++;
+                    }
+                    var colspan = cell.Attrs.TryGetValue("colspan", out var cs) && int.TryParse(cs.Trim(), out var csn) ? Math.Clamp(csn, 1, 64) : 1;
+                    var rowspan = cell.Attrs.TryGetValue("rowspan", out var rs) && int.TryParse(rs.Trim(), out var rsn) ? Math.Clamp(rsn, 1, 256) : 1;
+                    if (colspan > 1 || rowspan > 1) ctx.MergedCells++;
+                    var raw = RenderInlines(cell.Children, ctx);
                     var normalized = CollapseSpaces(raw).Trim().Replace("|", "\\|", StringComparison.Ordinal);
-                    parts.Add($" {normalized} ");
+                    for (var dr = 0; dr < rowspan; dr++)
+                    {
+                        for (var dc = 0; dc < colspan; dc++)
+                        {
+                            occupied.Add(CellKey(r + dr, col + dc));
+                            SetCell(r + dr, col + dc, dr == 0 && dc == 0 ? normalized : "");
+                        }
+                    }
+                    col += colspan;
+                    maxCols = Math.Max(maxCols, col);
+                }
+                while (occupied.Contains(CellKey(r, col)))
+                {
+                    col++;
+                    maxCols = Math.Max(maxCols, col);
+                }
+            }
+            if (maxCols <= 0 || grid.Count == 0) return null;
+
+            string FormatGridRow(List<string> row)
+            {
+                var parts = new List<string>(maxCols);
+                for (var c = 0; c < maxCols; c++)
+                {
+                    var text = c < row.Count ? row[c] : "";
+                    parts.Add($" {text} ");
                 }
                 return "|" + string.Join("|", parts) + "|";
             }
 
-            var ruleLine = "|" + string.Join("|", Enumerable.Repeat(" --- ", colCount)) + "|";
-            var outLines = new List<string>(rows.Count + 1) { FormatRow(rows[0]), ruleLine };
-            foreach (var row in rows.Skip(1)) outLines.Add(FormatRow(row));
+            var ruleLine = "|" + string.Join("|", Enumerable.Repeat(" --- ", maxCols)) + "|";
+            var outLines = new List<string>(grid.Count + 1) { FormatGridRow(grid[0]), ruleLine };
+            foreach (var row in grid.Skip(1)) outLines.Add(FormatGridRow(row));
             return string.Join("\n", outLines);
         }
         finally
@@ -285,69 +453,185 @@ public static class HtmlPaste
         }
     }
 
-    private static void CollectTableRows(MiniDom.Element el, List<List<MiniDom.Element>> rows)
+    private static void CollectTableRows(MiniDom.Element el, bool keepVisibilityHidden, List<List<MiniDom.Element>> rows)
     {
         foreach (var child in el.Children)
         {
-            if (child is not MiniDom.Node.Elem(var sub) || IsHidden(sub)) continue;
+            if (child is not MiniDom.Node.Elem(var sub) || IsHidden(sub, keepVisibilityHidden)) continue;
             if (sub.Tag == "tr")
             {
                 var cells = sub.Children
                     .OfType<MiniDom.Node.Elem>()
                     .Select(n => n.El)
-                    .Where(c => c.Tag is "th" or "td" && !IsHidden(c))
+                    .Where(c => c.Tag is "th" or "td" && !IsHidden(c, keepVisibilityHidden))
                     .ToList();
                 if (cells.Count > 0) rows.Add(cells);
             }
             else if (sub.Tag is "thead" or "tbody" or "tfoot")
             {
-                CollectTableRows(sub, rows);
+                CollectTableRows(sub, keepVisibilityHidden, rows);
             }
         }
     }
 
-    private static (string Text, string Lang) ExtractPreCode(MiniDom.Element pre)
+    private static (string Code, string Lang)? ExtractHighlightedCodeBlock(MiniDom.Element el, bool keepVisibilityHidden)
+    {
+        var tokens = ClassTokens(el);
+        var isBox = el.Tag is "figure" or "div" &&
+            (tokens.Contains("highlight") || tokens.Contains("syntaxhighlighter") || tokens.Any(t => t.StartsWith("highlight-", StringComparison.Ordinal)));
+        if (!isBox) return null;
+        var inherited = ExtractLanguage(el);
+        if (FindCodeTableCell(el) is { } codeCell)
+        {
+            return FindFirstElement(codeCell, "pre") is { } innerPre
+                ? ExtractPreCode(innerPre, inherited, keepVisibilityHidden)
+                : (PlainCodeText(codeCell.Children, keepVisibilityHidden), inherited);
+        }
+        return FindFirstElement(el, "pre") is { } pre ? ExtractPreCode(pre, inherited, keepVisibilityHidden) : null;
+    }
+
+    private static MiniDom.Element? FindCodeTableCell(MiniDom.Element root)
+    {
+        if (FindFirstElement(root, "table") is null) return null;
+        var cells = new List<MiniDom.Element>();
+        void Walk(MiniDom.Element e)
+        {
+            foreach (var child in e.Children)
+            {
+                if (child is not MiniDom.Node.Elem(var sub)) continue;
+                if (sub.Tag == "td")
+                {
+                    var cls = ClassTokens(sub);
+                    if (cls.Contains("code")) { cells.Insert(0, sub); return; }
+                    if (cls.Contains("lntd")) cells.Add(sub);
+                }
+                Walk(sub);
+            }
+        }
+        Walk(root);
+        if (cells.Count > 0 && HasClass(cells[0], "code")) return cells[0];
+        return cells.Count >= 2 ? cells[^1] : null;
+    }
+
+    private static MiniDom.Element? FindFirstElement(MiniDom.Element root, string tag)
+    {
+        foreach (var child in root.Children)
+        {
+            if (child is not MiniDom.Node.Elem(var sub)) continue;
+            if (sub.Tag == tag) return sub;
+            if (FindFirstElement(sub, tag) is { } found) return found;
+        }
+        return null;
+    }
+
+    private static (string Text, string Lang) ExtractPreCode(MiniDom.Element pre, string inheritedLang, bool keepVisibilityHidden)
     {
         var lang = ExtractLanguage(pre);
-        var codeEl = pre.Children.OfType<MiniDom.Node.Elem>().Select(n => n.El).FirstOrDefault(e => e.Tag == "code");
-        if (codeEl is not null)
+        if (lang.Length == 0) lang = inheritedLang;
+        var codeChildren = pre.Children.OfType<MiniDom.Node.Elem>().Select(n => n.El).Where(e => e.Tag == "code" && !IsCodeNoise(e)).ToList();
+        if (codeChildren.Count > 1)
         {
-            if (lang.Length == 0) lang = ExtractLanguage(codeEl);
-            return (PlainRawText(codeEl.Children), lang);
+            if (lang.Length == 0) lang = ExtractLanguage(codeChildren[0]);
+            return (string.Join("\n", codeChildren.Select(c => PlainCodeText(c.Children, keepVisibilityHidden))), lang);
         }
-        return (PlainRawText(pre.Children), lang);
+        if (codeChildren.Count == 1)
+        {
+            if (lang.Length == 0) lang = ExtractLanguage(codeChildren[0]);
+            return (PlainCodeText(codeChildren[0].Children, keepVisibilityHidden), lang);
+        }
+        return (PlainCodeText(pre.Children, keepVisibilityHidden), lang);
+    }
+
+    private static readonly HashSet<string> PlainLangAliases = ["text", "plaintext", "plain", "nohighlight", "none"];
+
+    private static string NormalizeCodeLang(string raw)
+    {
+        var cleaned = raw.Trim().ToLowerInvariant();
+        return cleaned.Length == 0 || PlainLangAliases.Contains(cleaned) ? "" : cleaned;
     }
 
     private static string ExtractLanguage(MiniDom.Element el)
     {
-        if (!el.Attrs.TryGetValue("class", out var cls)) return "";
-        foreach (var token in cls.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
+        foreach (var attr in (string[])["data-lang", "data-language", "language"])
         {
-            if (token.StartsWith("language-", StringComparison.Ordinal)) return token["language-".Length..];
-            if (token.StartsWith("lang-", StringComparison.Ordinal)) return token["lang-".Length..];
+            if (el.Attrs.TryGetValue(attr, out var v) && NormalizeCodeLang(v) is { Length: > 0 } norm) return norm;
         }
+        var tokens = ClassTokens(el);
+        foreach (var token in tokens)
+        {
+            foreach (var prefix in (string[])["language-", "lang-", "highlight-source-", "highlight-"])
+            {
+                if (token.StartsWith(prefix, StringComparison.Ordinal) && NormalizeCodeLang(token[prefix.Length..]) is { Length: > 0 } norm)
+                    return norm;
+            }
+            if (token.StartsWith("code-snippet__", StringComparison.Ordinal) &&
+                token is not ("code-snippet__fix" or "code-snippet__line-index") &&
+                NormalizeCodeLang(token["code-snippet__".Length..]) is { Length: > 0 } csNorm)
+            {
+                return csNorm;
+            }
+        }
+        if (el.Attrs.TryGetValue("class", out var cls) && cls.IndexOf("brush:", StringComparison.OrdinalIgnoreCase) is >= 0 and var bIdx)
+        {
+            var tail = cls[(bIdx + 6)..].TrimStart();
+            var end = 0;
+            while (end < tail.Length && (char.IsLetterOrDigit(tail[end]) || tail[end] is '-' or '+' or '#')) end++;
+            if (NormalizeCodeLang(tail[..end]) is { Length: > 0 } bNorm) return bNorm;
+        }
+        var hIdx = Array.IndexOf(tokens, "highlight");
+        if (hIdx >= 0 && hIdx + 1 < tokens.Length && NormalizeCodeLang(tokens[hIdx + 1]) is { Length: > 0 } hNorm)
+            return hNorm;
         return "";
     }
 
-    private static string PlainRawText(List<MiniDom.Node> nodes)
+    private static bool IsCodeLineElement(MiniDom.Element el) =>
+        el.Attrs.ContainsKey("data-line") || (el.Tag is "span" or "div" && HasClass(el, "line"));
+
+    private static string PlainCodeText(List<MiniDom.Node> nodes, bool keepVisibilityHidden)
     {
         var sb = new StringBuilder();
+        var justEndedLineSpan = false;
         foreach (var node in nodes)
         {
             switch (node)
             {
                 case MiniDom.Node.Text(var s):
-                    sb.Append(s);
+                {
+                    var normalized = s.Replace('\u00A0', ' ');
+                    if (justEndedLineSpan && normalized.Trim(' ', '\t', '\r', '\n').Length == 0 && normalized.Contains('\n')) continue;
+                    if (justEndedLineSpan && normalized.Length > 0)
+                    {
+                        sb.Append('\n');
+                        justEndedLineSpan = false;
+                    }
+                    sb.Append(normalized);
                     break;
+                }
                 case MiniDom.Node.Elem(var el):
-                    if (DroppedTags.Contains(el.Tag) || IsHidden(el)) continue;
-                    if (el.Tag == "br") sb.Append('\n');
-                    else sb.Append(PlainRawText(el.Children));
+                    if (DroppedTags.Contains(el.Tag) || IsCodeNoise(el) || IsHidden(el, keepVisibilityHidden)) continue;
+                    if (el.Tag == "br")
+                    {
+                        sb.Append('\n');
+                        justEndedLineSpan = false;
+                    }
+                    else if (IsCodeLineElement(el))
+                    {
+                        if (justEndedLineSpan) sb.Append('\n');
+                        sb.Append(PlainCodeText(el.Children, keepVisibilityHidden));
+                        justEndedLineSpan = true;
+                    }
+                    else
+                    {
+                        if (justEndedLineSpan) { sb.Append('\n'); justEndedLineSpan = false; }
+                        sb.Append(PlainCodeText(el.Children, keepVisibilityHidden));
+                    }
                     break;
             }
         }
         return sb.ToString();
     }
+
+    private static string PlainRawText(List<MiniDom.Node> nodes) => PlainCodeText(nodes, keepVisibilityHidden: true);
 
     private static string BacktickFence(string code)
     {
@@ -361,25 +645,265 @@ public static class HtmlPaste
         return new string('`', maxTicks + 1);
     }
 
+    private static (string Tex, bool IsDisplay)? ExtractMath(MiniDom.Element el)
+    {
+        if (el.Tag == "markio-math")
+        {
+            var tex = el.Attrs.GetValueOrDefault("data-tex", "").Trim();
+            return tex.Length == 0 ? null : (tex, el.Attrs.GetValueOrDefault("data-display") == "1");
+        }
+        var isKatexDisplay = HasClass(el, "katex-display");
+        if (isKatexDisplay || HasClass(el, "katex") || HasClass(el, "mwe-math-element"))
+        {
+            if (FindMathAnnotation(el) is { Length: > 0 } tex)
+                return (tex, isKatexDisplay || HasClass(el, "mwe-math-fallback-image-display"));
+            if (FindFirstElement(el, "img") is { } img && img.Attrs.GetValueOrDefault("alt", "").Trim() is { Length: > 0 } alt)
+                return (alt, isKatexDisplay);
+        }
+        if (el.Tag is "mjx-container" or "mjx-math")
+        {
+            var isDisplay = el.Attrs.GetValueOrDefault("display", "").Equals("true", StringComparison.OrdinalIgnoreCase) || HasClass(el, "mathjax_display");
+            if (FirstNonEmptyAttr(el, ["data-latex", "data-tex", "data-math"]) is { } direct) return (direct, isDisplay);
+            if (FindOutermostDataLatex(el) is { } inner) return (inner, isDisplay);
+            if (FindMathAnnotation(el) is { } ann) return (ann, isDisplay);
+        }
+        if (FirstNonEmptyAttr(el, ["data-latex", "data-tex", "data-math"]) is { } dAttr)
+        {
+            var isDisplay = el.Tag == "div" || el.Attrs.GetValueOrDefault("display", "").Equals("true", StringComparison.OrdinalIgnoreCase);
+            return (dAttr, isDisplay);
+        }
+        if (el.Tag == "math")
+        {
+            var isDisplay = el.Attrs.GetValueOrDefault("display", "").Equals("block", StringComparison.OrdinalIgnoreCase);
+            if (el.Attrs.GetValueOrDefault("alttext", "").Trim() is { Length: > 0 } alt) return (alt, isDisplay);
+            if (FindMathAnnotation(el) is { } ann) return (ann, isDisplay);
+        }
+        if (el.Tag == "img")
+        {
+            if (el.Attrs.TryGetValue("src", out var src) && ExtractImageFormulaTex(src) is { } tex) return (tex, false);
+            if ((HasClass(el, "latex") || HasClass(el, "tex")) && el.Attrs.GetValueOrDefault("alt", "").Trim() is { Length: > 0 } alt)
+                return (alt, false);
+        }
+        return null;
+    }
+
+    private static string? FirstNonEmptyAttr(MiniDom.Element el, string[] keys)
+    {
+        foreach (var k in keys)
+        {
+            if (el.Attrs.TryGetValue(k, out var v) && v.Trim() is { Length: > 0 } trimmed) return trimmed;
+        }
+        return null;
+    }
+
+    private static string? FindOutermostDataLatex(MiniDom.Element root)
+    {
+        foreach (var child in root.Children)
+        {
+            if (child is not MiniDom.Node.Elem(var sub)) continue;
+            if (FirstNonEmptyAttr(sub, ["data-latex", "data-tex", "data-math"]) is { } v) return v;
+            if (FindOutermostDataLatex(sub) is { } nested) return nested;
+        }
+        return null;
+    }
+
+    private static string? FindMathAnnotation(MiniDom.Element root)
+    {
+        foreach (var child in root.Children)
+        {
+            if (child is not MiniDom.Node.Elem(var sub)) continue;
+            if (HasClass(sub, "katex-html")) continue;
+            if (sub.Tag == "annotation")
+            {
+                var enc = sub.Attrs.GetValueOrDefault("encoding", "").ToLowerInvariant();
+                if (enc.Length == 0 || enc.Contains("tex", StringComparison.Ordinal))
+                {
+                    var raw = PlainRawText(sub.Children).Trim();
+                    if (raw.Length > 0) return raw;
+                }
+            }
+            if (FindMathAnnotation(sub) is { } found) return found;
+        }
+        return null;
+    }
+
+    private static string? ExtractImageFormulaTex(string url)
+    {
+        var lower = url.ToLowerInvariant();
+        if (!lower.Contains("equation?", StringComparison.Ordinal) &&
+            !lower.Contains("latex.php?", StringComparison.Ordinal) &&
+            !(lower.Contains("cht=tx", StringComparison.Ordinal) && lower.Contains("chl=", StringComparison.Ordinal)))
+        {
+            return null;
+        }
+        var qIdx = url.IndexOf('?');
+        if (qIdx < 0) return null;
+        var query = url[(qIdx + 1)..].Split('#', 2)[0];
+        foreach (var pair in query.Split('&'))
+        {
+            var kv = pair.Split('=', 2);
+            if (kv.Length != 2) continue;
+            var key = kv[0].ToLowerInvariant();
+            if (key is "tex" or "latex" or "chl")
+            {
+                var decoded = Uri.UnescapeDataString(kv[1].Replace('+', ' ')).Trim();
+                if (decoded.Length > 0) return decoded;
+            }
+        }
+        return null;
+    }
+
+    private static readonly string[] LazyImgAttrs =
+    [
+        "data-current-src", "currentsrc",
+        "data-original", "data-original-src", "data-actualsrc", "data-src", "data-lazy-src", "data-url", "data-echo",
+    ];
+
+    private static bool IsPlaceholderImageSrc(string src)
+    {
+        var s = src.Trim();
+        if (s.Length == 0 || s.StartsWith("about:", StringComparison.OrdinalIgnoreCase)) return true;
+        if (s.StartsWith("data:image/gif;base64,R0lGOD", StringComparison.OrdinalIgnoreCase)) return true;
+        if (s.StartsWith("data:image/svg+xml", StringComparison.OrdinalIgnoreCase) && s.Length < 240) return true;
+        if (s.StartsWith("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB", StringComparison.OrdinalIgnoreCase)) return true;
+        return false;
+    }
+
+    private static string NormalizeImageUrl(string raw)
+    {
+        var s = raw.Trim();
+        return s.StartsWith("//", StringComparison.Ordinal) ? "https:" + s : s;
+    }
+
+    private static string? PickBestImageSrc(MiniDom.Element el, string? pictureFallback)
+    {
+        foreach (var key in LazyImgAttrs)
+        {
+            if (el.Attrs.TryGetValue(key, out var v) && v.Trim() is { Length: > 0 } tv && !IsPlaceholderImageSrc(tv))
+                return NormalizeImageUrl(tv);
+        }
+        if ((el.Attrs.GetValueOrDefault("data-srcset") ?? el.Attrs.GetValueOrDefault("srcset")) is { } srcset &&
+            ParseBestSrcsetUrl(srcset) is { } best)
+        {
+            return NormalizeImageUrl(best);
+        }
+        if (!string.IsNullOrEmpty(pictureFallback)) return NormalizeImageUrl(pictureFallback);
+        return el.Attrs.TryGetValue("src", out var src) && src.Trim() is { Length: > 0 } ts ? NormalizeImageUrl(ts) : null;
+    }
+
+    public static string? ParseBestSrcsetUrl(string srcset)
+    {
+        var n = srcset.Length;
+        var i = 0;
+        static bool IsSpace(char c) => c is ' ' or '\t' or '\n' or '\r' or '\f';
+        string? bestUrl = null;
+        var bestScore = -1.0;
+
+        while (i < n)
+        {
+            while (i < n && (IsSpace(srcset[i]) || srcset[i] == ',')) i++;
+            if (i >= n) break;
+            var urlStart = i;
+            while (i < n && !IsSpace(srcset[i])) i++;
+            var url = srcset[urlStart..i];
+            var endedWithComma = false;
+            while (url.EndsWith(','))
+            {
+                url = url[..^1];
+                endedWithComma = true;
+            }
+            var descriptor = "";
+            if (!endedWithComma)
+            {
+                while (i < n && IsSpace(srcset[i])) i++;
+                var descStart = i;
+                var parenDepth = 0;
+                while (i < n)
+                {
+                    var c = srcset[i];
+                    if (c == '(') parenDepth++;
+                    else if (c == ')' && parenDepth > 0) parenDepth--;
+                    else if (c == ',' && parenDepth == 0) { i++; break; }
+                    i++;
+                }
+                var descEnd = i > descStart && srcset[i - 1] == ',' ? i - 1 : i;
+                descriptor = srcset[descStart..descEnd].Trim();
+            }
+            if (url.Length == 0 || IsPlaceholderImageSrc(url)) continue;
+            var score = 1.0;
+            var firstToken = descriptor.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault()?.ToLowerInvariant() ?? "";
+            if (firstToken.EndsWith('w') && double.TryParse(firstToken[..^1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var w))
+                score = w * 1000.0;
+            else if (firstToken.EndsWith('x') && double.TryParse(firstToken[..^1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var x))
+                score = x;
+            if (score >= bestScore)
+            {
+                bestScore = score;
+                bestUrl = url;
+            }
+        }
+        return bestUrl;
+    }
+
     private const string HardBreakSentinel = "\u0000BR\u0000";
+
+    private static readonly HashSet<char> CjkBoundaryPunct = ['：', '；', '，', '。', '！', '？', '、', '）', '】', '》', '”', '’'];
 
     private static string RenderInlines(List<MiniDom.Node> nodes, Context ctx)
     {
-        var sb = new StringBuilder();
+        var pieces = new List<string>();
         foreach (var node in nodes)
         {
             switch (node)
             {
                 case MiniDom.Node.Text(var raw):
-                    sb.Append(EscapeInlineText(NormalizeInlineWhitespace(raw)));
+                {
+                    var piece = EscapeInlineText(NormalizeInlineWhitespace(raw));
+                    if (piece.Length > 0) pieces.Add(piece);
                     break;
+                }
                 case MiniDom.Node.Elem(var el):
-                    if (!DroppedTags.Contains(el.Tag) && !IsHidden(el))
-                        sb.Append(RenderInlineElement(el, ctx));
+                    if (ExtractMath(el) is { } math)
+                    {
+                        if (math.Tex.Length > 0) pieces.Add(math.IsDisplay ? $"$${math.Tex}$$" : $"${math.Tex}$");
+                        continue;
+                    }
+                    if (!DroppedTags.Contains(el.Tag) && !IsCodeNoise(el) && !IsHidden(el, ctx.KeepVisibilityHidden))
+                    {
+                        var piece = RenderInlineElement(el, ctx);
+                        if (piece.Length > 0) pieces.Add(piece);
+                    }
                     break;
             }
         }
-        return sb.ToString();
+        return FixCjkEmphasisBoundaries(pieces);
+    }
+
+    private static string FixCjkEmphasisBoundaries(List<string> pieces)
+    {
+        if (pieces.Count == 0) return "";
+        for (var idx = 0; idx < pieces.Count - 1; idx++)
+        {
+            var cur = pieces[idx];
+            var nxt = pieces[idx + 1];
+            if (nxt.Length == 0 || char.IsWhiteSpace(nxt[0])) continue;
+            foreach (var marker in (string[])["**", "*"])
+            {
+                if (cur.StartsWith(marker, StringComparison.Ordinal) &&
+                    cur.EndsWith(marker, StringComparison.Ordinal) &&
+                    cur.Length > marker.Length * 2 + 1 &&
+                    (marker == "**" || !cur.StartsWith("**", StringComparison.Ordinal)))
+                {
+                    var lastInner = cur[^(marker.Length + 1)];
+                    if (CjkBoundaryPunct.Contains(lastInner))
+                    {
+                        pieces[idx] = cur[..^(marker.Length + 1)] + marker + lastInner;
+                        break;
+                    }
+                }
+            }
+        }
+        return string.Concat(pieces);
     }
 
     private static string RenderInlineElement(MiniDom.Element el, Context ctx)
@@ -395,6 +919,8 @@ public static class HtmlPaste
                 return WrapInlineMarker("*", el, ctx.ItalicDepth > 0, ctx, () => ctx.ItalicDepth++, () => ctx.ItalicDepth--);
             case "s" or "strike" or "del":
                 return WrapInlineMarker("~~", el, ctx.StrikeDepth > 0, ctx, () => ctx.StrikeDepth++, () => ctx.StrikeDepth--);
+            case "mark":
+                return WrapInlineMarker("==", el, ctx.HighlightDepth > 0, ctx, () => ctx.HighlightDepth++, () => ctx.HighlightDepth--);
             case "u":
             {
                 var inner = RenderInlines(el.Children, ctx);
@@ -402,6 +928,25 @@ public static class HtmlPaste
             }
             case "code":
                 return FormatInlineCode(PlainRawText(el.Children));
+            case "picture":
+            {
+                string? bestSource = null;
+                foreach (var child in el.Children)
+                {
+                    if (child is MiniDom.Node.Elem(var sub) && sub.Tag == "source" &&
+                        (sub.Attrs.GetValueOrDefault("srcset") ?? sub.Attrs.GetValueOrDefault("data-srcset")) is { } ss &&
+                        ParseBestSrcsetUrl(ss) is { } cand)
+                    {
+                        bestSource = cand;
+                        break;
+                    }
+                }
+                var prev = ctx.PictureSourceUrl;
+                ctx.PictureSourceUrl = bestSource;
+                var rendered = RenderInlines(el.Children, ctx);
+                ctx.PictureSourceUrl = prev;
+                return rendered;
+            }
             case "a":
             {
                 var inner = CollapseSpaces(RenderInlines(el.Children, ctx)).Trim();
@@ -425,9 +970,9 @@ public static class HtmlPaste
             }
             case "img":
             {
-                if (!el.Attrs.TryGetValue("src", out var srcRaw) || string.IsNullOrWhiteSpace(srcRaw)) return "";
+                if (PickBestImageSrc(el, ctx.PictureSourceUrl) is not { Length: > 0 } src) return "";
                 var alt = el.Attrs.GetValueOrDefault("alt", "").Replace("]", "\\]", StringComparison.Ordinal);
-                return $"![{alt}]({srcRaw.Trim()})";
+                return $"![{alt}]({src})";
             }
             default:
             {
@@ -436,6 +981,7 @@ public static class HtmlPaste
                     : RenderInlines(el.Children, ctx);
                 if (flags.Italic && ctx.ItalicDepth == 0) result = WrapTextWithMarker("*", result);
                 if (flags.Strike && ctx.StrikeDepth == 0) result = WrapTextWithMarker("~~", result);
+                if (flags.Highlight && ctx.HighlightDepth == 0) result = WrapTextWithMarker("==", result);
                 return result;
             }
         }
@@ -566,7 +1112,7 @@ public static class HtmlPaste
         return line;
     }
 
-    private static class MiniDom
+    internal static class MiniDom
     {
         public abstract record Node
         {
@@ -602,6 +1148,14 @@ public static class HtmlPaste
                 if (decoded.Length > 0) stack[^1].Children.Add(new Node.Text(decoded));
             }
 
+            void PopTop()
+            {
+                if (stack.Count <= 1) return;
+                var finished = stack[^1];
+                stack.RemoveAt(stack.Count - 1);
+                stack[^1].Children.Add(new Node.Elem(finished));
+            }
+
             while (i < units.Count)
             {
                 var lt = units.Find('<', i, units.Count);
@@ -633,12 +1187,7 @@ public static class HtmlPaste
                     {
                         if (stack[idx].Tag == parsed.Tag)
                         {
-                            while (stack.Count > idx)
-                            {
-                                var finished = stack[^1];
-                                stack.RemoveAt(stack.Count - 1);
-                                stack[^1].Children.Add(new Node.Elem(finished));
-                            }
+                            while (stack.Count > idx) PopTop();
                             break;
                         }
                     }
@@ -647,9 +1196,16 @@ public static class HtmlPaste
 
                 if ((parsed.Tag == "p" && stack[^1].Tag == "p") || (parsed.Tag == "li" && stack[^1].Tag == "li"))
                 {
-                    var finished = stack[^1];
-                    stack.RemoveAt(stack.Count - 1);
-                    stack[^1].Children.Add(new Node.Elem(finished));
+                    PopTop();
+                }
+                else if (parsed.Tag is "td" or "th" && stack[^1].Tag is "td" or "th")
+                {
+                    PopTop();
+                }
+                else if (parsed.Tag == "tr")
+                {
+                    if (stack[^1].Tag is "td" or "th") PopTop();
+                    if (stack[^1].Tag == "tr") PopTop();
                 }
 
                 if (parsed.Tag is "script" or "style")
@@ -668,12 +1224,7 @@ public static class HtmlPaste
                 else stack.Add(element);
             }
 
-            while (stack.Count > 1)
-            {
-                var finished = stack[^1];
-                stack.RemoveAt(stack.Count - 1);
-                stack[^1].Children.Add(new Node.Elem(finished));
-            }
+            while (stack.Count > 1) PopTop();
             return stack[0];
         }
 

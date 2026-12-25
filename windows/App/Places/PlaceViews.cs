@@ -9,7 +9,10 @@ internal static class PlaceViews
 {
     public static Glyph Glyph(Place place) => place.Origin switch
     {
-        Origin.WebDav or Origin.OneDrive or Origin.Dropbox => Design.Glyph.Drive,
+        Origin.Git => Design.Glyph.Code,
+        Origin.OneDrive => Design.Glyph.Layers,
+        Origin.Dropbox => Design.Glyph.PutDown,
+        Origin.WebDav => Design.Glyph.Drive,
         Origin.S3 => Design.Glyph.Bucket,
         _ => Design.Glyph.Folder,
     };
@@ -36,11 +39,12 @@ internal static class PlaceViews
     public static MenuFlyoutItemBase?[] Items(AppModel model, AddPlace adder, Place place, XamlRoot root) =>
     [
         Menus.Item("现在同步", Design.Glyph.Sync, () => model.Run(() => model.Library.Refresh(place.Id))),
+        place.Origin.IsRemote ? Menus.Item("同步设置与记录…", Design.Glyph.Filter, () => _ = adder.Settings(place, root)) : null,
         place.Origin switch
         {
-            // 这几种的连接页还没有。
-            Origin.Own or Origin.Git or Origin.OneDrive or Origin.Dropbox => null,
+            Origin.Own => null,
             Origin.Folder => Menus.Item("重新选文件夹…", Design.Glyph.Move, () => _ = adder.Mend(place, root)),
+            Origin.Git or Origin.OneDrive or Origin.Dropbox => Menus.Item("改文件夹或重新登录…", Design.Glyph.Settings, () => _ = adder.Mend(place, root)),
             _ => Menus.Item("改地址和密码…", Design.Glyph.Settings, () => _ = adder.Mend(place, root)),
         },
         Menus.Item("打开所在的文件夹", Design.Glyph.Folder, () => _ = Reveal(model, place)),
@@ -80,7 +84,8 @@ internal static class PlaceViews
     {
         if (status.Progress is { } work) return $"正在同步，{work.Done} / {work.All}";
         var last = status.LastSynced is { } date ? $"上次同步：{date.Short()}" : null;
-        return string.Join('\n', ((string?[])[status.Why(), last, unsent > 0 ? $"还有 {unsent} 个没传" : null]).OfType<string>());
+        var later = status.Later > 0 ? $"还有 {status.Later} 个附件没取" : null;
+        return string.Join('\n', ((string?[])[status.Why(), last, unsent > 0 ? $"还有 {unsent} 个没传" : null, later]).OfType<string>());
     }
 
     private static Task Reveal(AppModel model, Place place) => model.Attempt(async () => await Windows.System.Launcher.LaunchFolderPathAsync(await model.Library.Location(place.Id)));

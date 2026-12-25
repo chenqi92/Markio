@@ -10,17 +10,27 @@ internal sealed partial class DocList : IPane
     private readonly AppModel model;
     private readonly Section section;
     private readonly ListPane pane;
+    private readonly Flat? syncSettings;
     private readonly Flat add;
     private DocId? on;
 
     public Bar Bar => pane.Bar;
     public UIElement Body => pane;
 
-    public DocList(AppModel model, Section section)
+    public DocList(AppModel model, Section section, AddPlace? adder = null)
     {
         (this.model, this.section) = (model, section);
+        syncSettings = adder is not null && section is Section.OfPlace
+            ? Flat.Icon(Glyph.Filter, "同步设置", () =>
+            {
+                if (section is Section.OfPlace p && model.PlaceOf(p.Id) is { Origin.IsRemote: true } place && pane.XamlRoot is { } root)
+                {
+                    _ = adder.Settings(place, root);
+                }
+            })
+            : null;
         add = Flat.Icon(Glyph.Add, Acts.One(Does.NewDoc).Tip, () => _ = model.Attempt(model.NewDoc));
-        pane = new ListPane(new Bar("", add));
+        pane = new ListPane(syncSettings is not null ? new Bar("", syncSettings, add) : new Bar("", add));
         model.Changed += Build;
         model.Moved += Choose;
         Build();
@@ -46,6 +56,12 @@ internal sealed partial class DocList : IPane
             Section.OfTag tag => "#" + tag.Name,
             _ => "文档",
         };
+        if (syncSettings is not null)
+        {
+            syncSettings.Visibility = section is Section.OfPlace p && model.PlaceOf(p.Id) is { Origin.IsRemote: true }
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+        }
         add.Visibility = model.CanCreate(section) ? Visibility.Visible : Visibility.Collapsed;
         on = model.Doc;
         // 标签里有哪几篇要现问，问到之前先空着。

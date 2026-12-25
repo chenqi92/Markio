@@ -16,8 +16,12 @@ internal sealed class AddPlace(MainWindow window, AppModel model)
     public MenuFlyoutItemBase[] Items(XamlRoot root) =>
     [
         Menus.Item("打开文件夹", Glyph.Folder, () => _ = model.Attempt(Folder)),
-        Menus.Item("WebDAV", Glyph.Drive, () => _ = model.Attempt(() => RemoteDialog.Show(root, model, isS3: false))),
-        Menus.Item("S3", Glyph.Bucket, () => _ = model.Attempt(() => RemoteDialog.Show(root, model, isS3: true))),
+        Menus.Split(),
+        Menus.Item("Git", Glyph.Code, () => _ = model.Attempt(() => RemoteDialog.Show(root, model, RemoteKind.Git))),
+        Menus.Item("OneDrive", Glyph.Layers, () => _ = model.Attempt(() => RemoteDialog.Show(root, model, RemoteKind.OneDrive))),
+        Menus.Item("Dropbox", Glyph.PutDown, () => _ = model.Attempt(() => RemoteDialog.Show(root, model, RemoteKind.Dropbox))),
+        Menus.Item("WebDAV", Glyph.Drive, () => _ = model.Attempt(() => RemoteDialog.Show(root, model, RemoteKind.WebDav))),
+        Menus.Item("S3", Glyph.Bucket, () => _ = model.Attempt(() => RemoteDialog.Show(root, model, RemoteKind.S3))),
     ];
 
     /// <summary>挑一个文件夹添成来源，侧栏跟着看它。</summary>
@@ -26,19 +30,45 @@ internal sealed class AddPlace(MainWindow window, AppModel model)
         if (await Platform.PickFolder(window) is { } path) await model.Open(path);
     }
 
-    /// <summary>直接到能修的地方：文件夹重新选一个，服务器改地址和密码。应用自己的文件夹没有别处可选，再看一遍。</summary>
+    public Task Settings(Place place, XamlRoot root) => model.Attempt(() => PlaceSettingsDialog.Show(window, root, model, place));
+
+    /// <summary>直接到能修的地方：文件夹重新选一个，证书变了先核对，不让写的再试一次，其余打开连接页。</summary>
     public Task Mend(Place place, XamlRoot root) => model.Attempt(async () =>
     {
+        var status = model.Status.GetValueOrDefault(place.Id);
+        if (status?.Certificate is { } cert)
+        {
+            await CertificateDialog.Show(root, model, cert, place.Id);
+            return;
+        }
+        if (status?.Refused is not null)
+        {
+            await model.Library.Retry(place.Id);
+            await model.Refresh();
+            return;
+        }
         switch (place.Origin)
         {
             case Origin.Folder:
                 await Relocate(place, root);
                 break;
-            case Origin.Own or Origin.Git or Origin.OneDrive or Origin.Dropbox:
+            case Origin.Own:
                 await model.Library.Refresh(place.Id);
                 break;
+            case Origin.Git:
+                await RemoteDialog.Show(root, model, RemoteKind.Git, place);
+                break;
+            case Origin.OneDrive:
+                await RemoteDialog.Show(root, model, RemoteKind.OneDrive, place);
+                break;
+            case Origin.Dropbox:
+                await RemoteDialog.Show(root, model, RemoteKind.Dropbox, place);
+                break;
+            case Origin.S3:
+                await RemoteDialog.Show(root, model, RemoteKind.S3, place);
+                break;
             default:
-                await RemoteDialog.Show(root, model, place.Origin is Origin.S3, place);
+                await RemoteDialog.Show(root, model, RemoteKind.WebDav, place);
                 break;
         }
         await model.Refresh();

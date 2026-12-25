@@ -198,7 +198,7 @@ internal sealed partial class Desk : Grid
         if (model.Doc is not { } doc) Open(model.Section switch
         {
             Section.Bin => new BinView(model),
-            Section.OfBook or Section.OfPlace or Section.OfTag or Section.All => new DocList(model, model.Section),
+            Section.OfBook or Section.OfPlace or Section.OfTag or Section.All => new DocList(model, model.Section, hands.Adder),
             _ => new ShelfView(model, hands.Adder),
         });
         else if (model.Known(doc) is { } card && FileNode.KindOf(card.File) == FileKind.Picture) Open(new PictureView(model, hands, card));

@@ -91,7 +91,7 @@ internal sealed partial class TreePane : UserControl, IPart
         TreeRow.Head head => (row, Tree.IsShut(head.Part)),
         TreeRow.OfRecent recent => (row.Key, recent.Recent.Path, Tree.IsPicked(row), model.Doc == recent.Recent.Id, Tree.Twins.Contains(row.Name)),
         TreeRow.OfStar star => (row, Tree.IsPicked(row), Tree.Twins.Contains(row.Name)),
-        TreeRow.OfFile file => (row.Key, file.Depth, file.IsOpen, file.Node.IsAway, Tree.IsPicked(row), IsNamed(row), IsHere(file), goal == row.Where),
+        TreeRow.OfFile file => (row.Key, file.Depth, file.IsOpen, file.Node.IsAway || file.Node.IsLater, Tree.IsPicked(row), IsNamed(row), IsHere(file), goal == row.Where),
         TreeRow.OfPlace place => (place.Place, place.IsOpen, Tree.IsPicked(row), goal == row.Where),
         _ => (row, Tree.Naming),
     };
@@ -134,7 +134,7 @@ internal sealed partial class TreePane : UserControl, IPart
             case TreeRow.OfFile file:
                 var isFolder = file.Node.Kind == FileKind.Folder;
                 var name = IsNamed(row) ? Field(model.NameToEdit(row.Where!), isFolder) : (FrameworkElement)SideRow.Name(file.Name, isOn, IsHere(file));
-                if (file.Node.IsAway) name.Opacity = 0.55;
+                if (file.Node.IsAway || file.Node.IsLater) name.Opacity = 0.55;
                 return Goal(Wired(SideRow.Of(SideRow.Mark(SideRow.GlyphOf(file.Node.Kind), isOn), name, file.Depth, isOn, arrow: isFolder ? SideRow.Arrow(file.IsOpen) : null), row, isFolder ? () => Tree.Toggle(row.Where!) : () => _ = hands.Open(row.Where!, isPassing: true)), row);
             default:
                 var isNew = Tree.Naming is Naming.New { IsFolder: true };
@@ -193,7 +193,7 @@ internal sealed partial class TreePane : UserControl, IPart
     {
         TreeRow.OfFile { Node.Kind: FileKind.Folder, IsOpen: var isOpen } => isOpen ? "展开着" : "收着",
         TreeRow.OfPlace place => place.IsOpen ? "展开着" : "收着",
-        TreeRow.OfFile { Node.IsAway: true } => "还没下载",
+        TreeRow.OfFile { Node.IsAway: true } or TreeRow.OfFile { Node.IsLater: true } => "还没下载",
         _ => null,
     }]).OfType<string>());
 

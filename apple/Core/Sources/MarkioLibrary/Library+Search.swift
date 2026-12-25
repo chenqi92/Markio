@@ -63,11 +63,57 @@ extension Library {
 
     /// 只在这几篇里找。先限定再取，别处写得再多也挤不掉。
     package func search(_ query: String, in place: Place.ID? = nil, within ids: Set<DocID>?, limit: Int) async throws -> [Found] {
-        try await ask { try $0.search(query, in: place, within: ids.map { ids in { ids.contains($0) } }, limit: limit) }.compactMap { hit in
+        let words = query.split(whereSeparator: \.isWhitespace).map { Fold(String($0)) }.filter { !$0.isEmpty }
+        return try await ask { try $0.search(query, in: place, within: ids.map { ids in { ids.contains($0) } }, limit: limit) }.compactMap { hit in
             guard let card = records.catalog.card(hit.doc) else { return nil }
             guard let block = hit.block else { return Found(card: card, snippet: card.excerpt, marks: [], range: nil) }
-            return Self.found(card, block, at: block.range)
+            let exact = exactMatchRange(in: card, block: block.range, words: words)
+            return Self.found(card, block, at: block.range, wordRange: exact)
         }
+    }
+
+    /// 把命中的那一段落回到原文里具体那几个字的 UTF-16 区间（跨过 `**` 等行内记号也能对准），不把整段都标亮。
+    private func exactMatchRange(in card: DocCard, block: Range<Int>, words: [Fold]) -> Range<Int>? {
+        guard !words.isEmpty,
+              let folder = try? self.folder(card.place),
+              let data = try? folder.read(card.path),
+              let raw = try? MarkioText.TextCodec.decode(data).text
+        else { return nil }
+        let ns = raw as NSString
+        let clamped = block.clamped(to: 0..<ns.length)
+        guard !clamped.isEmpty else { return nil }
+        let slice = ns.substring(with: NSRange(clamped))
+        let direct = Fold(slice)
+        if let first = words.flatMap({ direct.ranges(of: $0) }).min(by: { $0.lowerBound < $1.lowerBound }) {
+            return (clamped.lowerBound + first.lowerBound)..<(clamped.lowerBound + first.upperBound)
+        }
+        // 词中间夹着 `**`、`_`、`~`、`` ` ``、`=` 时，剥掉行内记号再映射回原文 UTF-16 位置。
+        var cleanScalars = String.UnicodeScalarView()
+        var startMap: [Int] = []
+        var endMap: [Int] = []
+        var utf16At = 0
+        for scalar in slice.unicodeScalars {
+            let width = scalar.value > 0xFFFF ? 2 : 1
+            let nextAt = utf16At + width
+            defer { utf16At = nextAt }
+            switch scalar {
+            case "*", "_", "~", "`", "=":
+                continue
+            default:
+                cleanScalars.append(scalar)
+                for offset in 0..<width {
+                    startMap.append(utf16At + offset)
+                    endMap.append(utf16At + offset + 1)
+                }
+            }
+        }
+        let cleanFold = Fold(String(cleanScalars))
+        guard let mapped = words.flatMap({ cleanFold.ranges(of: $0) }).min(by: { $0.lowerBound < $1.lowerBound }),
+              mapped.lowerBound < startMap.count,
+              mapped.upperBound - 1 < endMap.count,
+              mapped.upperBound > mapped.lowerBound
+        else { return nil }
+        return (clamped.lowerBound + startMap[mapped.lowerBound])..<(clamped.lowerBound + endMap[mapped.upperBound - 1])
     }
 
     public func backlinks(to id: DocID) async throws -> [Found] {
@@ -108,7 +154,7 @@ extension Library {
     }
 
     /// 太长的段落只留第一处命中的前后。
-    private static func found(_ card: DocCard, _ block: Index.Passage, at range: Range<Int>) -> Found {
+    private static func found(_ card: DocCard, _ block: Index.Passage, at range: Range<Int>, wordRange: Range<Int>? = nil) -> Found {
         let (before, most) = (24, 160)
         let text = Array(block.text.utf16)
         let marks = block.marks.sorted { $0.lowerBound < $1.lowerBound }
@@ -124,6 +170,6 @@ extension Library {
             guard mark.lowerBound >= start, mark.upperBound <= end else { return nil }
             return mark.lowerBound - start + lead.utf16.count..<mark.upperBound - start + lead.utf16.count
         }
-        return Found(card: card, snippet: snippet.replacingOccurrences(of: "\n", with: " "), marks: shown, range: range)
+        return Found(card: card, snippet: snippet.replacingOccurrences(of: "\n", with: " "), marks: shown, range: range, wordRange: wordRange)
     }
 }

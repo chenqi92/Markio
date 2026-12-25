@@ -4,6 +4,7 @@ import SwiftUI
 struct SettingsScreen: View {
     @Environment(AppModel.self) private var model
     @Environment(\.skin) private var skin
+    @Environment(\.themeTransitioner) private var themeTransitioner
     @Environment(\.dismiss) private var dismiss
     @AppStorage("skin") private var chosen = Skin.first
     @AppStorage("shade") private var shade = Shade.auto
@@ -17,13 +18,30 @@ struct SettingsScreen: View {
             Section {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 132), spacing: 14)], spacing: 16) {
                     ForEach(Skin.all) { own in
-                        Button { chosen = own.id } label: { SkinCard(own: own, isOn: chosen == own.id) }
-                            .buttonStyle(.plain)
-                            .accessibilityAddTraits(chosen == own.id ? .isSelected : [])
+                        SkinCard(own: own, isOn: chosen == own.id)
+                            .onTapGesture(coordinateSpace: .global) { point in
+                                guard chosen != own.id else { return }
+                                if let themeTransitioner {
+                                    themeTransitioner.switchTheme(at: point) { chosen = own.id }
+                                } else {
+                                    chosen = own.id
+                                }
+                            }
+                            .accessibilityAddTraits(chosen == own.id ? [.isButton, .isSelected] : .isButton)
                     }
                 }
                 .padding(.vertical, 6)
-                Picker("明暗", selection: $shade) { ForEach(Shade.allCases) { Text($0.name).tag($0) } }.pickerStyle(.segmented).labelsHidden()
+                Picker("明暗", selection: .init(
+                    get: { shade },
+                    set: { next in
+                        guard shade != next else { return }
+                        if let themeTransitioner {
+                            themeTransitioner.switchTheme(at: nil) { shade = next }
+                        } else {
+                            shade = next
+                        }
+                    }
+                )) { ForEach(Shade.allCases) { Text($0.name).tag($0) } }.pickerStyle(.segmented).labelsHidden()
             } header: { Text("主题") }.listRowBackground(skin.color(.page))
             Section {
                 Picker("新打开的用", selection: $opensIn) { ForEach(ViewMode.allCases, id: \.self) { Text($0.name).tag($0) } }

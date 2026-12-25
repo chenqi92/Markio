@@ -47,6 +47,7 @@ final class AppModel {
     var doc: DocID? {
         didSet {
             guard doc != oldValue else { return }
+            showsPhoneOutline = false
             turned(oldValue, doc)
             hurry()
             if let doc, isDesk { tabs.use(doc) }
@@ -125,8 +126,25 @@ final class AppModel {
     #endif
     /// 开着设置那一页。
     var isSetting = false
+    /// 宽屏下大纲跟窗口走，换篇不合上。
+    var showsOutline = UserDefaults.standard.bool(forKey: "showsOutline") {
+        didSet {
+            UserDefaults.standard.set(showsOutline, forKey: "showsOutline")
+            if showsOutline, isDesk { talk.close() }
+        }
+    }
+    /// 手机上大纲是半屏弹层，换篇时收起。
+    var showsPhoneOutline = false
     /// 正在添加、修、断开哪个来源。
     var placing: PlaceTask?
+
+    func toggleOutline(isNarrow: Bool) {
+        if isNarrow {
+            showsPhoneOutline.toggle()
+        } else {
+            showsOutline.toggle()
+        }
+    }
     /// 刚新建的那一篇，打开就能写，不用再点一下。
     @ObservationIgnored var fresh: DocID?
 

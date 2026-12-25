@@ -27,22 +27,35 @@ final class Pictures {
 
     private enum Slot {
         case loading
+        case sized(CGSize)
         case missing
         case later(String)
-        case ready(Sight)
+        case ready(Sight, arrivedAt: TimeInterval)
     }
 
     private let library: Library
     private let card: DocCard
     private var slots: [String: Slot] = [:]
     private var fetching: [String: (got: Fetched, id: UUID, task: Task<Void, Never>)] = [:]
-    /// 图来了，用到它的几行要重新排。
+    private var fading: [String: Task<Void, Never>] = [:]
+    /// 图来了（或读出头部尺寸了），用到它的几行要重新排。
     var onArrive: (String) -> Void = { _ in }
+    /// 淡入过程中只需重绘片段，不动排版。
+    var onFadeTick: () -> Void = {}
 
     init(library: Library, card: DocCard) { (self.library, self.card) = (library, card) }
 
     func sight(_ target: String) -> Sight? {
-        if case let .ready(sight) = slots[target] { sight } else { nil }
+        if case let .ready(sight, _) = slots[target] { sight } else { nil }
+    }
+
+    func alpha(_ target: String, now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> CGFloat {
+        guard case let .ready(_, arrivedAt) = slots[target] else { return 0 }
+        let duration = Motion.isReduced ? Motion.fade : Motion.image
+        guard duration > 0 else { return 1 }
+        let elapsed = now - arrivedAt
+        if elapsed >= duration { return 1 }
+        return CGFloat(max(0, min(1, elapsed / duration)))
     }
 
     func later(_ target: String) -> String? {
@@ -66,11 +79,15 @@ final class Pictures {
     /// 一行里放得下多大就多大。原图比一行窄的不放大。
     func picture(_ target: String, width: CGFloat) -> LineLook.Picture {
         switch slots[target] {
-        case let .ready(sight):
+        case let .ready(sight, _):
             let scale = min(1, width / max(1, sight.size.width))
             let size = CGSize(width: (sight.size.width * scale).rounded(), height: (sight.size.height * scale).rounded())
             let isInk = if case .ink = sight { true } else { false }
             return .init(target: target, label: "", size: size, isInk: isInk)
+        case let .sized(natural):
+            let scale = min(1, width / max(1, natural.width))
+            let size = CGSize(width: (natural.width * scale).rounded(), height: (natural.height * scale).rounded())
+            return .init(target: target, label: "", size: size)
         case let .later(path):
             let name = path.split(separator: "/").last.map(String.init) ?? path
             return .init(target: target, label: "", size: CGSize(width: width, height: Self.low), isLater: true, laterName: name, percent: percent(target))
@@ -84,8 +101,13 @@ final class Pictures {
 
     /// 文件在别处换过了，下次用到时重新取。
     func forget() {
+        for task in fading.values { task.cancel() }
+        fading.removeAll()
         slots = slots.filter { key, value in
-            if case .loading = value { true } else { fetching[key] != nil }
+            switch value {
+            case .loading, .sized: true
+            default: fetching[key] != nil
+            }
         }
     }
 
@@ -115,8 +137,8 @@ final class Pictures {
             if self.fetching[target]?.id == id {
                 self.fetching.removeValue(forKey: target)
             }
-            self.slots[target] = await self.find(target)
-            self.onArrive(target)
+            let next = await self.find(target)
+            self.install(next, for: target)
         }
         fetching[target] = (Fetched(done: 0, all: nil), id, task)
         onArrive(target)
@@ -125,8 +147,28 @@ final class Pictures {
     private func load(_ target: String) {
         slots[target] = .loading
         Task {
-            slots[target] = await find(target)
-            onArrive(target)
+            let next = await find(target)
+            install(next, for: target)
+        }
+    }
+
+    private func install(_ slot: Slot, for target: String) {
+        slots[target] = slot
+        onArrive(target)
+        guard case .ready = slot else { return }
+        fading[target]?.cancel()
+        let duration = Motion.isReduced ? Motion.fade : Motion.image
+        fading[target] = Task { @MainActor [weak self] in
+            let end = ProcessInfo.processInfo.systemUptime + duration
+            while !Task.isCancelled, ProcessInfo.processInfo.systemUptime < end {
+                try? await Task.sleep(for: .milliseconds(16))
+                if Task.isCancelled { return }
+                self?.onFadeTick()
+            }
+            if !Task.isCancelled {
+                self?.onFadeTick()
+                self?.fading.removeValue(forKey: target)
+            }
         }
     }
 
@@ -138,14 +180,35 @@ final class Pictures {
         return (path, bytes)
     }
 
+    /// 点开看大图时解码更清晰的像素（最多 4096）。
+    func fullImage(_ target: String) async -> PlatformImage? {
+        if case let .photo(img) = sight(target), max(img.size.width, img.size.height) >= 1600 {
+            return img
+        }
+        guard let (_, bytes) = await bytes(target) else {
+            if case let .photo(img) = sight(target) { return img }
+            return nil
+        }
+        return await Self.decode(bytes, maxPixelSize: 4096)
+    }
+
     private func find(_ target: String) async -> Slot {
         guard !target.contains("://"), let path = try? await library.locate(target, from: card.id) else { return .missing }
         do {
             let bytes = try await library.read(path, in: card.place)
-            if path.lowercased().hasSuffix(".svg") {
-                return InkFile(svg: bytes).map { .ready(.ink(InkPicture($0))) } ?? .missing
+            let isSVG = path.lowercased().hasSuffix(".svg")
+            // 先按图片头部占准最终高度，解码完成时文字零跳动。
+            if let (pxW, pxH) = ImageSize.of(bytes) {
+                let natural = Self.naturalPointSize(pxW: pxW, pxH: pxH, isSVG: isSVG)
+                slots[target] = .sized(natural)
+                onArrive(target)
             }
-            return await Self.decode(bytes).map { .ready(.photo($0)) } ?? .missing
+            if isSVG {
+                let now = ProcessInfo.processInfo.systemUptime
+                return InkFile(svg: bytes).map { .ready(.ink(InkPicture($0)), arrivedAt: now) } ?? .missing
+            }
+            guard let decoded = await Self.decode(bytes) else { return .missing }
+            return .ready(.photo(decoded), arrivedAt: ProcessInfo.processInfo.systemUptime)
         } catch let trouble as Trouble where trouble.code == .away {
             return .later(path)
         } catch {
@@ -153,16 +216,28 @@ final class Pictures {
         }
     }
 
+    private static func naturalPointSize(pxW: Int, pxH: Int, isSVG: Bool, maxPixelSize: Int = 2400) -> CGSize {
+        if isSVG { return CGSize(width: pxW, height: pxH) }
+        let longest = max(pxW, pxH)
+        if longest > maxPixelSize {
+            let ratio = CGFloat(maxPixelSize) / CGFloat(longest)
+            let tw = (CGFloat(pxW) * ratio).rounded()
+            let th = (CGFloat(pxH) * ratio).rounded()
+            return CGSize(width: tw / 2, height: th / 2)
+        }
+        return CGSize(width: CGFloat(pxW) / 2, height: CGFloat(pxH) / 2)
+    }
+
     /// 照片缩到屏幕用得上的大小再解码，几千万像素的原图不整张放进内存。
-    nonisolated static func decode(_ bytes: Data) async -> PlatformImage? {
+    nonisolated static func decode(_ bytes: Data, maxPixelSize: Int = 2400) async -> PlatformImage? {
         guard let source = CGImageSourceCreateWithData(bytes as CFData, nil) else { return nil }
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: 2400, kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixelSize, kCGImageSourceShouldCacheImmediately: true,
         ]
         guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
         #if os(macOS)
-        return NSImage(cgImage: image, size: NSSize(width: image.width / 2, height: image.height / 2))
+        return NSImage(cgImage: image, size: NSSize(width: CGFloat(image.width) / 2, height: CGFloat(image.height) / 2))
         #else
         return UIImage(cgImage: image, scale: 2, orientation: .up)
         #endif

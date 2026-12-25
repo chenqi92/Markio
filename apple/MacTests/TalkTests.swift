@@ -297,13 +297,14 @@ final class TalkTests: AssistCase {
     }
 
     func test大纲和这一栏只露一个() async throws {
-        let (_, model, editor) = try await ready { _, _ in FakeModel.say("好") }
+        defer { UserDefaults.standard.removeObject(forKey: "showsOutline") }
+        let (_, model, _) = try await ready { _, _ in FakeModel.say("好") }
         XCTAssertTrue(model.talk.isOpen)
-        editor.showsSide = true
+        model.showsOutline = true
         try await until { !model.talk.isOpen }
         model.talk.toggle()
         XCTAssertTrue(model.talk.isOpen)
-        XCTAssertFalse(editor.showsSide)
+        XCTAssertFalse(model.showsOutline)
     }
 
     // MARK: 不用模型

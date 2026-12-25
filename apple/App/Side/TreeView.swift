@@ -12,6 +12,7 @@ struct TreeView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.skin) private var skin
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.supportsMultipleWindows) private var hasWindows
     @AppStorage("treeOrder") private var order = FileTree.Order.name
     @AppStorage("showsExtras") private var showsExtras = false
     @AppStorage("followsDoc") private var followsDoc = true
@@ -19,6 +20,8 @@ struct TreeView: View {
     @FocusState private var isFocused: Bool
     /// 正拖到哪个文件夹上。
     @State private var hover: Where?
+    /// 指针正停在哪一行上。
+    @State private var pointerHover: Tree.Row.ID?
     /// 刚打的几个字，停一下就从头来。
     @State private var typed = (words: "", at: Date.distantPast)
 
@@ -59,8 +62,24 @@ struct TreeView: View {
     // MARK: 一行
 
     private func row(_ row: Tree.Row) -> some View {
-        TreeRow(row: row, isOn: tree.picked.contains(row.id), isHere: isHere(row), isHover: isHover(row), naming: naming(row)) { done(row, $0) }
+        TreeRow(
+            row: row,
+            isOn: tree.picked.contains(row.id),
+            isHere: isHere(row),
+            isHover: isHover(row),
+            isPointerHover: pointerHover == row.id,
+            naming: naming(row)
+        ) { done(row, $0) }
             .contentShape(.rect)
+            .onHover { over in
+                Motion.run(Motion.hover) {
+                    if over {
+                        pointerHover = row.id
+                    } else if pointerHover == row.id {
+                        pointerHover = nil
+                    }
+                }
+            }
             .onTapGesture { tap(row) }
             .simultaneousGesture(TapGesture(count: 2).onEnded { keep(row) })
             .contextMenu { if naming(row) == nil { menu(row) } }
@@ -109,6 +128,7 @@ struct TreeView: View {
         let keys = Keys.down
         if keys.contains(.command) { return tree.pick(row.id, .toggle) }
         if keys.contains(.shift) { return tree.pick(row.id, .extend) }
+        if keys.contains(.option), hasWindows { return tree.pick(row.id) }
         tree.pick(row.id)
         open(row, isPassing: true)
     }
@@ -129,13 +149,39 @@ struct TreeView: View {
         }
     }
 
-    /// 双击、回车：固定住，接着就能写。
+    /// 双击、回车：固定住，接着就能写。按住 Option 双击则另开窗口。
     private func keep(_ row: Tree.Row) {
         switch row {
         case .head, .fresh, .place: return
         case let .file(node, _, _, _) where node.kind == .folder: return
         case let .star(star) where star.isFolder: return
-        default: open(row, isPassing: false)
+        default:
+            if Keys.down.contains(.option), hasWindows {
+                openApart(row)
+            } else {
+                open(row, isPassing: false)
+            }
+        }
+    }
+
+    private func openApart(_ row: Tree.Row) {
+        switch row {
+        case let .recent(one):
+            openWindow(id: "doc", value: one.id)
+        case let .star(star) where !star.isFolder:
+            Task {
+                if let id = await model.docForWindow(Where(place: star.place, path: star.path)) {
+                    openWindow(id: "doc", value: id)
+                }
+            }
+        case let .file(node, place, _, _) where node.kind != .folder:
+            Task {
+                if let id = await model.docForWindow(Where(place: place, path: node.path)) {
+                    openWindow(id: "doc", value: id)
+                }
+            }
+        default:
+            break
         }
     }
 
@@ -328,6 +374,7 @@ private struct TreeRow: View {
     /// 就是正开着的那一篇。
     let isHere: Bool
     let isHover: Bool
+    let isPointerHover: Bool
     let naming: Naming?
     let done: (String?) -> Void
     @Environment(AppModel.self) private var model
@@ -393,7 +440,7 @@ private struct TreeRow: View {
         .frame(maxHeight: .infinity)
         .background {
             let shape = RoundedRectangle(cornerRadius: min(skin.shape.radius, 7))
-            shape.fill(isOn ? skin.color(.sideWash) : .clear)
+            shape.fill(isOn ? skin.color(.sideWash) : (isPointerHover ? skin.color(.sideWash).opacity(0.45) : .clear))
                 .overlay { if isHover { shape.strokeBorder(skin.color(.accent), lineWidth: 1.5) } }
         }
         .padding(.horizontal, 8).padding(.vertical, 0.5)

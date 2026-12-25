@@ -166,7 +166,7 @@ struct TodosPane: View {
     private func row(_ todo: Todo) -> some View {
         let isDone = chores.ticked.contains(todo.id)
         return HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Button { withAnimation(.snappy(duration: 0.18)) { chores.tick(todo) } } label: {
+            Button { Motion.run(Motion.image) { chores.tick(todo) } } label: {
                 Image(systemName: isDone ? "checkmark.square.fill" : "square").font(.system(size: 14)).foregroundStyle(skin.color(isDone ? .accent : .sideInk2)).frame(width: 20, height: 22).contentShape(.rect)
             }
             .disabled(!model.isWritable(todo.card.place))

@@ -43,6 +43,7 @@ struct Outline: View {
         }
         .background(skin.color(.page))
         .overlay { if editor.headings.isEmpty, links.isEmpty { Text("还没有标题").themed(.ui, 13.5, .ink3) } }
+        .onChange(of: editor.doc) { links = [] }
         .task(id: Ask(doc: editor.doc, docs: model.docs)) { links = await model.attempt { try await model.library.backlinks(to: editor.doc) } ?? [] }
     }
 
@@ -52,9 +53,11 @@ struct Outline: View {
     private func title(_ name: String) -> some View { Text(name).themed(.ui, 12.5, weight: 600, .ink2).padding(.horizontal, 8).padding(.top, 14).padding(.bottom, 4) }
 
     private func row(isOn: Bool, action: @escaping () -> Void, @ViewBuilder label: () -> some View) -> some View {
-        Button(action: action) {
+        let radius = min(skin.shape.radius, 7)
+        return Button(action: action) {
             label().frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 8).padding(.vertical, 5)
-                .background(isOn ? skin.color(.wash) : .clear, in: .rect(cornerRadius: min(skin.shape.radius, 7)))
+                .background(isOn ? skin.color(.wash) : .clear, in: .rect(cornerRadius: radius))
+                .pointerHover(cornerRadius: radius, wash: isOn ? .clear : skin.color(.wash).opacity(0.45))
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)

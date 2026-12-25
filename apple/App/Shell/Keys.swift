@@ -9,10 +9,20 @@ enum Keys {
     static var down: EventModifiers {
         var now: EventModifiers = []
         #if os(macOS)
-        for (flag, key) in [(NSEvent.ModifierFlags.command, EventModifiers.command), (.shift, .shift), (.control, .control)] where NSEvent.modifierFlags.contains(flag) { now.insert(key) }
+        for (flag, key) in [
+            (NSEvent.ModifierFlags.command, EventModifiers.command),
+            (.shift, .shift),
+            (.control, .control),
+            (.option, .option),
+        ] where NSEvent.modifierFlags.contains(flag) { now.insert(key) }
         #else
         let keys = GCKeyboard.coalesced?.keyboardInput
-        let pairs: [([GCKeyCode], EventModifiers)] = [([.leftGUI, .rightGUI], .command), ([.leftShift, .rightShift], .shift), ([.leftControl, .rightControl], .control)]
+        let pairs: [([GCKeyCode], EventModifiers)] = [
+            ([.leftGUI, .rightGUI], .command),
+            ([.leftShift, .rightShift], .shift),
+            ([.leftControl, .rightControl], .control),
+            ([.leftAlt, .rightAlt], .option),
+        ]
         for (codes, key) in pairs where codes.contains(where: { keys?.button(forKeyCode: $0)?.isPressed == true }) { now.insert(key) }
         #endif
         return now

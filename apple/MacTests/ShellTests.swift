@@ -110,9 +110,9 @@ final class ShellTests: XCTestCase {
         XCTAssertEqual(names(model).filter { $0.hasPrefix("第") }, ["第2节 颜色", "第10节 字体"])
         let editor = try XCTUnwrap(model.store.unfinished.allObjects.compactMap { $0 as? Editor }.first { $0.card.stem == "会议纪要" })
         editor.turn(to: .both)
-        editor.showsSide = true
+        model.showsOutline = true
         try await shoot(window, "主窗口-对照")
-        editor.showsSide = false
+        model.showsOutline = false
         model.quick = .init(words: "部署")
         try await shoot(window, "主窗口-快速打开")
         model.quick = .init(words: ">")

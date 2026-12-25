@@ -79,7 +79,49 @@ extension PageView {
         return out
     }
 
-    func flash(_ range: Range<Int>) { if range.upperBound <= words.length { marks.flash(boxes(range), editor.page.skin) } }
+    func flash(_ range: Range<Int>) {
+        guard range.lowerBound <= words.length else { return }
+        let clamped = min(max(0, range.lowerBound), words.length)
+        let look = editor.look(at: clamped) ?? (clamped > 0 ? editor.look(at: clamped - 1) : nil)
+        let isHeading = if case .heading = look?.kind { true } else { false }
+        let isTask = if case .task = look?.bullet { true } else { false }
+        if range.isEmpty || isHeading || isTask {
+            let lineBoxes = wholeLineBoxes(at: clamped, look: look)
+            if !lineBoxes.isEmpty {
+                marks.flash(lineBoxes, editor.page.skin)
+            }
+            return
+        }
+        let end = min(range.upperBound, words.length)
+        if clamped < end {
+            marks.flash(boxes(clamped..<end), editor.page.skin)
+        }
+    }
+
+    func clearFlash() {
+        marks.clearFlash()
+    }
+
+    private func wholeLineBoxes(at place: Int, look: LineLook?) -> [CGRect] {
+        guard let manager = textLayoutManager,
+              let at = manager.location(manager.documentRange.location, offsetBy: min(place, words.length)) else { return [] }
+        manager.ensureLayout(for: NSTextRange(location: at))
+        guard let piece = manager.textLayoutFragment(for: at) else { return [] }
+        var lines = piece.textLineFragments
+        if lines.count > 1, let last = lines.last, last.characterRange.length == 0 {
+            lines.removeLast()
+        }
+        let minY = lines.first?.typographicBounds.minY ?? 0
+        let maxY = lines.last?.typographicBounds.maxY ?? max(editor.page.lineHeight, piece.layoutFragmentFrame.height)
+        let edge = look?.edge ?? 0
+        let rect = CGRect(
+            x: origin.x + edge,
+            y: origin.y + piece.layoutFragmentFrame.minY + minY,
+            width: max(40, editor.page.width - edge),
+            height: max(editor.page.lineHeight * 0.85, maxY - minY)
+        )
+        return [rect]
+    }
 
     /// 专注的时候，正在写的这一行总停在差不多的高度，纸在动，眼睛不动。
     func center(_ place: Int) {
@@ -96,6 +138,39 @@ extension PageView {
             if !atTop, line.minY >= sight.lowerBound, line.maxY <= sight.upperBound { return }
             let moved = scroll(to: line.minY - (atTop ? 0 : (sight.upperBound - sight.lowerBound) / 4))
             if !moved { return }
+        }
+    }
+
+    /// 平滑跳到目标位置：距离超过 0.6 屏时先落到目标前 0.6 屏处，再 0.32 秒滑过去。
+    func jump(_ range: NSRange, atTop: Bool) -> Task<Void, Never>? {
+        let startTop = sight.lowerBound
+        let viewHeight = max(1, sight.upperBound - sight.lowerBound)
+        show(range, atTop: atTop)
+        let goalTop = sight.lowerBound
+        let delta = goalTop - startTop
+        guard Motion.allowsScrollAnimation, abs(delta) >= 2 else { return nil }
+        let maxGlide = viewHeight * 0.6
+        let glideStart = abs(delta) > maxGlide ? (goalTop - (delta > 0 ? maxGlide : -maxGlide)) : startTop
+        _ = scroll(to: glideStart)
+        return Task { @MainActor [weak self] in
+            await Motion.animateScalar(from: glideStart, to: goalTop, duration: Motion.jump) { [weak self] y in
+                _ = self?.scroll(to: y)
+            }
+        }
+    }
+
+    func redrawPictures() {
+        Self.markNeedsDisplay(self)
+    }
+
+    private static func markNeedsDisplay(_ view: PlatformView) {
+        #if os(macOS)
+        view.needsDisplay = true
+        #else
+        view.setNeedsDisplay()
+        #endif
+        for child in view.subviews {
+            markNeedsDisplay(child)
         }
     }
 }

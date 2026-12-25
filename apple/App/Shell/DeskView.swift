@@ -121,13 +121,23 @@ private struct DeskBody: View {
         }
     }
 
-    /// 没在看哪一篇的时候：书架，和从书架走进去的那几页。
+    /// 没在看哪一篇的时候：书架（含最近几篇），和从书架走进去的那几页。桌面和平板上书架淡出、文集列表从左 12 点处移入（0.28 秒）。
     @ViewBuilder private var home: some View {
-        switch model.section ?? .shelf {
-        case .shelf, .todos, .search: ShelfScreen()
-        case .bin: BinScreen()
-        case let section: DocList(section: section).id(section)
+        ZStack {
+            switch model.section ?? .shelf {
+            case .shelf, .all, .todos, .search:
+                ShelfScreen()
+                    .transition(.opacity)
+            case .bin:
+                BinScreen()
+                    .transition(.opacity)
+            case let section:
+                DocList(section: section)
+                    .id(section)
+                    .transition(Motion.bookListTransition)
+            }
         }
+        .motion(Motion.open, value: model.section)
     }
 }
 
@@ -169,7 +179,7 @@ private struct PictureView: View {
                     Picture(image: image).frame(width: image.size.width * share, height: image.size.height * share)
                         .frame(minWidth: room.size.width, minHeight: room.size.height)
                 }
-                .onTapGesture(count: 2) { withAnimation(.snappy) { isWhole.toggle() } }
+                .onTapGesture(count: 2) { Motion.run(Motion.quick) { isWhole.toggle() } }
                 .accessibilityLabel(own.name)
             } else if isMissing { ContentUnavailableView("这张图打不开", systemImage: "photo") }
         }

@@ -12,14 +12,22 @@ final class LineFragment: NSTextLayoutFragment {
     private let page: PageStyle
     /// 这一行的图，还没取来就是空的。
     private let sight: Pictures.Sight?
+    private let pictureAlpha: @MainActor () -> CGFloat
     private let pad: CGFloat
     private let isRuled: Bool
 
     @MainActor
-    init(_ paragraph: NSTextElement, look: LineLook, page: PageStyle, sight: Pictures.Sight?) {
+    init(
+        _ paragraph: NSTextElement,
+        look: LineLook,
+        page: PageStyle,
+        sight: Pictures.Sight?,
+        pictureAlpha: @escaping @MainActor () -> CGFloat = { 1 }
+    ) {
         self.look = look
         self.page = page
         self.sight = sight
+        self.pictureAlpha = pictureAlpha
         isRuled = page.isRuled
         pad = switch look.block {
         case .code where look.kind == .fence && look.isFolded: 4
@@ -74,9 +82,9 @@ final class LineFragment: NSTextLayoutFragment {
             all.removeLast()
         }
         nonisolated(unsafe) let (context, lines) = (context, all)
-        let (look, page, sight, room, pad, spill) = (look, page, sight, frame, pad, spill)
+        let (look, page, sight, room, pad, spill, pictureAlpha) = (look, page, sight, frame, pad, spill, pictureAlpha)
         MainActor.assumeIsolated {
-            work(Art(look: look, page: page, sight: sight, context: context, frame: room, point: point, lines: lines, pad: pad, spill: spill))
+            work(Art(look: look, page: page, sight: sight, pictureAlpha: pictureAlpha(), context: context, frame: room, point: point, lines: lines, pad: pad, spill: spill))
         }
     }
 
@@ -101,6 +109,7 @@ private struct Art {
     let look: LineLook
     let page: PageStyle
     let sight: Pictures.Sight?
+    let pictureAlpha: CGFloat
     let context: CGContext
     let frame: CGRect
     let point: CGPoint
@@ -369,9 +378,17 @@ private struct Art {
         switch sight {
         case let .photo(image):
             context.clip()
+            if pictureAlpha < 1 {
+                context.setFillColor(ink(.sunk))
+                context.fill(rect)
+                context.setAlpha(pictureAlpha)
+            }
             inPlatformContext { image.draw(in: rect) }
         case let .ink(ink):
             context.clip()
+            if pictureAlpha < 1 {
+                context.setAlpha(pictureAlpha)
+            }
             context.translateBy(x: rect.minX, y: rect.minY)
             context.scaleBy(x: rect.width / max(1, ink.size.width), y: rect.height / max(1, ink.size.height))
             ink.draw(in: context, skin: skin)

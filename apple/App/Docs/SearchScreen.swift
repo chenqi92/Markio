@@ -19,7 +19,7 @@ struct SearchScreen: View {
                         .ruled(isFirst: one.id == quotes.found.first?.id)
                 }
                 ForEach(found) { hit in
-                    Button { model.show(hit.card.id, at: hit.range) } label: { FoundRow(found: hit) }
+                    Button { model.show(hit.card.id, at: hit.jumpRange) } label: { FoundRow(found: hit) }
                         .buttonStyle(.plain)
                         .listRowBackground(Color.clear)
                         .ruled(isFirst: hit.id == found.first?.id)
@@ -153,7 +153,7 @@ struct TodoScreen: View {
         let isDone = chores.ticked.contains(todo.id), shape = RoundedRectangle(cornerRadius: min(skin.shape.radius, 5))
         // 方框画得小，点得着的地方大。
         return HStack(alignment: .top, spacing: 0) {
-            Button { withAnimation(.snappy(duration: 0.18)) { chores.tick(todo) } } label: {
+            Button { Motion.run(Motion.image) { chores.tick(todo) } } label: {
                 shape.fill(isDone ? skin.color(.accent) : .clear)
                     .overlay {
                         if isDone { Image(systemName: "checkmark").font(.system(size: Self.box * 0.6, weight: .bold)).foregroundStyle(skin.color(.onAccent)) } else {

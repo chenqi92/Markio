@@ -23,6 +23,18 @@ extension AppModel {
         await head(for: own, spot, isPassing) { try await library.id(of: own.path, in: own.place) }
     }
 
+    /// 另开一个窗口看这一篇。不是文字和图片的仍交给系统。
+    func docForWindow(_ own: Where) async -> DocID? {
+        let kind = node(own)?.kind ?? .of(own.name)
+        if kind == .folder { return nil }
+        if await attempt({ try await library.fetch(own.path, in: own.place) }) == nil { return nil }
+        if kind == .other, await !isWords(own) {
+            hand(own)
+            return nil
+        }
+        return await attempt { try await library.id(of: own.path, in: own.place) }
+    }
+
     /// 看一眼开头是不是字。大的不整个读进来。
     private func isWords(_ own: Where) async -> Bool {
         guard let url = await url(own) else { return false }

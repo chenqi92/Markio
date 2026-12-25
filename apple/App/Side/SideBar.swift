@@ -118,17 +118,3 @@ private struct Switcher: View {
         model.side.tree.build()
     }
 }
-
-/// 侧栏里的一小本，只看得到书脊和封皮的颜色。
-struct Spine: View {
-    let book: Book
-    @Environment(\.skin) private var skin
-
-    var body: some View {
-        let shape = UnevenRoundedRectangle(topLeadingRadius: 1, bottomLeadingRadius: 1, bottomTrailingRadius: 2.5, topTrailingRadius: 2.5)
-        shape.fill(Color(skin.coverColor(book.color)))
-            .overlay(alignment: .leading) { Color.white.opacity(0.35).frame(width: 1).padding(.leading, 2.5) }
-            .overlay { shape.stroke(skin.color(.sideInk).opacity(0.25), lineWidth: 0.5) }
-            .frame(width: 12, height: 16)
-    }
-}

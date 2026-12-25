@@ -299,11 +299,15 @@ public struct Found: Identifiable, Hashable, Sendable {
     public var marks: [Range<Int>]
     /// 这一段在原文的哪里，跳过去用。只有题目对得上时没有。
     public var range: Range<Int>?
+    /// 命中的具体词在原文里的精确 UTF-16 范围，跳过去闪亮这一处词而不是整段。
+    public var wordRange: Range<Int>?
+
+    public var jumpRange: Range<Int>? { wordRange ?? range }
 
     public var id: String { "\(card.id)#\(range?.lowerBound ?? -1)" }
 
-    public init(card: DocCard, snippet: String, marks: [Range<Int>], range: Range<Int>?) {
-        (self.card, self.snippet, self.marks, self.range) = (card, snippet, marks, range)
+    public init(card: DocCard, snippet: String, marks: [Range<Int>], range: Range<Int>?, wordRange: Range<Int>? = nil) {
+        (self.card, self.snippet, self.marks, self.range, self.wordRange) = (card, snippet, marks, range, wordRange)
     }
 }
 

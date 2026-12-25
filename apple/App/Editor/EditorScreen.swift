@@ -122,16 +122,22 @@ private struct EditorBody: View {
         @Bindable var editor = editor
         HStack(spacing: 0) {
             words
-            if !isNarrow, editor.showsSide {
+            if !isNarrow, model.showsOutline {
                 skin.color(.line).frame(width: 1)
-                Outline(editor: editor).id(editor.doc).frame(width: 250)
+                Outline(editor: editor).frame(width: 250)
+            }
+        }
+        .overlay {
+            if let viewing = editor.viewingPicture {
+                LightboxView(editor: editor, initialTarget: viewing) {
+                    editor.viewingPicture = nil
+                }
+                .transition(.opacity)
             }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { room = $0 }
-        // 大纲和说话的那一栏换着用，正文不能挤得太窄。
-        .onChange(of: editor.showsSide) { if editor.showsSide, !isNarrow { model.talk.close() } }
-        // 手机上从底下升起来。
-        .sheet(isPresented: .init { isNarrow && editor.showsSide } set: { editor.showsSide = $0 }) { EditorSide(editor: editor, isShown: $editor.showsSide) }
+        // 手机上从底下升起来，换篇时自动收起。
+        .sheet(isPresented: .init { isNarrow && model.showsPhoneOutline } set: { model.showsPhoneOutline = $0 }) { EditorSide(editor: editor, isShown: Bindable(model).showsPhoneOutline) }
         .onChange(of: ObjectIdentifier(editor), initial: true) { connect() }
         .onChange(of: phase) { if phase != .active { Task { await editor.save() } } }
         .onChange(of: Errand(doc: editor.doc, goal: model.goal), initial: true) {
@@ -207,12 +213,12 @@ private struct EditorBody: View {
                 .ignoresSafeArea(.all, edges: .vertical)
         }
             .safeAreaInset(edge: .top, spacing: 0) {
-                if editor.finding.isShown { FindBar(finding: editor.finding, isLocked: editor.isLocked, canPickAll: canPickAll).id(editor.doc).transition(.move(edge: .top).combined(with: .opacity)) }
+                if editor.finding.isShown { FindBar(finding: editor.finding, isLocked: editor.isLocked, canPickAll: canPickAll).id(editor.doc).transition(Motion.edgeTransition(.top)) }
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 VStack(spacing: 0) {
-                    if isNarrow, let run = editor.job { JobCard(run: run, most: 240).id(ObjectIdentifier(run)).padding(.horizontal, 10).padding(.vertical, 8).transition(.move(edge: .bottom).combined(with: .opacity)) }
-                    if let offer = editor.offer { TitleOffer(editor: editor, offer: offer).transition(.move(edge: .bottom).combined(with: .opacity)) }
+                    if isNarrow, let run = editor.job { JobCard(run: run, most: 240).id(ObjectIdentifier(run)).padding(.horizontal, 10).padding(.vertical, 8).transition(Motion.edgeTransition(.bottom)) }
+                    if let offer = editor.offer { TitleOffer(editor: editor, offer: offer).transition(Motion.edgeTransition(.bottom)) }
                     #if os(iOS)
                     if isNarrow, editor.isWriting { ChoiceStrip(editor: editor) }
                     if editor.isWriting || editor.isTyping { FormatBar(editor: editor, addPicture: { picking = true }, addInk: { seat.ink = InkPadModel(editor) }) }
@@ -250,7 +256,7 @@ private struct EditorBody: View {
         }
         ToolbarItemGroup(placement: .primaryAction) {
             if !model.isDesk { Button("助手", systemImage: Talk.symbol) { model.talk.toggle() } }
-            Button("大纲和链接", systemImage: "sidebar.trailing") { editor.showsSide.toggle() }
+            Button("大纲和链接", systemImage: "sidebar.trailing") { model.toggleOutline(isNarrow: isNarrow) }
             Menu("更多", systemImage: "ellipsis") {
                 if !editor.isLocked {
                     #if os(iOS)

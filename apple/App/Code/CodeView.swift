@@ -247,6 +247,23 @@ extension CodeView: CodeSurface {
         #endif
     }
 
+    func jump(_ range: NSRange, atTop: Bool) -> Task<Void, Never>? {
+        let startTop = sight.minY
+        let viewHeight = max(1, sight.height)
+        show(range, atTop: atTop)
+        let goalTop = sight.minY
+        let delta = goalTop - startTop
+        guard Motion.allowsScrollAnimation, abs(delta) >= 2 else { return nil }
+        let maxGlide = viewHeight * 0.6
+        let glideStart = abs(delta) > maxGlide ? (goalTop - (delta > 0 ? maxGlide : -maxGlide)) : startTop
+        scroll(toTop: glideStart)
+        return Task { @MainActor [weak self] in
+            await Motion.animateScalar(from: glideStart, to: goalTop, duration: Motion.jump) { [weak self] y in
+                self?.scroll(toTop: y)
+            }
+        }
+    }
+
     // MARK: 标出找到的
 
     func mark(_ ranges: [Range<Int>], now: Int?) {
@@ -274,7 +291,32 @@ extension CodeView: CodeSurface {
         return out
     }
 
-    func flash(_ range: Range<Int>) { if range.upperBound <= own.length { marks.flash(boxes(range), style.skin) } }
+    func flash(_ range: Range<Int>) {
+        guard range.lowerBound <= own.length else { return }
+        let clamped = min(max(0, range.lowerBound), own.length)
+        let lineNS = raw.lineRange(for: NSRange(location: clamped, length: 0))
+        let lineText = raw.substring(with: lineNS).trimmingCharacters(in: .whitespaces)
+        let isHeadingOrTodo = lineText.hasPrefix("#") || lineText.hasPrefix("- [ ]") || lineText.hasPrefix("- [x]") || lineText.hasPrefix("- [X]") || lineText.hasPrefix("* [ ]") || lineText.hasPrefix("* [x]")
+        if range.isEmpty || isHeadingOrTodo {
+            var end = NSMaxRange(lineNS)
+            while end > lineNS.location {
+                let ch = raw.character(at: end - 1)
+                if ch == 10 || ch == 13 { end -= 1 } else { break }
+            }
+            if end > lineNS.location {
+                marks.flash(boxes(lineNS.location..<end), style.skin)
+            }
+            return
+        }
+        let end = min(range.upperBound, own.length)
+        if clamped < end {
+            marks.flash(boxes(clamped..<end), style.skin)
+        }
+    }
+
+    func clearFlash() {
+        marks.clearFlash()
+    }
 
     func box(of range: Range<Int>) -> CGRect? {
         guard let head = caretBox(at: shown(range.lowerBound)), let tail = caretBox(at: shown(max(range.lowerBound, range.upperBound - 1))) else { return nil }

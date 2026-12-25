@@ -28,7 +28,9 @@ struct DocRow: View {
             Text(card.modified.short).font(skin.digits(13)).foregroundStyle(skin.color(.ink3)).lineLimit(1)
         }
         .padding(.vertical, showsExcerpt ? 10 : 13)
+        .padding(.horizontal, 6)
         .contentShape(.rect)
+        .pointerHover(cornerRadius: min(skin.shape.radius, 7), wash: skin.color(.wash).opacity(0.65))
     }
 }
 
@@ -36,6 +38,7 @@ struct DocRow: View {
 private struct DocCell: View {
     let card: DocCard
     let isOn: Bool
+    var isHovered = false
     @Environment(\.skin) private var skin
 
     var body: some View {
@@ -59,6 +62,8 @@ struct DocList: View {
     @Environment(\.skin) private var skin
     @State private var tagged: [DocCard]?
     @State private var renaming: DocCard?
+    @State private var displayedCards: [DocCard] = []
+    @State private var hoveredId: DocID?
 
     #if os(macOS)
     private static let insets = EdgeInsets(top: 4, leading: 12, bottom: 4, trailing: 10)
@@ -78,14 +83,24 @@ struct DocList: View {
         }
     }
 
+    private var bookInSection: Book? {
+        if case let .book(id) = section { return model.book(id) }
+        return nil
+    }
+
     var body: some View {
         List {
-            ForEach(cards) { card in
-                Button { model.show(card.id) } label: { DocCell(card: card, isOn: model.doc == card.id) }
+            ForEach(displayedCards) { card in
+                Button { model.show(card.id) } label: { DocCell(card: card, isOn: model.doc == card.id, isHovered: hoveredId == card.id) }
                     .buttonStyle(.plain)
                     .listRowInsets(Self.insets)
                     .listRowBackground(background(card))
-                    .ruled(isFirst: card.id == cards.first?.id)
+                    .ruled(isFirst: card.id == displayedCards.first?.id)
+                    .onHover { over in
+                        Motion.run(Motion.hover) {
+                            if over { hoveredId = card.id } else if hoveredId == card.id { hoveredId = nil }
+                        }
+                    }
                     .contextMenu { DocMenu(card: card) { renaming = card } }
                     .onDrag {
                         let own = Where(place: card.place, path: card.path)
@@ -103,10 +118,21 @@ struct DocList: View {
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .background(skin.color(.list).ignoresSafeArea())
-        .overlay { if cards.isEmpty, model.isLoaded, !isTag || tagged != nil { ContentUnavailableView("还没有文档", systemImage: "doc.text") } }
+        .overlay { if displayedCards.isEmpty, model.isLoaded, !isTag || tagged != nil { ContentUnavailableView("还没有文档", systemImage: "doc.text") } }
         .bringing(into: goal)
         .screenTitle(model.title(of: section))
         .toolbar {
+            if let book = bookInSection {
+                ToolbarItem(placement: Self.bookBadgePlacement) {
+                    HStack(spacing: 8) {
+                        Cover(book: book).frame(width: 17)
+                        #if os(macOS)
+                        Text(book.name).themed(.heading, 15, weight: 600, .heading).lineLimit(1)
+                        #endif
+                    }
+                    .accessibilityHidden(true)
+                }
+            }
             if case let .place(id) = section, let place = model.place(id), place.origin.isRemote {
                 ToolbarItem(placement: .primaryAction) {
                     Button("同步设置", systemImage: "slider.horizontal.3") { model.placing = .settings(place) }
@@ -117,15 +143,46 @@ struct DocList: View {
             }
         }
         .renaming($renaming)
+        .onChange(of: cards, initial: true) { oldCards, newCards in
+            applyRowChanges(from: oldCards, to: newCards)
+        }
         .task(id: model.docs) {
             guard case let .tag(name) = section else { return }
             tagged = await model.attempt { try await model.library.docs(tagged: name) } ?? tagged ?? []
         }
     }
 
+    private static var bookBadgePlacement: ToolbarItemPlacement {
+        #if os(macOS)
+        .navigation
+        #else
+        .principal
+        #endif
+    }
+
+    /// 新建、删除、改名、放回时一行一行让位（0.28 秒）；一次变 40 行以上或初次装入时直接到位。
+    private func applyRowChanges(from oldCards: [DocCard], to newCards: [DocCard]) {
+        if displayedCards.isEmpty || oldCards.isEmpty {
+            displayedCards = newCards
+            return
+        }
+        let oldIds = Set(oldCards.map(\.id))
+        let newIds = Set(newCards.map(\.id))
+        let symDiff = oldIds.symmetricDifference(newIds).count
+        let movedOrRenamed = zip(oldCards, newCards).count { $0.id != $1.id || $0.name != $1.name }
+        let changedCount = max(symDiff, movedOrRenamed)
+        if changedCount > 0 && changedCount < 40 {
+            Motion.run(Motion.list) { displayedCards = newCards }
+        } else {
+            displayedCards = newCards
+        }
+    }
+
     @ViewBuilder private func background(_ card: DocCard) -> some View {
         if model.doc == card.id {
             RoundedRectangle(cornerRadius: min(skin.shape.radius, 10)).fill(skin.color(.wash)).padding(.horizontal, 8).padding(.vertical, 1)
+        } else if hoveredId == card.id {
+            RoundedRectangle(cornerRadius: min(skin.shape.radius, 10)).fill(skin.color(.wash).opacity(0.55)).padding(.horizontal, 8).padding(.vertical, 1)
         } else {
             Color.clear
         }

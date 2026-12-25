@@ -194,7 +194,7 @@ final class Sweep {
                 groups[one.card.id] = order.count
                 order.append(File(id: id, own: own, doc: one.card.id, lines: []))
             }
-            order[groups[one.card.id]!].lines.append(Line(id: "\(id):\(one.id)", range: one.range ?? 0..<0, text: one.snippet, marks: one.marks))
+            order[groups[one.card.id]!].lines.append(Line(id: "\(id):\(one.id)", range: one.jumpRange ?? 0..<0, text: one.snippet, marks: one.marks))
         }
         files = order
     }

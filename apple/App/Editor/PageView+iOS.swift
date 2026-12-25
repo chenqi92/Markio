@@ -338,6 +338,7 @@ final class PageView: UITextView, EditorSurface {
         case let .link(goal): editor.follow(goal)
         case let .ink(target): editor.write(target)
         case let .later(target): editor.fetchPicture(target)
+        case let .picture(target): editor.openPicture(target)
         case nil: break
         }
     }

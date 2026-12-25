@@ -22,6 +22,8 @@ protocol EditorSurface: AnyObject {
     func setTyping(_ attributes: [NSAttributedString.Key: Any])
     /// 翻到这里。`atTop` 是要它正好在最上面，不然看得见就不动。
     func show(_ range: NSRange, atTop: Bool)
+    /// 平滑跳到这里。
+    func jump(_ range: NSRange, atTop: Bool) -> Task<Void, Never>?
     /// 让这一行停在屏幕中间偏上一点。
     func center(_ place: Int)
     /// 光标在看得见的这一片里的哪里。
@@ -37,6 +39,8 @@ protocol EditorSurface: AnyObject {
     func mark(_ ranges: [Range<Int>], now: Int?)
     /// 这一处亮一下。
     func flash(_ range: Range<Int>)
+    func clearFlash()
+    func redrawPictures()
     /// 键盘到这里来。
     func grab()
     /// 照现在的字号、看不看源码重新量一遍。
@@ -54,6 +58,7 @@ protocol CodeSurface: AnyObject {
     func sit(at perch: Perch)
     func mark(_ ranges: [Range<Int>], now: Int?)
     func flash(_ range: Range<Int>)
+    func clearFlash()
     func box(of range: Range<Int>) -> CGRect?
     func grab()
     /// 屏幕上改过、还没说的，现在说。
@@ -69,6 +74,7 @@ protocol CodeSurface: AnyObject {
     func know(_ all: [Folds.Section])
     var shutPlaces: [Int] { get set }
     func show(_ range: NSRange, atTop: Bool)
+    func jump(_ range: NSRange, atTop: Bool) -> Task<Void, Never>?
     var raw: NSString { get }
     /// 这个字在第几行，从 0 数起。
     func lineNumber(at place: Int) -> Int
@@ -104,10 +110,11 @@ final class Editor: NSObject, Unfinished {
         guard let place = caret.place else { return nil }
         return headings.lastIndex { $0.range.lowerBound <= place }
     }
-    /// 旁边那一栏、以前的版本，菜单和按钮都能打开。
-    var showsSide = false
+    /// 以前的版本、导出与看大图弹层。
     var showsHistory = false
     var isExporting = false
+    /// 点开看大图的图片目标。
+    var viewingPicture: String?
     /// 光标前面打了 `[[` 或者行首打了 `/`，列出来给人挑的，和现在停在哪一个上。
     private(set) var asking: Asking?
     private(set) var choices: [Choice] = []
@@ -223,6 +230,7 @@ final class Editor: NSObject, Unfinished {
     @ObservationIgnored private var ear: UUID?
     @ObservationIgnored private var fonts = 0
     @ObservationIgnored private var redrawing: Task<Void, Never>?
+    @ObservationIgnored private var jumping: Task<Void, Never>?
 
     /// 屏幕上改过、还没告诉 `draft` 的一段：它手里的 `old` 现在是 `new`。
     struct Pending { var old, new: Range<Int> }
@@ -249,6 +257,11 @@ final class Editor: NSObject, Unfinished {
         }
         undoManager.go = { [weak self] in self?.step(redo: $0) }
         pictures.onArrive = { [weak self] in self?.fitPicture($0) }
+        pictures.onFadeTick = { [weak self] in self?.surface?.redrawPictures() }
+        if !draft.isPlain, size <= 256 << 10 {
+            headings = analyze(text).headings
+            count = text.count { !$0.isWhitespace }
+        }
         ear = model.store.listen(doc) { [weak self] in self?.catchUp() }
         model.store.join(self)
         refreshState()
@@ -264,6 +277,7 @@ final class Editor: NSObject, Unfinished {
 
     /// 关掉之前把最后几个字存好。
     func close() async {
+        cancelJump()
         await save()
         saving?.cancel()
         filling?.cancel()
@@ -327,6 +341,7 @@ final class Editor: NSObject, Unfinished {
     }
 
     func textChanged() {
+        cancelJump()
         settle()
         repaint()
         if isFocusing, let place = surface?.selection.location { surface?.center(place) }
@@ -346,6 +361,7 @@ final class Editor: NSObject, Unfinished {
 
     /// 源码那一面改了一处。
     func wrote(_ range: Range<Int>, _ text: String) {
+        cancelJump()
         draft.edit(range, with: text)
         let edit = TextEdit(range: range, text: text)
         apply(TextChange(edits: [edit]), from: code)
@@ -491,18 +507,19 @@ final class Editor: NSObject, Unfinished {
         noteCaret()
         if isMine, let goal {
             self.goal = nil
-            reveal(goal.range, atTop: goal.atTop)
+            reveal(goal.range, atTop: goal.atTop, smooth: goal.smooth, flashRange: goal.flash)
         }
         return isMine && kept.isWriting && !model.isBrowsing
     }
 
     /// 还没摆好就要翻到哪里。先照离开时的样子放回去，再翻过去，不然会被盖掉。
-    @ObservationIgnored private var goal: (range: Range<Int>, atTop: Bool)?
+    @ObservationIgnored private var goal: (range: Range<Int>, atTop: Bool, smooth: Bool, flash: Range<Int>?)?
 
     @ObservationIgnored private var isFirst = true
 
     /// 人在这一面翻、写，另一面跟着它。
     func lead(_ side: Side) {
+        cancelJump()
         leader = side
         if side == .code { isCoding = true }
     }
@@ -549,7 +566,9 @@ final class Editor: NSObject, Unfinished {
         let edit = TextEdit(range: change.old, text: text)
         let moves = Moves([edit])
         kept?.follow(moves)
-        if let last = goal { goal = (moves.range(last.range), last.atTop) }
+        if let last = goal {
+            goal = (moves.range(last.range), last.atTop, last.smooth, last.flash.map(moves.range))
+        }
         code?.take([edit], carets: [], moves)
         finding.edited(moves)
         job?.follow(moves)
@@ -560,6 +579,7 @@ final class Editor: NSObject, Unfinished {
     /// 回车、退格、加粗这一类。返回假就照系统平常的来。`place` 说的是别处而不是光标那里。`isOwed` 是换走之前就答应了的。
     @discardableResult
     func press(_ key: TextKey, at place: NSRange? = nil, isOwed: Bool = false) -> Bool {
+        cancelJump()
         settle()
         guard !isLocked, isOwed || admits(isComposing: isComposing), !isComposing, pending == nil, let select = place ?? selection, var change = draft.press(key, select: Range(select)!) else { return false }
         if place != nil { change.select = nil }
@@ -762,22 +782,34 @@ final class Editor: NSObject, Unfinished {
     func reveal(_ spot: AppModel.Spot) {
         switch spot {
         case let .words(range):
-            reveal(range)
-            flash(range)
+            reveal(range, smooth: true, flashRange: range)
         case let .heading(anchor): reveal(heading: anchor)
         }
     }
 
     func reveal(_ heading: Heading) {
-        reveal(heading.range.lowerBound..<heading.range.lowerBound, atTop: true)
-        flash(heading.range)
+        reveal(heading.range.lowerBound..<heading.range.lowerBound, atTop: true, smooth: true, flashRange: heading.range)
+    }
+
+    func cancelJump() {
+        jumping?.cancel()
+        jumping = nil
+        surface?.clearFlash()
+        code?.clearFlash()
     }
 
     /// 跳到的那一处亮一下。刚打开的要等排好了才知道在哪里。
-    private func flash(_ range: Range<Int>) {
-        guard !range.isEmpty else { return }
-        Task {
-            try? await Task.sleep(for: .milliseconds(80))
+    private func flash(_ range: Range<Int>, afterGlide glide: Task<Void, Never>? = nil) {
+        guard range.lowerBound <= draft.units.count else { return }
+        jumping?.cancel()
+        jumping = Task {
+            if let glide {
+                await glide.value
+                if Task.isCancelled { return }
+            } else {
+                try? await Task.sleep(for: .milliseconds(40))
+                if Task.isCancelled { return }
+            }
             if mode != .code { surface?.flash(range) }
             if mode != .page { code?.flash(range) }
         }
@@ -790,18 +822,38 @@ final class Editor: NSObject, Unfinished {
     }
 
     /// 翻到这一处，光标也过去。
-    func reveal(_ range: Range<Int>, atTop: Bool = false) {
+    func reveal(_ range: Range<Int>, atTop: Bool = false, smooth: Bool = false, flashRange: Range<Int>? = nil) {
         // 别处算好的位置，可能是改之前的。
         let range = range.clamped(to: 0..<draft.units.count)
-        if let kept, kept.waiting.contains(mine) { goal = (range, atTop) }
+        let targetFlash = flashRange?.clamped(to: 0..<draft.units.count)
+        if let kept, kept.waiting.contains(mine) {
+            goal = (range, atTop, smooth, targetFlash)
+        }
+        var glide: Task<Void, Never>?
         if let code {
             code.take([], carets: [range], Moves([]))
-            code.show(NSRange(range), atTop: atTop)
+            if smooth, isCoding {
+                glide = code.jump(NSRange(range), atTop: atTop)
+            } else {
+                code.show(NSRange(range), atTop: atTop)
+            }
         }
-        guard let surface, range.upperBound <= surface.words.length else { return }
+        guard let surface, range.upperBound <= surface.words.length else {
+            if let targetFlash { flash(targetFlash, afterGlide: glide) }
+            return
+        }
         surface.rewrite(select: NSRange(location: range.lowerBound, length: 0)) { _ in }
         repaint()
-        bring(range, atTop: atTop)
+        if smooth, !isCoding {
+            fill(to: range.upperBound + Self.sight)
+            glide = surface.jump(NSRange(range), atTop: atTop)
+            if isCoding { code?.show(NSRange(range), atTop: atTop) }
+        } else {
+            bring(range, atTop: atTop)
+        }
+        if let targetFlash {
+            flash(targetFlash, afterGlide: glide)
+        }
     }
 
     /// 翻过去之前，到那里为止的样子先涂好，不然翻到了又会挪开。
@@ -816,7 +868,9 @@ final class Editor: NSObject, Unfinished {
         if isFresh { for edit in change.edits { draft.edit(edit.range, with: edit.text) } }
         let edits = merged(change.edits), moves = Moves(change.edits)
         kept?.follow(moves)
-        if let last = goal { goal = (moves.range(last.range), last.atTop) }
+        if let last = goal {
+            goal = (moves.range(last.range), last.atTop, last.smooth, last.flash.map(moves.range))
+        }
         if source == nil { code?.take(edits, carets: isCoding ? change.carets : [], moves) }
         finding.edited(moves)
         job?.follow(moves)
@@ -1029,6 +1083,12 @@ final class Editor: NSObject, Unfinished {
 
     func fetchPicture(_ target: String) {
         pictures.toggleFetch(target, in: model)
+    }
+
+    func openPicture(_ target: String) {
+        Motion.run(Motion.quick) {
+            viewingPicture = target
+        }
     }
 
     /// 图改过了，重新取一遍。
@@ -1352,7 +1412,14 @@ extension Editor: @preconcurrency NSTextStorageDelegate, @preconcurrency NSTextL
             if bare != nil { want(manager.offset(from: manager.documentRange.location, to: place)) }
             return NSTextLayoutFragment(textElement: element, range: element.elementRange)
         }
-        return LineFragment(element, look: look, page: page, sight: look.picture.flatMap { pictures.sight($0.target) })
+        let pictureTarget = look.picture?.target
+        return LineFragment(
+            element,
+            look: look,
+            page: page,
+            sight: pictureTarget.flatMap { pictures.sight($0) },
+            pictureAlpha: { [pictures] in pictureTarget.map { pictures.alpha($0) } ?? 1 }
+        )
     }
 }
 

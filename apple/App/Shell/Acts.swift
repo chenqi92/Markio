@@ -155,7 +155,13 @@ struct Act: Identifiable {
     @MainActor static let show: [Act] = [
         Act("助手", .init("j"), isOn: { $0.window?.talk.isOpen == true }) { $0.window?.talk.toggle() },
         Act("侧栏", .init("l", modifiers: [.command, .shift]), need: .desk, isOn: { $0.window?.side.isOut == true }) { $0.window?.side.toggle() },
-        Act("大纲和链接", .init("r", modifiers: [.command, .shift]), need: .editor, isOn: { $0.editor?.showsSide == true }) { $0.editor?.showsSide.toggle() },
+        Act("大纲和链接", .init("r", modifiers: [.command, .shift]), need: .editor, isOn: {
+            guard let w = $0.window else { return false }
+            return w.isDesk ? w.showsOutline : w.showsPhoneOutline
+        }) {
+            guard let w = $0.window else { return }
+            w.toggleOutline(isNarrow: !w.isDesk)
+        },
         Act("专注", .init("."), need: .editor, isOn: { _ in UserDefaults.standard.bool(forKey: "isFocusing") }) { _ in
             UserDefaults.standard.set(!UserDefaults.standard.bool(forKey: "isFocusing"), forKey: "isFocusing")
         },

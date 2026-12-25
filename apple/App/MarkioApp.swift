@@ -114,13 +114,16 @@ private struct ThemeRoot: ViewModifier {
     let skin: Skin
     let shade: Shade
     @State private var fetched = 0
+    @State private var transitioner = ThemeTransitioner()
 
     func body(content: Content) -> some View {
         content
             .environment(\.skin, skin)
             .environment(\.fontsArrived, fetched)
+            .environment(\.themeTransitioner, transitioner)
             .tint(skin.color(.accent))
             .preferredColorScheme(shade.scheme)
+            .overlay { ThemeRevealOverlay(transitioner: transitioner) }
             .task(id: skin.id) { if await Typeface.fetch(for: skin) { fetched += 1 } }
     }
 }

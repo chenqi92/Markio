@@ -345,6 +345,11 @@ final class PageView: NSTextView, EditorSurface {
         return editor.target(at: CGPoint(x: point.x - origin.x, y: point.y - origin.y), in: manager)
     }
 
+    override func scrollWheel(with event: NSEvent) {
+        editor?.lead(.page)
+        super.scrollWheel(with: event)
+    }
+
     override func mouseDown(with event: NSEvent) {
         switch target(event) {
         case let .box(place): editor.check(at: place)
@@ -352,6 +357,7 @@ final class PageView: NSTextView, EditorSurface {
         case let .link(goal) where event.modifierFlags.contains(.command): editor.follow(goal)
         case let .ink(target): editor.write(target)
         case let .later(target): editor.fetchPicture(target)
+        case let .picture(target): editor.openPicture(target)
         default: super.mouseDown(with: event)
         }
     }

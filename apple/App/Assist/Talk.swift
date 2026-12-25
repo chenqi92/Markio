@@ -163,7 +163,7 @@ final class Talk {
 
     private func show() {
         isOpen = true
-        if model?.isDesk == true { editor?.showsSide = false }
+        if model?.isDesk == true { model?.showsOutline = false }
         asks += 1
     }
 

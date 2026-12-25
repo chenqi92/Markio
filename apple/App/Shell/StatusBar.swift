@@ -25,7 +25,7 @@ struct StatusBar: View {
             if let editor { facts(editor) }
             Menu {
                 ForEach(Zoom.steps, id: \.self) { step in Toggle(percent(step), isOn: .init { zoom == step } set: { _ in zoom = step }) }
-            } label: { word(percent(zoom)) }
+            } label: { word(percent(zoom), interactive: true) }
             .accessibilityLabel("字的大小 \(percent(zoom))")
         }
         .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
@@ -52,7 +52,7 @@ struct StatusBar: View {
         } else if status.contains(where: \.isSyncing) {
             word("正在同步")
         } else if let broken = places.first(where: { model.status[$0.id]?.trouble != nil }) {
-            Button { model.placing = .mend(broken) } label: { word(model.complaint(of: broken), .need) }
+            Button { model.placing = .mend(broken) } label: { word(model.complaint(of: broken), .need, interactive: true) }
         } else if let unsent = Optional(status.reduce(0) { $0 + $1.unsent }), unsent > 0 {
             word("还有 \(unsent) 个没传")
         } else if places.contains(where: { $0.origin != .folder }), status.contains(where: { $0.lastSynced != nil }) {
@@ -67,7 +67,7 @@ struct StatusBar: View {
     // MARK: 这一篇
 
     @ViewBuilder private func facts(_ editor: Editor) -> some View {
-        Button { model.quick = .init(words: ":") } label: { word("\(editor.caret.line):\(editor.caret.column)") }
+        Button { model.quick = .init(words: ":") } label: { word("\(editor.caret.line):\(editor.caret.column)", interactive: true) }
             .help("跳到第几行").accessibilityLabel("第 \(editor.caret.line) 行，第 \(editor.caret.column) 个字")
         if editor.caret.count > 1 { word("\(editor.caret.count) 个光标") }
         if editor.caret.picked > 0 { word("选中 \(editor.caret.picked.formatted()) 字") }
@@ -80,21 +80,27 @@ struct StatusBar: View {
             }
             .disabled(editor.isLocked)
             Section { Menu("照别的编码重新读") { ForEach(TextCodec.Encoding.allCases, id: \.self) { own in Button(own.name) { Task { await editor.reread(as: own) } } } } }
-        } label: { word(editor.coding.encoding.name) }
+        } label: { word(editor.coding.encoding.name, interactive: true) }
         .accessibilityLabel("编码 \(editor.coding.encoding.name)")
         Menu {
             ForEach([TextCodec.Newline.lf, .crlf], id: \.self) { own in
                 Toggle(own.name, isOn: .init { editor.coding.newline == own } set: { _ in Task { await editor.recode(Coding(editor.coding.encoding, own)) } })
             }
-        } label: { word(editor.coding.newline.name) }
+        } label: { word(editor.coding.newline.name, interactive: !editor.isLocked) }
         .disabled(editor.isLocked)
         .accessibilityLabel("换行 \(editor.coding.newline.name)")
     }
 
     private func percent(_ step: Double) -> String { step.formatted(.percent.precision(.fractionLength(0))) }
 
-    private func word(_ text: String, _ use: Skin.Use = .barInk2) -> some View {
-        Text(text).themed(.ui, Self.size, use).monospacedDigit().lineLimit(1).padding(.horizontal, 8).frame(maxHeight: .infinity).contentShape(.rect)
+    @ViewBuilder
+    private func word(_ text: String, _ use: Skin.Use = .barInk2, interactive: Bool = false) -> some View {
+        let base = Text(text).themed(.ui, Self.size, use).monospacedDigit().lineLimit(1).padding(.horizontal, 8).frame(maxHeight: .infinity).contentShape(.rect)
+        if interactive {
+            base.pointerHover(cornerRadius: 4, wash: skin.color(.barInk2).opacity(0.12))
+        } else {
+            base
+        }
     }
 }
 

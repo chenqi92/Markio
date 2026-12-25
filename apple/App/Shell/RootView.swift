@@ -41,12 +41,13 @@ struct RootView: View {
 #if os(iOS)
 private struct PhoneTabs: View {
     @Environment(AppModel.self) private var model
+    @Namespace private var bookZoom
 
     private enum Page: Hashable { case shelf, all, todos, search }
 
     var body: some View {
         TabView(selection: .init(get: { page }, set: { model.section = section($0) })) {
-            Tab("书架", systemImage: "books.vertical", value: Page.shelf) { stack(.shelf) { ShelfScreen() } }
+            Tab("书架", systemImage: "books.vertical", value: Page.shelf) { stack(.shelf) { ShelfScreen().environment(\.bookZoomNamespace, bookZoom) } }
             Tab("文件", systemImage: "folder", value: Page.all) { stack(.all) { FilesScreen(folder: nil) } }
             Tab("待办", systemImage: "checklist", value: Page.todos) { stack(.todos) { TodoScreen() } }
             Tab(value: Page.search, role: .search) { stack(.search) { SearchScreen() } }
@@ -78,6 +79,9 @@ private struct PhoneTabs: View {
                 switch step {
                 case .section(.bin): BinScreen()
                 case let .folder(own): FilesScreen(folder: own)
+                case let .section(.book(bookId)) where own == .shelf && !Motion.isReduced:
+                    DocList(section: .book(bookId))
+                        .navigationTransition(.zoom(sourceID: bookId, in: bookZoom))
                 case let .section(section): DocList(section: section)
                 // 写的时候不留底栏，整屏都给字。
                 case let .doc(id): DocView(doc: id).toolbarVisibility(.hidden, for: .tabBar)

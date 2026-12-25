@@ -16,6 +16,8 @@ enum PageTarget {
     case ink(String)
     /// 还没取到这台设备上的图。
     case later(String)
+    /// 正文里的照片，点开看大图。
+    case picture(String)
 }
 
 extension NSTextLayoutManager {
@@ -49,6 +51,7 @@ extension Editor {
         if let picture = look.picture, point.y < frame.minY + picture.size.height, point.x < look.indent + picture.size.width {
             if picture.isLater { return .later(picture.target) }
             if picture.isInk { return .ink(picture.target) }
+            return .picture(picture.target)
         }
         return look.isFolded ? nil : manager.goal(at: point).map(PageTarget.link)
     }

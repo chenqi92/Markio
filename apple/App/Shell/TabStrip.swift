@@ -14,6 +14,7 @@ struct TabStrip: View {
     @State private var dragging: DocID?
     /// 排不下了，末尾给一个列出全部的菜单。
     @State private var isTight = false
+    @State private var isHomeHover = false
 
     #if os(macOS)
     static let height: CGFloat = 34
@@ -51,7 +52,7 @@ struct TabStrip: View {
                 .onScrollGeometryChange(for: Bool.self) { $0.contentSize.width > $0.containerSize.width + 1 } action: { isTight = $1 }
                 .onChange(of: model.doc, initial: true) {
                     guard let doc = model.doc else { return }
-                    withAnimation(.snappy(duration: 0.2)) { reader.scrollTo(doc) }
+                    Motion.run(Motion.quick) { reader.scrollTo(doc) }
                 }
             }
             if isTight { all(notes) }
@@ -67,9 +68,10 @@ struct TabStrip: View {
         let isOn = model.doc == nil
         return Button { model.turn(to: nil) } label: {
             Image(systemName: "books.vertical").font(.system(size: 14, weight: isOn ? .semibold : .regular)).foregroundStyle(skin.color(isOn ? .ink : .ink2))
-                .frame(width: 44, height: Self.height).tabGround(isOn, skin).contentShape(.rect)
+                .frame(width: 44, height: Self.height).tabGround(isOn, isHover: isHomeHover, skin).contentShape(.rect)
         }
         .buttonStyle(.plain)
+        .onHover { over in Motion.run(Motion.hover) { isHomeHover = over } }
         .help("书架").accessibilityLabel("书架").accessibilityAddTraits(isOn ? .isSelected : [])
     }
 
@@ -105,7 +107,7 @@ private struct TabDrop: DropDelegate {
 
     func dropEntered(info: DropInfo) {
         guard let dragging, dragging != goal, let at = tabs.list.firstIndex(where: { $0.id == goal }) else { return }
-        withAnimation(.snappy(duration: 0.2)) { tabs.move(dragging, to: at) }
+        Motion.run(Motion.quick) { tabs.move(dragging, to: at) }
     }
 
     func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
@@ -144,13 +146,13 @@ private struct TabCell: View {
         .padding(.leading, 14).padding(.trailing, 6)
         .frame(minWidth: 96, maxWidth: 230, maxHeight: .infinity)
         .fixedSize(horizontal: true, vertical: false)
-        .tabGround(isOn, skin)
+        .tabGround(isOn, isHover: isHover, skin)
         .contentShape(.rect)
         .onTapGesture { model.turn(to: tab.id) }
         .simultaneousGesture(TapGesture(count: 2).onEnded { model.tabs.keep(tab.id) })
+        .onHover { over in Motion.run(Motion.hover) { isHover = over } }
         #if os(macOS)
         .overlay { MiddleClick { close([tab.id]) } }
-        .onHover { isHover = $0 }
         #endif
         .contextMenu { TabMenu(tab: tab) }
         .help((model.rooms(tab) + [tab.file]).joined(separator: "/"))
@@ -216,8 +218,14 @@ private struct TabMenu: View {
 
 private extension View {
     /// 正看着的那一个和底下的纸连成一片。
-    func tabGround(_ isOn: Bool, _ skin: Skin) -> some View {
-        background { if isOn { skin.color(.page) } }
+    func tabGround(_ isOn: Bool, isHover: Bool = false, _ skin: Skin) -> some View {
+        background {
+            if isOn {
+                skin.color(.page)
+            } else if isHover {
+                skin.color(.page).opacity(0.45)
+            }
+        }
             .overlay(alignment: .trailing) { skin.color(.line).frame(width: 1).padding(.vertical, isOn ? 0 : 9) }
     }
 }

@@ -110,6 +110,7 @@ fun Placing(model: AppModel) {
             }
         }
         is PlaceTask.Settings -> PlaceSettingsSheet(model, task.place, close)
+        is PlaceTask.Host -> PeerHostSheet(model, task.place, close)
         is PlaceTask.Rehome -> LaunchedEffect(task) { choose(HOME, task.place) }
         is PlaceTask.Rename -> NameDialog("改名", task.place.name, close) { name -> model.run { model.library.rename(task.place.id, name) } }
         is PlaceTask.Leave -> Ask("断开“${task.place.name}”？", "有 ${task.unsent} 个文件还没传上去，断开后只留在这台设备里。", "断开", Use.Bad, close) { close(); model.disconnect(task.place, isSure = true) }
@@ -118,6 +119,15 @@ fun Placing(model: AppModel) {
         ) { close(); move(task.place, task.tree) }
     }
     AskFirst(model)
+    model.incomingConnect?.let { link ->
+        if (model.placing == null) {
+            val targetKind = when (link) {
+                is com.welape.markio.library.ConnectLink.Peer -> PlaceKind.Peer
+                is com.welape.markio.library.ConnectLink.WebDAV -> PlaceKind.WebDAV
+            }
+            RemoteSheet(model, targetKind, initialLink = link) { model.incomingConnect = null }
+        }
+    }
 }
 
 private const val MEND = "换"
@@ -130,7 +140,9 @@ private fun Ask(title: String, text: String, name: String, use: Use, close: () -
 )
 
 private val Place.address get() = when (val origin = origin) {
-    Place.Origin.Own, is Place.Origin.Folder, is Place.Origin.OneDrive, is Place.Origin.Dropbox -> null
+    Place.Origin.Own, is Place.Origin.Folder, is Place.Origin.OneDrive, is Place.Origin.Dropbox,
+    is Place.Origin.Baidu, is Place.Origin.Alipan -> null
+    is Place.Origin.Peer -> origin.address
     is Place.Origin.WebDAV -> origin.address
     is Place.Origin.S3 -> origin.endpoint
     is Place.Origin.Git -> origin.address

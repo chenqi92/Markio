@@ -8,14 +8,23 @@ import android.content.pm.Signature
 import android.net.Uri
 import android.os.Build
 import android.util.Base64
+import com.welape.markio.library.ConnectLink
 import com.welape.markio.library.Trouble
 import com.welape.markio.library.signin.Service
 import com.welape.markio.model.AppModel
 import java.security.MessageDigest
 
+/** 扫码或点开连接码进来的 `com.welape.markio://connect?…`。 */
+fun Intent.toConnectLink(): ConnectLink? = data?.takeIf {
+    action == Intent.ACTION_VIEW && flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0
+}?.toString()?.let(ConnectLink::parse)
+
 /** 从登录的网页上回来带着的地址，不是的是空的。是不是我们发起的那一次，由资料库去认。 */
 fun Intent.toSignIn(): String? = data?.takeIf {
-    action == Intent.ACTION_VIEW && (it.scheme == "com.welape.markio" || it.scheme == "msauth" || it.scheme?.startsWith("db-") == true) && flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0
+    action == Intent.ACTION_VIEW &&
+        !(it.scheme == "com.welape.markio" && it.host.equals("connect", ignoreCase = true)) &&
+        (it.scheme == "com.welape.markio" || it.scheme == "msauth" || it.scheme?.startsWith("db-") == true) &&
+        flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0
 }?.toString()
 
 /** 换令牌。应用被系统收走过，回来也接得上。不是这一次发起的就当没有来过。 */

@@ -31,11 +31,55 @@ internal object Tokens {
 
     private fun whole(text: String) = encoded(text).replace("/", "%2F")
 
+    /** 简化模式（如百度网盘公开客户端）直接在回调片段里返回访问令牌，不走 PKCE 授权码交换。 */
+    fun isImplicit(service: Service): Boolean = service.extra["response_type"] == "token"
+
     /** 要在浏览器里打开的网页。 */
-    fun page(service: Service, app: String, redirect: String, verifier: String, state: String): String = service.authorize + "?" + form(
-        "client_id" to app, "response_type" to "code", "redirect_uri" to redirect, "code_challenge" to challenge(verifier), "code_challenge_method" to "S256",
-        "state" to state, "scope" to service.scope, *service.extra.toList().toTypedArray(),
-    )
+    fun page(service: Service, app: String, redirect: String, verifier: String, state: String): String {
+        val extra = service.extra.filterKeys { it != "response_type" }.entries.sortedBy { it.key }.map { it.key to it.value }
+        val base = if (isImplicit(service)) {
+            listOf(
+                "client_id" to app,
+                "response_type" to "token",
+                "redirect_uri" to redirect,
+                "state" to state,
+                "scope" to service.scope,
+            )
+        } else {
+            listOf(
+                "client_id" to app,
+                "response_type" to "code",
+                "redirect_uri" to redirect,
+                "code_challenge" to challenge(verifier),
+                "code_challenge_method" to "S256",
+                "state" to state,
+                "scope" to service.scope,
+            )
+        }
+        return service.authorize + "?" + form(*(base + extra).toTypedArray())
+    }
+
+    /** 简化模式回调地址（`#access_token=…` 或本机回环转成的 `?access_token=…`）里的令牌。地址或 `state` 对不上返回空。 */
+    fun implicit(address: String, redirect: String, state: String, at: Long, service: String, app: String): Grant? {
+        val q = query(address)
+        val f = fragment(address)
+        val params = if (f.isNotEmpty()) f else q
+        if (at(address) != at(redirect) || params["state"] != state) return null
+        params["access_token"]?.takeIf { it.isNotEmpty() }?.let { access ->
+            return Grant(
+                Grant.Shape(
+                    service = service,
+                    app = app,
+                    access = access,
+                    refresh = null,
+                    until = number(params, "expires_in")?.let { at + it },
+                    account = null,
+                    site = null,
+                ),
+            )
+        }
+        throw if (params["error"] == "access_denied" || params["error"] == "consent_required") cancelled() else expired(params["error"])
+    }
 
     /** 登录好以后回来的那个地址里的授权码。地址、记号有一样对不上就是空的：不是我们发起的。 */
     fun code(address: String, redirect: String, state: String): String? {
@@ -48,7 +92,11 @@ internal object Tokens {
     /** 不带问号后面那一段的地址。只有主机的，末尾有没有斜杠都一样。 */
     private fun at(address: String): String = address.substringBefore('?').substringBefore('#').let { if (it.endsWith("/") && it.count { unit -> unit == '/' } == 3) it.dropLast(1) else it }
 
-    private fun query(address: String): Map<String, String> = address.substringAfter('?', "").substringBefore('#').split('&').filter { it.indexOf('=') > 0 }.mapNotNull { part ->
+    private fun query(address: String): Map<String, String> = parsePairs(address.substringAfter('?', "").substringBefore('#'))
+
+    private fun fragment(address: String): Map<String, String> = parsePairs(address.substringAfter('#', ""))
+
+    private fun parsePairs(raw: String): Map<String, String> = raw.split('&').filter { it.indexOf('=') > 0 }.mapNotNull { part ->
         val name = decodedPlace(part.substringBefore('=')) ?: return@mapNotNull null
         decodedPlace(part.substringAfter('=').replace('+', ' '))?.let { name to it }
     }.toMap()

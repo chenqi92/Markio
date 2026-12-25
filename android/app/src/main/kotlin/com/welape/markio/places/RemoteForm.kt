@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -55,14 +56,17 @@ import com.welape.markio.design.look
 import com.welape.markio.design.style
 import com.welape.markio.library.CertificateQuestion
 import com.welape.markio.library.CloudFolder
+import com.welape.markio.library.ConnectLink
 import com.welape.markio.library.DavKind
 import com.welape.markio.library.GitHost
-import com.welape.markio.library.GitRepo
 import com.welape.markio.library.Likeness
 import com.welape.markio.library.LocalNetwork
+import com.welape.markio.library.PeerPairingSession
+import com.welape.markio.library.PeerSAS
 import com.welape.markio.library.Place
 import com.welape.markio.library.PlaceID
 import com.welape.markio.library.Trouble
+import com.welape.markio.library.git.GitRepo
 import com.welape.markio.library.signin.DeviceCode
 import com.welape.markio.library.signin.Grant
 import com.welape.markio.library.signin.Service
@@ -77,13 +81,25 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
-/** 统一连接页与改地址/重新登录页：一排图标加名字，支持 Git / OneDrive / Dropbox / WebDAV / S3，自签证书核对与分层挑文件夹。 */
+/** 统一连接页与改地址/重新登录页：支持设备直连、Git、OneDrive、Dropbox、百度网盘、阿里云盘、WebDAV、S3。 */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RemoteSheet(model: AppModel, initialKind: PlaceKind, old: Place? = null, close: () -> Unit) =
     ModalBottomSheet(close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        RemoteForm(model, initialKind, old, close)
+        RemoteForm(model, initialKind, old, null, close)
     }
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun RemoteSheet(
+    model: AppModel,
+    initialKind: PlaceKind,
+    old: Place? = null,
+    initialLink: ConnectLink,
+    close: () -> Unit,
+) = ModalBottomSheet(close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+    RemoteForm(model, initialKind, old, initialLink, close)
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -92,36 +108,57 @@ fun RemoteSheet(model: AppModel, isS3: Boolean, old: Place? = null, close: () ->
 
 @Composable
 fun RemoteForm(model: AppModel, isS3: Boolean, old: Place? = null, close: () -> Unit) =
-    RemoteForm(model, if (isS3) PlaceKind.S3 else PlaceKind.WebDAV, old, close)
+    RemoteForm(model, if (isS3) PlaceKind.S3 else PlaceKind.WebDAV, old, null, close)
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun RemoteForm(model: AppModel, initialKind: PlaceKind, old: Place? = null, close: () -> Unit) {
+fun RemoteForm(
+    model: AppModel,
+    initialKind: PlaceKind,
+    old: Place? = null,
+    initialLink: ConnectLink? = null,
+    close: () -> Unit,
+) {
     val dav = old?.origin as? Place.Origin.WebDAV
     val s3 = old?.origin as? Place.Origin.S3
     val git = old?.origin as? Place.Origin.Git
     val one = old?.origin as? Place.Origin.OneDrive
     val box = old?.origin as? Place.Origin.Dropbox
+    val baidu = old?.origin as? Place.Origin.Baidu
+    val alipan = old?.origin as? Place.Origin.Alipan
+    val peer = old?.origin as? Place.Origin.Peer
 
     var kind by remember { mutableStateOf(old?.let { PlaceKind.of(it.origin) } ?: initialKind) }
     var name by remember { mutableStateOf("") }
 
+    // 设备直连（双向 TLS + 六位码）
+    val oldPeerHost = remember(peer) {
+        peer?.address?.let { runCatching { URI(it) }.getOrNull() }?.let { u ->
+            if (u.host != null && u.port > 0) "${u.host}:${u.port}" else ""
+        }.orEmpty()
+    }
+    var peerHost by remember { mutableStateOf(oldPeerHost) }
+    var peerExpectedSpki by remember { mutableStateOf(peer?.spki.orEmpty()) }
+    var peerTicket by remember { mutableStateOf("") }
+    var pairingSession by remember { mutableStateOf<PeerPairingSession?>(null) }
+    var pairedOrigin by remember { mutableStateOf<Place.Origin.Peer?>(peer) }
+
     // Git
     var gitAddress by remember { mutableStateOf(git?.address.orEmpty()) }
     var gitBranch by remember { mutableStateOf(git?.branch.orEmpty()) }
-    var gitFolder by remember { mutableStateOf(git?.folder.orEmpty()) }
+    var gitFolder by remember { mutableStateOf(git?.path.orEmpty()) }
     var gitAuthor by remember { mutableStateOf(git?.author.orEmpty()) }
     var gitMail by remember { mutableStateOf(git?.mail.orEmpty()) }
     var usesGitToken by remember { mutableStateOf(git != null && GitHost.of(git.address)?.login == null) }
     var surveyedRepo by remember { mutableStateOf<GitRepo?>(null) }
 
-    // OneDrive / Dropbox / OAuth
+    // 网盘 OAuth
     var isChina by remember { mutableStateOf(one?.isChina == true) }
     var customApp by remember { mutableStateOf("") }
     var grantSecret by remember { mutableStateOf("") }
     var deviceCode by remember { mutableStateOf<DeviceCode?>(null) }
-    var cloudOrigin by remember { mutableStateOf<Place.Origin?>(one ?: box) }
-    var cloudFolderLabel by remember { mutableStateOf(one?.path ?: box?.path.orEmpty()) }
+    var cloudOrigin by remember { mutableStateOf<Place.Origin?>(one ?: box ?: baidu ?: alipan) }
+    var cloudFolderLabel by remember { mutableStateOf(one?.path ?: box?.path ?: baidu?.path ?: alipan?.path.orEmpty()) }
 
     // WebDAV / S3
     var davKind by remember { mutableStateOf(DavKind.all.last()) }
@@ -146,17 +183,42 @@ fun RemoteForm(model: AppModel, initialKind: PlaceKind, old: Place? = null, clos
     var trying by remember { mutableStateOf<Job?>(null) }
     val scope = rememberCoroutineScope()
 
+    fun applyConnectLink(link: ConnectLink) {
+        trouble = null
+        when (link) {
+            is ConnectLink.Peer -> {
+                kind = PlaceKind.Peer
+                peerHost = link.host
+                peerExpectedSpki = link.spki
+                peerTicket = link.ticket
+                pairingSession = null
+                pairedOrigin = null
+            }
+            is ConnectLink.WebDAV -> {
+                kind = PlaceKind.WebDAV
+                davKind = DavKind.all.last()
+                address = plain(link.address)
+                if (link.user.isNotEmpty()) user = link.user
+            }
+        }
+    }
+
+    LaunchedEffect(initialLink) {
+        if (initialLink != null) applyConnectLink(initialLink)
+    }
+
     fun acceptGrant(grant: Grant) {
         grantSecret = grant.secret
         when (grant.serviceId) {
             "onedrive" -> { kind = PlaceKind.OneDrive; isChina = false }
             "onedrive-cn" -> { kind = PlaceKind.OneDrive; isChina = true }
             "dropbox" -> kind = PlaceKind.Dropbox
+            "baidu" -> kind = PlaceKind.Baidu
+            "alipan" -> kind = PlaceKind.Alipan
             "github", "gitlab" -> kind = PlaceKind.Git
         }
     }
 
-    // 恢复浏览器跳转或进程回收后的登录凭证 / 设备码等待
     LaunchedEffect(Unit) {
         val pendingGrant = model.grant ?: model.library.freshGrant()
         if (pendingGrant != null) {
@@ -193,11 +255,14 @@ fun RemoteForm(model: AppModel, initialKind: PlaceKind, old: Place? = null, clos
     val driveService = when (kind) {
         PlaceKind.OneDrive -> if (isChina) Services.china else Services.find("onedrive")
         PlaceKind.Dropbox -> Services.find("dropbox")
+        PlaceKind.Baidu -> Services.find("baidu")
+        PlaceKind.Alipan -> Services.find("alipan")
         else -> null
     }
 
     val activeSecret: String = when (kind) {
-        PlaceKind.OneDrive, PlaceKind.Dropbox -> grantSecret
+        PlaceKind.Peer -> ""
+        PlaceKind.OneDrive, PlaceKind.Dropbox, PlaceKind.Baidu, PlaceKind.Alipan -> grantSecret
         PlaceKind.Git -> if (gitService != null) grantSecret else secret
         else -> secret
     }
@@ -209,23 +274,36 @@ fun RemoteForm(model: AppModel, initialKind: PlaceKind, old: Place? = null, clos
     val s3Uri: URI? = remember(address) { link(address) }
 
     val currentOrigin: Place.Origin? = when (kind) {
+        PlaceKind.Peer -> {
+            val existing = pairedOrigin
+            val trimmedHost = peerHost.trim()
+            if (existing != null && ConnectLink.isValidHostPort(trimmedHost)) {
+                val oldBase = "https://$oldPeerHost/dav/"
+                if (peer != null && existing.address.startsWith(oldBase) && trimmedHost != oldPeerHost) {
+                    val suffix = existing.address.removePrefix(oldBase)
+                    existing.copy(address = "https://$trimmedHost/dav/$suffix")
+                } else existing
+            } else existing
+        }
         PlaceKind.Git -> if (detectedGitHost == null) null else Place.Origin.Git(
             address = surveyedRepo?.origin?.address ?: gitAddress.trim(),
             branch = gitBranch.trim(),
-            folder = gitFolder.trim().trim('/'),
+            path = gitFolder.trim().trim('/'),
             user = user.trim(),
             author = gitAuthor.trim(),
             mail = gitMail.trim(),
         )
-        PlaceKind.OneDrive -> cloudOrigin ?: Place.Origin.OneDrive(isChina = isChina)
-        PlaceKind.Dropbox -> cloudOrigin ?: Place.Origin.Dropbox()
+        PlaceKind.OneDrive -> (cloudOrigin as? Place.Origin.OneDrive) ?: Place.Origin.OneDrive(isChina = isChina)
+        PlaceKind.Dropbox -> (cloudOrigin as? Place.Origin.Dropbox) ?: Place.Origin.Dropbox()
+        PlaceKind.Baidu -> (cloudOrigin as? Place.Origin.Baidu) ?: Place.Origin.Baidu()
+        PlaceKind.Alipan -> (cloudOrigin as? Place.Origin.Alipan) ?: Place.Origin.Alipan()
         PlaceKind.WebDAV -> if (resolvedWebDavString != null && user.isNotBlank()) Place.Origin.WebDAV(resolvedWebDavString, user.trim()) else null
         PlaceKind.S3 -> if (s3Uri != null && user.isNotBlank() && bucket.isNotBlank()) Place.Origin.S3("$s3Uri", region.trim(), bucket.trim(), prefix.trim(), user.trim()) else null
         PlaceKind.Folder -> null
     }
 
     val isReady = currentOrigin != null &&
-        (keepsSecret || activeSecret.isNotEmpty()) &&
+        (kind == PlaceKind.Peer || keepsSecret || activeSecret.isNotEmpty()) &&
         !(kind == PlaceKind.Git && gitService == null && detectedGitHost?.needsUser == true && user.isBlank())
     val isFree = trying == null && deviceCode == null
 
@@ -234,6 +312,75 @@ fun RemoteForm(model: AppModel, initialKind: PlaceKind, old: Place? = null, clos
         PlaceKind.S3 -> s3Uri?.scheme == "http"
         PlaceKind.Git -> gitAddress.trim().startsWith("http://", ignoreCase = true)
         else -> false
+    }
+
+    fun pasteConnectLink() {
+        val clip = context.getSystemService(ClipboardManager::class.java)
+            ?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()?.trim().orEmpty()
+        val parsed = ConnectLink.parse(clip)
+        if (parsed != null) {
+            applyConnectLink(parsed)
+        } else if (ConnectLink.isValidHostPort(clip)) {
+            kind = PlaceKind.Peer
+            peerHost = clip
+            trouble = null
+        } else {
+            trouble = "剪贴板里没有识别到 Markio 连接码"
+        }
+    }
+
+    fun startPeerPairing() {
+        val cleanHost = peerHost.trim()
+        if (!ConnectLink.isValidHostPort(cleanHost)) {
+            trouble = "要填对面的地址和端口，如 192.168.1.18:48721"
+            return
+        }
+        trouble = null
+        trying = scope.launch {
+            try {
+                isBarred = !access("https://$cleanHost/dav/")
+                if (isBarred) {
+                    trouble = LocalNetwork.BARRED
+                    return@launch
+                }
+                pairingSession = model.library.beginPeerPairing(
+                    host = cleanHost,
+                    expectedSpki = peerExpectedSpki.ifBlank { null },
+                    ticket = peerTicket,
+                )
+            } catch (stop: CancellationException) {
+                throw stop
+            } catch (err: Exception) {
+                trouble = err.message ?: "发起配对失败"
+            } finally {
+                trying = null
+            }
+        }
+    }
+
+    fun confirmPairing(session: PeerPairingSession, matched: Boolean) {
+        trouble = null
+        trying = scope.launch {
+            try {
+                val got = model.library.confirmPeerPairing(session, matched)
+                pairingSession = null
+                peerTicket = ""
+                if (got != null) {
+                    pairedOrigin = got
+                    peerExpectedSpki = got.spki
+                    if (name.isBlank() && session.remotePlace.isNotBlank()) {
+                        name = session.remotePlace
+                    }
+                }
+            } catch (stop: CancellationException) {
+                throw stop
+            } catch (err: Exception) {
+                pairingSession = null
+                trouble = err.message ?: "配对未完成"
+            } finally {
+                trying = null
+            }
+        }
     }
 
     fun startOAuth(service: Service) {
@@ -304,6 +451,7 @@ fun RemoteForm(model: AppModel, initialKind: PlaceKind, old: Place? = null, clos
         trying = scope.launch {
             try {
                 val checkTarget = when (origin) {
+                    is Place.Origin.Peer -> origin.address
                     is Place.Origin.WebDAV -> origin.address
                     is Place.Origin.S3 -> origin.endpoint
                     is Place.Origin.Git -> origin.address
@@ -331,11 +479,14 @@ fun RemoteForm(model: AppModel, initialKind: PlaceKind, old: Place? = null, clos
                 } else {
                     val defaultLabel = name.ifBlank {
                         when (kind) {
+                            PlaceKind.Peer -> pairedOrigin?.device?.ifBlank { "另一台设备" } ?: "另一台设备"
                             PlaceKind.Git -> gitFolder.substringAfterLast('/').ifBlank {
                                 gitAddress.trim().removeSuffix(".git").substringAfterLast('/').substringAfterLast(':').ifBlank { "Git" }
                             }
                             PlaceKind.OneDrive -> cloudFolderLabel.substringAfterLast('/').ifBlank { if (isChina) "OneDrive（世纪互联）" else "OneDrive" }
                             PlaceKind.Dropbox -> cloudFolderLabel.substringAfterLast('/').ifBlank { "Dropbox" }
+                            PlaceKind.Baidu -> cloudFolderLabel.substringAfterLast('/').ifBlank { "百度网盘" }
+                            PlaceKind.Alipan -> cloudFolderLabel.substringAfterLast('/').ifBlank { "阿里云盘" }
                             PlaceKind.S3 -> bucket.trim()
                             else -> if (davKind.id != "other") davKind.name else link(resolvedWebDavString.orEmpty())?.host ?: "WebDAV"
                         }
@@ -365,7 +516,12 @@ fun RemoteForm(model: AppModel, initialKind: PlaceKind, old: Place? = null, clos
         Modifier.imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 28.dp),
         Arrangement.spacedBy(10.dp),
     ) {
-        Words(old?.name ?: kind.title, style(Voice.Heading, 20f, look.skin.type.headingWeight, Use.Heading), Modifier.padding(bottom = 4.dp))
+        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+            Words(old?.name ?: kind.title, style(Voice.Heading, 20f, look.skin.type.headingWeight, Use.Heading), Modifier.weight(1f))
+            if (old == null) {
+                TextButton({ pasteConnectLink() }, enabled = isFree) { Text("粘贴连接码") }
+            }
+        }
 
         if (old == null) {
             ProviderRow(selected = kind) { next ->
@@ -373,12 +529,66 @@ fun RemoteForm(model: AppModel, initialKind: PlaceKind, old: Place? = null, clos
                     kind = next
                     trouble = null
                     deviceCode = null
+                    cloudOrigin = null
+                    cloudFolderLabel = ""
                 }
             }
             Entry("名字", name, isFree, KeyboardType.Text) { name = it }
         }
 
         when (kind) {
+            PlaceKind.Peer -> {
+                Entry("对面地址和端口，如 192.168.1.18:48721", peerHost, isFree && pairingSession == null, KeyboardType.Uri) {
+                    peerHost = it
+                    if (old == null) pairedOrigin = null
+                }
+                val session = pairingSession
+                if (session != null) {
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .background(look[Use.Sunk], RoundedCornerShape(look.skin.shape.radius))
+                            .border(1.5.dp, look[Use.Accent], RoundedCornerShape(look.skin.shape.radius))
+                            .padding(16.dp),
+                        Arrangement.spacedBy(10.dp),
+                        Alignment.CenterHorizontally,
+                    ) {
+                        Words(session.remoteDevice, style(Voice.Ui, 14f, 600))
+                        Words(PeerSAS.grouped(session.code), style(Voice.Mono, 28f, 700, Use.Accent))
+                        Row(Arrangement.spacedBy(12.dp)) {
+                            Button({ confirmPairing(session, matched = true) }, enabled = isFree) {
+                                Text("两边数字一样")
+                            }
+                            TextButton({ confirmPairing(session, matched = false) }, enabled = isFree) {
+                                Text("不一样", color = look[Use.Bad])
+                            }
+                        }
+                    }
+                } else if (pairedOrigin == null) {
+                    Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                        Button(
+                            { startPeerPairing() },
+                            enabled = isFree && peerHost.isNotBlank(),
+                        ) {
+                            Text("发起配对")
+                        }
+                    }
+                } else {
+                    Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                        Row(Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+                            Icon(Glyph.Check, use = Use.Ok, size = 18.dp)
+                            Words(pairedOrigin?.device?.ifBlank { "已核对六位短码" } ?: "已核对六位短码", style(Voice.Ui, 14f, use = Use.Ok))
+                        }
+                        Row(Arrangement.spacedBy(6.dp)) {
+                            TextButton({ browsingRoot = currentOrigin }, enabled = isFree) { Text("挑文件夹…") }
+                            if (old != null) {
+                                TextButton({ pairedOrigin = null }, enabled = isFree) { Text("重新配对") }
+                            }
+                        }
+                    }
+                }
+            }
+
             PlaceKind.Git -> {
                 Entry("仓库地址", gitAddress, isFree, KeyboardType.Uri) {
                     gitAddress = it
@@ -454,7 +664,10 @@ fun RemoteForm(model: AppModel, initialKind: PlaceKind, old: Place? = null, clos
                 Entry("提交邮箱（可不填）", gitMail, isFree, KeyboardType.Email) { gitMail = it }
             }
 
-            PlaceKind.OneDrive, PlaceKind.Dropbox -> {
+            PlaceKind.OneDrive, PlaceKind.Dropbox, PlaceKind.Baidu, PlaceKind.Alipan -> {
+                if (kind == PlaceKind.Baidu || kind == PlaceKind.Alipan) {
+                    Notice(Glyph.Look, "只收不发，本地不直接改写网盘原件", Use.Ink2)
+                }
                 if (kind == PlaceKind.OneDrive) {
                     Row(
                         Modifier.clickable(enabled = isFree) {
@@ -496,7 +709,12 @@ fun RemoteForm(model: AppModel, initialKind: PlaceKind, old: Place? = null, clos
                     Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
                         Words("文件夹：${cloudFolderLabel.ifBlank { "整个网盘" }}", style(Voice.Ui, 14f, use = Use.Ink2), Modifier.weight(1f))
                         TextButton({
-                            browsingRoot = if (kind == PlaceKind.OneDrive) Place.Origin.OneDrive(isChina = isChina) else Place.Origin.Dropbox()
+                            browsingRoot = when (kind) {
+                                PlaceKind.OneDrive -> Place.Origin.OneDrive(isChina = isChina)
+                                PlaceKind.Dropbox -> Place.Origin.Dropbox()
+                                PlaceKind.Baidu -> Place.Origin.Baidu()
+                                else -> Place.Origin.Alipan()
+                            }
                         }, enabled = isFree) { Text("挑文件夹…") }
                     }
                 }
@@ -577,7 +795,7 @@ fun RemoteForm(model: AppModel, initialKind: PlaceKind, old: Place? = null, clos
         CloudFolderDialog(
             model = model,
             root = root,
-            place = if (keepsSecret && activeSecret.isEmpty()) old?.id else null,
+            place = if ((keepsSecret && activeSecret.isEmpty()) || root is Place.Origin.Peer) old?.id else null,
             secret = activeSecret,
             onClose = { browsingRoot = null },
             onUntrusted = { cert ->
@@ -589,17 +807,26 @@ fun RemoteForm(model: AppModel, initialKind: PlaceKind, old: Place? = null, clos
             onPick = { picked ->
                 browsingRoot = null
                 when (picked) {
+                    is Place.Origin.Peer -> pairedOrigin = picked
                     is Place.Origin.WebDAV -> {
                         davKind = DavKind.all.last()
                         address = plain(picked.address)
                     }
                     is Place.Origin.S3 -> prefix = picked.prefix
-                    is Place.Origin.Git -> gitFolder = picked.folder
+                    is Place.Origin.Git -> gitFolder = picked.path
                     is Place.Origin.OneDrive -> {
                         cloudOrigin = picked
                         cloudFolderLabel = picked.path
                     }
                     is Place.Origin.Dropbox -> {
+                        cloudOrigin = picked
+                        cloudFolderLabel = picked.path
+                    }
+                    is Place.Origin.Baidu -> {
+                        cloudOrigin = picked
+                        cloudFolderLabel = picked.path
+                    }
+                    is Place.Origin.Alipan -> {
                         cloudOrigin = picked
                         cloudFolderLabel = picked.path
                     }
@@ -639,20 +866,34 @@ private fun BoxField(modifier: Modifier, content: @Composable () -> Unit) {
 }
 
 /** 一排图标加名字，不写副标题。 */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ProviderRow(selected: PlaceKind, onSelect: (PlaceKind) -> Unit) {
-    val providers = listOf(PlaceKind.Git, PlaceKind.OneDrive, PlaceKind.Dropbox, PlaceKind.WebDAV, PlaceKind.S3)
-    Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), Arrangement.spacedBy(6.dp)) {
+    val providers = listOf(
+        PlaceKind.Peer,
+        PlaceKind.Git,
+        PlaceKind.OneDrive,
+        PlaceKind.Dropbox,
+        PlaceKind.Baidu,
+        PlaceKind.Alipan,
+        PlaceKind.WebDAV,
+        PlaceKind.S3,
+    )
+    FlowRow(
+        Modifier.fillMaxWidth().padding(vertical = 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
         providers.forEach { item ->
             val isOn = selected == item
             val shape = RoundedCornerShape(look.skin.shape.radius)
             Column(
                 Modifier
-                    .weight(1f)
+                    .widthIn(min = 72.dp)
                     .background(look[if (isOn) Use.Wash else Use.Page], shape)
                     .border(if (isOn) 1.5.dp else 1.dp, look[if (isOn) Use.Accent else Use.Line], shape)
                     .clickable { onSelect(item) }
-                    .padding(vertical = 8.dp),
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
                 Arrangement.spacedBy(4.dp),
                 Alignment.CenterHorizontally,
             ) {
@@ -775,31 +1016,33 @@ private fun CloudFolderDialog(
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
                 trouble?.let { Words(it, style(Voice.Ui, 13f, use = Use.Bad), lines = 3) }
-                if (isCreating) {
-                    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-                        BoxField(Modifier.weight(1f)) {
-                            Entry("新文件夹名字", newName, !isLoading, KeyboardType.Text) { newName = it }
-                        }
-                        TextButton({
-                            val trimmed = newName.trim()
-                            if (trimmed.isEmpty()) return@TextButton
-                            isLoading = true
-                            scope.launch {
-                                try {
-                                    val made = if (place != null) model.library.makeFolder(trimmed, currentOrigin, place)
-                                    else model.library.makeFolder(trimmed, currentOrigin, secret)
-                                    isCreating = false
-                                    newName = ""
-                                    stack = stack + (made.name to made.origin)
-                                } catch (err: Exception) {
-                                    trouble = err.message
-                                    isLoading = false
-                                }
+                if (!currentOrigin.isAlwaysReadOnly) {
+                    if (isCreating) {
+                        Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+                            BoxField(Modifier.weight(1f)) {
+                                Entry("新文件夹名字", newName, !isLoading, KeyboardType.Text) { newName = it }
                             }
-                        }, enabled = newName.isNotBlank() && !isLoading) { Text("建") }
+                            TextButton({
+                                val trimmed = newName.trim()
+                                if (trimmed.isEmpty()) return@TextButton
+                                isLoading = true
+                                scope.launch {
+                                    try {
+                                        val made = if (place != null) model.library.makeFolder(trimmed, currentOrigin, place)
+                                        else model.library.makeFolder(trimmed, currentOrigin, secret)
+                                        isCreating = false
+                                        newName = ""
+                                        stack = stack + (made.name to made.origin)
+                                    } catch (err: Exception) {
+                                        trouble = err.message
+                                        isLoading = false
+                                    }
+                                }
+                            }, enabled = newName.isNotBlank() && !isLoading) { Text("建") }
+                        }
+                    } else {
+                        TextButton({ isCreating = true }, enabled = !isLoading) { Text("新建文件夹") }
                     }
-                } else {
-                    TextButton({ isCreating = true }, enabled = !isLoading) { Text("新建文件夹") }
                 }
 
                 if (isLoading) {

@@ -50,8 +50,10 @@ class SyncCaseTest {
         "login.json" to ::login,
         "names.json" to { DriveCases.names(read("cases/names.json")) },
         "onedrive.json" to { DriveCases.run(read("cases/onedrive.json"), isOne = true) },
+        "pair.json" to { PairAndReadOnlyCases.pair(read("cases/pair.json")) },
         "pause.json" to { DriveCases.pause(read("cases/pause.json")) },
         "push.json" to ::push,
+        "readonly.json" to { PairAndReadOnlyCases.readonly(read("cases/readonly.json")) },
         "scenes.json" to { DriveCases.checkScenes(read("cases/scenes.json")) },
         "sharepoint.json" to { DriveCases.run(read("cases/sharepoint.json"), isOne = true) },
     )
@@ -68,6 +70,8 @@ class SyncCaseTest {
     @Test fun 让歇一会儿的用例() = runs.getValue("pause.json")()
     @Test fun 网盘名字的用例() = runs.getValue("names.json")()
     @Test fun 场景清单的检查() = runs.getValue("scenes.json")()
+    @Test fun 设备配对与二维码用例() = runs.getValue("pair.json")()
+    @Test fun 只读网盘与隐式登录用例() = runs.getValue("readonly.json")()
 
     @Test
     fun 名单和共用的那一份一字不差() {

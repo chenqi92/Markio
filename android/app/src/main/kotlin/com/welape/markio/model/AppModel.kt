@@ -11,6 +11,7 @@ import com.welape.markio.drawing.DiagramArtist
 import com.welape.markio.drawing.Diagrams
 import com.welape.markio.drawing.NoArtist
 import com.welape.markio.editor.Editor
+import com.welape.markio.library.ConnectLink
 import com.welape.markio.library.DocCard
 import com.welape.markio.library.DocID
 import com.welape.markio.library.FileNode
@@ -223,6 +224,13 @@ class AppModel(val library: Library, private val memory: Memory, private val sco
 
     /** 刚登录好、还没用来连上的，连接页看见它就接着往下走。应用被收走过的，从 [Library.freshGrant] 找回来。 */
     var grant by mutableStateOf<Grant?>(null)
+
+    /** 扫码或点开连接码带进来的直连参数。 */
+    var incomingConnect by mutableStateOf<ConnectLink?>(null)
+
+    fun connectFromLink(link: ConnectLink) {
+        incomingConnect = link
+    }
 
     /** 自己打不开的一个，等着交给别的应用。 */
     var handing by mutableStateOf<Where?>(null)

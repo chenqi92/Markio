@@ -128,7 +128,7 @@ internal class Site(scope: CoroutineScope) {
  * 除了 [records] 和 [hub]，别的只在 [lane] 上动，一次一个，不用锁。
  */
 internal class Sites(
-    private val home: File,
+    internal val home: File,
     private val files: File,
     val device: String,
     private val secrets: SecretStore,
@@ -141,7 +141,8 @@ internal class Sites(
     val lane = Dispatchers.Default.limitedParallelism(1)
     val scope = CoroutineScope(SupervisorJob() + lane)
     val vouched = Vouched(home)
-    val wires = Wires(transport, vouched, mayReachLocal)
+    val wires = Wires(home, transport, vouched, mayReachLocal)
+    val peerServers = HashMap<PlaceID, PeerServer>()
     val hub = Hub(scope)
     val keeper = Keeper(this)
     val rescues = Rescues(File(home, "drafts"))
@@ -165,6 +166,8 @@ internal class Sites(
     private val all by lazy { roster.entries.associateTo(HashMap()) { it.place.id to Site(scope) } }
 
     fun close() {
+        peerServers.values.forEach { it.stop() }
+        peerServers.clear()
         all.values.forEach { it.ledger?.close() }
         if (rosterHolder.isInitialized()) roster.close()
         if (recordsHolder.isInitialized()) records.close()
@@ -204,7 +207,11 @@ internal class Sites(
         return all.remove(place)?.also { it.key?.leave(it) }
     }
 
-    suspend fun rest() = all.values.toList().forEach { it.rest() }
+    suspend fun rest() {
+        peerServers.values.forEach { it.stop() }
+        peerServers.clear()
+        all.values.toList().forEach { it.rest() }
+    }
 
     fun folder(place: PlaceID): Folder = site(place).let { site ->
         site.folder ?: roster.folder(entry(place)) { candidate ->
@@ -333,7 +340,9 @@ internal class Sites(
         site.engine?.let { return it }
         val about = place(place)
         val ledger = ledger(place) ?: throw unknown()
-        val key = key(place) ?: throw Trouble(Trouble.Code.BadCredentials, "这台设备上没有“${about.name}”的密码")
+        val key = key(place)
+            ?: if (about.origin is Place.Origin.Peer) Key("", signIn, scope)
+            else throw Trouble(Trouble.Code.BadCredentials, "这台设备上没有“${about.name}”的密码")
         val wire = wires.wire(place, about.origin)
         val remote = remote(about.origin, key, wire) ?: throw Trouble(Trouble.Code.BadServer, "“${about.name}”的地址不对")
         remote.setListenTransport(wires.listenWire(place, about.origin))

@@ -37,6 +37,15 @@ internal class Entrance(private val secrets: SecretStore, private val signIn: Si
         val verifier = going["verifier"] ?: return null
         val redirect = going.getValue("redirect")
         val state = going.getValue("state")
+        if (Tokens.isImplicit(service)) {
+            val grant = try {
+                Tokens.implicit(address, redirect, state, signIn.now(), service.id, going.getValue("app")) ?: return null
+            } catch (trouble: Trouble) {
+                drop(state)
+                throw trouble
+            }
+            return done(grant, state)
+        }
         val code = try {
             Tokens.code(address, redirect, state) ?: return null
         } catch (trouble: Trouble) {

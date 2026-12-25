@@ -107,35 +107,50 @@ internal class Joining(private val sites: Sites) {
         val label = label(name)
         val key = sites.keyFor(secret)
         sites.share(key, secret)
-        val (remote, traits) = probed(origin, key, isWriting = true)
+        val alwaysRo = origin.isAlwaysReadOnly
+        val (remote, traits) = probed(origin, key, isWriting = !alwaysRo)
         // 试的这会儿也可能又点了一次。
         checkFree(remote)
         val id = sites.left.firstOrNull { isAt(it.place, remote) }?.place?.id ?: UUID.randomUUID()
         val saved = key.secret
-        sites.setSecret(saved, id)
+        if (saved.isNotEmpty() || origin !is Place.Origin.Peer) {
+            sites.setSecret(saved, id)
+        }
         sites.openLedger(id).use {
             it.belong(remote.identity)
-            it.setTraits(traits)
+            if (!alwaysRo) it.setTraits(traits) else it.setTraits(null)
             Engine.forgive(it)
         }
-        return sites.join(Roster.Entry(Place(id, label, remote.settled ?: origin))).also { sites.adopt(key, id, saved) }
+        val initialHabits = if (alwaysRo) Habits(direction = Direction.Receive) else Habits()
+        return sites.join(Roster.Entry(Place(id, label, remote.settled ?: origin, isReadOnly = alwaysRo, habits = initialHabits)))
+            .also { sites.adopt(key, id, saved) }
     }
 
     /** 改地址、换密码。`secret` 空着就用原来的。`isSamePlace` 为真时保留原账本基线，不从头全量重对齐。 */
     suspend fun reconnect(place: PlaceID, origin: Place.Origin, secret: String, isSamePlace: Boolean = false) {
         val about = sites.place(place)
         if (!sites.isRemote(place)) throw Trouble(Trouble.Code.Other, "“${about.name}”不是连着服务器的")
-        val key = (if (secret.isEmpty()) sites.key(place) else sites.keyFor(secret).also { sites.share(it, secret) }) ?: throw Trouble(Trouble.Code.BadCredentials, "要填密码")
-        val isWriting = !about.isReadOnly && about.habits.direction != Direction.Receive
+        val key = (if (secret.isEmpty()) (sites.key(place) ?: if (origin is Place.Origin.Peer) sites.keyFor("") else null) else sites.keyFor(secret).also { sites.share(it, secret) })
+            ?: throw Trouble(Trouble.Code.BadCredentials, "要填密码")
+        val alwaysRo = origin.isAlwaysReadOnly
+        val isWriting = !alwaysRo && !about.isReadOnly && about.habits.direction != Direction.Receive
         val (remote, traits) = probed(origin, key, isWriting = isWriting)
         checkFree(remote, own = place)
         val oldIdentity = sites.identity(about.origin)
         swap(place) {
             sites.wires.drop(place)
             val saved = key.secret
-            sites.setSecret(saved, place)
+            if (saved.isNotEmpty() || origin !is Place.Origin.Peer) {
+                sites.setSecret(saved, place)
+            }
             sites.adopt(key, place, saved)
-            sites.change(sites.place(place).copy(origin = remote.settled ?: origin))
+            val current = sites.place(place)
+            val updated = current.copy(
+                origin = remote.settled ?: origin,
+                isReadOnly = if (alwaysRo) true else current.isReadOnly,
+                habits = if (alwaysRo && current.habits.direction != Direction.Receive) current.habits.copy(direction = Direction.Receive) else current.habits,
+            )
+            sites.change(updated)
             sites.ledger(place)?.let { ledger ->
                 if (isSamePlace && oldIdentity != null && ledger.fact("identity") == oldIdentity) {
                     ledger.setFact("identity", remote.identity)
@@ -153,7 +168,8 @@ internal class Joining(private val sites: Sites) {
     suspend fun likeness(place: PlaceID, origin: Place.Origin, secret: String): Likeness {
         val about = sites.place(place)
         if (!sites.isRemote(place)) throw Trouble(Trouble.Code.Other, "“${about.name}”不是连着服务器的")
-        val key = (if (secret.isEmpty()) sites.key(place) else sites.keyFor(secret)) ?: throw Trouble(Trouble.Code.BadCredentials, "要填密码")
+        val key = (if (secret.isEmpty()) (sites.key(place) ?: if (origin is Place.Origin.Peer) sites.keyFor("") else null) else sites.keyFor(secret))
+            ?: throw Trouble(Trouble.Code.BadCredentials, "要填密码")
         val bases = sites.ledger(place)?.bases().orEmpty()
         return sites.briefly(origin, key) { remote ->
             if (remote.identity == sites.identity(about.origin)) {
@@ -178,6 +194,9 @@ internal class Joining(private val sites: Sites) {
 
     suspend fun setHabits(place: PlaceID, habits: Habits) {
         val about = sites.place(place)
+        if (about.origin.isAlwaysReadOnly && habits.direction != Direction.Receive) {
+            throw Trouble(Trouble.Code.ReadOnly, "“${about.name}”只支持只收同步")
+        }
         if (about.habits == habits) return
         val site = sites.site(place)
         sites.change(about.copy(habits = habits))
@@ -237,12 +256,18 @@ internal class Joining(private val sites: Sites) {
     }
 
     fun rename(place: PlaceID, name: String) {
-        sites.change(sites.place(place).copy(name = label(name)))
+        val clean = label(name)
+        sites.change(sites.place(place).copy(name = clean))
+        sites.peerServers[place]?.updatePlaceName(clean)
         sites.hub.docsChanged(place)
     }
 
     fun setReadOnly(place: PlaceID, isReadOnly: Boolean) {
-        sites.change(sites.place(place).copy(isReadOnly = isReadOnly))
+        val about = sites.place(place)
+        if (!isReadOnly && about.origin.isAlwaysReadOnly) {
+            throw Trouble(Trouble.Code.ReadOnly, "“${about.name}”只支持只读同步")
+        }
+        sites.change(about.copy(isReadOnly = isReadOnly))
         // 能不能写是连接时定下的，换了要重新连。
         sites.site(place).engine = null
         sites.hub.docsChanged(place)
@@ -251,6 +276,7 @@ internal class Joining(private val sites: Sites) {
 
     /** 只断开，原件和本地文件都不删。 */
     suspend fun remove(place: PlaceID) {
+        sites.peerServers.remove(place)?.stop()
         val site = sites.drop(place) ?: return
         site.rest()
         // 停的这会儿又连回来了，就别把它的东西清掉。

@@ -298,7 +298,8 @@ internal class Vouched(
                 val host = GitAddress.read(origin.address)?.address?.toHttpUrlOrNull()?.host
                 !host.isNullOrEmpty() && !GitHost.isPublic(host)
             }
-            Place.Origin.Own, is Place.Origin.Folder, is Place.Origin.OneDrive, is Place.Origin.Dropbox -> false
+            Place.Origin.Own, is Place.Origin.Folder, is Place.Origin.OneDrive, is Place.Origin.Dropbox,
+            is Place.Origin.Baidu, is Place.Origin.Alipan, is Place.Origin.Peer -> false
         }
 
         /** 这一处来源连的是哪台主机的哪个端口。 */
@@ -307,7 +308,8 @@ internal class Vouched(
                 is Place.Origin.WebDAV -> origin.address.trim().toHttpUrlOrNull()
                 is Place.Origin.S3 -> origin.endpoint.trim().toHttpUrlOrNull()
                 is Place.Origin.Git -> GitAddress.read(origin.address)?.address?.toHttpUrlOrNull()
-                Place.Origin.Own, is Place.Origin.Folder, is Place.Origin.OneDrive, is Place.Origin.Dropbox -> null
+                Place.Origin.Own, is Place.Origin.Folder, is Place.Origin.OneDrive, is Place.Origin.Dropbox,
+                is Place.Origin.Baidu, is Place.Origin.Alipan, is Place.Origin.Peer -> null
             } ?: return null
             if (!url.isHttps || url.host.isEmpty()) return null
             return url.host.trim('[', ']').lowercase(Locale.ROOT) to url.port

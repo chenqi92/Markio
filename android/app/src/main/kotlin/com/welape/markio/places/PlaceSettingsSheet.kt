@@ -178,20 +178,24 @@ fun PlaceSettingsSheet(model: AppModel, initialPlace: Place, close: () -> Unit) 
 
                 Column(Arrangement.spacedBy(6.dp)) {
                     Words("方向", style(Voice.Ui, 13.5f, 550, Use.Ink2))
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf(
-                            Direction.Both to "两边都同步",
-                            Direction.Receive to "只收",
-                            Direction.Send to "只发",
-                        ).forEach { (dir, label) ->
-                            FilterChip(
-                                selected = direction == dir,
-                                onClick = {
-                                    direction = dir
-                                    pushHabits()
-                                },
-                                label = { Text(label) },
-                            )
+                    if (place.origin.isAlwaysReadOnly) {
+                        FilterChip(selected = true, onClick = {}, label = { Text("只收") })
+                    } else {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf(
+                                Direction.Both to "两边都同步",
+                                Direction.Receive to "只收",
+                                Direction.Send to "只发",
+                            ).forEach { (dir, label) ->
+                                FilterChip(
+                                    selected = direction == dir,
+                                    onClick = {
+                                        direction = dir
+                                        pushHabits()
+                                    },
+                                    label = { Text(label) },
+                                )
+                            }
                         }
                     }
                 }

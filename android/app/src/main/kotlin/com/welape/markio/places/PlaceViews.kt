@@ -47,6 +47,8 @@ import com.welape.markio.shell.Split
 val Place.glyph
     get() = when (origin) {
         Place.Origin.Own, is Place.Origin.Folder -> Glyph.Folder
+        is Place.Origin.Peer -> Glyph.Share
+        is Place.Origin.Baidu, is Place.Origin.Alipan -> Glyph.Cloud
         is Place.Origin.WebDAV, is Place.Origin.Git, is Place.Origin.OneDrive, is Place.Origin.Dropbox -> Glyph.Drive
         is Place.Origin.S3 -> Glyph.Bucket
     }
@@ -96,16 +98,21 @@ fun PlaceChoices(model: AppModel, place: Place, close: () -> Unit) {
     Choice("现在同步", Glyph.Sync) { close(); model.run { model.library.refresh(place.id) } }
     if (place.origin.isRemote) {
         Choice("同步设置与记录…", Glyph.Filter) { close(); model.placing = PlaceTask.Settings(place) }
+    } else {
+        Choice("让别的设备连这处…", Glyph.Share) { close(); model.placing = PlaceTask.Host(place) }
     }
     val isMoving = place.id in model.moving
     when {
         place.origin == Place.Origin.Own -> if (!isMoving) Choice("搬到手机的文件夹里…", Glyph.Move) { close(); model.placing = PlaceTask.Rehome(place) }
         place.origin is Place.Origin.Folder -> Choice("重新选文件夹…", Glyph.Folder) { close(); model.placing = PlaceTask.Mend(place) }
+        place.origin is Place.Origin.Peer -> Choice("改设备地址…", Glyph.Settings) { close(); model.placing = PlaceTask.Mend(place) }
         place.origin.takesGrant -> Choice("改文件夹或重新登录…", Glyph.Settings) { close(); model.placing = PlaceTask.Mend(place) }
         else -> Choice("改地址和密码…", Glyph.Settings) { close(); model.placing = PlaceTask.Mend(place) }
     }
     Choice("改名", Glyph.Edit) { close(); model.placing = PlaceTask.Rename(place) }
-    Choice("只看不改", Glyph.Look, isOn = place.isReadOnly) { close(); model.setReadOnly(place, !place.isReadOnly) }
+    if (!place.origin.isAlwaysReadOnly) {
+        Choice("只看不改", Glyph.Look, isOn = place.isReadOnly) { close(); model.setReadOnly(place, !place.isReadOnly) }
+    }
     // 搬到一半不能走。
     if (isMoving) return
     Split()

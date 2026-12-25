@@ -34,10 +34,16 @@ internal class Roster(private val home: File, private val files: File, private v
                 "git" -> row.text(6).split('\n').let { Place.Origin.Git(row.text(3), row.text(5), row.text(7), row.text(4), it[0], it.getOrElse(1) { "" }) }
                 "onedrive" -> Place.Origin.OneDrive(row.text(3), row.text(7), row.text(5) == "cn")
                 "dropbox" -> Place.Origin.Dropbox(row.text(7), row.text(4))
+                "baidu" -> Place.Origin.Baidu(row.text(7), row.text(4))
+                "alipan" -> Place.Origin.Alipan(row.text(3), row.text(7), row.text(6))
+                "peer" -> Place.Origin.Peer(row.text(3), row.text(4), row.text(5))
                 else -> Place.Origin.Own
             }
-            val habits = Habits.fromJson(row.maybe(11))
-            row.id(0)?.let { Entry(Place(it, row.text(1), origin, row.int(8) == 1, habits), row.maybe(9)) to (row.int(10) == 1) }
+            val habits = Habits.fromJson(row.maybe(11)).let {
+                if (origin.isAlwaysReadOnly && it.direction != Direction.Receive) it.copy(direction = Direction.Receive) else it
+            }
+            val readOnly = origin.isAlwaysReadOnly || row.int(8) == 1
+            row.id(0)?.let { Entry(Place(it, row.text(1), origin, readOnly, habits), row.maybe(9)) to (row.int(10) == 1) }
         }.filterNotNull()
         entries = all.filter { !it.second }.map { it.first }
         left = all.filter { it.second }.map { it.first }
@@ -75,6 +81,9 @@ internal class Roster(private val home: File, private val files: File, private v
                     is Place.Origin.Git -> listOf("git", origin.address, origin.user, origin.branch, "${origin.author}\n${origin.mail}", origin.path)
                     is Place.Origin.OneDrive -> listOf("onedrive", origin.id, null, if (origin.isChina) "cn" else "", null, origin.path)
                     is Place.Origin.Dropbox -> listOf("dropbox", null, origin.account, null, null, origin.path)
+                    is Place.Origin.Baidu -> listOf("baidu", null, origin.account, null, null, origin.path)
+                    is Place.Origin.Alipan -> listOf("alipan", origin.id, null, null, origin.drive, origin.path)
+                    is Place.Origin.Peer -> listOf("peer", origin.address, origin.spki, origin.device, null, null)
                 }
                 val habitsJson = place.habits.toJson().ifEmpty { null }
                 db.run("INSERT INTO places VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", at, place.id, place.name, *cells.toTypedArray(), place.isReadOnly, entry.name, isLeft, habitsJson)

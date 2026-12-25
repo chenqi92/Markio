@@ -97,6 +97,127 @@ class FileLibrary internal constructor(
         val ledger = sites.ledger(place) ?: return@seeing ""
         SyncText.of(about.name, ledger)
     }
+
+    override suspend fun startPeerHost(place: PlaceID, port: Int): PeerHostSnapshot = writing {
+        val about = sites.place(place)
+        sites.peerServers[place]?.let { running ->
+            running.updatePlaceName(about.name)
+            return@writing running.snapshot()
+        }
+        val identity = sites.wires.deviceIdentity()
+        val targetFolder = sites.folder(place)
+        val server = PeerServer(
+            home = sites.home,
+            placeId = place,
+            placeName = about.name,
+            deviceName = sites.device,
+            folder = targetFolder,
+            identity = identity,
+            onChanged = {
+                sites.scope.launch {
+                    try {
+                        sites.keeper.survey(place)
+                    } catch (_: Throwable) {
+                    }
+                }
+            },
+        )
+        withContext(Dispatchers.IO) { server.start(port) }
+        sites.peerServers[place] = server
+        server.snapshot()
+    }
+
+    override suspend fun stopPeerHost(place: PlaceID): PeerHostSnapshot = writing {
+        sites.peerServers.remove(place)?.stop()
+        val saved = PeerServer.loadPeers(sites.home, place).values.sortedByDescending { it.added }
+        val spki = runCatching { sites.wires.deviceIdentity().spkiHex }.getOrDefault("")
+        PeerHostSnapshot(isRunning = false, spki = spki, peers = saved)
+    }
+
+    override suspend fun peerHostStatus(place: PlaceID): PeerHostSnapshot = seeing {
+        sites.peerServers[place]?.snapshot() ?: run {
+            val saved = PeerServer.loadPeers(sites.home, place).values.sortedByDescending { it.added }
+            val spki = runCatching { sites.wires.deviceIdentity().spkiHex }.getOrDefault("")
+            PeerHostSnapshot(isRunning = false, spki = spki, peers = saved)
+        }
+    }
+
+    override suspend fun openPeerPairing(place: PlaceID, port: Int): PeerHostSnapshot = writing {
+        val about = sites.place(place)
+        val server = sites.peerServers[place]?.also { it.updatePlaceName(about.name) } ?: run {
+            val identity = sites.wires.deviceIdentity()
+            val targetFolder = sites.folder(place)
+            PeerServer(
+                home = sites.home,
+                placeId = place,
+                placeName = about.name,
+                deviceName = sites.device,
+                folder = targetFolder,
+                identity = identity,
+                onChanged = {
+                    sites.scope.launch {
+                        try {
+                            sites.keeper.survey(place)
+                        } catch (_: Throwable) {
+                        }
+                    }
+                },
+            ).also {
+                withContext(Dispatchers.IO) { it.start(port) }
+                sites.peerServers[place] = it
+            }
+        }
+        server.openPairing()
+    }
+
+    override suspend fun closePeerPairing(place: PlaceID): PeerHostSnapshot = writing {
+        sites.peerServers[place]?.closePairing() ?: run {
+            val saved = PeerServer.loadPeers(sites.home, place).values.sortedByDescending { it.added }
+            val spki = runCatching { sites.wires.deviceIdentity().spkiHex }.getOrDefault("")
+            PeerHostSnapshot(isRunning = false, spki = spki, peers = saved)
+        }
+    }
+
+    override suspend fun approvePeerPairing(place: PlaceID, session: String, matched: Boolean): PeerHostSnapshot = writing {
+        val server = sites.peerServers[place] ?: throw Trouble(Trouble.Code.NotFound, "正本直连服务没有打开")
+        server.approvePairing(session, matched)
+    }
+
+    override suspend fun removePairedPeer(spki: String, place: PlaceID): PeerHostSnapshot = writing {
+        sites.peerServers[place]?.let { return@writing it.removePeer(spki) }
+        val map = PeerServer.loadPeers(sites.home, place)
+        map.remove(spki.lowercase(java.util.Locale.ROOT))
+        PeerServer.savePeers(map, sites.home, place)
+        val saved = map.values.sortedByDescending { it.added }
+        val mySpki = runCatching { sites.wires.deviceIdentity().spkiHex }.getOrDefault("")
+        PeerHostSnapshot(isRunning = false, spki = mySpki, peers = saved)
+    }
+
+    override suspend fun beginPeerPairing(host: String, expectedSpki: String?, ticket: String): PeerPairingSession = seeing {
+        val identity = sites.wires.deviceIdentity()
+        withContext(Dispatchers.IO) {
+            PeerClient.beginPairing(
+                host = host,
+                deviceName = sites.device,
+                myIdentity = identity,
+                expectedSpki = expectedSpki,
+                ticket = ticket,
+                mayReachLocal = sites.wires.mayReachLocal,
+            )
+        }
+    }
+
+    override suspend fun confirmPeerPairing(pairing: PeerPairingSession, matched: Boolean): Place.Origin.Peer? = seeing {
+        val identity = sites.wires.deviceIdentity()
+        withContext(Dispatchers.IO) {
+            PeerClient.confirmPairing(
+                pairing = pairing,
+                matched = matched,
+                myIdentity = identity,
+                mayReachLocal = sites.wires.mayReachLocal,
+            )
+        }
+    }
     override suspend fun overlap(place: PlaceID, tree: String) = seeing { joining.overlap(place, tree) }
     override suspend fun relocate(place: PlaceID, tree: String) = seeing { joining.relocate(place, tree) }
     override suspend fun rehome(place: PlaceID, tree: String) = seeing { rehoming.run(place, tree) }
@@ -151,7 +272,9 @@ class FileLibrary internal constructor(
 
     private fun keyOf(place: PlaceID): Key {
         val about = sites.place(place)
-        return sites.key(place) ?: throw Trouble(Trouble.Code.BadCredentials, "这台设备上没有“${about.name}”的密码")
+        return sites.key(place)
+            ?: if (about.origin is Place.Origin.Peer) sites.keyFor("")
+            else throw Trouble(Trouble.Code.BadCredentials, "这台设备上没有“${about.name}”的密码")
     }
 
     private suspend fun <T> browse(origin: Place.Origin, key: Key, work: suspend (Browsing) -> T): T =

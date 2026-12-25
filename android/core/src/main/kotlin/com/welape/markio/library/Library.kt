@@ -54,6 +54,19 @@ interface Library {
     suspend fun syncSteps(place: PlaceID, pass: SyncPass): List<SyncStep>
     suspend fun syncLogText(place: PlaceID): String
 
+    /** 自己设备之间直连的正本开关、六位码配对与已配对设备管理。 */
+    suspend fun startPeerHost(place: PlaceID, port: Int = 0): PeerHostSnapshot = throw Trouble(Trouble.Code.Other, "不支持正本直连服务")
+    suspend fun stopPeerHost(place: PlaceID): PeerHostSnapshot = PeerHostSnapshot()
+    suspend fun peerHostStatus(place: PlaceID): PeerHostSnapshot = PeerHostSnapshot()
+    suspend fun openPeerPairing(place: PlaceID, port: Int = 0): PeerHostSnapshot = throw Trouble(Trouble.Code.Other, "不支持正本直连服务")
+    suspend fun closePeerPairing(place: PlaceID): PeerHostSnapshot = PeerHostSnapshot()
+    suspend fun approvePeerPairing(place: PlaceID, session: String, matched: Boolean): PeerHostSnapshot = throw Trouble(Trouble.Code.Other, "不支持正本直连服务")
+    suspend fun removePairedPeer(spki: String, place: PlaceID): PeerHostSnapshot = PeerHostSnapshot()
+    suspend fun beginPeerPairing(host: String, expectedSpki: String? = null, ticket: String = ""): PeerPairingSession =
+        throw Trouble(Trouble.Code.Other, "不支持设备配对")
+    suspend fun confirmPeerPairing(pairing: PeerPairingSession, matched: Boolean): Place.Origin.Peer? =
+        throw Trouble(Trouble.Code.Other, "不支持设备配对")
+
     /** 用户选的文件夹换到 [tree] 的话，原来的文档有几篇在那里找得到。换之前先问，什么都不动。 */
     suspend fun overlap(place: PlaceID, tree: String): Overlap
 

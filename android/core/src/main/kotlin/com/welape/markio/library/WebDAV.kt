@@ -20,12 +20,14 @@ internal class WebDAV(
     /** 列目录时同时问几个文件夹。 */
     private val width: Int = 4,
     private val wholeEveryMs: Long = 300_000L,
+    customIdentity: String? = null,
+    internal val peerTemplate: Place.Origin.Peer? = null,
 ) : Remote, Listening, Browsing {
     internal val homeUrl: HttpUrl = address
     internal val homeString = "$address".let { if (it.endsWith("/")) it else "$it/" }
     private val home = homeString
     internal val userName = user
-    override val identity = "webdav|$home|$user"
+    override val identity = customIdentity ?: "webdav|$home|$user"
     private val login = Login(user, password, sendsBasic = address.isHttps)
     private val server = Server(address, baseTransport, login::sign)
     private val clientId = UUID.randomUUID().toString()

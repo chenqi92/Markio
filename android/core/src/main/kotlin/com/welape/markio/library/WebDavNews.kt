@@ -126,6 +126,41 @@ internal class WebDavNews(
             isHearing = false
             return false to 60.0
         }
+
+        // 标准格式（`服务端接口.md` 第 7 节：`{"mark","all","paths"}`）
+        val officialMark = parsed["mark"] as? String
+        if (officialMark != null) {
+            val allFlag = parsed["all"] as? Boolean ?: false
+            val rawPaths = parsed["paths"] as? List<*> ?: emptyList<Any?>()
+            val wasEmpty = marker == null
+            val prevLife = marker?.substringBefore('-')
+            val nowLife = officialMark.substringBefore('-')
+            marker = officialMark
+            isHearing = true
+            if (wasEmpty) return false to 0.0
+            if (allFlag || prevLife != nowLife) {
+                lookWhole()
+                return true to 0.0
+            }
+            var relevant = false
+            val pickedFolders = ArrayList<String>()
+            for (raw in rawPaths) {
+                val rawPath = (raw as? String)?.trim('/')?.canon() ?: continue
+                val localRel = relativeToSubFolder(rawPath, subPrefix) ?: continue
+                relevant = true
+                pickedFolders += localRel
+            }
+            if (relevant) {
+                synchronized(stirredLock) {
+                    for (p in pickedFolders) {
+                        stirred += p
+                        stirred += Paths.folder(p)
+                    }
+                }
+            }
+            return relevant to 0.0
+        }
+
         val nowMarker = parsed["now"] as? String ?: run {
             isDeaf = true
             isHearing = false
@@ -192,10 +227,12 @@ internal class WebDavNews(
 internal suspend fun WebDAV.browseFolders(): List<CloudFolder> {
     val level = level("")
     val base = homeString
+    val peer = peerTemplate
     return level.folders.sortedWith(byCode).map { name ->
         val childName = Paths.name(name)
         val childAddress = base + encoded(childName) + "/"
-        CloudFolder(childName, Place.Origin.WebDAV(childAddress, userName))
+        val nextOrigin = if (peer != null) peer.copy(address = childAddress) else Place.Origin.WebDAV(childAddress, userName)
+        CloudFolder(childName, nextOrigin)
     }
 }
 
@@ -212,5 +249,7 @@ internal suspend fun WebDAV.createBrowsedFolder(rawName: String): CloudFolder {
     }
     if (!reply.isDone) throw reply.refusal("新建文件夹“$clean”")
     val childAddress = homeString + encoded(clean) + "/"
-    return CloudFolder(clean, Place.Origin.WebDAV(childAddress, userName))
+    val peer = peerTemplate
+    val nextOrigin = if (peer != null) peer.copy(address = childAddress) else Place.Origin.WebDAV(childAddress, userName)
+    return CloudFolder(clean, nextOrigin)
 }

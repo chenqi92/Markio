@@ -1,5 +1,7 @@
 package com.welape.markio.library
 
+import com.welape.markio.library.drives.AlipanRemote
+import com.welape.markio.library.drives.BaiduRemote
 import com.welape.markio.library.drives.Dropbox
 import com.welape.markio.library.drives.OneDrive
 import com.welape.markio.library.git.GitAddress
@@ -218,4 +220,13 @@ internal fun Place.Origin.remote(key: Key, transport: Transport): Remote? = when
     is Place.Origin.Git -> GitAddress.read(address)?.let { GitRemote(this, it, key, transport) }
     is Place.Origin.OneDrive -> OneDrive(this, key, transport)
     is Place.Origin.Dropbox -> Dropbox(this, key, transport)
+    is Place.Origin.Baidu -> BaiduRemote(this, key, transport)
+    is Place.Origin.Alipan -> AlipanRemote(this, key, transport)
+    is Place.Origin.Peer -> {
+        if (key.isGrant || Grant.of(key.secret) != null) throw Tokens.elsewhere()
+        val spkiClean = spki.trim().lowercase(java.util.Locale.ROOT)
+        address.trim().toHttpUrlOrNull()?.takeIf { spkiClean.length == 64 }?.let {
+            WebDAV(it, "", "", transport, customIdentity = "peer://$spkiClean", peerTemplate = this)
+        }
+    }
 }

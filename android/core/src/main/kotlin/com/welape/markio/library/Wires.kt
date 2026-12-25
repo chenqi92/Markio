@@ -1,5 +1,6 @@
 package com.welape.markio.library
 
+import java.io.File
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
@@ -17,21 +18,37 @@ internal object PlainNetwork : NetworkMeter {
  * 测试传了 `only` 时大家都走那一个假通道。
  */
 internal class Wires(
+    private val home: File,
     private val only: Transport?,
     val vouched: Vouched,
-    private val mayReachLocal: () -> Boolean = { true },
+    val mayReachLocal: () -> Boolean = { true },
 ) : AutoCloseable {
+    constructor(
+        only: Transport?,
+        vouched: Vouched,
+        mayReachLocal: () -> Boolean = { true },
+    ) : this(File(System.getProperty("java.io.tmpdir"), "markio-wires"), only, vouched, mayReachLocal)
     private val lock = ReentrantLock()
     private val owned = HashMap<PlaceID, Transport>()
     private val listening = HashMap<PlaceID, Transport>()
+    private var cachedIdentity: DeviceIdentity? = null
     private val sharedPlain: Transport by lazy { only ?: Web(mayReachLocal = mayReachLocal) }
 
     /** 登录和公共接口用的，绝不认自签证书。 */
     val plain: Transport get() = sharedPlain
 
+    /** 这台设备自己的双向 TLS 证书与私钥（按需生成并保存在 `home/peer/`）。 */
+    fun deviceIdentity(): DeviceIdentity = lock.withLock {
+        cachedIdentity ?: DeviceIdentity.loadOrCreate(home).also { cachedIdentity = it }
+    }
+
     /** 给单个来源新建一条通道（探测、挑文件夹或正式连接用）。 */
     fun make(origin: Place.Origin, patience: Long = 30): Transport {
         if (only != null) return only
+        if (origin is Place.Origin.Peer) {
+            val tls = deviceIdentity().clientTls(pinnedServerSpki = origin.spki)
+            return Web(patience = patience, mayReachLocal = mayReachLocal, vouched = tls)
+        }
         val door = if (Vouched.mayAsk(origin)) Vouched.door(origin) else null
         return Web(patience = patience, mayReachLocal = mayReachLocal, vouched = door?.let { (h, p) -> vouched.tlsFor(h, p) })
     }

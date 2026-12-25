@@ -41,11 +41,23 @@ data class Place(
         /** Dropbox 里的一个文件夹。`path` 空着是整个网盘。 */
         data class Dropbox(val path: String = "", val account: String = "") : Origin
 
+        /** 百度网盘里的一个文件夹（只读来源，没有防覆盖写接口）。 */
+        data class Baidu(val path: String = "", val account: String = "") : Origin
+
+        /** 阿里云盘里的一个文件夹（只读来源，没有同名覆盖写接口）。 */
+        data class Alipan(val id: String = "", val path: String = "", val drive: String = "") : Origin
+
+        /** 自己另一台正本设备（双向 TLS + 六位码核对过公钥指纹，底层走 WebDAV）。 */
+        data class Peer(val address: String, val spki: String, val device: String = "") : Origin
+
         /** 另一头在服务器上，要同步。 */
         val isRemote: Boolean get() = this !is Own && this !is Folder
 
+        /** 服务端协议本身没有安全的条件覆盖接口，只允许只读拉取。 */
+        val isAlwaysReadOnly: Boolean get() = this is Baidu || this is Alipan
+
         /** 用得上登录换来的令牌。别的只会把它当成密码送出去。 */
-        val takesGrant: Boolean get() = this is Git || this is OneDrive || this is Dropbox
+        val takesGrant: Boolean get() = this is Git || this is OneDrive || this is Dropbox || this is Baidu || this is Alipan
     }
 }
 

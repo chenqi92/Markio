@@ -398,7 +398,7 @@ internal class Keeper(private val sites: Sites) {
         val site = sites.find(place) ?: return
         if (!isStarted || !isFront || isAway || isAsked(place) || site.listening != null) return
         val origin = sites.places.firstOrNull { it.id == place }?.origin ?: return
-        if (origin !is Place.Origin.Dropbox && origin !is Place.Origin.WebDAV) return
+        if (origin !is Place.Origin.Dropbox && origin !is Place.Origin.WebDAV && origin !is Place.Origin.Peer) return
         val longest = sites.pace.sync * 5
         val shortest = 500L
         site.listening = sites.scope.launch {
@@ -478,6 +478,7 @@ internal class Keeper(private val sites: Sites) {
 
     /** 应用里刚写过，过一会儿同步出去。 */
     fun syncSoon(place: PlaceID) {
+        sites.peerServers[place]?.noteLocalChange()
         val site = sites.find(place) ?: return
         if (!sites.isRemote(place)) return
         site.written += 1

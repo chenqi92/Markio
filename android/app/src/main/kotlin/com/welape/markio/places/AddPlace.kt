@@ -26,17 +26,23 @@ fun AddPlace(model: AppModel, label: @Composable (open: () -> Unit) -> Unit) {
 
 enum class PlaceKind(val title: String, val glyph: Glyph) {
     Folder("打开文件夹", Glyph.Folder),
+    Peer("连接另一台设备", Glyph.Share),
     Git("Git", Glyph.Code),
     OneDrive("OneDrive", Glyph.Cloud),
     Dropbox("Dropbox", Glyph.Pack),
+    Baidu("百度网盘", Glyph.Cloud),
+    Alipan("阿里云盘", Glyph.Cloud),
     WebDAV("WebDAV", Glyph.Drive),
     S3("S3", Glyph.Bucket);
 
     companion object {
         fun of(origin: Place.Origin): PlaceKind = when (origin) {
+            is Place.Origin.Peer -> Peer
             is Place.Origin.Git -> Git
             is Place.Origin.OneDrive -> OneDrive
             is Place.Origin.Dropbox -> Dropbox
+            is Place.Origin.Baidu -> Baidu
+            is Place.Origin.Alipan -> Alipan
             is Place.Origin.S3 -> S3
             is Place.Origin.WebDAV -> WebDAV
             Place.Origin.Own, is Place.Origin.Folder -> Folder

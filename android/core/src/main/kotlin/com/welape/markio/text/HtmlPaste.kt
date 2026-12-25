@@ -92,6 +92,7 @@ object HtmlPaste {
     )
 
     private val blockTags = setOf(
+        "html", "body", "en-note",
         "p", "div", "section", "article", "header", "footer", "main", "aside", "nav",
         "figure", "details", "dl",
         "h1", "h2", "h3", "h4", "h5", "h6",
@@ -156,15 +157,36 @@ object HtmlPaste {
     private fun isWordListParagraph(el: MiniDom.Element): Boolean =
         el.tag == "p" && el.attrs["class"]?.lowercase(Locale.ROOT)?.contains("msolistparagraph") == true
 
+    private fun renderParagraphNodes(nodes: List<MiniDom.Node>, ctx: Context): String {
+        var idx = 0
+        while (idx < nodes.size) {
+            val n = nodes[idx]
+            if (n is MiniDom.Node.Text && n.text.isBlank()) {
+                idx++
+                continue
+            }
+            break
+        }
+        if (idx < nodes.size) {
+            val first = nodes[idx]
+            if (first is MiniDom.Node.Elem && first.el.tag == "input" && first.el.attrs["type"]?.lowercase(Locale.ROOT) == "checkbox") {
+                val checked = "checked" in first.el.attrs
+                val rest = finalizeParagraphLine(renderInlines(nodes.subList(idx + 1, nodes.size), ctx))
+                return "- [${if (checked) "x" else " "}]" + (if (rest.isEmpty()) "" else " $rest")
+            }
+        }
+        return finalizeParagraphLine(renderInlines(nodes, ctx))
+    }
+
     private fun renderBlocks(nodes: List<MiniDom.Node>, ctx: Context): String {
         val chunks = ArrayList<Pair<String, Boolean>>()
         val inlineBuffer = ArrayList<MiniDom.Node>()
 
         fun flushInline() {
             if (inlineBuffer.isEmpty()) return
-            val text = finalizeParagraphLine(renderInlines(inlineBuffer, ctx))
+            val text = renderParagraphNodes(inlineBuffer, ctx)
             inlineBuffer.clear()
-            if (text.isNotEmpty()) chunks.add(text to false)
+            if (text.isNotEmpty()) chunks.add(text to text.startsWith("- ["))
         }
 
         for (node in nodes) {
@@ -214,11 +236,11 @@ object HtmlPaste {
                 val content = finalizeParagraphLine(renderInlines(el.children, ctx), isHeading = true)
                 if (content.isEmpty()) null else "#".repeat(level) + " " + content
             }
-            "p" -> finalizeParagraphLine(renderInlines(el.children, ctx)).takeIf { it.isNotEmpty() }
+            "p" -> renderParagraphNodes(el.children, ctx).takeIf { it.isNotEmpty() }
             "figure" -> renderFigure(el, ctx)
             "details" -> renderDetails(el, ctx)
             "dl" -> renderDefinitionList(el, ctx)
-            "div", "section", "article", "header", "footer", "main", "aside", "nav" -> renderBlocks(el.children, ctx)
+            "html", "body", "en-note", "div", "section", "article", "header", "footer", "main", "aside", "nav" -> renderBlocks(el.children, ctx)
             "hr" -> "---"
             "blockquote" -> {
                 val inner = renderBlocks(el.children, ctx)
@@ -1004,12 +1026,14 @@ object HtmlPaste {
 
 internal object MiniDom {
     sealed interface Node {
-        data class Text(val value: String) : Node
+        data class Text(val value: String) : Node {
+            val text: String get() = value
+        }
         data class Elem(val el: Element) : Node
     }
 
-    class Element(val tag: String, val attrs: Map<String, String>) {
-        val children = ArrayList<Node>()
+    class Element(val tag: String, val attrs: Map<String, String>, initialChildren: List<Node> = emptyList()) {
+        val children = ArrayList<Node>(initialChildren)
     }
 
     private val voidTags = setOf(

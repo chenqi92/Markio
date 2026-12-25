@@ -361,6 +361,13 @@ public interface ILibrary : IAsyncDisposable
     Task<IReadOnlyList<MonthlyWriting>> MonthlyWritingStats() =>
         Task.FromResult<IReadOnlyList<MonthlyWriting>>([]);
 
+    /// <summary>把预览好的导入方案真正写进指定来源，并记录增量重导账本。</summary>
+    Task<ImportOutcome> ExecuteImport(ImportPlan plan, PlaceId place, ImportLedger ledger, Func<bool>? isCancelled = null) =>
+        Task.FromException<ImportOutcome>(new Trouble(TroubleCode.Other, "不支持导入"));
+
+    /// <summary>底部“撤销”：把刚导入的一批文档、导入记录与附件整批放进回收站。</summary>
+    Task UndoImportBatch(IReadOnlyList<string> createdPaths, PlaceId place) => Task.CompletedTask;
+
     /// <summary>开始看着文件夹、定时同步。</summary>
     void Start();
 

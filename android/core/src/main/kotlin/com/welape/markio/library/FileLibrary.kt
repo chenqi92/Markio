@@ -366,6 +366,13 @@ class FileLibrary internal constructor(
     override suspend fun attachments(place: PlaceID, openDrafts: Map<DocID, String>) = seeing { scanAttachmentsInPlace(place, openDrafts) }
     override suspend fun moveAcrossPlaces(id: DocID, targetPlace: PlaceID, targetFolder: String) = writing { moveDocAcrossPlaces(id, targetPlace, targetFolder) }
     override suspend fun monthlyWritingStats() = seeing { computeMonthlyWritingStats() }
+    override suspend fun executeImport(plan: ImportPlan, place: PlaceID, ledger: ImportLedger, isCancelled: () -> Boolean) =
+        writing { executeImportInPlace(plan, place, ledger, isCancelled) }
+    override suspend fun undoImportBatch(createdPaths: List<String>, place: PlaceID) {
+        for (path in createdPaths.asReversed()) {
+            runCatching { trash(path, place) }
+        }
+    }
 
     // 跟上外面的变化
 

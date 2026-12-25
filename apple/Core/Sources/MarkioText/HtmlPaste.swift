@@ -103,6 +103,7 @@ public enum HtmlPaste {
     ]
 
     private static let blockTags: Set<String> = [
+        "html", "body", "en-note",
         "p", "div", "section", "article", "header", "footer", "main", "aside", "nav",
         "figure", "details", "dl",
         "h1", "h2", "h3", "h4", "h5", "h6",
@@ -179,15 +180,35 @@ public enum HtmlPaste {
         return cls.contains("msolistparagraph")
     }
 
+    private static func renderParagraphNodes(_ nodes: [MiniDom.Node], ctx: inout Context) -> String {
+        var idx = 0
+        while idx < nodes.count {
+            if case .text(let s) = nodes[idx], s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                idx += 1
+                continue
+            }
+            break
+        }
+        if idx < nodes.count,
+           case .element(let first) = nodes[idx],
+           first.tag == "input",
+           first.attrs["type"]?.lowercased() == "checkbox" {
+            let checked = first.attrs["checked"] != nil
+            let rest = finalizeParagraphLine(renderInlines(Array(nodes[(idx + 1)...]), ctx: &ctx))
+            return "- [\(checked ? "x" : " ")]" + (rest.isEmpty ? "" : " " + rest)
+        }
+        return finalizeParagraphLine(renderInlines(nodes, ctx: &ctx))
+    }
+
     private static func renderBlocks(_ nodes: [MiniDom.Node], ctx: inout Context) -> String {
         var chunks: [(text: String, tightList: Bool)] = []
         var inlineBuffer: [MiniDom.Node] = []
 
         func flushInline() {
             guard !inlineBuffer.isEmpty else { return }
-            let text = finalizeParagraphLine(renderInlines(inlineBuffer, ctx: &ctx))
+            let text = renderParagraphNodes(inlineBuffer, ctx: &ctx)
             inlineBuffer.removeAll(keepingCapacity: true)
-            if !text.isEmpty { chunks.append((text, false)) }
+            if !text.isEmpty { chunks.append((text, text.hasPrefix("- ["))) }
         }
 
         for node in nodes {
@@ -240,7 +261,7 @@ public enum HtmlPaste {
             return content.isEmpty ? nil : String(repeating: "#", count: level) + " " + content
 
         case "p":
-            let content = finalizeParagraphLine(renderInlines(el.children, ctx: &ctx))
+            let content = renderParagraphNodes(el.children, ctx: &ctx)
             return content.isEmpty ? nil : content
 
         case "figure":
@@ -252,7 +273,7 @@ public enum HtmlPaste {
         case "dl":
             return renderDefinitionList(el, ctx: &ctx)
 
-        case "div", "section", "article", "header", "footer", "main", "aside", "nav":
+        case "html", "body", "en-note", "div", "section", "article", "header", "footer", "main", "aside", "nav":
             return renderBlocks(el.children, ctx: &ctx)
 
         case "hr":
@@ -1109,23 +1130,27 @@ public enum HtmlPaste {
 
 // MARK: 零依赖轻量容错 HTML 解析器
 
-enum MiniDom {
-    indirect enum Node: Sendable {
+package enum MiniDom {
+    package indirect enum Node: Sendable {
         case text(String)
         case element(Element)
     }
 
-    struct Element: Sendable {
-        var tag: String
-        var attrs: [String: String]
-        var children: [Node]
+    package struct Element: Sendable {
+        package var tag: String
+        package var attrs: [String: String]
+        package var children: [Node]
+
+        package init(tag: String, attrs: [String: String], children: [Node]) {
+            (self.tag, self.attrs, self.children) = (tag, attrs, children)
+        }
     }
 
     private static let voidTags: Set<String> = [
         "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr",
     ]
 
-    static func parse(_ html: String) -> Element {
+    package static func parse(_ html: String) -> Element {
         let rawUnits = html.units
         guard !rawUnits.isEmpty else { return Element(tag: "root", attrs: [:], children: []) }
         return rawUnits.withUnsafeBufferPointer { buf in

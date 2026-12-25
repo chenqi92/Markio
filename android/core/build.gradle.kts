@@ -30,7 +30,7 @@ dependencies {
 tasks.test {
     useJUnitPlatform()
     // 只改了用例也要重跑，不然会拿上次的结果说通过。
-    for (name in listOf("dialect", "ai", "sync")) inputs.dir(rootProject.file("../$name")).withPathSensitivity(PathSensitivity.RELATIVE)
+    for (name in listOf("dialect", "ai", "sync", "intake")) inputs.dir(rootProject.file("../$name")).withPathSensitivity(PathSensitivity.RELATIVE)
     // 假的对面在哪里（sync/fake 编出来的），没有就跳过要它的那些。
     inputs.property("fake", providers.environmentVariable("MARKIO_FAKE").orElse(""))
     maxHeapSize = "1g"

@@ -95,6 +95,7 @@ public static partial class HtmlPaste
 
     private static readonly HashSet<string> BlockTags =
     [
+        "html", "body", "en-note",
         "p", "div", "section", "article", "header", "footer", "main", "aside", "nav",
         "figure", "details", "dl",
         "h1", "h2", "h3", "h4", "h5", "h6",
@@ -160,6 +161,22 @@ public static partial class HtmlPaste
     private static bool IsWordListParagraph(MiniDom.Element el) =>
         el.Tag == "p" && el.Attrs.TryGetValue("class", out var cls) && cls.Contains("msolistparagraph", StringComparison.OrdinalIgnoreCase);
 
+    private static string RenderParagraphNodes(List<MiniDom.Node> nodes, Context ctx)
+    {
+        var idx = 0;
+        while (idx < nodes.Count && nodes[idx] is MiniDom.Node.Text(var ws) && string.IsNullOrWhiteSpace(ws)) idx++;
+        if (idx < nodes.Count && nodes[idx] is MiniDom.Node.Elem(var first)
+            && first.Tag == "input"
+            && first.Attrs.TryGetValue("type", out var tp)
+            && tp.Equals("checkbox", StringComparison.OrdinalIgnoreCase))
+        {
+            var isChecked = first.Attrs.ContainsKey("checked");
+            var rest = FinalizeParagraphLine(RenderInlines(nodes.GetRange(idx + 1, nodes.Count - idx - 1), ctx));
+            return $"- [{(isChecked ? "x" : " ")}]" + (rest.Length == 0 ? "" : " " + rest);
+        }
+        return FinalizeParagraphLine(RenderInlines(nodes, ctx));
+    }
+
     private static string RenderBlocks(List<MiniDom.Node> nodes, Context ctx)
     {
         var chunks = new List<(string Text, bool TightList)>();
@@ -168,9 +185,9 @@ public static partial class HtmlPaste
         void FlushInline()
         {
             if (inlineBuffer.Count == 0) return;
-            var text = FinalizeParagraphLine(RenderInlines(inlineBuffer, ctx));
+            var text = RenderParagraphNodes(inlineBuffer, ctx);
             inlineBuffer.Clear();
-            if (text.Length > 0) chunks.Add((text, false));
+            if (text.Length > 0) chunks.Add((text, text.StartsWith("- [", StringComparison.Ordinal)));
         }
 
         foreach (var node in nodes)
@@ -231,7 +248,7 @@ public static partial class HtmlPaste
             }
             case "p":
             {
-                var content = FinalizeParagraphLine(RenderInlines(el.Children, ctx));
+                var content = RenderParagraphNodes(el.Children, ctx);
                 return content.Length == 0 ? null : content;
             }
             case "figure":
@@ -240,7 +257,7 @@ public static partial class HtmlPaste
                 return RenderDetails(el, ctx);
             case "dl":
                 return RenderDefinitionList(el, ctx);
-            case "div" or "section" or "article" or "header" or "footer" or "main" or "aside" or "nav":
+            case "html" or "body" or "en-note" or "div" or "section" or "article" or "header" or "footer" or "main" or "aside" or "nav":
                 return RenderBlocks(el.Children, ctx);
             case "hr":
                 return "---";
@@ -1121,11 +1138,11 @@ public static partial class HtmlPaste
             public sealed record Elem(Element El) : Node;
         }
 
-        public sealed class Element(string tag, Dictionary<string, string> attrs)
+        public sealed class Element(string tag, Dictionary<string, string> attrs, IEnumerable<Node>? initialChildren = null)
         {
             public string Tag { get; } = tag;
             public Dictionary<string, string> Attrs { get; } = attrs;
-            public List<Node> Children { get; } = [];
+            public List<Node> Children { get; } = initialChildren is null ? [] : [.. initialChildren];
         }
 
         private static readonly HashSet<string> VoidTags =

@@ -418,6 +418,18 @@ public sealed class FileLibrary : ILibrary
     public Task<IReadOnlyList<MonthlyWriting>> MonthlyWritingStats() =>
         Do(() => Node4LibraryHelpers.ComputeMonthlyWriting(sites));
 
+    public Task<ImportOutcome> ExecuteImport(ImportPlan plan, PlaceId place, ImportLedger ledger, Func<bool>? isCancelled = null) =>
+        Do(() => Node5LibraryHelpers.ExecuteImport(sites, docs, plan, place, ledger, isCancelled));
+
+    public async Task UndoImportBatch(IReadOnlyList<string> createdPaths, PlaceId place)
+    {
+        for (var i = createdPaths.Count - 1; i >= 0; i--)
+        {
+            try { await Trash(createdPaths[i], place); }
+            catch (Exception) { }
+        }
+    }
+
     // 跟上外面的变化
 
     public void Start() => Quietly(keeper.Start);

@@ -317,6 +317,13 @@ interface Library {
     /** 按月份统计整个资料库每月写了多少字和多少篇。 */
     suspend fun monthlyWritingStats(): List<MonthlyWriting> = emptyList()
 
+    /** 把预览好的导入方案真正写进指定来源，并记录增量重导账本。 */
+    suspend fun executeImport(plan: ImportPlan, place: PlaceID, ledger: ImportLedger, isCancelled: () -> Boolean = { false }): ImportOutcome =
+        throw Trouble(Trouble.Code.Other, "不支持导入")
+
+    /** 底部“撤销”：把刚导入的一批文档、导入记录与附件整批放进回收站。 */
+    suspend fun undoImportBatch(createdPaths: List<String>, place: PlaceID) = Unit
+
     fun start()
 
     /** 有窗口看得见，就挂着等对面说变了；都看不见了就不挂。 */

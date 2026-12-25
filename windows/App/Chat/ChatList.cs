@@ -9,8 +9,9 @@ namespace Markio.Ui.Chat;
 /// <summary>以前的对话：找、打开、改名、存成一篇、删。</summary>
 internal static class ChatList
 {
+    /// <param name="kept">存成了一篇笔记，说一声。</param>
     /// <param name="shut">收起来以后键盘去哪里：打开它的那个按钮多半已经换成新的了。</param>
-    public static void Show(FrameworkElement at, AppModel model, ChatState chat, Action shut)
+    public static void Show(FrameworkElement at, AppModel model, ChatState chat, Action kept, Action shut)
     {
         const double wide = 316;
         var rows = new FixedRows(36) { Height = 36 };
@@ -52,7 +53,10 @@ internal static class ChatList
                 {
                     if (await Menus.AskName(at.XamlRoot, "改名", card.Name) is { } name) await chat.Assistant.Rename(card.Id, name, model.Library);
                 })),
-                Menus.Item("存成一篇笔记", Glyph.Doc, () => After(() => chat.Keep(card.Id))), Menus.Split(),
+                Menus.Item("存成一篇笔记", Glyph.Doc, () => After(async () =>
+                {
+                    if (await chat.Keep(card.Id)) kept();
+                })), Menus.Split(),
                 Menus.Item("删除", Glyph.Bin, () => After(async () =>
                 {
                     if (await Menus.Ask(at.XamlRoot, $"删除“{card.Name}”？", "删了就找不回来了。", "删除")) await chat.Assistant.Delete(card.Id);

@@ -114,7 +114,7 @@ public partial class ChatTests
         Assert.Equal("龙井用", it.LastAsked);
         it.Fake.Next.Enqueue(FakeModel.Ends("pause_turn", "龙井用"));
         it.Fake.Next.Enqueue(FakeModel.Ends("pause_turn", "八十五度的水"));
-        await errand.Start();
+        errand = await Do(it, "polish");
         Assert.Equal((EndKind.Long, false), (errand.End, errand.CanReplace));
     }, ("茶.md", Tea));
 

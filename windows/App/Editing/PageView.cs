@@ -385,6 +385,8 @@ internal sealed partial class PageView : Grid, ISurface
         (shown, kept) = (now, null);
         if (old.Length != text.Length) return;
         var head = old.AsSpan().CommonPrefixLength(now);
+        // 行尾的空格和画成空格的 \r 一个样，删掉的是哪一个看光标。
+        if (now.Length < old.Length) head = Math.Min(head, Selection.Start);
         var (tail, most) = (0, Math.Min(old.Length, now.Length) - head);
         while (tail < most && old[^(tail + 1)] == now[^(tail + 1)]) tail++;
         var fresh = now[head..^tail].Replace('\r', '\n').Replace('\v', '\n');

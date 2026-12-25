@@ -49,8 +49,16 @@ public sealed class Sensing
     /// <summary>停在半路的原因。</summary>
     public string? Fault { get; private set; }
 
-    /// <summary>人按了停。</summary>
-    public bool IsPaused { get; private set; }
+    /// <summary>断网、对面忙，过一会儿自己会好。密钥、余额、换过地址的要等人来管。</summary>
+    private bool isPassing;
+
+    /// <summary>人按了停。记着的，重开以后也不自己接着传。</summary>
+    public bool IsPaused => assistant.Setup.SensesPaused;
+
+    private void Hold(bool isPaused)
+    {
+        if (IsPaused != isPaused) assistant.Setup = assistant.Setup with { SensesPaused = isPaused };
+    }
 
     // 开、停、清
 
@@ -64,7 +72,32 @@ public sealed class Sensing
         {
             if (what is LibraryEvent.Docs && home is not null) home.Post(_ => _ = Soon(), null);
         };
-        _ = Go();
+        _ = IsPaused ? Tally(shelves) : Go();
+    }
+
+    /// <summary>停着的，数一遍算到了哪里，设置里说得出。什么都不发。</summary>
+    private async Task Tally(ILibrary shelves)
+    {
+        if (assistant.Setup.Senses is not { } pick) return;
+        try
+        {
+            var key = KeyOf(await assistant.Route(pick));
+            var now = await Task.Run(async () => (await shelves.Parts().ConfigureAwait(false)).Select(mark => mark.Hash).ToHashSet());
+            var left = File.Exists(file) ? await Task.Run(() => vectors.Lacks(key, now)) : now.Count;
+            if (IsRunning || !IsPaused) return;
+            (done, total) = (now.Count - left, now.Count);
+            Changed?.Invoke();
+        }
+        catch (Exception error) when (error is Trouble or DatabaseFailure or IOException)
+        {
+            // 数不出来的，接着算的时候会说为什么。
+        }
+    }
+
+    /// <summary>网又通了、切回来了：上次断在半路的自己接上，不等人再写什么。</summary>
+    public void Resume()
+    {
+        if (IsOn && !IsPaused && !IsRunning && Fault is not null && isPassing) _ = Go();
     }
 
     /// <summary>用这个模型算。</summary>
@@ -73,39 +106,39 @@ public sealed class Sensing
     {
         // 换了模型，照旧的算出来的都用不上，别再花钱算下去。
         if (assistant.Setup.Senses is { } old && (old.Provider, old.Id) != (pick.Provider, pick.Id)) work?.Cancel();
-        assistant.Setup = assistant.Setup with { Senses = pick, SensesAt = route.Door };
-        return Restart();
+        assistant.Setup = assistant.Setup with { Senses = pick, SensesAt = route.Door, SensesPaused = false };
+        return Go();
     }
 
     /// <summary>停在这里，算好的留着。</summary>
     public void Pause()
     {
-        IsPaused = true;
+        Hold(true);
         work?.Cancel();
         Changed?.Invoke();
     }
 
     public Task Restart()
     {
-        IsPaused = false;
+        Hold(false);
         return Go();
     }
 
-    /// <summary>关掉，正算着的也停。算好的留着，再打开用同一个模型的不用重来。</summary>
-    internal void Rest()
+    /// <summary>关掉了：正算着的也停。算好的留着，再打开用同一个模型的不用重来。</summary>
+    internal void Halt()
     {
-        assistant.Setup = assistant.Setup with { Senses = null, SensesAt = null };
         work?.Cancel();
+        (Fault, isPassing) = (null, false);
         Changed?.Invoke();
     }
 
     /// <summary>不要了：关掉，算好的也都删掉。</summary>
     public async Task Clear()
     {
-        Rest();
+        assistant.Setup = assistant.Setup with { Senses = null, SensesAt = null, SensesPaused = false };
         await Leave();
         await Task.Run(vectors.Clear);
-        (done, total, Fault, IsPaused) = (0, 0, null, false);
+        (done, total, Fault) = (0, 0, null);
         Changed?.Invoke();
     }
 
@@ -144,7 +177,7 @@ public sealed class Sensing
         {
             isDue = false;
             var mine = work = new CancellationTokenSource();
-            Fault = null;
+            (Fault, isPassing) = (null, false);
             Changed?.Invoke();
             try
             {
@@ -169,7 +202,7 @@ public sealed class Sensing
             }
             catch (Exception error)
             {
-                Fault = error is Trouble ? error.Message : $"没做成：{error.Message}";
+                (Fault, isPassing) = (error is Trouble ? error.Message : $"没做成：{error.Message}", error is Trouble { Code: TroubleCode.Busy });
             }
             finally
             {

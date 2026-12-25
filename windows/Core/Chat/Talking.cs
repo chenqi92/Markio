@@ -34,4 +34,10 @@ public sealed record Talking
 
     /// <summary>答应过把整个库发到哪个地址。和聊天答应过的不是一回事。</summary>
     public string? SensesAt { get; init; }
+
+    /// <summary>人按了停。重开以后也停着，不自己接着传。</summary>
+    public bool SensesPaused { get; init; }
+
+    /// <summary>算意思的和聊天的不是同一家，就当没开：换了一家的人以为原来那一家收不到什么了。</summary>
+    internal Talking Tidy() => Senses is null || Senses.Provider == Now?.Provider ? this : this with { Senses = null, SensesAt = null, SensesPaused = false };
 }

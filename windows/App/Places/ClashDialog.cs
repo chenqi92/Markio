@@ -10,6 +10,8 @@ internal static class ClashDialog
     public static async Task Show(XamlRoot root, AppModel model, DocCard copy)
     {
         if (copy.Original is not { } id) return;
+        // 手上写到一半的先存好，比的才是现在的样子。
+        await model.SaveAll(TimeSpan.FromSeconds(5));
         if (await model.Attempt(async () => (string[])[(await model.Library.Open(id)).Text, (await model.Library.Open(copy.Id)).Text]) is not [var mine, var theirs]) return;
         var (wide, high) = (Math.Min(980, root.Size.Width - 140), Math.Min(560, root.Size.Height - 260));
         UIElement Side(string name, string text, string other)
@@ -28,6 +30,6 @@ internal static class ClashDialog
         (dialog.PrimaryButtonText, dialog.SecondaryButtonText, dialog.CloseButtonText) = ("留原来的", "留另一份", "以后再说");
         dialog.DefaultButton = ContentDialogButton.None;
         var answer = await Menus.Show(dialog);
-        if (answer != ContentDialogResult.None) model.Run(() => model.Library.Settle(copy.Id, keepCopy: answer == ContentDialogResult.Secondary));
+        if (answer != ContentDialogResult.None) model.Choose(copy, keepsCopy: answer == ContentDialogResult.Secondary);
     }
 }

@@ -48,6 +48,7 @@ internal sealed class Outlet(IStreams web, Func<string, bool> allowed, Func<stri
     /// <summary>每一段的意思算成一串数，照给的先后。</summary>
     /// <param name="isPatient">在后台慢慢算的，对面嫌快就多等几回；人正等着的不等。</param>
     /// <exception cref="TooMany">给少一点也许就行。</exception>
+    /// <exception cref="Trouble">连不上、对面忙的是 <see cref="TroubleCode.Busy"/>，过一会儿再来就行。</exception>
     public async Task<IReadOnlyList<float[]>> Vectors(Route route, IReadOnlyList<Cleaned> words, CancellationToken cancel, bool isPatient = true)
     {
         if (sensed?.Invoke(route.Door) != true) throw new InvalidOperationException("没答应过把整个库发到这个地址");
@@ -57,7 +58,7 @@ internal sealed class Outlet(IStreams web, Func<string, bool> allowed, Func<stri
         for (var tries = 0; ; tries++)
         {
             Mishap wrong;
-            var status = 0;
+            var (status, isAway) = (0, false);
             try
             {
                 await using var flow = await web.Open(ask, Patience, cancel).ConfigureAwait(false);
@@ -67,13 +68,14 @@ internal sealed class Outlet(IStreams web, Func<string, bool> allowed, Func<stri
             }
             catch (Trouble trouble) when (status == 0 || trouble.IsAway)
             {
-                wrong = status == 0 ? Mishap.Of(trouble, tries) : Mishap.Lost(trouble);
+                (wrong, isAway) = (status == 0 ? Mishap.Of(trouble, tries) : Mishap.Lost(trouble), trouble.IsAway);
             }
             // 账户的事，给得再少也不行。
             if (status is 400 or 413 or 422 && !wrong.IsBroke) throw new TooMany(wrong.Words, wrong.More);
             // 名额是一分钟一分钟给的，几千段要等上好几回。
             var wait = wrong.Wait ?? (status is 429 or 503 or 529 && isPatient && tries < 10 ? TimeSpan.FromSeconds(20) : null);
-            if (wait is null || !isPatient) throw new Trouble(TroubleCode.BadServer, wrong.Words);
+            // 连不上的、对面忙的，过一会儿自己会好，和密钥、余额这些分得开。
+            if (wait is null || !isPatient) throw new Trouble(isAway || status is 408 or 429 or >= 500 && !wrong.IsBroke ? TroubleCode.Busy : TroubleCode.BadServer, wrong.Words);
             await Rest(wait.Value, cancel).ConfigureAwait(false);
         }
     }

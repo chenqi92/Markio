@@ -16,8 +16,8 @@ internal sealed partial class EditorView : IPane
     /// <summary>换样子时旧的一页交给新的一页的。文字、撤销、滚到哪里在 <see cref="Editor"/> 那里，不在这里。</summary>
     /// <param name="IsWriting">光标在纸上。</param>
     /// <param name="Ink">正写着的手写。</param>
-    /// <param name="Errand">正替人做着的一件事。</param>
-    public readonly record struct Baton(bool IsWriting, InkSheet? Ink, Markio.Chat.Errand? Errand = null);
+    /// <param name="HasCard">摆着卡片，键盘还回到它上面。</param>
+    public readonly record struct Baton(bool IsWriting, InkSheet? Ink, bool HasCard = false);
 
     private readonly MainWindow window;
     private readonly AppModel model;
@@ -142,7 +142,7 @@ internal sealed partial class EditorView : IPane
         Moved?.Invoke();
         if (baton.IsWriting) Write();
         if (baton.Ink is { } sheet) OpenInk(sheet);
-        if (baton.Errand is { } errand) Put(errand);
+        if (model.Chat?.ErrandOf(Id) is { } errand) Put(errand, baton.HasCard);
         Reveal();
     }
 
@@ -361,13 +361,13 @@ internal sealed partial class EditorView : IPane
         }
     }
 
-    /// <summary>退出键：卡片摆着先收卡片，查找那一条开着就关上。</summary>
+    /// <summary>退出键：卡片正写着的先停下，已经出来的字留着；没在写的收起来。查找那一条开着就关上。</summary>
     public bool Escape()
     {
-        if (card is not null) return body.After(() =>
+        if (card is { } own) return body.After(() =>
         {
-            Drop();
-            Write();
+            if (own.Errand.IsRunning) own.Errand.Stop();
+            else Fold(own);
         });
         if (editor?.Finding.IsShown != true) return false;
         return body.After(() =>
@@ -383,7 +383,7 @@ internal sealed partial class EditorView : IPane
     /// <summary>标签关了，编辑器由 <see cref="AppModel.CloseTabs"/> 收，这里只管撤走。</summary>
     public void Leave()
     {
-        Drop();
+        Unpin();
         TakeDown();
         Depart();
     }
@@ -391,7 +391,7 @@ internal sealed partial class EditorView : IPane
     /// <summary>换样子、藏得太久了：这一页撤走，那一篇还开着，新的一页接过去。</summary>
     public Baton Detach()
     {
-        var left = editor is null ? baton : new Baton(IsWriting, Pad?.Sheet, Unpin());
+        var left = editor is null ? baton : new Baton(IsWriting, Pad?.Sheet, card is not null);
         if (editor is { IsClosed: false }) editor.Detach();
         Leave();
         return left;

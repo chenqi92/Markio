@@ -24,6 +24,14 @@ public sealed class Errand
     /// <summary>放进去过了，再按一下不再放。</summary>
     private bool isPlaced;
 
+    /// <summary>拷贝过了，关掉也不算丢。</summary>
+    private bool isCopied;
+
+    /// <summary>写好了又要重来的那一份，和它是怎么来的。没重来成，整份放回去。</summary>
+    private sealed record Good(string Raw, string Text, IReadOnlyList<Contrast.Piece> Pieces, bool IsOdd, bool IsMarked, Cleaned Given, int Spare, int Left, EndKind? End, string? Why, string? Language, string Words, bool IsCopied);
+
+    private Good? good;
+
     public Editor Editor { get; }
     public ChatTask Job { get; }
     public string? Language { get; private set; }
@@ -61,6 +69,18 @@ public sealed class Errand
 
     /// <summary>占位的字换不回原样，放在哪里都是一句“没有发送”，只能拷贝。</summary>
     public bool IsMarked { get; private set; }
+
+    /// <summary>这一次没重来成，是为什么。摆着的是原来写好的那一份。</summary>
+    public (EndKind End, string Why)? Missed { get; private set; }
+
+    /// <summary>重来的说到一半按了停，原来那一份还要得回来。</summary>
+    public bool CanGoBack => good is not null && !IsRunning;
+
+    /// <summary>那一篇关了、删了，或者人说不要了。</summary>
+    public bool IsDropped { get; private set; }
+
+    /// <summary>有字，还没放进去、也没拷走，丢了就没有了。</summary>
+    public bool IsUnused => !isPlaced && !isCopied && !IsNothing && !IsSame && (Text.Trim().Length > 0 || good is not null);
 
     public event Action? Changed;
 
@@ -105,9 +125,32 @@ public sealed class Errand
     {
         // 正说着的时候换的不算，不然标签上写的和正在来的不是一回事。
         if (IsRunning) return Task.CompletedTask;
+        // 写好的先放在一边。后来停在半路的不算，还是头一份。
+        if (Text.Trim().Length > 0 && good is null) good = new Good(raw, Text, Pieces, IsOdd, IsMarked, given, spare, Left, End, Why, Language, Words, isCopied);
         (Words, Language) = (words ?? Words, language ?? Language);
-        if (Language is { } own && own != chat.Assistant.Setup.Language) chat.Assistant.Setup = chat.Assistant.Setup with { Language = own };
         return Run(isGoingOn: false);
+    }
+
+    /// <summary>用原来那一份。语言也换回去，连上次用的语言一起。</summary>
+    public void GoBack()
+    {
+        if (!CanGoBack) return;
+        PutBack(null);
+        Changed?.Invoke();
+    }
+
+    private void PutBack((EndKind, string)? missed)
+    {
+        if (good is not { } old) return;
+        (raw, Text, Pieces, IsOdd, IsMarked, given, spare) = (old.Raw, old.Text, old.Pieces, old.IsOdd, old.IsMarked, old.Given, old.Spare);
+        (Left, End, Why, Language, Words, isCopied, Missed, good) = (old.Left, old.End, old.Why, old.Language, old.Words, old.IsCopied, missed, null);
+        Remember();
+    }
+
+    /// <summary>记着上次翻译成哪种语言，下次先用它。没翻成的不算。</summary>
+    private void Remember()
+    {
+        if (Language is { } own && own != chat.Assistant.Setup.Language) chat.Assistant.Setup = chat.Assistant.Setup with { Language = own };
     }
 
     /// <summary>太长断了的，接着往下说。</summary>
@@ -118,10 +161,12 @@ public sealed class Errand
 
     private async Task Run(bool isGoingOn)
     {
-        if (IsRunning || IsEmpty || Job.NeedsWords && Words.Trim().Length == 0) return;
+        if (IsRunning || IsDropped || IsEmpty || Job.NeedsWords && Words.Trim().Length == 0) return;
         var mine = work = new CancellationTokenSource();
         var before = isGoingOn ? raw : "";
-        (End, Why, Pieces, IsOdd, IsMarked) = (null, null, [], false, false);
+        // 没点头的、还没发出去就停的，和发了没成的不是一回事。
+        var isAsked = false;
+        (End, Why, Pieces, IsOdd, IsMarked, Missed, isCopied) = (null, null, [], false, false, null, false);
         if (!isGoingOn) (raw, Text) = ("", "");
         Changed?.Invoke();
         try
@@ -131,6 +176,7 @@ public sealed class Errand
                 End = EndKind.Stopped;
                 return;
             }
+            isAsked = true;
             var room = chat.Room;
             // 接着说的还是上次给过的那一份，编号才对得上。
             if (!isGoingOn)
@@ -164,6 +210,7 @@ public sealed class Errand
         {
             await Settle();
             if (work == mine) work = null;
+            Weigh(isAsked);
             Changed?.Invoke();
         }
 
@@ -177,6 +224,19 @@ public sealed class Errand
             }, mine.Token);
             return pot;
         }
+    }
+
+    /// <summary>重来的和原来那一份比：好好说完的才换掉它。自己按停、已经出了字的两份都留着，由人挑；别的都不如原来那一份。</summary>
+    private void Weigh(bool isAsked)
+    {
+        if (raw.Trim().Length > 0 && (good is null or { End: not EndKind.Done } || End is EndKind.Done or EndKind.Stopped))
+        {
+            if (End == EndKind.Done || good is { End: not EndKind.Done }) good = null;
+            Remember();
+            return;
+        }
+        if (good is null || End is not { } end) return;
+        PutBack((end, isAsked ? Ending.Of(end, Why, CanGoOn).Words ?? (end == EndKind.Stopped ? "停下了" : "它一个字也没写") : "没有发"));
     }
 
     private static (Cleaned, int) Fitted(Cleaned text, int room, bool isTail)
@@ -210,6 +270,20 @@ public sealed class Errand
 
     public void Stop() => work?.Cancel();
 
+    /// <summary>拷走了。</summary>
+    public void Copied() => isCopied = true;
+
+    /// <summary>不要了：正写着的停下，摆着它的卡片收起来。</summary>
+    internal void Drop()
+    {
+        if (IsDropped) return;
+        IsDropped = true;
+        Stop();
+        Changed?.Invoke();
+    }
+
+    internal void Return() => IsDropped = false;
+
     // 放进去
 
     /// <summary>找过一遍的，正文没变就不再找。</summary>
@@ -224,8 +298,8 @@ public sealed class Errand
             if (found is not { } known || !ReferenceEquals(known.Text, text)) found = known = (text, Job switch
             {
                 { On: TaskOn.Page, Put: not TaskPut.Replace } => new Span(0, text.Length),
-                // 光标前面的那一大段，后来在里面改过字也不要紧，认得出光标跟前那几句就行。
-                { On: TaskOn.Before } => Aim.Place(whole, Range with { Start = Math.Max(0, Range.End - 160) }, text),
+                // 只要光标那一个点，前面、后面改过几个字都不要紧。
+                { On: TaskOn.Before } => Aim.Point(whole, Range.End, text) is { } at ? Span.At(at) : null,
                 _ => Aim.Place(whole, Range, text),
             });
             return known.At;
@@ -263,10 +337,13 @@ public sealed class Errand
     {
         if (!CanPut || Place is not { } own) return false;
         var (text, isPlain) = (Editor.Draft.Text, Editor.Draft.IsPlain);
-        if (Job.On == TaskOn.Before && Aim.Joins(text, own.End, Text, isPlain)) return Put(Span.At(own.End), Text.TrimStart('\n'));
-        // 整篇的事放在最后面。
-        var end = Job.On == TaskOn.Page ? Aim.LineEnd(text, text.AsSpan().TrimEnd().Length) : Aim.After(text, own, isPlain);
-        var edit = Aim.Apart(text, end, Text);
+        var edit = Job.On switch
+        {
+            TaskOn.Before => Aim.Onward(text, own.End, Text, isPlain),
+            // 整篇的事放在最后面。
+            TaskOn.Page => Aim.Apart(text, Aim.LineEnd(text, text.AsSpan().TrimEnd().Length), Text),
+            _ => Aim.Apart(text, Aim.After(text, own, isPlain), Text),
+        };
         return Put(edit.Range, edit.Text);
     }
 

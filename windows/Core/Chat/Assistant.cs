@@ -32,6 +32,8 @@ public sealed class Assistant
         // 口子自己核对，不靠叫的人记得问。
         Outlet = new Outlet(web, door => memory.Talking.Allowed.Contains(door), door => memory.Talking.SensesAt == door) { Rest = rest ?? Task.Delay };
         (Serving, Sensing) = (new Serving(this, secrets), new Sensing(this, home));
+        // 从前换过一家、那时候没有跟着停的，一读回来就停。
+        if (memory.Talking.Tidy() is var tidy && tidy != memory.Talking) memory.Talking = tidy;
     }
 
     // 正开着的对话
@@ -104,7 +106,10 @@ public sealed class Assistant
         get => memory.Talking;
         set
         {
-            memory.Talking = value;
+            var isOn = memory.Talking.Senses is not null;
+            memory.Talking = value.Tidy();
+            // 换了一家、不用模型了，后台也马上停下。算好的留着，再打开要重新问。
+            if (isOn && memory.Talking.Senses is null) Sensing.Halt();
             Changed?.Invoke();
         }
     }
@@ -156,18 +161,13 @@ public sealed class Assistant
     }
 
     /// <summary>不用模型了：回到什么都不发的样子，后台算意思的也停下。密钥、用过哪几个都还在。</summary>
-    public void Rest()
-    {
-        Setup = Setup with { Now = null };
-        Sensing.Rest();
-    }
+    public void Rest() => Setup = Setup with { Now = null };
 
     /// <summary>密钥删掉。没有它就用不了的那一家，正用着的、用过的也一起忘掉。</summary>
     public async Task DropKey(Provider provider)
     {
         await SetKey(provider.Id, null);
         if (provider.Keyless) return;
-        if (Setup.Senses?.Provider == provider.Id) Sensing.Rest();
         Setup = Setup with { Now = Setup.Now?.Provider == provider.Id ? null : Setup.Now, Used = [.. Setup.Used.Where(one => one.Provider != provider.Id)] };
     }
 

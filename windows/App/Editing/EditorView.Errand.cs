@@ -15,49 +15,64 @@ internal sealed partial class EditorView
     /// <summary>摆在那一段的下面还是上面。摆定了就不换，字多了也不会跳来跳去。</summary>
     private bool isUnder;
 
-    /// <summary>让模型在这一篇里做这一件。</summary>
-    public void Begin(ChatTask job, string? language = null)
+    /// <summary>让模型在这一篇里做这一件。手上那张写好了还没用上的，先问换不换。</summary>
+    public async Task Begin(ChatTask job, string? language = null)
     {
         if (editor is null || model.Chat is not { } chat || chat.Begin(job, language) is not { } errand) return;
-        Drop();
-        Put(errand);
+        if (!await chat.Take(errand, old => Menus.Ask(body.XamlRoot, $"写好的“{old.Job.Name}”还没用上", "换掉就没了。", "换掉")))
+        {
+            card?.Enter();
+            return;
+        }
+        // 问的时候换了主题的，新的一页自己会摆。
+        if (!isLeft) Put(errand);
         if (!job.NeedsWords) _ = errand.Start();
     }
 
-    private void Put(Errand errand)
+    /// <param name="isEntering">键盘放进卡片里。</param>
+    private void Put(Errand errand, bool isEntering = true)
     {
+        Unpin();
         ErrandCard made = null!;
         made = card = new ErrandCard(errand, hands.Memory.Zoom, words =>
         {
             Copier.Put(words);
+            errand.Copied();
             window.Say("拷贝好了", isGood: true);
         }, () =>
         {
             if (card != made) return;
-            Drop();
-            Write();
+            Unpin();
+            // 那一篇关了、删了的，不是人收起来的，键盘不用回来。
+            var isGone = errand.IsDropped;
+            model.Chat?.Drop(errand);
+            if (!isGone) Write();
         });
         Grid.SetRow(made, 1);
         body.Children.Add(made);
         made.SizeChanged += (_, _) => Follow(isFresh: false);
         Follow(isFresh: true);
-        made.Enter();
+        if (isEntering) made.Enter();
     }
 
-    /// <summary>不要了：正说着的停下，卡片收起来。</summary>
-    private void Drop()
+    /// <summary>退出键收起来的。写好了还没用上的，按错了还拿得回来。</summary>
+    private void Fold(ErrandCard old)
     {
-        card?.Errand.Stop();
-        Unpin();
+        var errand = old.Errand;
+        old.Close();
+        if (errand.IsUnused) window.Say($"“{errand.Job.Name}”收起来了", "拿回来", () =>
+        {
+            if (!isLeft && model.Chat?.Return(errand) == true) Put(errand);
+        });
     }
 
-    private Errand? Unpin()
+    /// <summary>卡片从这一页上拿走。事情还接着做，新的一页再摆出来。</summary>
+    private void Unpin()
     {
-        if (card is not { } old) return null;
+        if (card is not { } old) return;
         old.Leave();
         card = null;
         body.Children.Remove(old);
-        return old.Errand;
     }
 
     /// <summary>跟着那一段走。滚出去了的停在边上，看得见。</summary>

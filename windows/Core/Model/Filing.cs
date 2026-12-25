@@ -244,17 +244,31 @@ public sealed partial class AppModel
     /// </summary>
     public async Task<int> Trash(IReadOnlyCollection<Where> files, bool isSure = false)
     {
-        var wanted = files.Where(own => CanWrite(own.Place) && own.Path.Length > 0).ToList();
+        var wanted = files.Where(own => CanWrite(own.Place) && own.Path.Length > 0).Distinct().ToList();
         if (wanted.Count == 0) return 0;
         if (!isSure && wanted.Sum(Side.Tree.Count) is > 0 and var inside) return inside;
+        // 开着的“未命名”收的时候会改名，照编号才扔得到它。
+        var ids = wanted.ToDictionary(own => own, own => Tabs.List.FirstOrDefault(tab => tab.Place == own.Place && tab.Path == own.Path)?.Id);
         // 最后几个字先存好，回收站里的才是全的。
         await CloseTabs([.. Tabs.List.Where(tab => wanted.Exists(own => new Where(tab.Place, tab.Path) is var at && (at == own || at.IsInside(own)))).Select(tab => tab.Id)], isForgetting: true);
         await Settled();
         foreach (var own in wanted)
         {
-            await Attempt(() => Side.Tree.Node(own)?.Kind == FileKind.Folder ? Library.TrashFolder(own.Path, own.Place) : Library.Trash(own.Path, own.Place));
+            await Attempt(() => Side.Tree.Node(own)?.Kind == FileKind.Folder ? Library.TrashFolder(own.Path, own.Place) : ids[own] is { } id ? Throw(id) : Library.Trash(own.Path, own.Place));
         }
         await Refresh();
         return 0;
+
+        async Task Throw(DocId id)
+        {
+            try
+            {
+                await Library.Trash(id);
+            }
+            catch (Trouble trouble) when (trouble.Code == TroubleCode.NotFound)
+            {
+                // 新建了没写就扔的，收的时候已经没有了。
+            }
+        }
     }
 }

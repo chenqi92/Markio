@@ -175,6 +175,7 @@ public sealed partial class AppModel
     /// <summary>标签没有了，手上的编辑器收好。</summary>
     private void Release(DocId id)
     {
+        chat?.Drop(id);
         if (EditorOf(id) is not { } editor) return;
         // 别的窗口里还开着，这一边只是撤走。
         if (main is null && editor.IsShared) editor.Detach();
@@ -271,6 +272,7 @@ public sealed partial class AppModel
     {
         foreach (var id in papers.Keys.Where(id => !papers[id].IsLoose).ToList()) if (Card(id) is not null) papers.Remove(id); else await Find(id);
         Tabs.Follow(Known);
+        chat?.Sift();
         foreach (var editor in editors) if (Known(editor.Doc) is { } card && (card.Place, card.Path) != (editor.Card.Place, editor.Card.Path)) editor.Note(card);
     }
 

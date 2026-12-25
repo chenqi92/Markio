@@ -116,7 +116,7 @@ internal sealed partial class ChatPane : Grid
     {
         var pick = chat.Assistant.Now;
         var name = Named(shown.Name, "以前的对话", 14, 600, Use.Ink);
-        name.Click += (_, _) => ChatList.Show(name, Model, chat, ask.Enter);
+        name.Click += (_, _) => ChatList.Show(name, Model, chat, Kept, ask.Enter);
         var speaks = pick is null ? null : Named(pick.Name.Length > 0 ? pick.Name : pick.Id, "换模型", 12.5, 400, Use.Ink2).With(it => (it.MaxWidth, it.HorizontalAlignment) = (150, HorizontalAlignment.Right));
         if (speaks is not null) speaks.Click += (_, _) => Models().Then(ask.Enter).ShowAt(speaks, new FlyoutShowOptions { Placement = FlyoutPlacementMode.BottomEdgeAlignedRight });
         var line = Make.Line("*,Auto,Auto,Auto", 2, name, speaks, Flat.Icon(Glyph.NewChat, "新的对话", chat.Start, 18).With(Small), Flat.Icon(Glyph.Close, "收起", close, 18).With(Small));
@@ -149,8 +149,16 @@ internal sealed partial class ChatPane : Grid
     {
         var (own, now) = (chat.Assistant, chat.Assistant.Now);
         return Menus.Of([
-            .. own.Setup.Used.Select(pick => Menus.Toggle($"{(pick.Name.Length > 0 ? pick.Name : pick.Id)}　{Shared.Provider(pick.Provider)?.Name}", (pick.Provider, pick.Id) == (now?.Provider, now?.Id), () => own.Use(pick))),
+            .. own.Setup.Used.Select(pick => Menus.Toggle($"{(pick.Name.Length > 0 ? pick.Name : pick.Id)}　{Shared.Provider(pick.Provider)?.Name}", (pick.Provider, pick.Id) == (now?.Provider, now?.Id), () => Turn(pick))),
             Menus.Split(), Menus.Item("别的模型…", Glyph.Settings, () => hands.PickModel())]);
+    }
+
+    private void Turn(Pick pick)
+    {
+        var wasOn = chat.Assistant.Sensing.IsOn;
+        chat.Assistant.Use(pick);
+        // 不是同一家就关了，这里看不见设置，要说一声。
+        if (wasOn && !chat.Assistant.Sensing.IsOn) Model.Say("“意思相近的也找”跟着关了");
     }
 
     // 说过的
@@ -265,6 +273,17 @@ internal sealed partial class ChatPane : Grid
         Copier.Put(words);
         hands.Good("拷贝好了");
     }
+
+    /// <summary>一条回答存成新的一篇，打开它。</summary>
+    public async void Keep(Turn.Said said)
+    {
+        if (await chat.Keep(said)) Kept();
+    }
+
+    private void Kept() => hands.Good("存好了");
+
+    /// <summary>去看提议改的那一篇。</summary>
+    public void Look(Proposal one) => _ = Model.Attempt(() => Model.Open(new Where(one.Place, one.Path)));
 
     public void Insert(Turn.Said said)
     {

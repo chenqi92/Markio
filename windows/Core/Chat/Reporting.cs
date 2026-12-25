@@ -10,7 +10,8 @@ public sealed class Reporting
     {
         var isEnded = last == (now, true) && !now.IsRunning;
         last = (now, now.IsRunning);
-        if (!isEnded || now.Turns is not [.., Turn.Said said]) return null;
+        // 没有发的那一次，为什么已经在别处说了。
+        if (!isEnded || now.IsUnsent || now.Turns is not [.., Turn.Said said]) return null;
         List<string> all = [.. now.IsStopped ? ["停下了"] : Array.Empty<string>(), .. Ending.Notes(said)];
         return all.Count > 0 ? string.Join("，", all) : "说完了";
     }

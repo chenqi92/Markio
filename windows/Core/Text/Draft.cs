@@ -109,10 +109,17 @@ public sealed class Draft
     /// <param name="before">改之前的光标，撤销时放回去。</param>
     public void Edit(TextChange change, IEnumerable<Span>? before = null) => Commit(change.Edits, before is null ? [] : [.. before], change.Carets);
 
+    /// <summary>出界的光标收回来；从别处跳过来、停在一对换行符中间的退到前面去，删的时候才不会剩下半个。</summary>
+    public Carets Sound(Carets carets)
+    {
+        var own = carets.Clamped(Length);
+        return own.All.Any(it => Whole(it.Range) != it.Range) ? new Carets(own.All.Select(it => new Carets.Caret(Whole(Span.At(it.Anchor)).Start, Whole(Span.At(it.Head)).Start)), own.Main) : own;
+    }
+
     /// <summary>源码视图里做一个动作：打字、退格、走动、加光标。<paramref name="carets"/> 跟着变，只挪光标的没有要改的地方。</summary>
     public TextChange Act(CaretAction action, ref Carets carets)
     {
-        var from = carets.Clamped(Length);
+        var from = Sound(carets);
         var before = from.Ranges;
         if (Markdown(action, before) is { } own)
         {

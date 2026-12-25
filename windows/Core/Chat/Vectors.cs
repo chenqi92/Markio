@@ -92,6 +92,15 @@ internal sealed class Vectors(string file) : IDisposable
         return missing;
     });
 
+    /// <summary>有几段还没算过，只数一数。别的模型算的不作数，也不动它。</summary>
+    public int Lacks(string key, IReadOnlyCollection<long> now) => Use(db =>
+    {
+        if (db.Rows("SELECT key FROM about", row => row.Text(0)) is not [var own] || own != key) return now.Count;
+        var missing = now.ToHashSet();
+        missing.ExceptWith(db.Rows("SELECT hash FROM vectors", row => row.Long(0)));
+        return missing.Count;
+    });
+
     /// <summary>一段都还没算成过。</summary>
     public bool IsBlank => Use(db => db.Rows("SELECT 1 FROM vectors WHERE length(data) > 0 LIMIT 1", _ => 0).Count == 0);
 

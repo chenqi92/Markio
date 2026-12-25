@@ -428,6 +428,87 @@ public class EditorTests : DesktopBench
         }
     });
 
+    /// <summary>一个换行是两个字的，删的时候不会剩下半个，也不会多出一行。</summary>
+    [Theory]
+    // 行尾往后删、行首往回删：两行接成一行。
+    [InlineData("第一行⏐\r\n第二行\r\n", "\r", "第一行第二行\r\n")]
+    [InlineData("第一行\r⏐\n第二行\r\n", "\n", "第一行第二行\r\n")]
+    // 空着的一行删掉，别的不动。
+    [InlineData("第一行\r\n⏐\r\n第二行\r\n", "\r", "第一行\r\n第二行\r\n")]
+    // 从行尾选到下一行的行尾、选到行尾为止、从行首选到行尾。
+    [InlineData("第一行\r⏐\n第二行\r\n第三行\r\n", "\n第二行", "第一行\r\n第三行\r\n")]
+    [InlineData("第一行\r⏐\n第二行\r\n第三行\r\n", "\n第二行\r", "第一行\r\n第三行\r\n")]
+    [InlineData("第一⏐行\r\n第二行\r\n", "行\r", "第一\r\n第二行\r\n")]
+    [InlineData("⏐第一行\r\n第二行\r\n", "第一行\r", "\r\n第二行\r\n")]
+    public void 删掉半个换行的_补成整个(string text, string gone, string want)
+    {
+        var (at, bare) = (text.IndexOf('⏐'), text.Replace("⏐", ""));
+        Writing(bare, async open =>
+        {
+            var (editor, paper) = (open.Editor, open.Paper);
+            paper.Choose(at, at + gone.Length);
+            paper.Put("");
+            await Task.Yield();
+            Assert.Equal((want, want), (paper.Text, editor.Draft.Text));
+            Assert.True(await editor.SaveNow());
+            Assert.Equal((want, want), (open.Disk, editor.Draft.Text));
+            // 一步就撤得回来，半路上也没有半个换行。
+            editor.Undo();
+            Assert.Equal((bare, false), (editor.Draft.Text, editor.Draft.CanUndo));
+            editor.RedoStep();
+            Assert.Equal(want, editor.Draft.Text);
+        });
+    }
+
+    [Fact]
+    public void 光标停在一对换行中间的_往回删的是前面那个字() => Writing("第一行 \r\n第二行\r\n\r\n末\r\n", async open =>
+    {
+        var (editor, paper) = (open.Editor, open.Paper);
+        // 按 End 停在 \r 后面。
+        paper.Choose(5);
+        paper.Erase();
+        await Task.Yield();
+        Assert.Equal("第一行\r\n第二行\r\n\r\n末\r\n", editor.Draft.Text);
+        paper.Choose(4);
+        paper.Erase();
+        await Task.Yield();
+        Assert.Equal("第一\r\n第二行\r\n\r\n末\r\n", editor.Draft.Text);
+        // 空着的一行上往回删，上面那个换行整个去掉。
+        paper.Choose(9);
+        paper.Erase();
+        await Task.Yield();
+        Assert.Equal("第一\r\n第二行\r\n末\r\n", editor.Draft.Text);
+        editor.Undo();
+        Assert.Equal("第一\r\n第二行\r\n\r\n末\r\n", editor.Draft.Text);
+        // 行首往回删，接上去；选着字换成别的，也不拆开。
+        paper.Choose(4);
+        paper.Erase();
+        await Task.Yield();
+        Assert.Equal("第一第二行\r\n\r\n末\r\n", editor.Draft.Text);
+        paper.Choose(3, 6);
+        paper.Put("条");
+        await Task.Yield();
+        Assert.Equal("第一第条\r\n\r\n末\r\n", editor.Draft.Text);
+        // 拼着字换掉的，定下来再补。
+        paper.Choose(3, 5);
+        editor.IsComposing = true;
+        paper.Put("t");
+        await Task.Yield();
+        Assert.Equal("第一第t\n\r\n末\r\n", paper.Text);
+        paper.Choose(3, 4);
+        paper.Put("条子");
+        editor.IsComposing = false;
+        await Task.Yield();
+        Assert.Equal(("第一第条子\r\n\r\n末\r\n", paper.Text), (editor.Draft.Text, editor.Draft.Text));
+        await editor.SaveNow();
+        Assert.Equal(editor.Draft.Text, open.Disk);
+        while (editor.Draft.CanUndo)
+        {
+            editor.Undo();
+            Assert.DoesNotMatch("\r(?!\n)|(?<!\r)\n", editor.Draft.Text);
+        }
+    });
+
     [Fact]
     public void 别处来的换行补齐了_撤销还是一次() => Writing("第一行\r\n第二行\r\n", async open =>
     {

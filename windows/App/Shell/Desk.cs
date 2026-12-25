@@ -99,8 +99,8 @@ internal sealed partial class Desk : Grid
     public EditorView.Baton Detach()
     {
         var left = View?.Detach() ?? default;
-        // 藏着的那几页交不过去，正做着的事停下。
-        foreach (var view in views.Where(it => it != View)) view.Detach().Errand?.Stop();
+        // 卡片上的事不归哪一页，由 ChatState 留着，新的一页再接过去。
+        foreach (var view in views.Where(it => it != View)) view.Detach();
         views.Clear();
         model.Moved -= Moved;
         model.Side.Changed -= Settle;
@@ -149,6 +149,8 @@ internal sealed partial class Desk : Grid
 
     private void Moved()
     {
+        // 去看哪一篇、跳到哪一段，盖着正文的面板让开，不然做了什么都看不见。
+        if (!isAbreast) isCovering = false;
         Show();
         model.FollowTab();
         Settle();
@@ -258,7 +260,7 @@ internal sealed partial class Desk : Grid
             var old = views[0];
             views.RemoveAt(0);
             middle.Children.Remove(old.Body);
-            old.Detach().Errand?.Stop();
+            old.Detach();
         }
     }
 
@@ -395,6 +397,7 @@ internal sealed partial class Desk : Grid
         // 从宽变窄，面板先收起来，不盖住正看着的。
         if (was && !isAbreast) isCovering = false;
         var isOut = IsChatOut;
+        Bury(isOut && !isAbreast);
         if (isOut && panel is null)
         {
             panel = new ChatPane(model, hands, chat, () => ShowChat(false));
@@ -424,6 +427,16 @@ internal sealed partial class Desk : Grid
         SetColumn(edge, 1);
         edge.Margin = new Thickness(-Seam.Wide / 2, 0, 0, 0);
         edge.Visibility = isAbreast ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    /// <summary>
+    /// 面板盖满的时候，底下那一篇整个藏起来：读屏、键盘都走不进看不见的正文里。和换标签一样，回来还是原样。
+    /// </summary>
+    private void Bury(bool isBuried)
+    {
+        if ((View?.Body ?? pane?.Body) is not { } body || body.Visibility == (isBuried ? Visibility.Collapsed : Visibility.Visible)) return;
+        body.Visibility = isBuried ? Visibility.Collapsed : Visibility.Visible;
+        if (!isBuried) View?.Settle();
     }
 
     // 快速打开

@@ -41,6 +41,35 @@ public class CodeTests : DesktopBench
 
     private static async Task Until(Func<bool> isDone, string what) => await Handy.Until(() => Task.FromResult(isDone()), what);
 
+    [Theory]
+    [InlineData("a.txt"), InlineData("a.md")]
+    public void 一个换行是两个字的_光标不停在中间_删也不剩半个(string path) => Coding(path, "- 一 \r\n- 二二\r\n\r\n三 b\r\n  c\r\n", bench =>
+    {
+        var (editor, dice) = (bench.Editor, new Random(11));
+        CaretStep[] steps = Enum.GetValues<CaretStep>();
+        for (var turn = 0; turn < 4000; turn++)
+        {
+            var most = editor.Draft.Length;
+            Span Any() => new Span(dice.Next(most + 1), dice.Next(most + 1)) is var one && one.Start <= one.End ? one : new Span(one.End, one.Start);
+            // 点到哪里都行，从别处跳过来的也不管停在哪。
+            if (dice.Next(4) == 0) editor.Hold(new Carets(Enumerable.Range(0, dice.Next(1, 4)).Select(_ => dice.Next(3) == 0 ? Any() : Span.At(dice.Next(most + 1)))));
+            if (dice.Next(12) == 0) editor.Reveal(Any());
+            var step = steps[dice.Next(steps.Length)];
+            editor.Act(dice.Next(9) switch
+            {
+                0 => new CaretAction.Move(step), 1 => new CaretAction.Select(step), 2 => CaretAction.Enter, 3 => new CaretAction.Type("字"), 4 => new CaretAction.Paste("甲\n乙"),
+                5 => dice.Next(2) == 0 ? CaretAction.Tab : CaretAction.BackTab, 6 => dice.Next(2) == 0 ? CaretAction.AddAbove : CaretAction.AddBelow, _ => new CaretAction.Delete(step),
+            });
+            // 换行全删光了的，新写的照平常的来，不看这一种。
+            while (!editor.Draft.Text.Contains("\r\n") && editor.Draft.CanUndo) editor.Undo();
+            Assert.DoesNotMatch("\r(?!\n)|(?<!\r)\n", editor.Draft.Text);
+            foreach (var caret in editor.Carets.All) foreach (var at in (int[])[caret.Anchor, caret.Head]) Assert.False(at > 0 && at < editor.Draft.Length && editor.Draft.Text[at - 1] == '\r' && editor.Draft.Text[at] == '\n', $"第 {turn} 下，光标停在一对换行中间");
+            if (editor.Draft.Length < 12) editor.Undo();
+            if (editor.Draft.Length > 300) editor.Hold(new Carets([new Span(0, 200)]));
+        }
+        return Task.CompletedTask;
+    });
+
     [Fact]
     public void 几个光标写完存进文件_撤销一次回去() => Coding("配置.ini", "a=1\nb=2\n", async bench =>
     {

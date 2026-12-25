@@ -185,43 +185,33 @@ public partial class ChatTests
     }, ("长.md", Long));
 
     [Fact]
-    public void 重来翻满十六轮_还没出字也能接着说_说不出来才放回旧的() => With(async it =>
+    public void 重来翻满十六轮_旧的那句留着_新的接在后面接着说() => With(async it =>
     {
         it.Chat.Now.Reads = true;
         it.Fake.Next.Enqueue(FakeModel.Says("旧的"));
         await it.Chat.Send("翻");
-        var old = it.Last;
-        await Turned();
-        var kept = new Chats(Path.Combine(it.Home, "chats"));
+        var old = it.Chat.Now.Turns.ToList();
+        it.Fake.Answer = _ => FakeModel.Uses(("read_note", """{"path":"茶.md"}"""));
+        await it.Chat.Again(it.Last);
+        Assert.Equal((EndKind.Long, "翻了 16 次，先停在这里", Conversation.MostRounds), (it.Last.End, it.Last.Why, it.Last.Steps.Count()));
+        Assert.Equal(Ending.Next.GoOn, Ending.Of(it.Last.End, it.Last.Why, it.Last.CanGoOn).Next);
+        Assert.Equal((4, old[0], old[1]), (it.Chat.Now.Turns.Count, it.Chat.Now.Turns[0], it.Chat.Now.Turns[1]));
+        Assert.Equal(4, it.Chat.Now.Turns.Select(turn => turn.Id).Distinct().Count());
+        Assert.Equal(it.Chat.Now.Turns, it.Chat.Now.Turns.OrderBy(turn => turn.At));
         await it.Chat.Now.Save();
-        Assert.True(((Turn.Said)kept.Open(it.Chat.Now.Id)!.Turns[^1]).CanGoOn);
+        var kept = new Chats(Path.Combine(it.Home, "chats")).Open(it.Chat.Now.Id)!;
+        Assert.True(((Turn.Said)kept.Turns[^1]).CanGoOn);
+        Assert.Equal("旧的", ((Turn.Said)kept.Turns[1]).Text);
+
         it.Fake.Answer = _ => FakeModel.Says("看完了");
         await it.Chat.GoOn();
         Assert.Equal(Conversation.MostRounds, Roles(it).Count(one => one == "tool"));
-        Assert.Equal(("看完了", EndKind.Done, 2), (it.Last.Text, it.Last.End, it.Chat.Now.Turns.Count));
-
-        // 接着说也没说出来的，才回到旧的那句；中间又重来过一次也一样。
-        old = it.Last;
-        await Turned();
+        Assert.Equal(("看完了", EndKind.Done, 4), (it.Last.Text, it.Last.End, it.Chat.Now.Turns.Count));
+        // 有字可放回去的，重来没成还是放回最近那句。
+        var last = it.Last;
+        it.Fake.Next.Enqueue(FakeModel.Json(401, "{}"));
         await it.Chat.Again(it.Last);
-        Assert.Equal(EndKind.Long, it.Last.End);
-        it.Fake.Next.Enqueue(FakeModel.Json(401, "{}"));
-        await it.Chat.GoOn();
-        Assert.Equal((old.Id, "看完了", EndKind.Failed), (it.Last.Id, it.Last.Text, it.Last.End));
-
-        // 又问了别的，旧的就不会再跑回来。
-        await Turned();
-        it.Fake.Next.Enqueue(FakeModel.Json(401, "{}"));
-        await it.Chat.Send("别的");
-        Assert.Equal((4, "", EndKind.Failed), (it.Chat.Now.Turns.Count, it.Last.Text, it.Last.End));
-
-        async Task Turned()
-        {
-            it.Fake.Answer = _ => FakeModel.Uses(("read_note", """{"path":"茶.md"}"""));
-            await it.Chat.Again(it.Last);
-            Assert.Equal((EndKind.Long, "翻了 16 次，先停在这里", Conversation.MostRounds), (it.Last.End, it.Last.Why, it.Last.Steps.Count()));
-            Assert.Equal(Ending.Next.GoOn, Ending.Of(it.Last.End, it.Last.Why, it.Last.CanGoOn).Next);
-        }
+        Assert.Equal((last.Id, "看完了", EndKind.Failed, 4), (it.Last.Id, it.Last.Text, it.Last.End, it.Chat.Now.Turns.Count));
     }, ("茶.md", Tea));
 
     [Fact]

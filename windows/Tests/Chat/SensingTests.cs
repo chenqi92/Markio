@@ -54,6 +54,8 @@ public class SensingTests : LibraryBench
         var fake = Own(new FakeModel { Answer = Made });
         var assistant = new Assistant(desk.Home.File("库"), new Secrets(), new Keeping(), Own(new Web()), (_, _) => Task.CompletedTask);
         assistant.SetBase(Shared.Provider("custom")!, fake.Base);
+        // 算意思的和聊天的是同一家。
+        assistant.Use(new Pick("custom", "m", ""));
         await work(new Room(desk, fake, assistant, desk.Home.File("库")));
         await assistant.Leave();
     });
@@ -193,8 +195,134 @@ public class SensingTests : LibraryBench
         await it.Sensing.Ask(it.Desk.Library, "解渴", 12, null, default);
         Assert.Equal((before, false), (it.Sent.Count, it.Sensing.IsOn));
         // 算好的留着，再打开不用从头来。
+        it.Assistant.Use(new Pick("custom", "m", ""));
         await it.On();
         Assert.Equal(["茶 › 水温\n龙井八十五度。"], it.Sent.Skip(before).SelectMany(one => one).Select(one => one.Trim()));
+    }, ("茶.md", Tea));
+
+    [Fact]
+    public void 聊天换成别的一家_原来那一家不再收到一个字() => With(async it =>
+    {
+        it.Sensing.Calm = TimeSpan.FromMilliseconds(80);
+        it.Sensing.Begin(it.Desk.Library);
+        await it.On();
+        // 同一家换个模型，照旧。
+        it.Assistant.Use(new Pick("custom", "另一个", ""));
+        Assert.True(it.Sensing.IsOn);
+        it.Assistant.SetBase(Shared.Provider("ollama")!, "http://127.0.0.1:1/v1");
+        it.Assistant.Use(new Pick("ollama", "m", ""));
+        Assert.Equal((false, null), (it.Sensing.IsOn, it.Assistant.Setup.SensesAt));
+        var before = it.Sent.Count;
+        await it.Desk.Edit("茶.md", Tea.Replace("八十度", "八十五度"));
+        await Task.Delay(300);
+        await it.Sensing.Restart();
+        await it.Sensing.Ask(it.Desk.Library, "解渴", 12, null, default);
+        Assert.Equal(before, it.Sent.Count);
+        // 换回来也还是关着，要人再开。
+        it.Assistant.Use(new Pick("custom", "m", ""));
+        Assert.False(it.Sensing.IsOn);
+    }, ("茶.md", Tea));
+
+    /// <summary>同一份设置，另开一次应用。</summary>
+    private async Task Again(Room it, Talking setup, Func<Assistant, Keeping, Task> work)
+    {
+        var memory = new Keeping { Talking = setup };
+        var assistant = new Assistant(it.Home, new Secrets(), memory, Own(new Web()), (_, _) => Task.CompletedTask);
+        await work(assistant, memory);
+        await assistant.Leave();
+    }
+
+    [Fact]
+    public void 从前就换过一家的_一读回来就停_写回去() => With(async it =>
+    {
+        it.Sensing.Begin(it.Desk.Library);
+        await it.On();
+        await it.Desk.Edit("茶.md", Tea.Replace("八十度", "八十五度"));
+        var (before, old) = (it.Sent.Count, it.Assistant.Setup);
+        await it.Assistant.Leave();
+        foreach (var now in (Pick?[])[new Pick("ollama", "m", ""), null])
+        {
+            await Again(it, old with { Now = now }, async (assistant, memory) =>
+            {
+                Assert.Equal((false, null, null), (assistant.Sensing.IsOn, memory.Talking.Senses, memory.Talking.SensesAt));
+                assistant.Sensing.Begin(it.Desk.Library);
+                await assistant.Sensing.Restart();
+                await Task.Delay(100);
+                Assert.Equal(before, it.Sent.Count);
+            });
+        }
+        // 没换过的，接着算没算完的。
+        await Again(it, old, async (assistant, _) =>
+        {
+            assistant.Sensing.Begin(it.Desk.Library);
+            await Handy.Until(() => Task.FromResult(it.Sent.Count > before && !assistant.Sensing.IsRunning), "接着算");
+        });
+    }, ("茶.md", Tea));
+
+    [Fact]
+    public void 人按了停的_重开也不自己接着传() => With(async it =>
+    {
+        it.Sensing.Begin(it.Desk.Library);
+        await it.On();
+        await it.Desk.Edit("茶.md", Tea.Replace("八十度", "八十五度"));
+        it.Sensing.Pause();
+        var (before, old) = (it.Sent.Count, it.Assistant.Setup);
+        await it.Assistant.Leave();
+        await Again(it, old, async (assistant, memory) =>
+        {
+            assistant.Sensing.Begin(it.Desk.Library);
+            await Task.Delay(200);
+            Assert.Equal((before, true), (it.Sent.Count, assistant.Sensing.IsPaused));
+            // 停在哪里还说得出，数的时候什么都不发。
+            await Handy.Until(() => Task.FromResult(assistant.Sensing.Progress == (1, 2)), "数出来停在哪里");
+            await assistant.Sensing.Restart();
+            Assert.Equal((before + 1, false, (2, 2)), (it.Sent.Count, assistant.Sensing.IsPaused, assistant.Sensing.Progress));
+            old = memory.Talking;
+        });
+        // 接着算过的，下次照样自己接着。
+        await it.Desk.Edit("茶.md", Tea.Replace("八十度", "九十度"));
+        await Again(it, old, async (assistant, _) =>
+        {
+            assistant.Sensing.Begin(it.Desk.Library);
+            await Handy.Until(() => Task.FromResult(it.Sent.Count == before + 2), "自己接着算");
+        });
+    }, ("茶.md", Tea));
+
+    [Fact]
+    public void 断过一次网_网好了自己接上_密钥不对的等人来() => With(async it =>
+    {
+        it.Sensing.Begin(it.Desk.Library);
+        await it.On();
+        await it.Desk.Edit("茶.md", Tea.Replace("八十度", "八十五度"));
+        foreach (var (status, isPassing) in new[] { (503, true), (500, true), (429, true), (401, false), (402, false) })
+        {
+            it.Fake.Answer = _ => FakeModel.Json(status, "{}");
+            await it.Sensing.Restart();
+            Assert.NotNull(it.Sensing.Fault);
+            var before = it.Sent.Count;
+            it.Sensing.Resume();
+            await Handy.Until(() => Task.FromResult(!it.Sensing.IsRunning), "停下来");
+            Assert.Equal(isPassing, it.Sent.Count > before);
+        }
+        // 连不上的也一样；接上以后不用再接。
+        var port = it.Fake.Base;
+        it.Assistant.SetBase(Shared.Provider("custom")!, "http://127.0.0.1:1/v1");
+        it.Assistant.Setup = it.Assistant.Setup with { SensesAt = "http://127.0.0.1:1" };
+        await it.Sensing.Restart();
+        Assert.Contains("连不上", it.Sensing.Fault);
+        it.Assistant.SetBase(Shared.Provider("custom")!, port);
+        it.Assistant.Setup = it.Assistant.Setup with { SensesAt = port.Replace("/v1", "") };
+        it.Fake.Answer = Made;
+        it.Sensing.Resume();
+        await Handy.Until(() => Task.FromResult(!it.Sensing.IsRunning), "算完");
+        Assert.Null(it.Sensing.Fault);
+        var last = it.Sent.Count;
+        it.Sensing.Resume();
+        Assert.False(it.Sensing.IsRunning);
+        // 人按了停的，网好了也不动。
+        it.Sensing.Pause();
+        it.Sensing.Resume();
+        Assert.Equal((last, false), (it.Sent.Count, it.Sensing.IsRunning));
     }, ("茶.md", Tea));
 
     [Fact]

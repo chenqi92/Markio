@@ -10,7 +10,8 @@ namespace Markio.Chat;
 /// <param name="reads">只给读的。给别的软件用的时候是真。</param>
 /// <param name="scope">只许在这几篇、这个文件夹里翻。空的是全部。</param>
 /// <param name="seek">怎么找。不说就照字面的，什么都不往外发。</param>
-public sealed class Butler(ILibrary library, int room, bool reads = false, Scope? scope = null, Seeking? seek = null)
+/// <param name="home">新建的先放进这个来源。不说就照 <paramref name="scope"/>。</param>
+public sealed class Butler(ILibrary library, int room, bool reads = false, Scope? scope = null, Seeking? seek = null, PlaceId? home = null)
 {
     /// <summary>一次读这么多，长的分几次。</summary>
     private const int MostRead = 8_000;
@@ -79,7 +80,7 @@ public sealed class Butler(ILibrary library, int room, bool reads = false, Scope
         "search_notes" => Search(Need(input, "query"), May(input, "folder"), May(input, "tag"), cancel),
         "read_note" => Read(Need(input, "path"), Number(input, "from") ?? 1),
         "list_notes" => List(May(input, "folder")),
-        "list_tags" => Tags(),
+        "list_tags" => Tags(cancel),
         "list_tasks" => Tasks(May(input, "folder"), cancel),
         "edit_note" => Edit(Need(input, "path"), Need(input, "old"), May(input, "new") ?? ""),
         "append_note" => Append(Need(input, "path"), Need(input, "text")),
@@ -214,7 +215,22 @@ public sealed class Butler(ILibrary library, int room, bool reads = false, Scope
 
     private static Cleaned Listed(List<string> all, string unit) => Cleaned.Of(all.Count == 0 ? "什么都没有。" : string.Join('\n', all.Take(MostListed)) + (all.Count > MostListed ? $"\n还有 {all.Count - MostListed} {unit}没列。" : ""));
 
-    private async Task<(Cleaned, string)> Tags() => (Listed([.. (await library.Tags().ConfigureAwait(false)).Select(tag => $"{tag.Name} {tag.Count}")], "个"), "看有哪些标签");
+    /// <summary>说好了只在一处翻的，外面有哪些标签、各有几篇也不说。</summary>
+    private async Task<(Cleaned, string)> Tags(CancellationToken cancel)
+    {
+        var tags = await library.Tags().ConfigureAwait(false);
+        if (scope is not null)
+        {
+            var (ids, own) = ((await Cards().ConfigureAwait(false)).Select(card => card.Id).ToHashSet(), new List<TagCount>());
+            foreach (var tag in tags)
+            {
+                cancel.ThrowIfCancellationRequested();
+                if ((await library.Docs(tag.Name).ConfigureAwait(false)).Count(card => ids.Contains(card.Id)) is > 0 and var count) own.Add(tag with { Count = count });
+            }
+            tags = [.. own.OrderByDescending(tag => tag.Count)];
+        }
+        return (Listed([.. tags.Select(tag => $"{tag.Name} {tag.Count}")], "个"), "看有哪些标签");
+    }
 
     private async Task<(Cleaned, string)> Tasks(string? folder, CancellationToken cancel)
     {
@@ -284,8 +300,8 @@ public sealed class Butler(ILibrary library, int room, bool reads = false, Scope
         // 前面写着来源名字的，就放在那里。
         var own = goal.Contains('/') ? places.FirstOrDefault(place => Paths.Same(place.Name, goal[..goal.IndexOf('/')])) : null;
         if (own is not null) goal = goal[(goal.IndexOf('/') + 1)..];
-        var home = scope switch { Scope.InPlace it => it.Place, Scope.InFolder it => it.Place, _ => (PlaceId?)null };
-        var place = own ?? places.FirstOrDefault(it => it.Id == home) ?? places[0];
+        var near = home ?? scope switch { Scope.InPlace it => it.Place, Scope.InFolder it => it.Place, _ => null };
+        var place = own ?? places.FirstOrDefault(it => it.Id == near) ?? places[0];
         if (!Paths.IsDoc(goal)) goal += ".md";
         if (!Paths.IsSound(goal)) throw new Wrong($"{goal} 不能当名字");
         var cards = await library.Docs().ConfigureAwait(false);

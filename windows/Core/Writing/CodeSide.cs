@@ -151,7 +151,7 @@ public sealed partial class Editor
         IsCoding = Mode != ViewMode.Page;
         if (last is null) return;
         var most = Draft.Length;
-        Carets = new Carets(last.Select.Select(it => new Span(Math.Clamp(it.Start, 0, most), Math.Clamp(it.End, 0, most))));
+        Carets = Draft.Sound(new Carets(last.Select.Select(it => new Span(Math.Clamp(it.Start, 0, most), Math.Clamp(it.End, 0, most)))));
         top = Math.Clamp(last.Top, 0, most);
         left = (Carets.Ranges[Carets.Main], top);
         shut.UnionWith(last.Folded.Where(place => place >= 0 && place < most));
@@ -162,7 +162,7 @@ public sealed partial class Editor
     /// <summary>鼠标点的、拖的，光标到了哪里。</summary>
     public void Hold(Carets now)
     {
-        (Carets, IsCoding) = (now.Clamped(Draft.Length), true);
+        (Carets, IsCoding) = (Draft.Sound(now), true);
         code?.Hold(Carets);
         Settle();
     }

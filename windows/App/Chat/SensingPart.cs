@@ -5,7 +5,6 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Controls.Primitives;
 
 namespace Markio.Ui.Chat;
 
@@ -23,7 +22,10 @@ internal sealed partial class SensingPart : StackPanel
     /// <summary>没关成、没开成，开关要弹回去。</summary>
     private readonly Action look;
 
-    private Provider provider;
+    /// <summary>正用着的那一家，它会算这个才有。算意思的和聊天的是同一家，这里不另挑。</summary>
+    private Provider? Home => assistant.Now is { } now && Shared.Provider(now.Provider) is { Wire: Wire.Completions } one ? one : null;
+
+    private Provider? home;
 
     /// <summary>点了开，模型还没挑好。</summary>
     private bool isChoosing;
@@ -35,7 +37,6 @@ internal sealed partial class SensingPart : StackPanel
     public SensingPart(AppModel model, Assistant assistant)
     {
         (this.model, this.assistant, sensing) = (model, assistant, assistant.Sensing);
-        provider = All.FirstOrDefault(one => one.Id == assistant.Setup.Senses?.Provider) ?? All.FirstOrDefault(one => one.Id == assistant.Now?.Provider) ?? All.First(one => one.Local);
         Children.Add(SettingsDialog.Picks("意思相近的也找", [(false, "关"), (true, "开")], () => sensing.IsOn || isChoosing, isOn => _ = model.Attempt(() => Turn(isOn)), out look));
         Children.Add(choice);
         act = Press.Of("停", Act);
@@ -44,25 +45,25 @@ internal sealed partial class SensingPart : StackPanel
         Loaded += (_, _) =>
         {
             sensing.Changed += Follow;
-            Choice();
-            State();
+            assistant.Changed += Follow;
+            Follow();
         };
-        Unloaded += (_, _) => sensing.Changed -= Follow;
+        Unloaded += (_, _) =>
+        {
+            sensing.Changed -= Follow;
+            assistant.Changed -= Follow;
+        };
     }
 
-    /// <summary>上面选了“不用模型”，这里也跟着关。</summary>
+    /// <summary>上面换了一家、选了“不用模型”，这里也跟着关。</summary>
     private void Follow()
     {
-        if (wasOn != sensing.IsOn)
-        {
-            look();
-            Choice();
-        }
+        if (home != Home) (home, isChoosing) = (Home, false);
+        Visibility = home is null ? Visibility.Collapsed : Visibility.Visible;
+        if (wasOn != sensing.IsOn) look();
+        Choice();
         State();
     }
-
-    /// <summary>另一种说法的那一家没有这一样。</summary>
-    private static IEnumerable<Provider> All => Shared.Providers.Where(one => one.Wire == Wire.Completions);
 
     private async Task Turn(bool isOn)
     {
@@ -82,19 +83,13 @@ internal sealed partial class SensingPart : StackPanel
         State();
     }
 
-    private void Choice() => choice.Show((sensing.IsOn || isChoosing, provider, assistant.Setup.Senses), () =>
+    private void Choice() => choice.Show((sensing.IsOn || isChoosing, home, assistant.Setup.Senses), () =>
     {
-        if (!sensing.IsOn && !isChoosing) return null;
-        var home = ModelsPart.Opens(provider.Name, "用哪一家算", true);
-        home.Click += (_, _) => Menus.Of([.. All.Select(one => Menus.Toggle(one.Name, one == provider, () =>
-        {
-            provider = one;
-            Choice();
-        }))]).ShowAt(home, new FlyoutShowOptions { Placement = FlyoutPlacementMode.BottomEdgeAlignedLeft });
-        var now = assistant.Setup.Senses is { } pick && pick.Provider == provider.Id ? pick : null;
+        if (!sensing.IsOn && !isChoosing || home is not { } provider) return null;
+        var now = assistant.Setup.Senses;
         drop = ModelsPart.Opens(now is null ? "挑一个" : now.Name.Length > 0 ? now.Name : now.Id, "算意思的模型", now is not null);
         drop.Click += (at, args) => NameList.Show((Flat)at, now?.Id, _ => assistant.Senses(provider), one => _ = model.Attempt(() => Start(new Pick(provider.Id, one.Id, one.Name, one.Context))));
-        return ModelsPart.Row("", Make.Line("2*,3*", 8, home, drop));
+        return ModelsPart.Row("", drop);
     });
 
     private async Task Start(Pick pick)
@@ -118,7 +113,7 @@ internal sealed partial class SensingPart : StackPanel
         var (done, total) = sensing.Progress;
         // 有几段对面没肯算的，不能说都算好了。
         var isDone = !sensing.IsRunning && sensing.Fault is null && !sensing.IsPaused && done >= total;
-        said.Text = sensing.Fault ?? (isDone ? $"{total:N0} 段都算好了" : total == 0 ? "正在看有哪些段落" : $"{(sensing.IsPaused ? "停在" : "算了")} {done:N0} / {total:N0} 段");
+        said.Text = sensing.Fault ?? (isDone ? $"{total:N0} 段都算好了" : total == 0 ? sensing.IsPaused ? "停下了" : "正在看有哪些段落" : $"{(sensing.IsPaused ? "停在" : "算了")} {done:N0} / {total:N0} 段");
         said.Foreground = Worn.Brush(sensing.Fault is not null ? Use.Bad : isDone ? Use.Ok : Use.Ink2);
         // 数字一直在变，不一声声念；停在半路才念。
         AutomationProperties.SetLiveSetting(said, sensing.Fault is null ? AutomationLiveSetting.Off : AutomationLiveSetting.Polite);

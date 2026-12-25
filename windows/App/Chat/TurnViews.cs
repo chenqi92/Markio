@@ -26,7 +26,7 @@ internal sealed partial class AskedView : StackPanel
         var words = Make.Words(text, Voice.Ui, 14.5 * zoom, use: Use.WashInk, leading: 1.55, lines: 0);
         (words.IsTextSelectionEnabled, words.TextTrimming, words.SelectionHighlightColor) = (true, TextTrimming.None, Worn.Brush(Use.Sel));
         Children.Add(new Border { Child = words, Background = Worn.Brush(Use.Wash), CornerRadius = new CornerRadius(Math.Min(Worn.Skin.RadiusLarge, 12)), Padding = new Thickness(12, 7, 12, 8), Margin = new Thickness(28, 0, 0, 0), HorizontalAlignment = HorizontalAlignment.Right });
-        List<string> about = [.. asked.With.Count > 0 ? [string.Join("、", asked.With.Select(one => one.Name))] : Array.Empty<string>(), .. Ending.Notes(asked.Hidden, asked.Left)];
+        List<string> about = [.. asked.With is { Count: > 0 } with ? [string.Join("、", with.Select(one => one.Name))] : Array.Empty<string>(), .. Ending.Notes(asked.Hidden, asked.Left)];
         if (about.Count == 0) return;
         Children.Add(Make.Words(string.Join("　", about), Voice.Ui, 12.5, use: Use.Ink2, leading: 1.4, lines: 3).With(it => (it.TextAlignment, it.HorizontalAlignment, it.Margin) = (TextAlignment.Right, HorizontalAlignment.Right, new Thickness(28, 0, 2, 0))));
     }
@@ -247,7 +247,7 @@ internal sealed partial class SaidView : StackPanel
             return;
         }
         var canUndo = chat.CanUndo(Said);
-        changes.Show(((Values<Guid>)[.. all.Select(one => one.Id)], (Values<Guid>)[.. all.Select(one => one.Id).Where(chat.Now.IsTaken)], (Values<(Guid, bool)>)[.. Said.Settled.Select(one => (one.Key, one.Value)).OrderBy(one => one.Key)], isRunning, canUndo), () =>
+        changes.Show(((Values<Guid>)[.. all.Select(one => one.Id)], (Values<Guid>)[.. Said.Writing], (Values<Guid>)[.. all.Select(one => one.Id).Where(chat.Now.IsTaken)], (Values<(Guid, bool)>)[.. Said.Settled.Select(one => (one.Key, one.Value)).OrderBy(one => one.Key)], isRunning, canUndo), () =>
         {
             var waiting = Said.Waiting.Where(one => !chat.Now.IsTaken(one.Id)).ToList();
             var column = Make.Column(8, [.. all.Select(One)]);
@@ -281,7 +281,10 @@ internal sealed partial class SaidView : StackPanel
             : Said.Settled.TryGetValue(one.Id, out var isDone) ? Make.Row(4, isDone ? Make.Icon(Glyph.Check, 16, Use.Ok) : null, Make.Words(isDone ? "改好了" : "没改", Voice.Ui, 12.5, use: Use.Ink2)) : null;
         var words = new Border { MinHeight = 20 };
         _ = Fill();
-        var row = state is not null || isRunning ? null : Make.Row(8, Press.Of(yes, () => Settle([one], isDone: true)), Press.Of("不要", () => Settle([one], isDone: false)));
+        FrameworkElement? row = state is not null || isRunning ? null
+            // 写到一半应用没了的，说不准写进去没有，让人自己看，不能再点一遍。
+            : Said.Writing.Contains(one.Id) ? Make.Line("Auto,*", 10, Press.Of("打开", () => pane.Look(one)), Make.Words("上次写到一半，先看看那一篇", Voice.Ui, 13, use: Use.Bad, leading: 1.4, lines: 3))
+            : Make.Row(8, Press.Of(yes, () => Settle([one], isDone: true)), Press.Of("不要", () => Settle([one], isDone: false)));
         return new Border
         {
             Child = Make.Column(7, Make.Line("*,Auto", 8, name, state), Rows.Scroll(words).With(it => it.MaxHeight = 260), row), Background = Worn.Brush(Use.Raised), BorderBrush = Worn.Brush(Use.Line), BorderThickness = new Thickness(1),
@@ -326,7 +329,7 @@ internal sealed partial class SaidView : StackPanel
             if (digits is not null) ToolTipService.SetToolTip(digits, $"进 {Said.In:N0}，出 {Said.Out:N0}");
             var row = Make.Line("Auto,Auto,Auto,Auto,*,Auto", 1,
                 Small(hasWords, Glyph.Copy, "拷贝", () => pane.Copy(chat.Now.Plain(Said).Trim())), Small(hasWords, Glyph.PutDown, "放到光标处", () => pane.Insert(Said)),
-                Small(hasWords, Glyph.Doc, "存成新的一篇", () => _ = chat.Keep(Said)), Small(true, Glyph.Sync, "重来", () => _ = pane.Model.Attempt(() => chat.Again(Said))), null, digits);
+                Small(hasWords, Glyph.Doc, "存成新的一篇", () => pane.Keep(Said)), Small(true, Glyph.Sync, "重来", () => _ = pane.Model.Attempt(() => chat.Again(Said))), null, digits);
             row.Margin = new Thickness(Side - 8, 0, Side, 0);
             return row;
         });

@@ -161,7 +161,6 @@ internal sealed partial class AskBox : Grid
         var here = model.Doc is { } id && model.Known(id) is { } card ? card : null;
         var isHere = chat.With.Any(one => one.Kind == CarryKind.Here);
         var chosen = chat.Chosen;
-        var tabs = model.Tabs.List.Count;
         MenuFlyoutItemBase Pick(string name, Glyph glyph, CarryKind kind, string title) => Menus.Item(name, glyph, () => _ = model.Attempt(async () =>
         {
             foreach (var one in await CarryDialog.Show(XamlRoot, chat, kind, title)) chat.Add(one);
@@ -169,7 +168,7 @@ internal sealed partial class AskBox : Grid
         return Menus.Of(
             here is null || isHere ? null : Menus.Item("这一篇", Glyph.Doc, () => chat.Add(new Carry(CarryKind.Here, here.Name))),
             chosen is null ? null : Menus.Item(chosen.Name, Glyph.Marker, () => chat.Add(chosen)),
-            tabs < 2 ? null : Menus.Item($"开着的 {tabs} 篇", Glyph.Window, () => chat.Add(new Carry(CarryKind.Tabs, $"开着的 {tabs} 篇"))),
+            chat.Several is not { } several ? null : Menus.Item(several.Name, Glyph.Window, () => chat.Add(several)),
             Pick("加几篇…", Glyph.Add, CarryKind.Doc, "带上哪几篇"), Menus.Split(),
             Pick("一个文件夹…", Glyph.Folder, CarryKind.Folder, "带上哪个文件夹"),
             model.Tags.Count == 0 ? null : Pick("一个标签…", Glyph.Tag, CarryKind.Tag, "带上哪个标签"),

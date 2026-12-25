@@ -74,6 +74,7 @@ public sealed partial class AppModel
     /// <summary>这个窗口关了：标签都关上，不再听资料库的动静。资料库还开着。</summary>
     public async Task Part()
     {
+        if (chat is not null) await Within(Patience, chat.Settled());
         await CloseTabs([.. Tabs.List.Select(tab => tab.Id)], isSure: true);
         await Finished();
         chat?.Leave();
@@ -183,6 +184,16 @@ public sealed partial class AppModel
         leaving = null;
     }
 
+    /// <summary>
+    /// 两份合不上的，留下一份。手上的字先存好；没留下的那一份，标签、卡片一起收掉。
+    /// </summary>
+    public void Choose(DocCard copy, bool keepsCopy) => Run(async () =>
+    {
+        await SaveAll(Patience);
+        await Library.Settle(copy.Id, keepsCopy);
+        await CloseTabs([copy.Id], isForgetting: true);
+    });
+
     // 要走了
 
     /// <summary>对面卡住了，最多等这么久。</summary>
@@ -248,6 +259,8 @@ public sealed partial class AppModel
     {
         var (start, limit) = (Environment.TickCount64, most ?? Patience);
         await Within(limit, Note());
+        // 正往笔记里写的先记下写成了哪几处，对话才存。
+        if (chat is not null) await Within(limit, chat.Settled());
         if (Assistant is not null) await Within(limit, Assistant.Leave());
         await Leave(limit);
         var rest = limit - TimeSpan.FromMilliseconds(Environment.TickCount64 - start);

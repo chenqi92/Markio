@@ -65,6 +65,8 @@ internal sealed partial class Docs(Sites sites, Keeper keeper)
             return records.Note(folder.Add(data, goal), data, place, null, folder).Id;
         }) ?? throw Sites.Gone();
         binned.Remove(id);
+        // 同名的从前有过、删掉了，编号还是那一个：还开着它的要跟上新的，不能接着旧字写。
+        sites.Hub.Tell(new LibraryEvent.Incoming(id));
         Wrote(place);
         return Card(id);
     }

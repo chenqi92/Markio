@@ -86,6 +86,13 @@ internal sealed partial class ErrandCard : Grid
         else rest.Loaded += (_, _) => rest.Focus(FocusState.Programmatic);
     }
 
+    /// <summary>收起来，不要了。</summary>
+    public void Close() => close();
+
+    /// <summary>写好了还没用上的，关掉就没了，先问一句。没有这样的直接是真。</summary>
+    public static async Task<bool> CanLose(XamlRoot root, IReadOnlyList<Errand> all) => all.Count == 0 || await Menus.Ask(root,
+        all.Count == 1 ? $"“{all[0].Editor.Card.Name}”里写好的“{all[0].Job.Name}”还没用上" : $"有 {all.Count} 份写好的还没用上", "关掉就没了。", "关掉");
+
     /// <summary>撤走。换样子的时候事情还接着做，<see cref="Errand"/> 由新的一张接过去。</summary>
     public void Leave()
     {
@@ -125,7 +132,7 @@ internal sealed partial class ErrandCard : Grid
 
     private void Look()
     {
-        if (errand.IsMoot)
+        if (errand.IsMoot || errand.IsDropped)
         {
             close();
             return;
@@ -209,7 +216,7 @@ internal sealed partial class ErrandCard : Grid
         var isBare = !one.IsRunning && one.End is null;
         var (canReplace, canPut, isLost, text) = one.IsRunning || isBare ? default : (one.CanReplace, one.CanPut, one.IsLost, one.Text.Trim().Length > 0);
         var (words, next) = one.End is { } end ? Ending.Of(end, one.Why, one.CanGoOn) : default;
-        var isSame = one.IsSame;
+        var (isSame, missed) = (one.IsSame, one.IsRunning ? null : one.Missed);
         // 停在半路的，看得出为什么不能换。
         words ??= text && one.End is not EndKind.Done ? "停下了，没说完" : null;
         List<string> notes = [.. Ending.Notes(one.IsRunning || isBare ? 0 : one.Hidden, one.IsRunning || isBare ? 0 : one.Left, one.IsLeftAhead)];
@@ -219,14 +226,17 @@ internal sealed partial class ErrandCard : Grid
         else if (one.Left > 0 && canPut && one.Job.Put == TaskPut.Replace) notes[^1] += "，只能拷贝或放在后面";
         else if (text && one.Editor.IsLocked) notes.Add("这一篇只看不改，只能拷贝");
         if (words is not null) notes.Insert(0, words);
+        if (missed is { } miss) notes.Insert(0, $"没重来成：{miss.Why}");
         heard = string.Join("，", notes);
-        told.Show(((Values<string>)[.. notes], words is null), () =>
+        // 自己按停的、没让发的，不算出错。
+        var isBad = missed is not null ? missed is { End: not EndKind.Stopped } : words is not null && next != Ending.Next.GoOn && one.End != EndKind.Stopped;
+        told.Show(((Values<string>)[.. notes], isBad), () =>
         {
             if (notes.Count == 0) return null;
-            var line = Make.Words(string.Join('\n', notes), Voice.Ui, 13, use: words is null || next == Ending.Next.GoOn || one.End == EndKind.Stopped ? Use.Ink2 : Use.Bad, leading: 1.45, lines: 6);
+            var line = Make.Words(string.Join('\n', notes), Voice.Ui, 13, use: isBad ? Use.Bad : Use.Ink2, leading: 1.45, lines: 6);
             return new Border { Child = line, Padding = new Thickness(PageMargin, 2, PageMargin, 6) };
         });
-        foot.Show((one.IsRunning, isBare, canReplace, canPut, text, next, isSame), () =>
+        foot.Show((one.IsRunning, isBare, canReplace, canPut, text, next, isSame, one.CanGoBack), () =>
         {
             if (one.IsRunning || isBare) return null;
             var row = new Flow { Gap = 8, Margin = new Thickness(PageMargin - 4, 2, PageMargin - 4, 12) };
@@ -238,6 +248,11 @@ internal sealed partial class ErrandCard : Grid
             Put(canPut && !isSame, "放在后面", () => Did(one.PutAfter()), one.Job.Put == TaskPut.After);
             Put(next == Ending.Next.GoOn, "接着说", () => Again(one.GoOn));
             Put(true, next == Ending.Next.Again ? "再试" : "重来", () => Again(() => one.Start(this.words?.Text.Trim() is { Length: > 0 } now ? now : null)));
+            Put(one.CanGoBack, "用原来那份", () =>
+            {
+                Rest();
+                one.GoBack();
+            });
             Put(text, "拷贝", () => copy(one.Text));
             Put(true, "不要", close);
             return row;

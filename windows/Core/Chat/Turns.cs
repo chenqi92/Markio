@@ -33,6 +33,12 @@ public sealed record Carry(CarryKind Kind, string Name, PlaceId? Place = null, s
     /// <summary>那一份当时就没给全，少了多少字。</summary>
     public int Left { get; init; }
 
+    /// <summary>“开着的几篇”当时是哪几篇，发的时候才定。空的是没有记下来：上一版存的只有一个名字。</summary>
+    public IReadOnlyList<Carry>? Among { get; init; }
+
+    /// <summary>说的是哪一篇、哪几个字没有记下来，没法再备一遍。</summary>
+    [JsonIgnore] public bool IsUntold => Kind switch { CarryKind.Tabs => Among is null, CarryKind.Chosen => Whole is null && Sent is null, CarryKind.Here or CarryKind.Doc => Doc is null, _ => false };
+
     /// <summary>要先去找的，不是整篇给它看。</summary>
     [JsonIgnore] public bool IsSought => Kind is CarryKind.Folder or CarryKind.Tag or CarryKind.All;
 }
@@ -74,13 +80,20 @@ public abstract record Turn(Guid Id, DateTimeOffset At)
 {
     public sealed record Asked(Guid Id, DateTimeOffset At, string Text) : Turn(Id, At)
     {
-        public IReadOnlyList<Carry> With { get; init; } = [];
+        /// <summary>带着什么。空的是没有记下来，和什么都没带是两回事。</summary>
+        public IReadOnlyList<Carry>? With { get; init; }
+
+        /// <summary>带着的，一篇一篇摊开。</summary>
+        [JsonIgnore] public IReadOnlyList<Carry> Carried => [.. (With ?? []).SelectMany(one => one.Among ?? [one])];
+
+        /// <summary>带着什么没有记全。照原样能再发，要重新备的、要它自己翻的就不行。</summary>
+        [JsonIgnore] public bool IsUntold => With?.Any(one => one.IsUntold) != false;
 
         /// <summary>要给它看的还没备好就停下了、出错了。重来的时候要从头备，不能只发一句话。</summary>
         public bool IsRaw { get; init; }
 
-        /// <summary>前面给过、这次没再给一遍的是哪几篇。前面的带不上了，就要补给它。</summary>
-        public IReadOnlyList<string> Seen { get; init; } = [];
+        /// <summary>前面给过、这次没再给一遍的是哪几篇。前面的带不上了，就要补给它。空的是头一版存的，没有这一样。</summary>
+        public IReadOnlyList<string>? Seen { get; init; }
 
         /// <summary>一起给它看的，洗过的。</summary>
         public string Given { get; init; } = "";
@@ -120,13 +133,16 @@ public abstract record Turn(Guid Id, DateTimeOffset At)
         public IReadOnlyList<Proposal> Changes { get; init; } = [];
         public IReadOnlyDictionary<Guid, bool> Settled { get; init; } = new Dictionary<Guid, bool>();
 
+        /// <summary>正往笔记里写的几处，写之前先记下。读回来还在的，是上次写到一半，说不准写进去没有。</summary>
+        public IReadOnlyList<Guid> Writing { get; init; } = [];
+
         [JsonIgnore] public string Text => Rounds.Aggregate("", (all, it) => it.Follows ? all + it.Text : it.Text.Trim().Length == 0 ? all : all.Trim().Length == 0 ? it.Text : $"{all.TrimEnd('\n')}\n\n{it.Text.TrimStart('\n')}");
 
         /// <summary>有说过的、翻过的，才谈得上接着说。</summary>
         [JsonIgnore] public bool CanGoOn => Text.Trim().Length > 0 || Rounds.Any(it => it.IsDone);
         [JsonIgnore] public string Thinking => string.Join("\n\n", Rounds.Select(it => it.Thinking.Trim()).Where(it => it.Length > 0));
         [JsonIgnore] public IEnumerable<string> Steps => Rounds.SelectMany(it => it.Steps);
-        [JsonIgnore] public IEnumerable<Proposal> Waiting => Changes.Where(it => !Settled.ContainsKey(it.Id));
+        [JsonIgnore] public IEnumerable<Proposal> Waiting => Changes.Where(it => !Settled.ContainsKey(it.Id) && !Writing.Contains(it.Id));
     }
 }
 

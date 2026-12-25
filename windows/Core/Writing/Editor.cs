@@ -56,8 +56,14 @@ public sealed partial class Editor
     private CancellationTokenSource? outlining;
     private bool isClosed, isFocused, isComposing, wasLocked;
 
-    /// <summary>在一对换行符中间打了字，前面的那个 <c>\r</c> 落在哪里。</summary>
-    private int? torn;
+    /// <summary>
+    /// 一对换行符被拆开了，怎么补：中间打了字的，<c>\r</c> 挪到字后面；只删了 <c>\n</c>、只删了 <c>\r</c> 的，两行要接上，剩下的那半个也去掉；连着前面的字一起删掉 <c>\r</c> 的，那一行还在，补回来。
+    /// </summary>
+    private enum Half { Between, NoLine, NoReturn, Short }
+
+    /// <param name="At">剩下的 <c>\r</c> 在哪里。</param>
+    /// <param name="After">剩下的 <c>\n</c> 离末尾多远。它前面也许还在打字，照后面数才不会错。</param>
+    private (Half How, int At, int After)? torn;
 
     /// <summary>屏幕上涂的是哪一次，那时光标在哪里。</summary>
     private int ticket;
@@ -250,9 +256,9 @@ public sealed partial class Editor
         if (head > 0 && char.IsHighSurrogate(old[head - 1])) head--;
         if (tail > 0 && char.IsLowSurrogate(old[old.Length - tail])) tail--;
         var (range, with) = (new Span(head, old.Length - tail), now[head..(now.Length - tail)]);
-        // 光标报得早一步晚一步，算出来的头就差一个字，两处都看。已经拆开的，补好以前打的都算同一步。
+        // 已经拆开的，补好以前打的都算同一步。
         var isHalf = torn is not null;
-        foreach (var at in (int[])[range.Start - 1, range.Start]) if (IsPair(old, at) && at < now.Length && now[at] == '\r' && !IsPair(now, at)) torn = at;
+        torn = Torn(old, range, with) ?? torn;
         Draft.Edit(range, with, isTied: isHalf);
         Sheet.Edit(range, with.Length, now);
         typedAt = range.Start + with.Length;
@@ -265,6 +271,21 @@ public sealed partial class Editor
         if (torn is not null) MendSoon();
     }
 
+    /// <summary>这一处改动把一对换行符拆成了两半。</summary>
+    private static (Half, int At, int After)? Torn(string old, Span range, string with)
+    {
+        // 光标报得早一步晚一步，头上会多算一个没变的字。
+        var same = old.AsSpan(range.Start, range.Length).CommonPrefixLength(with);
+        var (from, to, words) = (range.Start + same, range.End, with[same..]);
+        var (isAhead, isBehind) = (IsPair(old, from - 1), IsPair(old, to - 1));
+        // 拆开的两半又碰到一起了，还是一对。
+        if (isAhead && (words is ['\n', ..] || words.Length == 0 && to < old.Length && old[to] == '\n') || isBehind && words is [.., '\r']) return null;
+        var (at, rest) = (from - 1, old.Length - to);
+        if (isAhead) return (from == to || isBehind ? Half.Between : Half.NoLine, at, rest);
+        if (!isBehind || from == to) return null;
+        return (words.Length == 0 && to - from == 1 ? Half.NoReturn : Half.Short, at, rest);
+    }
+
     private static bool IsPair(string text, int at) => at >= 0 && at + 1 < text.Length && text[at] == '\r' && text[at + 1] == '\n';
 
     /// <summary>屏幕正说着字变了，这时候不能回头改它，等它说完。</summary>
@@ -274,18 +295,29 @@ public sealed partial class Editor
         if (!isClosed) Mend();
     }
 
-    /// <summary>行尾打的字落在 <c>\r</c> 和 <c>\n</c> 中间的，挪到前面去，不然存的时候从这里断成两行。拼着字的等拼完。</summary>
+    /// <summary>拆开的一对换行符补好，不然存的时候会从这里断成两行，或者把接上的两行又断开。拼着字的等拼完。</summary>
     private void Mend()
     {
-        if (torn is not { } at || IsComposing) return;
+        if (torn is not var (how, at, rest) || IsComposing) return;
         torn = null;
-        var text = Draft.Text;
-        if (at >= text.Length || text[at] != '\r' || text.IndexOf('\n', at) is not (> 0 and var end) || end == at + 1) return;
-        var edit = new TextEdit(new Span(at, end), text[(at + 1)..end] + "\r");
+        var (text, end) = (Draft.Text, Draft.Length - rest);
+        var isAt = how is Half.Between or Half.NoLine && at >= 0 && at < text.Length && text[at] == '\r' && !IsPair(text, at);
+        var isEnd = how is not Half.NoLine && end >= 0 && end < text.Length && text[end] == '\n' && !IsPair(text, end - 1);
+        TextEdit? edit = how switch
+        {
+            Half.Between when isAt && isEnd && at < end => new TextEdit(new Span(at, end), text[(at + 1)..end] + "\r"),
+            Half.NoLine when isAt => new TextEdit(new Span(at, at + 1), ""),
+            Half.NoReturn when isEnd => new TextEdit(new Span(end, end + 1), ""),
+            Half.Short when isEnd => new TextEdit(Span.At(end), "\r"),
+            _ => null,
+        };
+        if (edit is not { } fix) return;
         int Back(int place) => place > at && place <= end ? place - 1 : place;
-        var select = new Span(Back(PageChosen.Start), Back(PageChosen.End));
-        Draft.Edit(edit.Range, edit.Text, isTied: true);
-        Apply(new TextChange([edit], select));
+        var select = how == Half.Between ? new Span(Back(PageChosen.Start), Back(PageChosen.End)) : Follow(PageChosen, fix);
+        // 光标还停在补回来的那半个前面，接着写才在这一行里。
+        if (how == Half.Short && PageChosen == Span.At(end)) select = Span.At(end);
+        Draft.Edit(fix.Range, fix.Text, isTied: true);
+        Apply(new TextChange([fix], select));
     }
 
     public void SelectionChanged(ISurface? from = null)
@@ -327,8 +359,24 @@ public sealed partial class Editor
     /// <summary>回车、退格、加粗这一类。返回假就照系统平常的来。<paramref name="place"/> 说的是别处而不是光标那里。</summary>
     public bool Press(TextKey key, int? place = null)
     {
-        if (IsLocked || Draft.Press(key, place is { } at ? Span.At(at) : Picked) is not { } change) return false;
+        if (IsLocked) return false;
+        if (Draft.Press(key, place is { } at ? Span.At(at) : Picked) is not { } change) return place is null && key == TextKey.Backspace && EraseBack();
         Apply(place is null ? change : change with { Select = null });
+        ScheduleSave();
+        return true;
+    }
+
+    /// <summary>
+    /// 停在一对换行符前面、中间的，往回删的是这一行最后那个字，自己删。照系统的来，中间的删掉的是看不见的半个换行，按了像没按；
+    /// 最后是空格的，也分不清删的是空格还是画成空格的 <c>\r</c>。
+    /// </summary>
+    private bool EraseBack()
+    {
+        if (IsCoding || Picked is not { IsEmpty: true, Start: > 0 } own || Draft.Words(new Span(own.Start, own.Start + 2)) != "\r\n") return false;
+        var near = Draft.Words(new Span(Math.Max(0, own.Start - 64), own.Start));
+        var range = new Span(own.Start - near.Length + new Units(near).Before(near.Length), own.Start);
+        Draft.Edit(range, "");
+        Apply(new TextChange([new TextEdit(range, "")], Span.At(range.Start)));
         ScheduleSave();
         return true;
     }
@@ -417,7 +465,7 @@ public sealed partial class Editor
         var here = new Span(Math.Min(range.Start, most), Math.Min(range.End, most));
         if (IsCoding && code is not null)
         {
-            Carets = new Carets([isAfter ? Span.At(here.End) : here]);
+            Carets = Draft.Sound(new Carets([isAfter ? Span.At(here.End) : here]));
             code.Hold(Carets);
             if (isSection) code.Turn(here.Start);
             else code.Show(here);

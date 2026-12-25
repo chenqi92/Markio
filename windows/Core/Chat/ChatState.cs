@@ -39,6 +39,7 @@ public sealed class ChatState
     {
         Now.Changed -= Look;
         model.Moved -= Tell;
+        foreach (var one in errands.Values.ToList()) Drop(one);
     }
 
     private void Tell() => Changed?.Invoke();
@@ -99,20 +100,43 @@ public sealed class ChatState
     }
 
     /// <summary>名单上的一次存成一篇笔记。</summary>
-    public async Task Keep(Guid id)
-    {
-        if (await Assistant.Open(id, model.Library) is { } one) await Keep(one);
-    }
+    public async Task<bool> Keep(Guid id) => await Assistant.Open(id, model.Library) is { } one && await Keep(one);
 
-    /// <summary>存成一篇笔记，打开它。</summary>
-    public Task Keep(Conversation one) => model.Attempt(async () => await Made(one.Name, one.Written));
+    /// <summary>存成一篇笔记，打开它。返回存成没有。</summary>
+    public Task<bool> Keep(Conversation one) => Once(one.Id, () => Made(one.Name, one.Written));
 
     /// <summary>一条回答存成新的一篇。</summary>
-    public Task Keep(Turn.Said said) => model.Attempt(async () =>
+    public Task<bool> Keep(Turn.Said said) => Once(said.Id, () =>
     {
         var words = Now.Plain(said).Trim();
-        await Made(Reading.Opener(words) is { Length: > 0 } name ? name : Now.Name, words + "\n");
+        return Made(Reading.Opener(words) is { Length: > 0 } name ? name : Now.Name, words + "\n");
     });
+
+    /// <summary>正存着的，按哪一句、哪一次记；刚存好的是哪一个。</summary>
+    private readonly HashSet<Guid> keeping = [];
+    private (Guid What, TimeSpan At)? kept;
+
+    /// <summary>建文件要等一会儿，按钮还亮着。连着点的第二下不再建一篇。</summary>
+    private async Task<bool> Once(Guid what, Func<Task> work)
+    {
+        if (kept is var (last, at) && last == what && Clock() - at < Twice || !keeping.Add(what)) return false;
+        try
+        {
+            if (!await model.Attempt(work)) return false;
+            kept = (what, Clock());
+            return true;
+        }
+        finally
+        {
+            keeping.Remove(what);
+        }
+    }
+
+    /// <summary>隔这么久再点，才是又要一份。</summary>
+    private static readonly TimeSpan Twice = TimeSpan.FromSeconds(1.5);
+
+    /// <summary>现在几点。测试里换成假的。</summary>
+    internal Func<TimeSpan> Clock { get; set; } = () => TimeSpan.FromMilliseconds(Environment.TickCount64);
 
     private async Task Made(string name, string text)
     {
@@ -128,11 +152,16 @@ public sealed class ChatState
     public bool Insert(Turn.Said said)
     {
         if (model.EditorOf(model.Doc) is not { IsLocked: false } editor || Now.Plain(said).Trim() is not { Length: > 0 } words) return false;
+        // 刚放过、正文没再动过的，连着点的第二下不算又要一份。
+        if (placed is var (turn, doc, state, at) && (turn, doc, state) == (said.Id, editor.Doc, editor.Draft.State) && Clock() - at < Twice) return true;
         var edit = Aim.Insert(editor.Draft.Text, editor.Selected, words, editor.Draft.IsPlain);
         if (editor.Swap(edit.Range, edit.Text) is not { } there) return false;
+        placed = (said.Id, editor.Doc, editor.Draft.State, Clock());
         editor.Reveal(there, isAfter: true);
         return true;
     }
+
+    private (Guid Turn, DocId Doc, long State, TimeSpan At)? placed;
 
     public bool CanInsert => model.EditorOf(model.Doc) is { IsLocked: false };
 
@@ -145,13 +174,24 @@ public sealed class ChatState
     {
         get
         {
-            var here = model.Doc is { } id && model.Known(id) is { } card && FileNode.KindOf(card.File) != FileKind.Picture ? new Carry(CarryKind.Here, card.Name, card.Place, card.Path, card.Id) : null;
-            List<Carry> all = [.. with.Where(one => one.Kind != CarryKind.Doc || one.Doc != here?.Doc)];
+            // 在别处刚删掉的，书架上没有了，手上的字还在，带的还是它。
+            var card = model.Doc is { } id ? model.Known(id) ?? model.EditorOf(id)?.Card : null;
+            var here = card is not null && FileNode.KindOf(card.File) != FileKind.Picture ? new Carry(CarryKind.Here, card.Name, card.Place, card.Path, card.Id) : null;
+            var opened = Opened.Count;
+            List<Carry> all = [.. with.Where(one => one.Kind == CarryKind.Tabs ? opened > 0 : one.Kind != CarryKind.Doc || one.Doc != here?.Doc).Select(one => one.Kind == CarryKind.Tabs ? Tabs(opened) : one)];
             if (!isBare && here is not null) all.Insert(0, here);
-            else if (!isBare && all.Count == 0) all.Add(new Carry(CarryKind.All, "整个库"));
+            else if (!isBare && all.Count == 0 && model.Doc is null) all.Add(new Carry(CarryKind.All, "整个库"));
             return all;
         }
     }
+
+    /// <summary>开着的几篇，图不算。</summary>
+    private List<Tab> Opened => [.. model.Tabs.List.Where(tab => FileNode.KindOf(tab.Path) != FileKind.Picture)];
+
+    private static Carry Tabs(int count) => new(CarryKind.Tabs, $"开着的 {count} 篇");
+
+    /// <summary>开着好几篇的，能一起带上。</summary>
+    public Carry? Several => Opened.Count is > 1 and var count ? Tabs(count) : null;
 
     public void Add(Carry one)
     {
@@ -168,7 +208,7 @@ public sealed class ChatState
     public void Drop(Carry one)
     {
         if (one.Kind == CarryKind.Here || one.Kind == CarryKind.All && with.Count == 0) isBare = true;
-        with.RemoveAll(old => old == one);
+        with.RemoveAll(old => old == one || one.Kind == CarryKind.Tabs && old.Kind == one.Kind);
         Changed?.Invoke();
     }
 
@@ -220,40 +260,71 @@ public sealed class ChatState
     public async Task<bool> Send(string words)
     {
         if (words.Trim().Length == 0 || Now.IsRunning) return false;
-        var (own, carried) = (Now, With);
+        // 记下来的是那时候的哪一篇、开着哪几篇，不是以后正看着的。
+        IReadOnlyList<Carry> carried = [.. With.Select(one => one.Kind switch
+        {
+            CarryKind.Here => one with { Kind = CarryKind.Doc },
+            CarryKind.Tabs => one with { Among = [.. Opened.Select(tab => new Carry(CarryKind.Doc, model.Known(tab.Id)?.Name ?? tab.Name, tab.Place, tab.Path, tab.Id))] },
+            _ => one,
+        })];
+        var own = Now;
         if (await Ready() is not { } route) return false;
-        await Stored(own, carried);
-        var texts = await Texts(carried);
-        // 等的时候别的窗口先问了，或者删掉了。
-        if (own.IsRunning || own.IsGone) return false;
-        with.RemoveAll(one => one.Kind == CarryKind.Chosen);
-        var work = own.Ask(route, Room, words.Trim(), [.. carried.Select(Settled)], texts);
-        Changed?.Invoke();
-        await work;
-        return true;
+        return await Sent(async () =>
+        {
+            await Stored(own, carried);
+            var texts = await Texts([.. carried.SelectMany(one => one.Among ?? [one])]);
+            // 等的时候别的窗口先问了，或者删掉了。
+            if (own.IsRunning || own.IsGone) return false;
+            var chosen = with.Where(one => one.Kind == CarryKind.Chosen).ToList();
+            with.RemoveAll(one => one.Kind == CarryKind.Chosen);
+            var work = own.Ask(route, Room, words.Trim(), carried, texts);
+            Changed?.Invoke();
+            try
+            {
+                await work;
+            }
+            catch (Unsent)
+            {
+                with.AddRange(chosen);
+                throw;
+            }
+            return true;
+        });
+    }
 
-        // 记下来的是那时候的哪一篇，不是以后正看着的那一篇。
-        static Carry Settled(Carry one) => one.Kind == CarryKind.Here ? one with { Kind = CarryKind.Doc } : one;
+    /// <summary>带着的不在了、没有记下来，就说一声，不发。</summary>
+    private async Task<bool> Sent(Func<Task<bool>> work)
+    {
+        try
+        {
+            return await work();
+        }
+        catch (Unsent why)
+        {
+            model.Say(why.Message);
+            return false;
+        }
     }
 
     /// <summary>找的、翻的是存进去的，手上写到一半的先存好。</summary>
     private Task Stored(Conversation own, IReadOnlyList<Carry> carried) => own.Reads || carried.Any(one => one.IsSought) ? model.SaveAll(TimeSpan.FromSeconds(3)) : Task.CompletedTask;
 
+    /// <exception cref="Unsent">有一样已经不在了。不能悄悄少带一样，模型会编一个答案出来。</exception>
     private async Task<IReadOnlyList<Shown>> Texts(IReadOnlyList<Carry> carried)
     {
         var all = new List<Shown>();
         var seen = new HashSet<DocId>();
+        await Gathered.Within(model.Library, carried);
         // 选中的最要紧，先放。
         foreach (var one in carried.OrderBy(one => one.Kind != CarryKind.Chosen))
         {
             if (one is { Kind: CarryKind.Chosen, Whole: { } whole }) all.Add(new($"{one.Path} 里选中的", whole, one.Range, IsChosen: true));
             else if (one is { Kind: CarryKind.Chosen, Sent: { } sent }) all.Add(new($"{one.Path} 里选中的", sent, new Span(0, sent.Length), IsChosen: true, IsWashed: true, one.Left));
-            else if (one.Kind is CarryKind.Here or CarryKind.Doc && one.Doc is { } id) await Add(id);
-            else if (one.Kind == CarryKind.Tabs) foreach (var tab in model.Tabs.List.ToList()) await Add(tab.Id);
+            else if (one is { Kind: CarryKind.Doc, Doc: { } id }) await Add(id, one.Name);
         }
         return all;
 
-        async Task Add(DocId id)
+        async Task Add(DocId id, string name)
         {
             if (!seen.Add(id)) return;
             if (model.Editors.FirstOrDefault(editor => editor.Doc == id && !editor.IsClosed) is { } editor)
@@ -266,9 +337,9 @@ public sealed class ChatState
                 var opened = await model.Library.Open(id, isQuiet: true);
                 all.Add(new(opened.Card.Path, opened.Text, new Span(0, opened.Text.Length)));
             }
-            catch (Trouble)
+            catch (Trouble trouble)
             {
-                // 已经没了的、打不开的图，跳过去。
+                throw new Unsent(trouble.Code == TroubleCode.NotFound && model.Known(id) is null ? $"带着的“{name}”不在了，没有发" : $"带着的“{name}”打不开，没有发：{trouble.Message}");
             }
         }
     }
@@ -280,10 +351,15 @@ public sealed class ChatState
         if (at < 1 || Now.IsRunning || Now.Turns[at - 1] is not Turn.Asked asked) return;
         var own = Now;
         if (await Ready() is not { } route) return;
-        await Stored(own, asked.With);
-        var isWritten = own.SaidOf(said.Id) is not { } now || now.Changes.Any(one => own.IsTaken(one.Id) || now.Settled.GetValueOrDefault(one.Id));
-        if (at == own.Turns.Count - 1 && said.From is not null && !isWritten) await own.Again(route, Room, Texts);
-        else await own.Ask(route, Room, asked.Text, asked.With, await Texts(asked.With));
+        await Sent(async () =>
+        {
+            await Stored(own, asked.Carried);
+            var isWritten = own.SaidOf(said.Id) is not { } now || now.Writing.Count > 0 || now.Changes.Any(one => own.IsTaken(one.Id) || now.Settled.GetValueOrDefault(one.Id));
+            if (at == own.Turns.Count - 1 && said.From is not null && !isWritten) await own.Again(route, Room, Texts);
+            else if (asked.IsUntold) throw Unsent.Untold();
+            else await own.Ask(route, Room, asked.Text, asked.With!, await Texts(asked.Carried));
+            return true;
+        });
     }
 
     /// <summary>笔记里没找到的，不带笔记再问一次。</summary>
@@ -301,8 +377,12 @@ public sealed class ChatState
         if (own.Turns is [.., Turn.Said { CanGoOn: false } said]) await Again(said);
         else if (!own.IsRunning && own.Turns is [.., Turn.Asked asked, _] && await Ready() is { } route)
         {
-            await Stored(own, asked.With);
-            await own.GoOn(route, Room, Texts);
+            await Sent(async () =>
+            {
+                await Stored(own, asked.Carried);
+                await own.GoOn(route, Room, Texts);
+                return true;
+            });
         }
     }
 
@@ -346,15 +426,33 @@ public sealed class ChatState
     {
         var own = Now;
         var mine = own.Take(own.SaidOf(said.Id)?.Waiting.Select(one => one.Id).Intersect(changes.Select(one => one.Id)) ?? []);
+        if (mine.Count == 0) return;
+        writing++;
+        var isUnsure = false;
         try
         {
-            if (mine.Count > 0) await Write(own, said, [.. changes.Where(one => mine.Contains(one.Id))]);
+            isUnsure = !await Write(own, said, [.. changes.Where(one => mine.Contains(one.Id))]);
         }
         finally
         {
+            if (!isUnsure) own.Unmark(said.Id, mine);
             own.Free(mine);
+            writing--;
         }
         Changed?.Invoke();
+    }
+
+    /// <summary>正写着、正撤着的有几次。</summary>
+    private int writing;
+    private bool isLeaving;
+
+    /// <summary>要走了：正写着的写完手上这一篇就停，记下写成了哪几处再走。</summary>
+    internal async Task Settled()
+    {
+        isLeaving = true;
+        foreach (var one in errands.Values.ToList()) one.Stop();
+        if (model.Side.Sweep.IsWriting) model.Side.Sweep.Stop();
+        while (writing > 0) await Task.Delay(20);
     }
 
     /// <summary>前面点的还在写，排着，不丢掉这一下。</summary>
@@ -363,21 +461,27 @@ public sealed class ChatState
         while (model.Side.Sweep.IsWriting) await Task.Delay(20);
     }
 
-    private async Task Write(Conversation own, Turn.Said said, IReadOnlyList<Proposal> changes)
+    /// <returns>假是半路出了没料到的错，说不准写进去没有。</returns>
+    private async Task<bool> Write(Conversation own, Turn.Said said, IReadOnlyList<Proposal> changes)
     {
+        if (!await own.Mark(said.Id, [.. changes.Select(one => one.Id)]))
+        {
+            model.Say($"{own.Unsaved ?? "这次对话已经删了"}，笔记没有动");
+            return true;
+        }
         await Turned();
-        if (await model.Side.Sweep.Apply(changes) is not { } report) return;
-        // 整个文件没改成的，里面的几处都没成。
-        var missed = report.Skipped.Where(one => one.Proposal is not null).Select(one => one.Proposal!.Value).ToHashSet();
-        var broken = report.Skipped.Where(one => one.Proposal is null).Select(one => (one.Place, one.Path)).ToHashSet();
-        var done = changes.Where(one => !missed.Contains(one.Id) && !broken.Contains((one.Place, one.Path))).Select(one => one.Id).ToList();
-        if (done.Count > 0 && report.CanUndo)
+        if (isLeaving) return true;
+        if (await model.Side.Sweep.Apply(changes) is not { } report) return false;
+        // 真写进去的是哪几处，照编号认。同一篇里几处只成了一处的，照位置认就标反了。
+        var done = report.Undo.SelectMany(step => step.Proposals).ToList();
+        if (done.Count > 0)
         {
             // 一处一处点的，连成一次才能一起撤。
             reports[said.Id] = reports.TryGetValue(said.Id, out var last) ? report.After(last) : report;
             own.Settle(said.Id, done, isDone: true);
         }
         if (report.Skipped.Count > 0) model.Say($"{Path.GetFileName(report.Skipped[0].Path)}：{report.Skipped[0].Why}");
+        return true;
     }
 
     /// <summary>这几处不要。已经定了的、正写着的不算。</summary>
@@ -396,11 +500,12 @@ public sealed class ChatState
         if (!reports.Remove(said.Id, out var last)) return;
         var (own, left) = (Now, last);
         var mine = own.Take(last.Undo.SelectMany(step => step.Proposals));
+        writing++;
         Changed?.Invoke();
         try
         {
             await Turned();
-            if (await model.Side.Sweep.Undo(last) is not { } report) return;
+            if (isLeaving || await model.Side.Sweep.Undo(last) is not { } report) return;
             left = last with { Undo = report.Stuck };
             var stuck = report.Stuck.SelectMany(step => step.Proposals).ToHashSet();
             own.Unsettle(said.Id, last.Undo.SelectMany(step => step.Proposals).Where(one => !stuck.Contains(one)));
@@ -411,11 +516,66 @@ public sealed class ChatState
             // 撤的时候又写进去了别的几处，接在一起。
             if (left.CanUndo) reports[said.Id] = reports.TryGetValue(said.Id, out var fresh) ? fresh.After(left) : left;
             own.Free(mine);
+            writing--;
             Changed?.Invoke();
         }
     }
 
     // 在一篇里做一件事
+
+    /// <summary>
+    /// 每一篇手上的那张卡片。去看别的一篇、换主题、藏得太久拆掉了那一页，事情都还接着做，回来还在；那一篇关了、删了才一起收掉。
+    /// </summary>
+    private readonly Dictionary<DocId, Errand> errands = [];
+
+    public Errand? ErrandOf(DocId id) => errands.GetValueOrDefault(id);
+
+    /// <summary>这几篇里写好了还没用上的，关掉就没了，要先问。</summary>
+    public IReadOnlyList<Errand> Unused(IEnumerable<DocId> ids) => [.. ids.Select(ErrandOf).OfType<Errand>().Where(one => one.IsUnused)];
+
+    /// <summary>窗口要关了，还有哪几张写好了没用上。</summary>
+    public IReadOnlyList<Errand> Unused() => Unused(errands.Keys);
+
+    /// <summary>
+    /// 摆出来，这一篇从此不会被下一次单击换掉。手上那张写好了还没用上的，先问 <paramref name="sure"/> 换不换，不换返回假。
+    /// </summary>
+    public async Task<bool> Take(Errand fresh, Func<Errand, Task<bool>> sure)
+    {
+        var id = fresh.Editor.Doc;
+        if (ErrandOf(id) is { IsUnused: true } old && !await sure(old) || fresh.Editor.IsClosed) return false;
+        if (ErrandOf(id) is { } last) Drop(last);
+        errands[id] = fresh;
+        model.Tabs.Keep(id);
+        return true;
+    }
+
+    /// <summary>不要了：正写着的停下，卡片收起来。</summary>
+    public void Drop(Errand one)
+    {
+        if (ErrandOf(one.Editor.Doc) == one) errands.Remove(one.Editor.Doc);
+        one.Drop();
+    }
+
+    /// <summary>刚收起来的又要拿回来。那一篇关了、又摆着别的一张的，拿不回来了。</summary>
+    public bool Return(Errand one)
+    {
+        if (one.Editor.IsClosed || ErrandOf(one.Editor.Doc) is not null) return false;
+        errands[one.Editor.Doc] = one;
+        one.Return();
+        return true;
+    }
+
+    /// <summary>这一篇关了、删了。同名再建的是新的一篇，不能接着旧的写。</summary>
+    internal void Drop(DocId id)
+    {
+        if (ErrandOf(id) is { } one) Drop(one);
+    }
+
+    /// <summary>在别处删掉的那几篇，手上的也一起收。</summary>
+    internal void Sift()
+    {
+        foreach (var id in errands.Keys.Where(id => model.Known(id) is null).ToList()) Drop(id);
+    }
 
     /// <summary>在正开着的那一篇里做这一件，界面拿去摆成一张卡片。没有字可做的返回空。</summary>
     public Errand? Begin(ChatTask job, string? language = null)

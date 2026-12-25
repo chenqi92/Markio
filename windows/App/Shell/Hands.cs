@@ -173,7 +173,7 @@ internal sealed class Hands(MainWindow window, AppModel model, IMemory memory, A
             case Does.Chat: desk.TurnChat(); break;
             case Does.Task:
                 desk.Uncover();
-                desk.View?.Begin(act.Job!);
+                if (desk.View is { } view) _ = model.Attempt(() => view.Begin(act.Job!));
                 break;
         }
     }
@@ -286,7 +286,7 @@ internal sealed class Hands(MainWindow window, AppModel model, IMemory memory, A
     /// <summary>有没存的字、又关了自动保存的，问一句。正写着的手写先放进文章里。</summary>
     public Task Close(IReadOnlyCollection<DocId> ids) => model.Attempt(async () =>
     {
-        if (ids.Count == 0 || !await desk.PutInk(ids)) return;
+        if (ids.Count == 0 || !await desk.PutInk(ids) || !await Chat.ErrandCard.CanLose(Root, model.Chat?.Unused(ids) ?? [])) return;
         var unsaved = await model.CloseTabs(ids);
         if (unsaved.Count == 0) return;
         var name = unsaved.Count == 1 && model.Known(unsaved[0]) is { } card ? $"“{card.Name}”还没存" : $"有 {unsaved.Count} 篇还没存";

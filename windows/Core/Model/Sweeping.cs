@@ -346,7 +346,7 @@ public sealed class Sweeping
         return Write(async cancel => await model.Library.Replace(wanted, query, Filler, cancel));
     }
 
-    public Task Undo() => Report is { CanUndo: true } report && !IsWriting ? Write(async cancel => await model.Library.Undo(report, cancel)) : Task.CompletedTask;
+    public Task Undo() => Report is { CanUndo: true } report ? Undo(report) : Task.CompletedTask;
 
     /// <summary>标签改名，全库一起改。<c>#项目</c> 改了，<c>#项目/甲</c> 也跟着。</summary>
     public Task RenameTag(string old, string name)
@@ -369,7 +369,14 @@ public sealed class Sweeping
     public Task<ReplaceReport?> Apply(IReadOnlyList<Proposal> all) => IsWriting ? Task.FromResult<ReplaceReport?>(null) : Write(async cancel => await model.Library.Apply(all, cancel));
 
     /// <summary>撤销指定的那一次，不一定是最近一次。</summary>
-    public Task<ReplaceReport?> Undo(ReplaceReport report) => IsWriting ? Task.FromResult<ReplaceReport?>(null) : Write(async cancel => await model.Library.Undo(report, cancel));
+    public async Task<ReplaceReport?> Undo(ReplaceReport report)
+    {
+        if (IsWriting || await Write(async cancel => await model.Library.Undo(report, cancel)) is not { } done) return null;
+        // 新建的那几篇撤掉就没有了，标签跟着关。同名再建的是另一篇，不能接着旧的写。
+        var gone = report.Undo.Where(step => step.IsNew && !done.Stuck.Contains(step)).Select(step => step.Doc).ToList();
+        if (gone.Count > 0) await model.CloseTabs(gone, isForgetting: true);
+        return done;
+    }
 
     /// <summary>改名也走这里，做完说改了多少，能撤销。</summary>
     private async Task<ReplaceReport?> Write(Func<CancellationToken, Task<ReplaceReport?>> change)

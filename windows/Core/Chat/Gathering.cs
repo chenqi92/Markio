@@ -8,6 +8,14 @@ public delegate Task<Sought> Seeking(string question, int most, Scope? scope);
 /// <summary>把带着的几样读出来，洗之前的。</summary>
 internal delegate Task<IReadOnlyList<Shown>> Fetching(IReadOnlyList<Carry> with);
 
+/// <summary>带着的不在了、没有记下来，这一问一个字也没有发。话直接给人看。</summary>
+internal sealed class Unsent(string message) : Exception(message)
+{
+    public static Unsent Untold() => new("这一问当时带的是什么没有记下来，重新带上再问");
+
+    public static Unsent Empty(Carry one) => new($"带着的“{one.Name}”里没有笔记了，没有发");
+}
+
 /// <summary>给它看的一篇，或者人选中的一段，洗之前的。</summary>
 /// <param name="IsChosen">人选中的。前面整篇给过的也再给一遍，不然不知道问的是哪一段。</param>
 /// <param name="IsWashed">存着的是洗过的那一份，原样已经没有了。</param>
@@ -42,14 +50,28 @@ internal sealed record Gathered(Cleaned Given, int Left, int Hidden, IReadOnlyLi
         return sought is [{ Kind: CarryKind.Folder, Place: { } place, Path: { } path }] ? new Scope.InFolder(place, path) : new Scope.InDocs([.. tagged.Select(card => card.Id)]);
     }
 
+    /// <summary>自己翻的时候能翻哪里：带着文件夹、标签的，是那里面的和一起带着的那几篇；别的是整个库。</summary>
+    /// <exception cref="Unsent">说好的那里已经没有笔记了。</exception>
+    public static async Task<Scope?> ReachOf(ILibrary library, IReadOnlyList<Carry> with)
+    {
+        var tagged = await Within(library, with).ConfigureAwait(false);
+        if (ScopeOf(with, tagged) is not { } scope) return null;
+        var own = with.Where(one => !one.IsSought).Select(one => one.Doc).OfType<DocId>().ToList();
+        return own.Count == 0 ? scope : new Scope.InDocs([.. tagged.Select(card => card.Id).Union(own)]);
+    }
+
     /// <summary>几个文件夹、标签一共是哪几篇。</summary>
+    /// <exception cref="Unsent">有一处一篇都没有了。不能悄悄当成没带。</exception>
     public static async Task<IReadOnlyList<DocCard>> Within(ILibrary library, IReadOnlyList<Carry> with)
     {
         var all = new List<DocCard>();
         foreach (var one in with)
         {
-            if (one.Kind == CarryKind.Tag) all.AddRange(await library.Docs(one.Path ?? one.Name).ConfigureAwait(false));
-            else if (one is { Kind: CarryKind.Folder, Place: { } place }) all.AddRange((await library.Docs().ConfigureAwait(false)).Where(card => new Where(card.Place, card.Path).IsInside(new Where(place, one.Path ?? ""))));
+            List<DocCard> own;
+            if (one.Kind == CarryKind.Tag) own = [.. await library.Docs(one.Path ?? one.Name).ConfigureAwait(false)];
+            else if (one is { Kind: CarryKind.Folder, Place: { } place }) own = [.. (await library.Docs().ConfigureAwait(false)).Where(card => new Where(card.Place, card.Path).IsInside(new Where(place, one.Path ?? "")))];
+            else continue;
+            all.AddRange(own.Count > 0 ? own : throw Unsent.Empty(one));
         }
         return [.. all.DistinctBy(card => card.Id)];
     }

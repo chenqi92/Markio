@@ -79,6 +79,7 @@ internal sealed partial class MainWindow : Window
                 return;
             }
             library.Wake();
+            model.Assistant?.Sensing.Resume();
             // 单独打开的文件没有来源盯着，自己看一眼。
             if (model.IsLoaded) _ = model.Attempt(library.LookAgain);
         };
@@ -173,7 +174,9 @@ internal sealed partial class MainWindow : Window
     {
         try
         {
-            if (NetworkInterface.GetIsNetworkAvailable()) library.Wake();
+            if (!NetworkInterface.GetIsNetworkAvailable()) return;
+            library.Wake();
+            DispatcherQueue.TryEnqueue(() => model.Assistant?.Sensing.Resume());
         }
         catch (NetworkInformationException)
         {
@@ -271,6 +274,8 @@ internal sealed partial class MainWindow : Window
     private async Task<bool> CanLeave()
     {
         if (!await PutInk()) return false;
+        // 只是藏起来、窗口还开着的不用问。
+        if ((first is not null || others.Count == 0) && !await Chat.ErrandCard.CanLose(root.XamlRoot, model.Chat?.Unused() ?? [])) return false;
         // 关了自动保存的不用问，没存的字留着底稿，下次开还在。别的窗口里也开着的更不用问。
         while ((await model.SaveAll(TimeSpan.FromSeconds(5))).Where(it => !it.IsShared && (model.SavesItself || it.Trouble is not null || !it.IsKept)).ToList() is [var first, ..])
         {

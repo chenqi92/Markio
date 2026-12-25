@@ -315,8 +315,12 @@ public partial class ChatTests
         it.Fake.Next.Enqueue(FakeModel.Says("别忘"));
         await errand.GoOn();
         Assert.Equal((EndKind.Done, true, false), (errand.End, errand.IsOdd, errand.CanReplace));
+        // 说完了的重来又断了，放回来的是说完的那份；头一次就断了的照样不说对不上。
         it.Fake.Next.Enqueue(FakeModel.Ends("length", $"{Cleaned.Key}{Cleaned.Key}"));
         await errand.Start();
+        Assert.Equal((EndKind.Done, true, "别忘"), (errand.End, errand.IsOdd, errand.Text.Trim()[^2..]));
+        it.Fake.Next.Enqueue(FakeModel.Ends("length", $"{Cleaned.Key}{Cleaned.Key}"));
+        errand = await Do(it, "polish");
         Assert.Equal((EndKind.Long, false, false), (errand.End, errand.IsMarked, errand.CanPut));
     }, ("记.md", "路由器密码：abc12345\n"));
 

@@ -11,6 +11,16 @@ public sealed partial class AppModel
 
     public bool SmartQuotes { get => memory.SmartQuotes; set => memory.SmartQuotes = value; }
     public bool ShowsSelectionBar { get => memory.ShowsSelectionBar; set => memory.ShowsSelectionBar = value; }
+    public bool ShowsTopFormatBar
+    {
+        get => memory.ShowsTopFormatBar;
+        set
+        {
+            if (memory.ShowsTopFormatBar == value) return;
+            memory.ShowsTopFormatBar = value;
+            Changed?.Invoke();
+        }
+    }
     public bool TrayEnabled { get => memory.TrayEnabled; set => memory.TrayEnabled = value; }
     public string GlobalHotkey { get => memory.GlobalHotkey; set => memory.GlobalHotkey = value; }
     public string QuickNoteDraft { get => memory.QuickNoteDraft; set => memory.QuickNoteDraft = value; }

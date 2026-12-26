@@ -253,6 +253,8 @@ internal sealed partial class TabCell : Grid
         MenuFlyoutItem Some(string name, Tabs.Others which) => Menus.Item(name, null, () => _ = hands.Close(model.Tabs.Ids(which, Id))).With(it => it.IsEnabled = model.Tabs.Ids(which, Id).Count > 0);
         var own = new Where(tab.Place, tab.Path);
         var isWords = FileNode.KindOf(tab.Path) != FileKind.Picture;
+        var card = model.Card(Id);
+        var isStarred = !tab.IsLoose && model.IsStarred(own);
         return Menus.Of(
             Menus.Item("关掉", Glyph.Close, () => _ = hands.Close([Id]), keys: Acts.One(Does.CloseTab).Label),
             Some("关掉别的", Tabs.Others.Rest), Some("关掉左边的", Tabs.Others.Left), Some("关掉右边的", Tabs.Others.Right),
@@ -260,7 +262,19 @@ internal sealed partial class TabCell : Grid
             Some("全部关掉", Tabs.Others.All),
             Menus.Split(),
             Menus.Item(tab.IsPinned ? "不再固定" : "固定在最前", Glyph.Pin, () => model.Tabs.Pin(Id, !tab.IsPinned)),
+            Menus.Item("在新窗口打开", Glyph.Window, () => hands.Apart(Id)),
             Menus.Split(),
+            !tab.IsLoose ? Menus.Item(isStarred ? "不再收藏" : "收藏", Glyph.Star, () => _ = model.Star(own, !isStarred)) : null,
+            !tab.IsLoose && card is { IsDoc: true } && model.CanWrite(tab.Place)
+                ? Menus.Item(card.IsPinned ? "取消置顶" : "钉在最前", Glyph.Pin, () => _ = model.ToggleDocPin(card))
+                : null,
+            !tab.IsLoose && card is { IsDoc: true } ? Menus.Item("复制链接", Glyph.Link, () => Copier.Put(hands.LinkTo(own))) : null,
+            !tab.IsLoose && card is { IsDoc: true } && model.ServerSiteOf(tab.Place) is not null
+                ? Menus.Item("公开到网站…", Glyph.Globe, () => _ = model.Attempt(() => ServerNotePublishDialog.Show(hands.Window, hands.Root, model, Id)))
+                : null,
+            card is { IsDoc: true }
+                ? Menus.Item("这一篇附近的关系图…", Glyph.Diagram, () => _ = model.Attempt(() => NoteGraphDialog.Show(hands.Root, model, Id)))
+                : null,
             tab.IsLoose ? null : Menus.Item("在树里显示", Glyph.Outline, () =>
             {
                 hands.Run(Does.Files);
@@ -272,9 +286,9 @@ internal sealed partial class TabCell : Grid
                 hands.Run(Does.Files);
                 model.StartRenaming(own);
             }) : null,
-            Menus.Item("在新窗口打开", Glyph.Window, () => hands.Apart(Id)),
+            !tab.IsLoose && isWords ? Menus.Item("以前的版本", Glyph.History, () => _ = hands.History(own)) : null,
             Menus.Item("复制路径", null, () => _ = hands.CopyPath(Id)),
             Menus.Item("在资源管理器里显示", Glyph.Folder, () => _ = hands.Reveal(Id)),
-            isWords && model.Card(Id) is not null ? Menus.Item("带走一份…", Glyph.Share, () => _ = model.Attempt(() => hands.HandOff([Id]))) : null);
+            isWords && card is not null ? Menus.Item("带走一份…", Glyph.Share, () => _ = model.Attempt(() => hands.HandOff([Id]))) : null);
     }
 }

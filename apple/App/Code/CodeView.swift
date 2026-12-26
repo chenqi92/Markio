@@ -39,6 +39,7 @@ extension CodeView: CodeSurface {
     /// 界面的每一层都会造一个，真的上了屏的那个才算数。
     func load() {
         rewrite { $0.setAttributedString(NSAttributedString(string: editor.draft.text, attributes: style.plain)) }
+        pick(NSRange(location: 0, length: 0))
         (pending, inked) = (nil, 0..<0)
         editor.code = self
     }

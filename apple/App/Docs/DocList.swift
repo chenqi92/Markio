@@ -297,22 +297,43 @@ struct DocList: View {
 
     @ViewBuilder
     private func docListRow(_ card: DocCard, firstId: DocID?) -> some View {
-        Button {
-            if isSelecting {
-                if selectedDocs.remove(card.id) == nil { selectedDocs.insert(card.id) }
-            } else {
-                model.show(card.id)
-            }
-        } label: {
-            HStack(spacing: 10) {
+        HStack(spacing: 6) {
+            Button {
                 if isSelecting {
-                    Image(systemName: selectedDocs.contains(card.id) ? "checkmark.circle.fill" : "circle")
-                        .foregroundStyle(skin.color(selectedDocs.contains(card.id) ? .accent : .ink3))
+                    if selectedDocs.remove(card.id) == nil { selectedDocs.insert(card.id) }
+                } else {
+                    model.show(card.id)
                 }
-                DocCell(card: card, isOn: model.doc == card.id, isHovered: hoveredId == card.id)
+            } label: {
+                HStack(spacing: 10) {
+                    if isSelecting {
+                        Image(systemName: selectedDocs.contains(card.id) ? "checkmark.circle.fill" : "circle")
+                            .foregroundStyle(skin.color(selectedDocs.contains(card.id) ? .accent : .ink3))
+                    }
+                    DocCell(card: card, isOn: model.doc == card.id, isHovered: hoveredId == card.id)
+                }
             }
+            .buttonStyle(.plain)
+
+            #if os(macOS)
+            if hoveredId == card.id, !isSelecting {
+                Menu {
+                    DocMenu(card: card) { renaming = card }
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(skin.color(model.doc == card.id ? .washInk : .ink2))
+                        .frame(width: 24, height: 24)
+                        .contentShape(.rect)
+                        .pointerHover(cornerRadius: 5, wash: skin.color(.line).opacity(0.45))
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .accessibilityLabel("更多操作")
+            }
+            #endif
         }
-        .buttonStyle(.plain)
         .listRowInsets(Self.insets)
         .listRowBackground(background(card))
         .ruled(isFirst: card.id == firstId)
@@ -375,7 +396,7 @@ struct DocList: View {
     }
 }
 
-/// 长按、右键能做的事。
+/// 统一的文档上下文操作菜单（书架最近、文集列表与行尾 `…` 共用）。
 struct DocMenu: View {
     let card: DocCard
     let rename: () -> Void
@@ -383,10 +404,17 @@ struct DocMenu: View {
     @Environment(\.openWindow) private var openWindow
     @Environment(\.supportsMultipleWindows) private var hasWindows
 
+    private var own: Where { Where(place: card.place, path: card.path) }
+
     var body: some View {
+        Button("打开", systemImage: "doc") { model.show(card.id) }
         if hasWindows {
             Button("在新窗口打开", systemImage: "macwindow.badge.plus") { openWindow(id: "doc", value: card.id) }
-            Divider()
+        }
+        Divider()
+        let starred = model.isStarred(own)
+        Button(starred ? "不再收藏" : "收藏", systemImage: starred ? "star.slash" : "star") {
+            Task { await model.star(own, !starred) }
         }
         let isMine = model.isWritable(card.place)
         if isMine {
@@ -400,31 +428,48 @@ struct DocMenu: View {
                     Button(c.chineseName) { Task { await model.setDocColor(card.id, color: c) } }
                 }
             }
-            Button("改名", systemImage: "pencil", action: rename)
         }
-        if !model.writable.isEmpty { Button("再来一份", systemImage: "plus.square.on.square") { Task { await model.duplicate(card) } } }
-        if isMine {
-            let samePlaceBooks = model.books.filter { $0.place == card.place && $0.id != Book.id(of: card) }
-            let otherWritablePlaces = model.writable.filter { $0.id != card.place }
-            if !samePlaceBooks.isEmpty || !otherWritablePlaces.isEmpty {
-                Menu("移到", systemImage: "folder") {
-                    ForEach(samePlaceBooks) { book in
-                        Button(book.name) { Task { await model.move(card.id, into: book) } }
-                    }
-                    if !samePlaceBooks.isEmpty && !otherWritablePlaces.isEmpty { Divider() }
-                    ForEach(otherWritablePlaces) { targetPlace in
-                        Button("来源：\(targetPlace.name)") {
-                            Task { await model.moveDocToAnotherPlace(card.id, targetPlace: targetPlace.id) }
+        Divider()
+        if card.isDoc {
+            Button("拷贝双链", systemImage: "link") { Clipboard.put(model.store.link(to: own)) }
+            if !card.isLoose, model.serverSite(for: card.place) != nil {
+                Button("公开到网站…", systemImage: "globe") { model.serverNotePublishDoc = card.id }
+            }
+            Button("发布预览…", systemImage: "paperplane") { model.publishingDoc = card.id }
+            Button("这一篇附近的关系图…", systemImage: "point.3.connected.trianglepath.dotted") {
+                model.graphScope = .neighborhood(card.id)
+            }
+        }
+        Button("带走一份…", systemImage: "shippingbox") { Task { await model.handOff([own]) } }
+        Button("拷贝路径", systemImage: "doc.on.clipboard") { Task { await model.copyPath([own]) } }
+        Button("以前的版本", systemImage: "clock.arrow.circlepath") { Task { await model.showHistory(own) } }
+        #if os(macOS)
+        Button("在访达中显示", systemImage: "folder") { Task { await model.reveal(card.id) } }
+        #endif
+        if isMine || !model.writable.isEmpty {
+            Divider()
+            if isMine {
+                Button("改名", systemImage: "pencil", action: rename)
+                let samePlaceBooks = model.books.filter { $0.place == card.place && $0.id != Book.id(of: card) }
+                let otherWritablePlaces = model.writable.filter { $0.id != card.place }
+                if !samePlaceBooks.isEmpty || !otherWritablePlaces.isEmpty {
+                    Menu("移到", systemImage: "folder") {
+                        ForEach(samePlaceBooks) { book in
+                            Button(book.name) { Task { await model.move(card.id, into: book) } }
+                        }
+                        if !samePlaceBooks.isEmpty && !otherWritablePlaces.isEmpty { Divider() }
+                        ForEach(otherWritablePlaces) { targetPlace in
+                            Button("来源：\(targetPlace.name)") {
+                                Task { await model.moveDocToAnotherPlace(card.id, targetPlace: targetPlace.id) }
+                            }
                         }
                     }
                 }
             }
+            if !model.writable.isEmpty {
+                Button("再来一份", systemImage: "plus.square.on.square") { Task { await model.duplicate(card) } }
+            }
         }
-        Button("拷贝双链", systemImage: "link") { Clipboard.put(model.store.link(to: Where(place: card.place, path: card.path))) }
-        Button("带走一份…", systemImage: "shippingbox") { Task { await model.handOff([Where(place: card.place, path: card.path)]) } }
-        #if os(macOS)
-        Button("在访达中显示", systemImage: "folder") { Task { await model.reveal(card.id) } }
-        #endif
         if isMine {
             Divider()
             Button("删除", systemImage: "trash", role: .destructive) { Task { await model.trash(card) } }

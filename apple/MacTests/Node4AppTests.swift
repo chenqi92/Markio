@@ -188,4 +188,33 @@ final class Node4AppTests: XCTestCase {
         XCTAssertEqual(refreshed.color, .green)
         XCTAssertTrue(refreshed.isPinned)
     }
+
+    func testContextMenuParagraphConversionAndInsertItems() async throws {
+        try await openDoc("第一段文字\n\n第二段文字")
+        page.setSelectedRange(NSRange(location: 0, length: 0))
+        let event = try XCTUnwrap(NSEvent.mouseEvent(
+            with: .rightMouseDown,
+            location: CGPoint(x: 80, y: 80),
+            modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: window.windowNumber,
+            context: nil,
+            eventNumber: 1,
+            clickCount: 1,
+            pressure: 1
+        ))
+        let menu = try XCTUnwrap(page.menu(for: event))
+        let titles = Set(menu.items.map(\.title))
+        for expected in ["拷成", "样式", "段落", "插入", "这一段", "查找…", "大纲和链接"] {
+            XCTAssertTrue(titles.contains(expected), "缺少右键菜单项：\(expected)，当前：\(titles)")
+        }
+
+        // 触发“段落 -> 二级标题”真实转换当前段落，且一步可撤销
+        let paraMenu = try XCTUnwrap(menu.item(withTitle: "段落")?.submenu)
+        let h2Item = try XCTUnwrap(paraMenu.item(withTitle: "二级标题"))
+        _ = h2Item.target?.perform(h2Item.action, with: h2Item)
+        XCTAssertTrue(editor.draft.text.contains("## "), editor.draft.text)
+        editor.undoManager.undo()
+        XCTAssertEqual(editor.draft.text, "第一段文字\n\n第二段文字")
+    }
 }

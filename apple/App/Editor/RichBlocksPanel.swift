@@ -7,7 +7,11 @@ import SwiftUI
 struct FrontMatterPropsBar: View {
     let editor: Editor
     @Environment(\.skin) private var skin
-    @State private var isExpanded = true
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var hSize
+    #endif
+    @State private var isExpanded = false
+    @State private var didInitExpand = false
     @State private var addingKey = ""
     @State private var addingValue = ""
     @State private var showsAddField = false
@@ -22,47 +26,95 @@ struct FrontMatterPropsBar: View {
         return analyze(head).front?.fields ?? []
     }
 
+    private var isInteracting: Bool { showsAddField || editingKey != nil }
+
     var body: some View {
         let currentFields = fields
-        if !currentFields.isEmpty || showsAddField {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 8) {
-                    Button {
-                        Motion.run(Motion.quick) { isExpanded.toggle() }
-                    } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 10, weight: .semibold))
-                                .rotationEffect(.degrees(isExpanded ? 90 : 0))
-                            Text("属性 (\(currentFields.count))").themed(.ui, 12.5, weight: 600, .ink2)
-                        }
-                    }
-                    .buttonStyle(.plain)
-                    Spacer()
-                    if !editor.isLocked {
+        Group {
+            if (!currentFields.isEmpty || isInteracting) && (!editor.isScrolledDown || isInteracting) {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 8) {
                         Button {
-                            showsAddField = true
+                            Motion.run(Motion.quick) { isExpanded.toggle() }
                         } label: {
-                            Image(systemName: "plus").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(skin.color(.ink2))
+                            HStack(spacing: 5) {
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                    .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                                Text("属性 (\(currentFields.count))").themed(.ui, 12, weight: 600, .ink2)
+                            }
                         }
                         .buttonStyle(.plain)
-                        .help("添加属性")
-                    }
-                }
 
-                if isExpanded {
-                    VStack(spacing: 4) {
-                        ForEach(currentFields, id: \.key) { field in
-                            propRow(field)
+                        if !isExpanded {
+                            ScrollView(.horizontal) {
+                                HStack(spacing: 6) {
+                                    ForEach(currentFields.prefix(5), id: \.key) { f in
+                                        Text("\(f.key): \(compactSummary(f.value))")
+                                            .themed(.ui, 11.5, .ink2)
+                                            .lineLimit(1)
+                                            .padding(.horizontal, 7)
+                                            .padding(.vertical, 2)
+                                            .background(skin.color(.sunk), in: .capsule)
+                                    }
+                                }
+                            }
+                            .scrollIndicators(.hidden)
+                        }
+
+                        Spacer(minLength: 4)
+                        if !editor.isLocked {
+                            Button {
+                                showsAddField = true
+                            } label: {
+                                Image(systemName: "plus").font(.system(size: 11, weight: .semibold)).foregroundStyle(skin.color(.ink2))
+                                    .frame(width: 22, height: 22)
+                                    .contentShape(.rect)
+                            }
+                            .buttonStyle(.plain)
+                            .help("添加属性")
+                        }
+                    }
+
+                    if isExpanded {
+                        VStack(spacing: 4) {
+                            ForEach(currentFields, id: \.key) { field in
+                                propRow(field)
+                            }
                         }
                     }
                 }
+                .padding(.horizontal, 18)
+                .padding(.vertical, 6)
+                .background(skin.color(.page))
+                .overlay(alignment: .bottom) { skin.color(.line).opacity(0.6).frame(height: 0.5) }
             }
-            .padding(.horizontal, 18)
-            .padding(.vertical, 8)
-            .background(skin.color(.sunk).opacity(0.55))
-            .overlay(alignment: .bottom) { skin.color(.line).frame(height: 0.5) }
-            .popover(isPresented: $showsAddField) { addFieldForm }
+        }
+        .popover(isPresented: $showsAddField) { addFieldForm }
+        .onAppear {
+            if !didInitExpand {
+                didInitExpand = true
+                #if os(iOS)
+                isExpanded = (hSize != .compact) && fields.count <= 4
+                #else
+                isExpanded = fields.count <= 4
+                #endif
+            }
+        }
+        .onChange(of: editor.wantsAddProperty) {
+            if editor.wantsAddProperty {
+                editor.wantsAddProperty = false
+                showsAddField = true
+            }
+        }
+    }
+
+    private func compactSummary(_ val: FrontMatter.Value) -> String {
+        switch val {
+        case let .bool(b): b ? "是" : "否"
+        case let .number(n): abs(n - n.rounded()) < 1e-9 ? String(Int(n.rounded())) : String(n)
+        case let .text(s), let .raw(s): s
+        case let .list(arr): arr.joined(separator: ", ")
         }
     }
 
@@ -264,26 +316,69 @@ struct DocRichBlocksDeck: View {
     let editor: Editor
     @Environment(AppModel.self) private var model
     @Environment(\.skin) private var skin
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var hSize
+    #endif
     @State private var embeds: [EmbeddedNote] = []
     @State private var queries: [(id: Int, source: String, eval: PropQuery.Evaluation)] = []
+    @State private var isExpanded = true
+    @State private var didInit = false
 
     var body: some View {
+        let total = embeds.count + queries.count
         Group {
-            if !embeds.isEmpty || !queries.isEmpty {
-                VStack(alignment: .leading, spacing: 12) {
-                    ForEach(Array(embeds.enumerated()), id: \.offset) { _, note in
-                        EmbedCardView(note: note, depth: 1) { path, anchor in
-                            openEmbedded(path: path, anchor: anchor)
+            if total > 0 && !editor.isFocusing {
+                VStack(alignment: .leading, spacing: isExpanded ? 10 : 0) {
+                    HStack(spacing: 6) {
+                        Button {
+                            Motion.run(Motion.quick) { isExpanded.toggle() }
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                    .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                                Text("嵌入与查询 (\(total))")
+                                    .themed(.ui, 12, weight: 600, .ink2)
+                            }
+                            .contentShape(.rect)
+                        }
+                        .buttonStyle(.plain)
+                        Spacer()
+                        if isExpanded {
+                            QuietButton("收起") {
+                                Motion.run(Motion.quick) { isExpanded = false }
+                            }
                         }
                     }
-                    ForEach(queries, id: \.id) { q in
-                        QueryBlockCardView(editor: editor, eval: q.eval)
+
+                    if isExpanded {
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 10) {
+                                ForEach(Array(embeds.enumerated()), id: \.offset) { _, note in
+                                    EmbedCardView(note: note, depth: 1) { path, anchor in
+                                        openEmbedded(path: path, anchor: anchor)
+                                    }
+                                }
+                                ForEach(queries, id: \.id) { q in
+                                    QueryBlockCardView(editor: editor, eval: q.eval)
+                                }
+                            }
+                        }
+                        .frame(maxHeight: 220)
                     }
                 }
                 .padding(.horizontal, 18)
-                .padding(.vertical, 10)
-                .background(skin.color(.sunk).opacity(0.35))
+                .padding(.vertical, isExpanded ? 8 : 5)
+                .background(skin.color(.sunk).opacity(0.45))
                 .overlay(alignment: .top) { skin.color(.line).frame(height: 0.5) }
+            }
+        }
+        .onAppear {
+            if !didInit {
+                didInit = true
+                #if os(iOS)
+                isExpanded = hSize != .compact
+                #endif
             }
         }
         .task(id: RefreshKey(doc: editor.doc, count: editor.count, docsTurn: model.docs.count)) {

@@ -202,8 +202,30 @@ private struct TabMenu: View {
         Divider()
         // 单独打开的文件不在哪个来源里，树里没有它。
         if !tab.isLoose {
+            let starred = model.isStarred(own)
+            Button(starred ? "不再收藏" : "收藏", systemImage: starred ? "star.slash" : "star") {
+                Task { await model.star(own, !starred) }
+            }
+            if let docCard = model.card(tab.id) {
+                if model.isWritable(tab.place) {
+                    Button(docCard.isPinned ? "取消置顶" : "置顶", systemImage: docCard.isPinned ? "pin.slash" : "pin") {
+                        Task { await model.toggleDocPinned(docCard) }
+                    }
+                }
+                if docCard.isDoc {
+                    Button("拷贝双链", systemImage: "link") { Clipboard.put(model.store.link(to: own)) }
+                    if model.serverSite(for: tab.place) != nil {
+                        Button("公开到网站…", systemImage: "globe") { model.serverNotePublishDoc = docCard.id }
+                    }
+                    Button("发布预览…", systemImage: "paperplane") { model.publishingDoc = docCard.id }
+                    Button("这一篇附近的关系图…", systemImage: "point.3.connected.trianglepath.dotted") {
+                        model.graphScope = .neighborhood(docCard.id)
+                    }
+                }
+            }
             Button("在树里显示", systemImage: "sidebar.leading") { model.showInTree(own) }
             if model.isWritable(tab.place) { Button("改名", systemImage: "pencil") { model.startRenaming(own) } }
+            Button("以前的版本", systemImage: "clock.arrow.circlepath") { Task { await model.showHistory(own) } }
             Button("拷贝路径", systemImage: "doc.on.clipboard") { Task { await model.copyPath([own]) } }
         } else {
             Button("拷贝路径", systemImage: "doc.on.clipboard") { Clipboard.put((model.rooms(tab) + [tab.file]).joined(separator: "/")) }

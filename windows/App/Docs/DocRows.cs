@@ -53,22 +53,33 @@ internal static class DocRows
         return row;
     }
 
-    /// <summary>右键能做的事。只看不改的来源里，一件都没有。</summary>
+    /// <summary>统一的文档上下文操作菜单（书架最近、时间线与文集列表共用，只读来源同样可收藏、复制链接、看关系图与导出）。</summary>
     private static MenuFlyout? Menu(AppModel model, DocCard card, UIElement at)
     {
-        if (!model.CanWrite(card)) return null;
-        var books = model.Neighbors(card);
-        var hasOtherWritablePlaces = !card.IsLoose && model.Writable.Any(p => p.Id != card.Place);
+        var own = new Where(card.Place, card.Path);
+        var isWritable = model.CanWrite(card);
+        var isStarred = model.IsStarred(own);
+        var books = isWritable ? model.Neighbors(card) : [];
+        var hasOtherWritablePlaces = isWritable && !card.IsLoose && model.Writable.Any(p => p.Id != card.Place);
+        var stem = Path.GetFileNameWithoutExtension(card.File);
         return Menus.Of(
-            card.IsDoc ? Menus.Item(card.IsPinned ? "取消置顶" : "钉在最前", Glyph.Pin, () => _ = model.ToggleDocPin(card)) : null,
-            card.IsDoc ? DocColorVisuals.ColorSubMenu(model, card) : null,
+            Menus.Item("打开", Glyph.Doc, () => model.Show(card.Id)),
             Menus.Split(),
-            Menus.Item("改名", Glyph.Edit, () => Rename(model, card, at.XamlRoot)),
+            !card.IsLoose ? Menus.Item(isStarred ? "不再收藏" : "收藏", Glyph.Star, () => _ = model.Star(own, !isStarred)) : null,
+            isWritable && card.IsDoc ? Menus.Item(card.IsPinned ? "取消置顶" : "钉在最前", Glyph.Pin, () => _ = model.ToggleDocPin(card)) : null,
+            isWritable && card.IsDoc ? DocColorVisuals.ColorSubMenu(model, card) : null,
+            Menus.Split(),
+            card.IsDoc ? Menus.Item("复制双链", Glyph.Link, () => Copier.Put($"[[{stem}]]")) : null,
+            card.IsDoc && at.XamlRoot is { } gRoot ? Menus.Item("这一篇附近的关系图…", Glyph.Diagram, () => _ = model.Attempt(() => NoteGraphDialog.Show(gRoot, model, card.Id))) : null,
+            Menus.Item("复制路径", null, () => Copier.Put(card.Path)),
+            !card.IsLoose ? Menus.Item("再来一份", Glyph.Clash, () => _ = model.Duplicate(own)) : null,
+            isWritable ? Menus.Split() : null,
+            isWritable ? Menus.Item("改名", Glyph.Edit, () => Rename(model, card, at.XamlRoot)) : null,
             books.Count == 0 ? null : Menus.Sub("移到文集", Glyph.Move, books.Select(book =>
                 Menus.Item(book.Name, Glyph.Folder, () => model.Move(card, book.Folder.Length == 0 ? card.File : $"{book.Folder}/{card.File}")))),
             hasOtherWritablePlaces ? Menus.Item("挪到别的来源…", Glyph.Share, () => _ = model.Attempt(() => PlaceExtraDialogs.MoveDocAcrossPlaces(at.XamlRoot, model, card))) : null,
-            Menus.Split(),
-            Menus.Item("删除", Glyph.Bin, () => model.Trash(card), Use.Bad));
+            isWritable ? Menus.Split() : null,
+            isWritable ? Menus.Item("删除", Glyph.Bin, () => model.Trash(card), Use.Bad) : null);
     }
 
     public static void Rename(AppModel model, DocCard card, XamlRoot root) => _ = model.Attempt(async () =>

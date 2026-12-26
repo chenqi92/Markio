@@ -65,37 +65,89 @@ internal sealed partial class StatusBar : Grid
         Look();
     }
 
-    /// <summary>光标挪了、字变了。</summary>
+    /// <summary>光标挪了、字变了：左下角摆源码/专注快捷开关，常规写作时收起行号编码与换行。</summary>
     public void Look()
     {
         var status = StatusLine.Of(model);
-        if (!Equals(status, shownLeft))
+        var modeTuple = (status, editor?.Mode, editor?.Modes.Count, editor?.IsDim, editor?.Card.IsDoc);
+        if (!Equals(modeTuple, shownLeft))
         {
-            shownLeft = status;
-            left.Child = status is null ? null : status.Mend is { } place
-                ? Button(status.Words, "去修", () => _ = hands.Adder.Mend(place, XamlRoot), Use.Need)
-                : Word(status.Words, status.Mood switch { StatusLine.Tone.Bad => Use.Bad, StatusLine.Tone.Need => Use.Need, _ => Use.BarInk2 }).With(it => ToolTipService.SetToolTip(it, status.Words));
+            shownLeft = modeTuple;
+            var leftRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Spacing = 2 };
+            if (editor is { } leftEd)
+            {
+                if (leftEd.Modes.Count > 1)
+                {
+                    var isSource = leftEd.Mode != ViewMode.Page;
+                    var modeBtn = new Flat(
+                        Make.Icon(isSource ? Glyph.Lines : Glyph.Code, 14, isSource ? Use.Accent : Use.BarInk2),
+                        isSource ? "切回排版视图" : "查看 Markdown 源码",
+                        () => hands.Run(isSource ? Does.Page : Does.Source),
+                        hasTip: true)
+                    {
+                        Width = 24, Height = Tall - 1, CornerRadius = new CornerRadius(4), AllowFocusOnInteraction = false,
+                    };
+                    leftRow.Children.Add(modeBtn);
+                }
+                if (leftEd.Card.IsDoc && leftEd.Mode != ViewMode.Source)
+                {
+                    var isFocus = leftEd.IsDim;
+                    var focusBtn = new Flat(
+                        Make.Icon(Glyph.Focus, 14, isFocus ? Use.Accent : Use.BarInk2),
+                        isFocus ? "退出专注模式" : "开启专注模式",
+                        () => hands.Run(Does.Focus),
+                        hasTip: true)
+                    {
+                        Width = 24, Height = Tall - 1, CornerRadius = new CornerRadius(4), AllowFocusOnInteraction = false,
+                    };
+                    leftRow.Children.Add(focusBtn);
+                }
+            }
+            if (status is not null)
+            {
+                UIElement statusEl = status.Mend is { } place
+                    ? Button(status.Words, "去修", () => _ = hands.Adder.Mend(place, XamlRoot), Use.Need)
+                    : Word(status.Words, status.Mood switch { StatusLine.Tone.Bad => Use.Bad, StatusLine.Tone.Need => Use.Need, _ => Use.BarInk2 }).With(it => ToolTipService.SetToolTip(it, status.Words));
+                leftRow.Children.Add(statusEl);
+            }
+            left.Child = leftRow.Children.Count > 0 ? leftRow : null;
         }
         if (editor is { IsBusy: true } && !isLong) _ = Wait(editor);
         var caret = editor?.Caret;
-        var facts = (caret, editor?.Count, editor?.Coding, editor?.IsLocked, isBusy: isLong && editor is { IsBusy: true }, hands.Memory.Zoom);
+        var facts = (caret, editor?.Count, editor?.Coding, editor?.Mode, editor?.Card.IsDoc, editor?.IsLocked, isBusy: isLong && editor is { IsBusy: true }, hands.Memory.Zoom);
         if (facts.Equals(shownRight)) return;
         shownRight = facts;
         right.Children.Clear();
         if (editor is { } own && caret is { } at)
         {
+            var isCodeLike = own.Mode != ViewMode.Page || !own.Card.IsDoc;
             if (facts.isBusy)
             {
                 right.Children.Add(new ProgressRing { Width = 12, Height = 12, MinWidth = 0, MinHeight = 0, Foreground = Worn.Brush(Use.BarInk2), VerticalAlignment = VerticalAlignment.Center });
                 right.Children.Add(Button("停", "停下来", own.StopWork));
             }
-            right.Children.Add(Button($"{at.Line}:{at.Column}", $"第 {at.Line} 行，第 {at.Column} 个字", () => hands.Run(Does.GoLine)));
+            if (isCodeLike || at.Count > 1)
+            {
+                right.Children.Add(Button($"{at.Line}:{at.Column}", $"第 {at.Line} 行，第 {at.Column} 个字", () => hands.Run(Does.GoLine)));
+            }
             if (at.Count > 1) right.Children.Add(Word($"{at.Count} 个光标"));
-            if (at.Picked > 0) right.Children.Add(Word($"选中 {Number(at.Picked)} 字"));
-            wordCountButton = Button($"{Number(own.Count)} 字", "字数统计", ShowStats);
+
+            var countLabel = at.Picked > 0
+                ? $"选中 {Number(at.Picked)} / {Number(own.Count)} 字"
+                : own.Card.IsDoc && own.Count >= 300
+                    ? $"{Number(own.Count)} 字 · 约 {Math.Max(1, (own.Count + 399) / 400)} 分钟"
+                    : $"{Number(own.Count)} 字";
+            wordCountButton = Button(countLabel, "字数统计", ShowStats);
             right.Children.Add(wordCountButton);
-            right.Children.Add(Menu(Coding.Name(own.Coding.Encoding), $"编码 {Coding.Name(own.Coding.Encoding)}", () => Encodings(own)));
-            right.Children.Add(Menu(Coding.Name(own.Coding.Newline), $"换行 {Coding.Name(own.Coding.Newline)}", () => Newlines(own)));
+
+            if (isCodeLike || own.Coding.Encoding != TextEncoding.Utf8)
+            {
+                right.Children.Add(Menu(Coding.Name(own.Coding.Encoding), $"编码 {Coding.Name(own.Coding.Encoding)}", () => Encodings(own)));
+            }
+            if (isCodeLike || own.Coding.Newline != Newline.Lf)
+            {
+                right.Children.Add(Menu(Coding.Name(own.Coding.Newline), $"换行 {Coding.Name(own.Coding.Newline)}", () => Newlines(own)));
+            }
         }
         right.Children.Add(Menu(Zoom.Name(hands.Memory.Zoom), $"字的大小 {Zoom.Name(hands.Memory.Zoom)}", Sizes));
     }

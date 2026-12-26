@@ -4,6 +4,8 @@ import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -76,106 +78,151 @@ fun SettingsSheet(model: AppModel, wardrobe: Wardrobe, close: () -> Unit) = Moda
     close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = look[Use.Page],
 ) { SettingsList(model, wardrobe) }
 
+private enum class SettingsTab(val title: String) {
+    All("全部"),
+    Appearance("外观"),
+    Writing("写作"),
+    Places("来源"),
+    Ai("模型"),
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsList(model: AppModel, wardrobe: Wardrobe) {
     val activity = LocalActivity.current
     val transitioner = LocalThemeTransitioner.current
-    LazyColumn(Modifier.padding(horizontal = 20.dp)) {
-        item("主题") { SectionTitle("主题", Modifier.padding(bottom = 14.dp)) }
-        items(wardrobe.all.chunked(2), { it[0].id }) { row ->
-            Row(Modifier.fillMaxWidth().padding(bottom = 16.dp), Arrangement.spacedBy(14.dp)) {
-                for (skin in row) SkinCard(skin, skin.id == wardrobe.skin.id, Modifier.weight(1f)) { origin ->
-                    if (skin.id != wardrobe.skin.id) transitioner.trigger(activity, origin) { wardrobe.wear(skin) }
-                }
-                if (row.size == 1) Spacer(Modifier.weight(1f))
-            }
-        }
-        item("明暗") {
-            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(bottom = 26.dp)) {
-                Shade.entries.forEachIndexed { at, shade ->
-                    var center by remember { mutableStateOf<Offset?>(null) }
-                    SegmentedButton(
-                        selected = shade == wardrobe.shade,
-                        onClick = {
-                            if (shade != wardrobe.shade) transitioner.trigger(activity, center) { wardrobe.light(shade) }
-                        },
-                        shape = SegmentedButtonDefaults.itemShape(at, Shade.entries.size),
-                        modifier = Modifier.onGloballyPositioned { center = it.boundsInRoot().center },
-                    ) { Text(shade.title) }
+    val now = look
+    var activeTab by remember { mutableStateOf(SettingsTab.All) }
+    fun shows(tab: SettingsTab) = activeTab == SettingsTab.All || activeTab == tab
+
+    Column {
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            for (tab in SettingsTab.entries) {
+                val isOn = activeTab == tab
+                val pillShape = RoundedCornerShape(999.dp)
+                Box(
+                    Modifier.clip(pillShape)
+                        .background(now[if (isOn) Use.Wash else Use.Sunk])
+                        .clickable(role = Role.Tab) { activeTab = tab }
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    Alignment.Center,
+                ) {
+                    Words(tab.title, style(Voice.Ui, 13f, if (isOn) 620 else 480, if (isOn) Use.WashInk else Use.Ink2))
                 }
             }
         }
-    item("正文") {
-        val sight = model.sight
-        SectionTitle("正文", Modifier.padding(bottom = 10.dp))
-        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
-            ViewMode.entries.forEachIndexed { at, mode -> SegmentedButton(mode == sight.view, { sight.view = mode }, SegmentedButtonDefaults.itemShape(at, ViewMode.entries.size)) { Text(mode.title) } }
-        }
-        Switched("源码自动换行", sight.isWrapped) { sight.isWrapped = it }
-        Switched("显示空格和制表符", sight.showsBlanks) { sight.showsBlanks = it }
-        Switched("打字时直引号转弯引号", sight.smartQuotes) { sight.smartQuotes = it }
-        // 打开的时候，手上没存的马上存好。
-        Switched("自动保存", sight.savesItself) { sight.savesItself = it; if (it) model.act { model.keeping.saveAll() } }
-        if (sight.allowedImageDomains.isNotEmpty()) {
-            Row(Modifier.fillMaxWidth().padding(top = 4.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-                Words("已放行外链图片域名（${sight.allowedImageDomains.size}）", style(Voice.Ui, 14f, use = Use.Ink2))
-                TextButton({ sight.allowedImageDomains = emptySet() }) { Text("清空") }
+        Spacer(Modifier.height(6.dp))
+
+        LazyColumn(Modifier.padding(horizontal = 20.dp)) {
+            if (shows(SettingsTab.Appearance)) {
+                item("主题") { SectionTitle("主题", Modifier.padding(bottom = 14.dp)) }
+                items(wardrobe.all.chunked(2), { it[0].id }) { row ->
+                    Row(Modifier.fillMaxWidth().padding(bottom = 16.dp), Arrangement.spacedBy(14.dp)) {
+                        for (skin in row) SkinCard(skin, skin.id == wardrobe.skin.id, Modifier.weight(1f)) { origin ->
+                            if (skin.id != wardrobe.skin.id) transitioner.trigger(activity, origin) { wardrobe.wear(skin) }
+                        }
+                        if (row.size == 1) Spacer(Modifier.weight(1f))
+                    }
+                }
+                item("明暗") {
+                    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(bottom = 26.dp)) {
+                        Shade.entries.forEachIndexed { at, shade ->
+                            var center by remember { mutableStateOf<Offset?>(null) }
+                            SegmentedButton(
+                                selected = shade == wardrobe.shade,
+                                onClick = {
+                                    if (shade != wardrobe.shade) transitioner.trigger(activity, center) { wardrobe.light(shade) }
+                                },
+                                shape = SegmentedButtonDefaults.itemShape(at, Shade.entries.size),
+                                modifier = Modifier.onGloballyPositioned { center = it.boundsInRoot().center },
+                            ) { Text(shade.title) }
+                        }
+                    }
+                }
+            }
+
+            if (shows(SettingsTab.Writing)) {
+                item("正文") {
+                    val sight = model.sight
+                    SectionTitle("正文", Modifier.padding(bottom = 10.dp))
+                    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
+                        ViewMode.entries.forEachIndexed { at, mode -> SegmentedButton(mode == sight.view, { sight.view = mode }, SegmentedButtonDefaults.itemShape(at, ViewMode.entries.size)) { Text(mode.title) } }
+                    }
+                    Switched("源码自动换行", sight.isWrapped) { sight.isWrapped = it }
+                    Switched("显示空格和制表符", sight.showsBlanks) { sight.showsBlanks = it }
+                    Switched("打字时直引号转弯引号", sight.smartQuotes) { sight.smartQuotes = it }
+                    // 打开的时候，手上没存的马上存好。
+                    Switched("自动保存", sight.savesItself) { sight.savesItself = it; if (it) model.act { model.keeping.saveAll() } }
+                    if (sight.allowedImageDomains.isNotEmpty()) {
+                        Row(Modifier.fillMaxWidth().padding(top = 4.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                            Words("已放行外链图片域名（${sight.allowedImageDomains.size}）", style(Voice.Ui, 14f, use = Use.Ink2))
+                            TextButton({ sight.allowedImageDomains = emptySet() }) { Text("清空") }
+                        }
+                    }
+                    Spacer(Modifier.height(20.dp))
+                }
+                item("日记") {
+                    val sight = model.sight
+                    SectionTitle("日记", Modifier.padding(bottom = 10.dp))
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedTextField(
+                            value = sight.dailyFolder,
+                            onValueChange = { sight.dailyFolder = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true,
+                            label = { Text("日记文件夹") },
+                        )
+                        OutlinedTextField(
+                            value = sight.dailyFormat,
+                            onValueChange = { sight.dailyFormat = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true,
+                            label = { Text("文件名日期格式（如 yyyy-MM-dd）") },
+                        )
+                        OutlinedTextField(
+                            value = sight.dailyTemplate,
+                            onValueChange = { sight.dailyTemplate = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            minLines = 2,
+                            maxLines = 4,
+                            label = { Text("日记模板（可用 {{date}} {{weekday}} {{cursor}}）") },
+                        )
+                    }
+                    Spacer(Modifier.height(22.dp))
+                }
+            }
+
+            if (shows(SettingsTab.Ai)) {
+                item("模型") {
+                    ModelForm(model.aide)
+                    Spacer(Modifier.height(26.dp))
+                }
+            }
+
+            if (shows(SettingsTab.Places)) {
+                item("来源") { SectionTitle("来源", Modifier.padding(bottom = 4.dp)) }
+                items(model.places, { it.id.toString() }) { place ->
+                    var isOpen by remember { mutableStateOf(false) }
+                    Box {
+                        PlaceRow(model, place, Modifier.clickable(role = Role.Button) { isOpen = true })
+                        Box(Modifier.align(Alignment.BottomEnd)) { PlaceMenu(model, place, isOpen) { isOpen = false } }
+                    }
+                    Hairline()
+                }
+                item("添加来源") {
+                    AddPlace(model) { open ->
+                        Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = open).padding(vertical = 14.dp), Arrangement.spacedBy(11.dp), Alignment.CenterVertically) {
+                            Icon(Glyph.Add, use = Use.Accent, size = 21.dp)
+                            Words("添加来源", style(Voice.Ui, 15f, 550, Use.Accent))
+                        }
+                    }
+                    Spacer(Modifier.height(28.dp))
+                }
             }
         }
-        Spacer(Modifier.height(20.dp))
-    }
-    item("日记") {
-        val sight = model.sight
-        SectionTitle("日记", Modifier.padding(bottom = 10.dp))
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            OutlinedTextField(
-                value = sight.dailyFolder,
-                onValueChange = { sight.dailyFolder = it },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true,
-                label = { Text("日记文件夹") },
-            )
-            OutlinedTextField(
-                value = sight.dailyFormat,
-                onValueChange = { sight.dailyFormat = it },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true,
-                label = { Text("文件名日期格式（如 yyyy-MM-dd）") },
-            )
-            OutlinedTextField(
-                value = sight.dailyTemplate,
-                onValueChange = { sight.dailyTemplate = it },
-                modifier = Modifier.fillMaxWidth(),
-                minLines = 2,
-                maxLines = 4,
-                label = { Text("日记模板（可用 {{date}} {{weekday}} {{cursor}}）") },
-            )
-        }
-        Spacer(Modifier.height(22.dp))
-    }
-    item("模型") {
-        ModelForm(model.aide)
-        Spacer(Modifier.height(26.dp))
-    }
-    item("来源") { SectionTitle("来源", Modifier.padding(bottom = 4.dp)) }
-    items(model.places, { it.id.toString() }) { place ->
-        var isOpen by remember { mutableStateOf(false) }
-        Box {
-            PlaceRow(model, place, Modifier.clickable(role = Role.Button) { isOpen = true })
-            Box(Modifier.align(Alignment.BottomEnd)) { PlaceMenu(model, place, isOpen) { isOpen = false } }
-        }
-        Hairline()
-    }
-    item("添加来源") {
-        AddPlace(model) { open ->
-            Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = open).padding(vertical = 14.dp), Arrangement.spacedBy(11.dp), Alignment.CenterVertically) {
-                Icon(Glyph.Add, use = Use.Accent, size = 21.dp)
-                Words("添加来源", style(Voice.Ui, 15f, 550, Use.Accent))
-            }
-        }
-        Spacer(Modifier.height(28.dp))
-    }
     }
 }
 

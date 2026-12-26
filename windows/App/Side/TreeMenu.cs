@@ -46,7 +46,27 @@ internal sealed class TreeMenu(AppModel model, Hands hands)
             if (kind != FileKind.Folder) yield return Menus.Item("再来一份", Glyph.Clash, () => _ = model.Duplicate(own));
         }
         yield return Menus.Split();
-        if (kind == FileKind.Doc) yield return Menus.Item("复制链接", Glyph.Link, () => Copier.Put(hands.LinkTo(own)));
+        if (kind == FileKind.Doc)
+        {
+            yield return Menus.Item("复制链接", Glyph.Link, () => Copier.Put(hands.LinkTo(own)));
+            if (docCard is not null)
+            {
+                if (model.ServerSiteOf(own.Place) is not null)
+                {
+                    yield return Menus.Item("公开到网站…", Glyph.Globe, () => _ = model.Attempt(() => ServerNotePublishDialog.Show(hands.Window, hands.Root, model, docCard.Id)));
+                }
+                yield return Menus.Item("这一篇附近的关系图…", Glyph.Diagram, () => _ = model.Attempt(() => NoteGraphDialog.Show(hands.Root, model, docCard.Id)));
+            }
+        }
+        else if (kind == FileKind.Folder && model.Books.FirstOrDefault(b => b.Place == own.Place && b.Folder == own.Path) is { } folderBook)
+        {
+            if (model.ServerSiteOf(own.Place) is not null)
+            {
+                yield return Menus.Item("公开到网站…", Glyph.Globe, () => _ = model.Attempt(() => ServerBookPublishDialog.Show(hands.Window, hands.Root, model, folderBook.Place, folderBook.Folder)));
+            }
+            yield return Menus.Item("导出整本电子书（.epub）…", Glyph.Shelf, () => _ = model.Attempt(() => Node5Exporters.ExportBookEpub(hands.Window, model, folderBook)));
+            yield return Menus.Item("导出为静态网站…", Glyph.Globe, () => _ = model.Attempt(() => StaticSiteExportDialog.Show(hands.Window, hands.Root, model, initialBook: folderBook)));
+        }
         yield return Menus.Item("复制路径", null, () => _ = hands.CopyPath([own]));
         yield return Menus.Item("在资源管理器里显示", Glyph.Folder, () => _ = hands.Reveal(own));
         if (kind is FileKind.Doc or FileKind.Text) yield return Menus.Item("以前的版本", Glyph.History, () => _ = hands.History(own));

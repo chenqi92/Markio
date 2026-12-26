@@ -64,6 +64,19 @@ struct AssistPanel: View {
 
     private var top: some View {
         HStack(spacing: 2) {
+            if model.isDesk, model.doc != nil {
+                Button {
+                    model.showsOutline = true
+                } label: {
+                    Image(systemName: "list.bullet.indent")
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(skin.color(.ink2))
+                        .frame(width: Assist.tap - 2, height: Assist.tap - 2)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .help("切到大纲和链接 ⇧⌘R")
+            }
             Button { isListing.toggle() } label: {
                 HStack(spacing: 5) {
                     Text(isListing ? "以前的对话" : talk.chat.title).themed(.ui, Assist.size, weight: 600).lineLimit(1)
@@ -81,7 +94,7 @@ struct AssistPanel: View {
             .disabled(talk.turns.isEmpty && !isListing)
             icon("收起", "xmark", action: talk.close)
         }
-        .padding(.leading, 14).padding(.trailing, 6).padding(.vertical, 3)
+        .padding(.leading, model.isDesk && model.doc != nil ? 8 : 14).padding(.trailing, 6).padding(.vertical, 3)
     }
 
     private var models: some View {
@@ -114,6 +127,7 @@ struct AssistPanel: View {
             VStack(spacing: 16) {
                 Text("先选一个模型").themed(.ui, Assist.size + 1, .ink2)
                 StrongButton("去选", symbol: "sparkles", scale: .hero) {
+                    model.preferredSettingsTab = .ai
                     #if os(macOS)
                     openSettings()
                     #else

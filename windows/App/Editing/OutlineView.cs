@@ -22,12 +22,60 @@ internal sealed partial class OutlineView : Grid
     public OutlineView(Editor editor, Hands hands, Action done)
     {
         (this.editor, this.hands, this.done) = (editor, hands, done);
-        Children.Add(Rows.Scroll(Make.Column(0, headings, links, mentions).With(it => it.Padding = new Thickness(8, 12, 8, 24))));
+        RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        RowDefinitions.Add(new RowDefinition());
+        var header = BuildHeader();
+        var scroll = Rows.Scroll(Make.Column(0, headings, links, mentions).With(it => it.Padding = new Thickness(8, 12, 8, 24)));
+        SetRow(scroll, 1);
+        Children.Add(header);
+        Children.Add(scroll);
         this.Named("大纲和链接");
         editor.Changed += Look;
         editor.Model.Changed += Fetch;
         Look();
         Fetch();
+    }
+
+    private StackPanel BuildHeader()
+    {
+        var activeTab = new Border
+        {
+            Child = Make.Words("大纲", Voice.Ui, 12, 600, Use.WashInk),
+            Padding = new Thickness(9, 3, 9, 3.5),
+            CornerRadius = new CornerRadius(6),
+            Background = Worn.Brush(Use.Wash),
+        };
+        UIElement tabs = activeTab;
+        if (editor.Model.Assistant is not null)
+        {
+            var chatTab = new Flat(
+                Make.Words("助手", Voice.Ui, 12, 500, Use.Ink2).With(t => t.Margin = new Thickness(9, 3, 9, 3.5)),
+                "切到助手",
+                () =>
+                {
+                    done();
+                    hands.ShowChat(true);
+                })
+            {
+                CornerRadius = new CornerRadius(6), AllowFocusOnInteraction = false,
+            };
+            tabs = new Border
+            {
+                Child = Make.Row(2, activeTab, chatTab),
+                Padding = new Thickness(2),
+                CornerRadius = new CornerRadius(8),
+                Background = Worn.Brush(Use.Sunk),
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+        }
+        var closeBtn = Flat.SmallIcon(Glyph.Close, "收起大纲", () =>
+        {
+            done();
+            if (hands.Memory.ShowsOutline) hands.Run(Does.Outline);
+        }, 15);
+        var row = Make.Line("*,Auto", 4, tabs, closeBtn);
+        (row.Padding, row.Height) = (new Thickness(10, 0, 6, 0), 38);
+        return Make.Column(0, row, Make.Hairline());
     }
 
     public void Leave()

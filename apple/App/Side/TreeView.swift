@@ -389,11 +389,37 @@ private struct TreeRow: View {
     var body: some View {
         switch row {
         case let .head(part): head(part)
-        case let .star(star): line(depth: 0, isOpen: nil, symbol: star.isFolder ? "folder" : TreeSymbol.of(star.path), name: star.name) { folder(star.name, star.path) }
-        case let .recent(one): line(depth: 0, isOpen: nil, symbol: TreeSymbol.of(one.path), name: one.name) { folder(one.name, one.path) }
-        case let .place(place, isOpen): line(depth: 0, isOpen: isOpen, symbol: place.symbol, name: place.name) { PlaceMark(status: model.status[place.id]) }
-        case let .file(node, _, depth, isOpen):
+        case let .star(star):
+            line(depth: 0, isOpen: nil, symbol: star.isFolder ? "folder" : TreeSymbol.of(star.path), name: star.name) {
+                HStack(spacing: 3) {
+                    folder(star.name, star.path)
+                    hoverQuickActions(
+                        newInFolder: star.isFolder && model.isWritable(star.place) ? Where(place: star.place, path: star.path) : nil
+                    ) { TreeMenu(files: [Where(place: star.place, path: star.path)]) }
+                }
+            }
+        case let .recent(one):
+            line(depth: 0, isOpen: nil, symbol: TreeSymbol.of(one.path), name: one.name) {
+                HStack(spacing: 3) {
+                    folder(one.name, one.path)
+                    hoverQuickActions(newInFolder: nil) { RecentMenu(one: one) }
+                }
+            }
+        case let .place(place, isOpen):
+            line(depth: 0, isOpen: isOpen, symbol: place.symbol, name: place.name) {
+                HStack(spacing: 3) {
+                    PlaceMark(status: model.status[place.id])
+                    hoverQuickActions(
+                        newInFolder: model.isWritable(place.id) ? Where(place: place.id, path: "") : nil
+                    ) {
+                        FolderMenu(own: Where(place: place.id, path: ""))
+                        PlaceMenu(place: place)
+                    }
+                }
+            }
+        case let .file(node, place, depth, isOpen):
             let docCard = node.doc.flatMap(model.card)
+            let own = Where(place: place, path: node.path)
             line(depth: depth, isOpen: node.kind == .folder ? isOpen : nil, symbol: TreeSymbol.of(node.kind), name: node.name) {
                 HStack(spacing: 4) {
                     if docCard?.isPinned == true {
@@ -401,10 +427,49 @@ private struct TreeRow: View {
                     }
                     DocColorDot(color: docCard?.color)
                     if node.isAway || node.isLater { Image(systemName: "icloud.and.arrow.down").font(.system(size: 11)).foregroundStyle(ink2).accessibilityLabel("还没下载") }
+                    hoverQuickActions(
+                        newInFolder: node.kind == .folder && model.isWritable(place) ? own : nil
+                    ) { TreeMenu(files: [own]) }
                 }
             }
         case let .fresh(depth): line(depth: depth, isOpen: nil, symbol: naming?.isFolder == true ? "folder" : "doc.text", name: "")
         }
+    }
+
+    @ViewBuilder
+    private func hoverQuickActions<MenuItems: View>(newInFolder: Where?, @ViewBuilder menuItems: () -> MenuItems) -> some View {
+        #if os(macOS)
+        if isPointerHover && naming == nil {
+            HStack(spacing: 1) {
+                if let folderTarget = newInFolder {
+                    Button {
+                        model.startNaming(in: folderTarget, isFolder: false)
+                    } label: {
+                        Image(systemName: "plus")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(ink2)
+                            .frame(width: 18, height: 18)
+                            .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .help("在此新建文档")
+                }
+                Menu {
+                    menuItems()
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(ink2)
+                        .frame(width: 18, height: 18)
+                        .contentShape(.rect)
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help("更多操作")
+            }
+        }
+        #endif
     }
 
     /// 同名的几个，说在哪个文件夹里。

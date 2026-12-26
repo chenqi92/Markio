@@ -112,15 +112,22 @@ internal sealed partial class ChatPane : Grid
 
     // 最上面一排
 
-    private void Head() => head.Show((shown.Name, chat.Assistant.Now, shown.Turns.Count == 0), () =>
+    private void Head() => head.Show((shown.Name, chat.Assistant.Now, shown.Turns.Count == 0, Model.Doc), () =>
     {
         var pick = chat.Assistant.Now;
+        Flat? outlineBtn = Model.Doc is not null
+            ? Flat.Icon(Glyph.Outline, "切到大纲和链接", () =>
+            {
+                close();
+                if (!hands.Memory.ShowsOutline) hands.Run(Does.Outline);
+            }, 16).With(Small)
+            : null;
         var name = Named(shown.Name, "以前的对话", 14, 600, Use.Ink);
         name.Click += (_, _) => ChatList.Show(name, Model, chat, Kept, ask.Enter);
         var speaks = pick is null ? null : Named(pick.Name.Length > 0 ? pick.Name : pick.Id, "换模型", 12.5, 400, Use.Ink2).With(it => (it.MaxWidth, it.HorizontalAlignment) = (150, HorizontalAlignment.Right));
         if (speaks is not null) speaks.Click += (_, _) => Models().Then(ask.Enter).ShowAt(speaks, new FlyoutShowOptions { Placement = FlyoutPlacementMode.BottomEdgeAlignedRight });
-        var line = Make.Line("*,Auto,Auto,Auto", 2, name, speaks, Flat.Icon(Glyph.NewChat, "新的对话", chat.Start, 18).With(Small), Flat.Icon(Glyph.Close, "收起", close, 18).With(Small));
-        (line.Padding, line.Height) = (new Thickness(10, 0, 8, 0), 42);
+        var line = Make.Line("Auto,*,Auto,Auto,Auto", 2, outlineBtn, name, speaks, Flat.Icon(Glyph.NewChat, "新的对话", chat.Start, 18).With(Small), Flat.Icon(Glyph.Close, "收起", close, 18).With(Small));
+        (line.Padding, line.Height) = (new Thickness(outlineBtn is null ? 10 : 6, 0, 8, 0), 42);
         return Make.Column(0, line, Make.Hairline());
     });
 

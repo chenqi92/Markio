@@ -25,6 +25,7 @@ public sealed class SavedMemory : IMemory
         public Chat.Talking Talking { get; init; } = new();
         public bool SmartQuotes { get; init; }
         public bool ShowsSelectionBar { get; init; } = true;
+        public bool ShowsTopFormatBar { get; init; }
         public bool TrayEnabled { get; init; }
         public string GlobalHotkey { get; init; } = "";
         public string[] AllowedImageDomains { get; init; } = [];
@@ -85,6 +86,7 @@ public sealed class SavedMemory : IMemory
 
     public bool SmartQuotes { get => kept.SmartQuotes; set => Keep(kept with { SmartQuotes = value }); }
     public bool ShowsSelectionBar { get => kept.ShowsSelectionBar; set => Keep(kept with { ShowsSelectionBar = value }); }
+    public bool ShowsTopFormatBar { get => kept.ShowsTopFormatBar; set => Keep(kept with { ShowsTopFormatBar = value }); }
     public bool TrayEnabled { get => kept.TrayEnabled; set => Keep(kept with { TrayEnabled = value }); }
     public string GlobalHotkey { get => kept.GlobalHotkey ?? ""; set => Keep(kept with { GlobalHotkey = value }); }
 

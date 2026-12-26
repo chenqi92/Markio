@@ -415,6 +415,7 @@ final class PageView: NSTextView, EditorSurface {
     private var hoverTracking: NSTrackingArea?
     private var hoverPreviewTask: Task<Void, Never>?
     private var hoveredGoal: Goal?
+    private var lastHoveredLineStart = -1
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -428,6 +429,19 @@ final class PageView: NSTextView, EditorSurface {
 
     override func mouseMoved(with event: NSEvent) {
         super.mouseMoved(with: event)
+        let localPoint = convert(event.locationInWindow, from: nil)
+        if !editor.isLocked, editor.isDoc, editor.mode == .page,
+           localPoint.y >= 0, localPoint.y <= bounds.height {
+            let probe = CGPoint(x: max(textContainerOrigin.x + 4, min(localPoint.x, bounds.width - textContainerOrigin.x - 4)), y: localPoint.y)
+            let charIdx = characterIndexForInsertion(at: probe)
+            let ns = string as NSString
+            let clamped = min(max(0, charIdx), ns.length)
+            let lineStart = ns.lineRange(for: NSRange(location: clamped, length: 0)).location
+            if lineStart != lastHoveredLineStart {
+                lastHoveredLineStart = lineStart
+                editor.hoveredBlockCharIndex = lineStart
+            }
+        }
         if case let .link(goal) = target(event), !goal.isExternal {
             guard hoveredGoal != goal else { return }
             hoveredGoal = goal
@@ -436,7 +450,7 @@ final class PageView: NSTextView, EditorSurface {
                 scroll.contentView.convert(event.locationInWindow, from: nil)
                     .applying(.init(translationX: -scroll.contentView.bounds.minX, y: -scroll.contentView.bounds.minY))
             } else {
-                convert(event.locationInWindow, from: nil)
+                localPoint
             }
             hoverPreviewTask = Task { [weak self] in
                 try? await Task.sleep(for: .milliseconds(400))
@@ -453,36 +467,42 @@ final class PageView: NSTextView, EditorSurface {
     override func mouseExited(with event: NSEvent) {
         super.mouseExited(with: event)
         hoveredGoal = nil
+        lastHoveredLineStart = -1
         hoverPreviewTask?.cancel()
         if editor?.hoveredWikiPreview != nil { editor.hoveredWikiPreview = nil }
+        if editor?.hoveredBlockCharIndex != nil { editor.hoveredBlockCharIndex = nil }
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {
-        let menu = super.menu(for: event)
         let hit = target(event)
-        let charIdx = characterIndexForInsertion(at: convert(event.locationInWindow, from: nil))
+        let localPoint = convert(event.locationInWindow, from: nil)
+        let charIdx = characterIndexForInsertion(at: localPoint)
+        if selectedRange().length == 0 {
+            setSelectedRange(NSRange(location: min(charIdx, (string as NSString).length), length: 0))
+        }
+        let hasSelection = selectedRange().length > 0
+        let menu = NSMenu()
+        menu.autoenablesItems = false
 
+        func item(_ title: String, action: Selector, key: String = "", mask: NSEvent.ModifierFlags = [.command], represented: Any? = nil, enabled: Bool = true) -> NSMenuItem {
+            let m = NSMenuItem(title: title, action: action, keyEquivalent: key)
+            if !key.isEmpty { m.keyEquivalentModifierMask = mask }
+            m.target = self
+            m.representedObject = represented
+            m.isEnabled = enabled
+            return m
+        }
+
+        // 1) 光标所在对象的专属上下文操作（链接 / 图片 / 表格 / 代码块 / 标题）
         if case let .link(goal) = hit {
             let linkObj = editor.linkNode(at: charIdx)
-            var idx = 0
-            let open = NSMenuItem(title: "打开链接", action: #selector(openGoal), keyEquivalent: "")
-            open.representedObject = goal
-            menu?.insertItem(open, at: idx); idx += 1
-
-            let copyAddr = NSMenuItem(title: "拷贝地址", action: #selector(copyGoalAddress), keyEquivalent: "")
-            copyAddr.representedObject = goal.target
-            menu?.insertItem(copyAddr, at: idx); idx += 1
-
+            menu.addItem(item("打开链接", action: #selector(openGoal), represented: goal))
+            menu.addItem(item("拷贝地址", action: #selector(copyGoalAddress), represented: goal.target))
             if !editor.isLocked, let linkObj {
-                let editItem = NSMenuItem(title: "改链接…", action: #selector(editLinkItem(_:)), keyEquivalent: "")
-                editItem.representedObject = linkObj
-                menu?.insertItem(editItem, at: idx); idx += 1
-
-                let unlinkItem = NSMenuItem(title: "去掉链接", action: #selector(unlinkItem(_:)), keyEquivalent: "")
-                unlinkItem.representedObject = linkObj
-                menu?.insertItem(unlinkItem, at: idx); idx += 1
+                menu.addItem(item("改链接…", action: #selector(editLinkItem(_:)), represented: linkObj))
+                menu.addItem(item("去掉链接", action: #selector(unlinkItem(_:)), represented: linkObj))
             }
-            menu?.insertItem(.separator(), at: idx)
+            menu.addItem(.separator())
         } else if case let .later(picTarget) = hit {
             insertPictureMenuItems(for: picTarget, isLater: true, into: menu)
         } else if case let .picture(picTarget) = hit {
@@ -503,16 +523,118 @@ final class PageView: NSTextView, EditorSurface {
                 ("删掉这一列", #selector(tableRemoveCol)),
             ]
             for (title, sel) in addItems {
-                let item = NSMenuItem(title: title, action: sel, keyEquivalent: "")
-                item.target = self
-                tableMenu.addItem(item)
+                tableMenu.addItem(item(title, action: sel))
             }
             let holder = NSMenuItem(title: "表格", action: nil, keyEquivalent: "")
             holder.submenu = tableMenu
-            menu?.insertItem(holder, at: 0)
+            menu.addItem(holder)
+            menu.addItem(.separator())
         }
 
-        if let help = editor.helpMenu { menu?.insertItem(help, at: 0) }
+        let analyzedBlocks = editor.isDoc ? analyze(editor.draft.text) : nil
+        if let cb = analyzedBlocks?.blocks.first(where: { $0.kind == .code && charIdx >= $0.range.lowerBound && charIdx <= $0.range.upperBound }) {
+            menu.addItem(item("拷贝代码块", action: #selector(ctxCopyCodeBlock(_:)), represented: cb.range.lowerBound))
+            if !editor.isLocked {
+                let langMenu = NSMenu(title: "代码语言")
+                for lang in ["swift", "kotlin", "csharp", "go", "python", "javascript", "typescript", "bash", "json", "sql", "html", "css", "markdown", ""] {
+                    langMenu.addItem(item(lang.isEmpty ? "纯文本" : lang, action: #selector(ctxChangeCodeLang(_:)), represented: (cb.range.lowerBound, lang)))
+                }
+                let holder = NSMenuItem(title: "代码语言", action: nil, keyEquivalent: "")
+                holder.submenu = langMenu
+                menu.addItem(holder)
+                menu.addItem(item("删除整块代码", action: #selector(ctxDeleteBlock(_:)), represented: cb.range.lowerBound))
+            }
+            menu.addItem(.separator())
+        }
+
+        if !editor.isLocked, !editor.card.isLoose,
+           let headings = analyzedBlocks?.headings,
+           let hIdx = headings.firstIndex(where: { charIdx >= $0.range.lowerBound && charIdx <= $0.range.upperBound }) {
+            menu.addItem(item("改标题，链接跟着改…", action: #selector(ctxRetitleHeading(_:)), represented: hIdx))
+            menu.addItem(.separator())
+        }
+
+        // 2) AI 助手选区与续写入口
+        if let help = editor.helpMenu {
+            menu.addItem(help)
+            menu.addItem(.separator())
+        }
+
+        // 3) 剪贴板与多格式复制
+        if !editor.isLocked {
+            menu.addItem(item("剪切", action: #selector(cut(_:)), key: "x", enabled: hasSelection))
+        }
+        menu.addItem(item("拷贝", action: #selector(copy(_:)), key: "c", enabled: hasSelection))
+        if editor.isDoc {
+            let copyAsMenu = NSMenu(title: "拷成")
+            for fmt in CopyFormat.allCases {
+                copyAsMenu.addItem(item(fmt.menuTitle, action: #selector(ctxCopyAsFormat(_:)), represented: fmt))
+            }
+            let copyAsHolder = NSMenuItem(title: "拷成", action: nil, keyEquivalent: "")
+            copyAsHolder.submenu = copyAsMenu
+            menu.addItem(copyAsHolder)
+        }
+        if !editor.isLocked {
+            menu.addItem(item("粘贴", action: #selector(paste(_:)), key: "v"))
+            menu.addItem(item("只贴纯文字", action: #selector(pasteAsPlainText(_:)), key: "v", mask: [.command, .shift]))
+        }
+        menu.addItem(item("全选", action: #selector(selectAll(_:)), key: "a"))
+
+        // 4) Typora 式就地排版、段落转换、块插入与块级移动
+        if !editor.isLocked, editor.isDoc {
+            menu.addItem(.separator())
+
+            let styleMenu = NSMenu(title: "样式")
+            for fmt in FormatItem.words {
+                styleMenu.addItem(item(fmt.name, action: #selector(ctxApplyFormatItem(_:)), represented: fmt))
+            }
+            styleMenu.addItem(.separator())
+            styleMenu.addItem(item("中英文之间加空格", action: #selector(ctxApplyCjkSpacing)))
+            let styleHolder = NSMenuItem(title: "样式", action: nil, keyEquivalent: "")
+            styleHolder.submenu = styleMenu
+            menu.addItem(styleHolder)
+
+            let paraMenu = NSMenu(title: "段落")
+            for conv in Editor.BlockConversion.allCases {
+                paraMenu.addItem(item(conv.rawValue, action: #selector(ctxConvertBlock(_:)), represented: (charIdx, conv)))
+            }
+            let paraHolder = NSMenuItem(title: "段落", action: nil, keyEquivalent: "")
+            paraHolder.submenu = paraMenu
+            menu.addItem(paraHolder)
+
+            let insertMenu = NSMenu(title: "插入")
+            insertMenu.addItem(item("表格…", action: #selector(ctxShowTableGrid)))
+            insertMenu.addItem(item("图片…", action: #selector(ctxPickPicture)))
+            insertMenu.addItem(.separator())
+            for ins in FormatItem.inserts where ins.name != "表格" {
+                insertMenu.addItem(item(ins.name, action: #selector(ctxApplyFormatItem(_:)), represented: ins))
+            }
+            let insertHolder = NSMenuItem(title: "插入", action: nil, keyEquivalent: "")
+            insertHolder.submenu = insertMenu
+            menu.addItem(insertHolder)
+
+            let blockMenu = NSMenu(title: "这一段")
+            blockMenu.addItem(item("上移一段", action: #selector(ctxMoveBlockUp(_:)), represented: charIdx))
+            blockMenu.addItem(item("下移一段", action: #selector(ctxMoveBlockDown(_:)), represented: charIdx))
+            blockMenu.addItem(item("再来一份", action: #selector(ctxDuplicateBlock(_:)), represented: charIdx))
+            blockMenu.addItem(item("拷贝段落双链", action: #selector(ctxCopyBlockLink(_:)), represented: charIdx))
+            blockMenu.addItem(.separator())
+            blockMenu.addItem(item("删除整段", action: #selector(ctxDeleteBlock(_:)), represented: charIdx))
+            let blockHolder = NSMenuItem(title: "这一段", action: nil, keyEquivalent: "")
+            blockHolder.submenu = blockMenu
+            menu.addItem(blockHolder)
+        }
+
+        // 5) 篇级快捷动作（查找 / 大纲 / 公开与发布）
+        menu.addItem(.separator())
+        menu.addItem(item("查找…", action: #selector(ctxOpenFind), key: "f"))
+        if editor.isDoc {
+            menu.addItem(item("大纲和链接", action: #selector(ctxToggleOutline)))
+            if !editor.card.isLoose, editor.model.serverSite(for: editor.card.place) != nil {
+                menu.addItem(item("公开到网站…", action: #selector(ctxPublishToServer)))
+            }
+            menu.addItem(item("发布预览…", action: #selector(ctxOpenPublishPreview)))
+        }
         return menu
     }
 
@@ -616,6 +738,66 @@ final class PageView: NSTextView, EditorSurface {
     @objc private func tableAlignRight() { _ = editor.applyTable(.align(.right)) }
     @objc private func tableRemoveRow() { _ = editor.applyTable(.removeRow) }
     @objc private func tableRemoveCol() { _ = editor.applyTable(.removeColumn) }
+
+    @objc private func ctxApplyFormatItem(_ item: NSMenuItem) {
+        if let fmt = item.representedObject as? FormatItem { editor.tap(fmt) }
+    }
+
+    @objc private func ctxApplyCjkSpacing() { editor.applyCjkSpacing() }
+    @objc private func ctxShowTableGrid() { editor.showsTableGrid = true }
+    @objc private func ctxPickPicture() { editor.add(.picture) }
+    @objc private func ctxOpenFind() { editor.finding.take(.find) }
+    @objc private func ctxToggleOutline() { editor.model.toggleOutline(isNarrow: false) }
+    @objc private func ctxPublishToServer() { editor.model.serverNotePublishDoc = editor.doc }
+    @objc private func ctxOpenPublishPreview() { editor.model.publishingDoc = editor.doc }
+
+    @objc private func ctxCopyAsFormat(_ item: NSMenuItem) {
+        if let fmt = item.representedObject as? CopyFormat {
+            Task { await ShareAndSystemExport.copy(editor, as: fmt) }
+        }
+    }
+
+    @objc private func ctxConvertBlock(_ item: NSMenuItem) {
+        if let (offset, conv) = item.representedObject as? (Int, Editor.BlockConversion) {
+            editor.convertParagraphBlock(at: offset, to: conv)
+        }
+    }
+
+    @objc private func ctxMoveBlockUp(_ item: NSMenuItem) {
+        if let offset = item.representedObject as? Int { editor.moveParagraphBlock(at: offset, up: true) }
+    }
+
+    @objc private func ctxMoveBlockDown(_ item: NSMenuItem) {
+        if let offset = item.representedObject as? Int { editor.moveParagraphBlock(at: offset, up: false) }
+    }
+
+    @objc private func ctxDuplicateBlock(_ item: NSMenuItem) {
+        if let offset = item.representedObject as? Int { editor.duplicateParagraphBlock(at: offset) }
+    }
+
+    @objc private func ctxCopyBlockLink(_ item: NSMenuItem) {
+        if let offset = item.representedObject as? Int { editor.copyBlockLink(at: offset) }
+    }
+
+    @objc private func ctxDeleteBlock(_ item: NSMenuItem) {
+        if let offset = item.representedObject as? Int { editor.deleteParagraphBlock(at: offset) }
+    }
+
+    @objc private func ctxCopyCodeBlock(_ item: NSMenuItem) {
+        if let offset = item.representedObject as? Int { editor.copyCodeBlock(at: offset) }
+    }
+
+    @objc private func ctxChangeCodeLang(_ item: NSMenuItem) {
+        if let (offset, lang) = item.representedObject as? (Int, String) {
+            editor.changeCodeBlockLanguage(at: offset, to: lang)
+        }
+    }
+
+    @objc private func ctxRetitleHeading(_ item: NSMenuItem) {
+        if let idx = item.representedObject as? Int {
+            editor.model.retitle(editor, at: idx)
+        }
+    }
 }
 
 extension NSTextView {

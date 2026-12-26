@@ -10,9 +10,12 @@ struct ShelfScreen: View {
     @State private var clash: DocCard?
     @State private var showsAll = false
     @State private var showsCalendar = false
+    @State private var renamingRecent: DocCard?
+    @State private var hoveredRecentId: DocID?
 
     private var isWide: Bool { width >= 760 }
     private var margin: CGFloat { width < 500 ? 20 : 32 }
+    private var sideHasUtilities: Bool { model.isDesk && model.side.isOut }
 
     var body: some View {
         ScrollView {
@@ -25,8 +28,10 @@ struct ShelfScreen: View {
         .refreshable { for place in model.places { await model.attempt { try await model.library.refresh(place.id) } } }
         .toolbar {
             ToolbarItemGroup(placement: .automatic) {
-                Button("今天", systemImage: "calendar") { showsCalendar.toggle() }
-                    .controlSize(.small)
+                if !sideHasUtilities {
+                    Button("今天", systemImage: "calendar") { showsCalendar.toggle() }
+                        .controlSize(.small)
+                }
                 Button(showsTimeline ? "书架" : "时间线", systemImage: showsTimeline ? "books.vertical" : "calendar.day.timeline.left") {
                     Motion.run(Motion.list) { showsTimeline.toggle() }
                 }
@@ -61,15 +66,19 @@ struct ShelfScreen: View {
                         #endif
                     }
                     Button("新建文集", systemImage: "books.vertical") { model.nameBook() }
-                    Button("统计…", systemImage: "chart.bar") { model.showsLibraryStats = true }
+                    if !sideHasUtilities {
+                        Button("统计…", systemImage: "chart.bar") { model.showsLibraryStats = true }
+                    }
                     if let serverPlace = model.firstServerPlace {
                         Divider()
                         Button("网站公开…", systemImage: "globe.asia.australia") {
                             model.serverBookPublishTarget = ServerBookPublishTarget(place: serverPlace, localFolder: nil)
                         }
-                        let waiting = model.store.totalWaitingQuestions
-                        Button(waiting > 0 ? "访客问题（\(waiting)）…" : "访客问题…", systemImage: "questionmark.bubble") {
-                            model.serverQuestionsPlace = serverPlace
+                        if !sideHasUtilities {
+                            let waiting = model.store.totalWaitingQuestions
+                            Button(waiting > 0 ? "访客问题（\(waiting)）…" : "访客问题…", systemImage: "questionmark.bubble") {
+                                model.serverQuestionsPlace = serverPlace
+                            }
                         }
                     }
                     #if os(iOS)
@@ -87,6 +96,7 @@ struct ShelfScreen: View {
         }
         .sheet(isPresented: $showsCalendar) { MonthlyCalendarPopover().environment(model) }
         .sheet(item: $clash) { ClashScreen(copy: $0) }
+        .renaming($renamingRecent)
     }
 
     private var content: some View {
@@ -185,7 +195,33 @@ struct ShelfScreen: View {
             if !model.docs.isEmpty { Text("最近").sectionTitle(skin) }
             ForEach(Array(model.docs.prefix(isWide ? 10 : 12).enumerated()), id: \.element.id) { index, card in
                 if index > 0 { Hairline() }
-                Button { model.show(card.id) } label: { DocRow(card: card, showsExcerpt: isWide) }.buttonStyle(.plain)
+                HStack(spacing: 4) {
+                    Button { model.show(card.id) } label: { DocRow(card: card, showsExcerpt: isWide) }.buttonStyle(.plain)
+                    #if os(macOS)
+                    if hoveredRecentId == card.id {
+                        Menu {
+                            DocMenu(card: card) { renamingRecent = card }
+                        } label: {
+                            Image(systemName: "ellipsis")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(skin.color(.ink2))
+                                .frame(width: 24, height: 24)
+                                .contentShape(.rect)
+                                .pointerHover(cornerRadius: 5, wash: skin.color(.wash))
+                        }
+                        .menuStyle(.borderlessButton)
+                        .menuIndicator(.hidden)
+                        .fixedSize()
+                        .accessibilityLabel("更多操作")
+                    }
+                    #endif
+                }
+                .onHover { over in
+                    Motion.run(Motion.hover) {
+                        if over { hoveredRecentId = card.id } else if hoveredRecentId == card.id { hoveredRecentId = nil }
+                    }
+                }
+                .contextMenu { DocMenu(card: card) { renamingRecent = card } }
             }
         }
     }

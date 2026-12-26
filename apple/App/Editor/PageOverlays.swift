@@ -246,12 +246,12 @@ struct PageBlockChromeOverlay: View {
 
     var body: some View {
         ZStack(alignment: .topLeading) {
-            // 1) 段落左侧块菜单把手
+            // 1) 段落左侧块操作组（随鼠标悬停或当前光标浮出：+ 就地插入块，≡ 转换/拖拽/移动段）
             if !editor.isLocked, editor.isDoc, editor.mode == .page,
                let box = currentBlockBox, let offset = currentBlockOffset,
-               box.minY >= 28, box.minY <= room.height - 28 {
-                blockHandle(offset: offset)
-                    .position(x: max(18, box.minX - 18), y: box.minY + 13)
+               box.minY >= 24, box.minY <= room.height - 28 {
+                blockGutterControls(offset: offset)
+                    .position(x: max(24, box.minX - 24), y: box.minY + 13)
             }
 
             // 2) 代码块右上角：拷贝 + 换语言
@@ -290,6 +290,37 @@ struct PageBlockChromeOverlay: View {
             }
         }
         .onChange(of: editor.caret) { refreshBoxes() }
+        .onChange(of: editor.hoveredBlockCharIndex) { refreshBoxes() }
+    }
+
+    private func blockGutterControls(offset: Int) -> some View {
+        HStack(spacing: 1) {
+            Menu {
+                ForEach(FormatItem.commands) { item in
+                    Button(item.name, systemImage: item.symbol) {
+                        let clamped = min(max(0, offset), (editor.draft.text as NSString).length)
+                        editor.surface?.rewrite(select: NSRange(location: clamped, length: 0)) { _ in }
+                        if item.name == "表格" {
+                            editor.showsTableGrid = true
+                        } else {
+                            editor.tap(item)
+                        }
+                    }
+                }
+            } label: {
+                Image(systemName: "plus")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(skin.color(.ink3))
+                    .frame(width: 19, height: 22)
+                    .contentShape(.rect)
+                    .pointerHover(cornerRadius: 4, wash: skin.color(.wash))
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .help("插入块（也可在行首输入 /）")
+
+            blockHandle(offset: offset)
+        }
     }
 
     private func blockHandle(offset: Int) -> some View {
@@ -367,7 +398,8 @@ struct PageBlockChromeOverlay: View {
     }
 
     private func refreshBoxes() {
-        guard editor.isDoc, editor.mode == .page, let place = editor.caret.place else {
+        let probePlace = editor.hoveredBlockCharIndex ?? editor.caret.place
+        guard editor.isDoc, editor.mode == .page, let place = probePlace else {
             currentBlockBox = nil
             currentTableBox = nil
             return

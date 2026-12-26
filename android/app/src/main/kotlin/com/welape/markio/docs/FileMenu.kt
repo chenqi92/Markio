@@ -65,7 +65,16 @@ fun FileMenu(model: AppModel, all: List<Where>, isOpen: Boolean, extra: @Composa
                 if (kind != FileNode.Kind.FOLDER) Choice("再来一份", Glyph.Doc, act = then { files.duplicate(own) })
             }
             Split()
-            if (kind == FileNode.Kind.DOC) Choice("拷贝双链", Glyph.Link, act = then { context.copy(files.link(own)) })
+            if (kind == FileNode.Kind.DOC) {
+                Choice("拷贝双链", Glyph.Link, act = then { context.copy(files.link(own)) })
+                if (docCard != null) {
+                    if (own.place in model.serverSites) {
+                        Choice("公开到网站…", Glyph.Globe, act = then { model.serverNotePublishDoc = docCard.id })
+                    }
+                    Choice("发布预览…", Glyph.Share, act = then { model.publishingDoc = docCard.id })
+                    Choice("这一篇附近的关系图…", Glyph.Diagram, act = then { model.graphScope = GraphScope.Neighborhood(docCard.id) })
+                }
+            }
             Choice("拷贝路径", Glyph.Copy, act = then { context.copy(own.path) })
             if (kind == FileNode.Kind.DOC) Choice("带走一份…", Glyph.Pack, act = then { model.handOff(all) })
             if (kind == FileNode.Kind.DOC || kind == FileNode.Kind.TEXT) Choice("以前的版本", Glyph.History, act = then { model.showHistory(own) })

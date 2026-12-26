@@ -1,9 +1,11 @@
 using System.Globalization;
 using Markio.Design;
 using Markio.Text;
+using Markio.Ui.Side;
 using Markio.Writing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Shapes;
 using Windows.ApplicationModel.DataTransfer;
 
@@ -14,15 +16,20 @@ internal sealed partial class RichBlocksPanel : StackPanel
 {
     private readonly Editor editor;
     private readonly Hands hands;
+    private readonly Border contextHolder = new();
     private readonly Border propsHolder = new();
     private readonly Border richHolder = new();
     private CancellationTokenSource? refreshing;
     private string lastRenderedSource = "";
+    private bool propsExpanded = true;
+    private bool didInitPropsExpand;
+    private bool richExpanded = true;
 
     public RichBlocksPanel(Editor editor, Hands hands)
     {
         (this.editor, this.hands) = (editor, hands);
         Spacing = 0;
+        Children.Add(contextHolder);
         Children.Add(propsHolder);
         Children.Add(richHolder);
         editor.Changed += ScheduleRefresh;
@@ -62,38 +69,136 @@ internal sealed partial class RichBlocksPanel : StackPanel
 
     public void RefreshNow()
     {
-        if (!editor.Card.IsDoc || editor.Mode == ViewMode.Source)
+        if (!editor.Card.IsDoc || editor.Mode == ViewMode.Source || editor.IsDim)
         {
+            contextHolder.Child = null;
             propsHolder.Child = null;
             richHolder.Child = null;
             return;
         }
         var text = lastRenderedSource = editor.Draft.Text;
         var about = Analysis.Analyze(text);
+        if (!didInitPropsExpand && about.Front is { Fields.Count: > 0 } initFront)
+        {
+            didInitPropsExpand = true;
+            propsExpanded = initFront.Fields.Count <= 4;
+        }
+        contextHolder.Child = editor.Card.IsLoose ? null : BuildContextHeader(about.Front);
         propsHolder.Child = BuildPropsBar(about.Front);
         _ = BuildEmbedsAndQueries(text, about);
     }
 
-    // MARK: - 属性表（点一下就地改，日子、是否、标签、颜色各有合适的格子，用 Edits.SetField）
+    private UIElement BuildContextHeader(FrontMatter? front)
+    {
+        var card = editor.Card;
+        var folder = Path.GetDirectoryName(card.Path)?.Replace('\\', '/') ?? "";
+        var folderDisplay = folder.Length > 0 ? folder.Replace("/", " / ", StringComparison.Ordinal) : (editor.Model.PlaceOf(card.Place)?.Name ?? "");
+        var book = editor.Model.Books.FirstOrDefault(b => b.Place == card.Place && b.Folder == folder);
+
+        UIElement? crumb = folderDisplay.Length > 0
+            ? new Flat(
+                Make.Row(4, Make.Icon(book is not null ? Glyph.Shelf : Glyph.Folder, 12, Use.Ink2), Make.Words(folderDisplay, Voice.Ui, 12, 500, Use.Ink2))
+                    .With(r => r.Margin = new Thickness(7, 3, 7, 3)),
+                $"回到 {folderDisplay}",
+                () =>
+                {
+                    if (book is not null) hands.Go(new Section.OfBook(book.Id));
+                    else
+                    {
+                        hands.Run(Does.Files);
+                        var own = new Where(card.Place, card.Path);
+                        editor.Model.Side.Tree.Expose(own.Above!);
+                        editor.Model.Side.Tree.Reveal(own);
+                    }
+                })
+            {
+                CornerRadius = new CornerRadius(5), AllowFocusOnInteraction = false,
+            }
+            : null;
+
+        var left = Make.Row(6, crumb, card.IsPinned ? Make.Icon(Glyph.Pin, 11.5, Use.Accent) : null, DocColorVisuals.Dot(card.Color));
+        var right = Make.Row(6);
+
+        if (!editor.IsLocked && (front is null || front.Fields.Count == 0))
+        {
+            right.Children.Add(Press.Quiet("+ 属性", () => _ = AddPropertyDialog()));
+        }
+
+        if (!editor.IsLocked && !hands.Memory.ShowsTopFormatBar)
+        {
+            var insertChip = Press.Chip("+ 插入", () => { });
+            insertChip.Click += (_, _) =>
+            {
+                var items = new List<MenuFlyoutItemBase?>
+                {
+                    Menus.Item("表格…", Glyph.Table, () => TableGridFlyout.Show(insertChip, (r, c) => hands.InsertTable(r, c))),
+                };
+                foreach (var act in Acts.Headings.Take(3).Concat(Acts.Blocks).Concat(Acts.Extras).Concat(Acts.Inserts.Where(a => a.Name != "表格")))
+                {
+                    items.Add(Menus.Item(act.Name, act.Glyph, () => hands.Run(act), keys: act.Label));
+                }
+                Menus.Of([.. items]).ShowAt(insertChip, new FlyoutShowOptions { Placement = FlyoutPlacementMode.BottomEdgeAlignedRight });
+            };
+            right.Children.Add(insertChip);
+        }
+
+        var hasServer = editor.Model.ServerSiteOf(card.Place) is not null;
+        right.Children.Add(Press.Chip(hasServer ? "公开" : "发布", () => hands.Run(hasServer ? Does.ServerPublishNote : Does.PublishPreview)));
+
+        var bar = Make.Line("*,Auto", 8, left, right);
+        bar.Padding = new Thickness(16, 4, 16, 4);
+        return new Border
+        {
+            Child = bar,
+            Background = Worn.Brush(Use.Page),
+            BorderBrush = Worn.Brush(Use.Line),
+            BorderThickness = new Thickness(0, 0, 0, 0.5),
+        };
+    }
+
+    // MARK: - 属性表（点一下就地改，支持折叠为单行摘要，用 Edits.SetField）
 
     private UIElement? BuildPropsBar(FrontMatter? front)
     {
         if (front is null || front.Fields.Count == 0) return null;
-        var rows = Make.Column(4);
-        foreach (var field in front.Fields)
-        {
-            rows.Children.Add(BuildFieldRow(field));
-        }
-        if (!editor.IsLocked)
-        {
-            var addBtn = new Flat(
-                Make.Row(4, Make.Icon(Glyph.Add, 13, Use.Ink2), Make.Words("属性", Voice.Ui, 12, use: Use.Ink2)).With(p => p.Margin = new Thickness(6, 3, 8, 3)),
-                "添加属性",
-                () => _ = AddPropertyDialog())
+        var toggleHead = new Flat(
+            Make.Row(5, SideRow.Arrow(propsExpanded, Use.Ink2, 11), Make.Words($"属性 ({front.Fields.Count})", Voice.Ui, 12, 600, Use.Ink2))
+                .With(r => r.Margin = new Thickness(4, 2, 6, 2)),
+            $"属性 ({front.Fields.Count})",
+            () =>
             {
-                HorizontalAlignment = HorizontalAlignment.Left, AllowFocusOnInteraction = false,
-            };
-            rows.Children.Add(addBtn);
+                propsExpanded = !propsExpanded;
+                propsHolder.Child = BuildPropsBar(front);
+            })
+        {
+            CornerRadius = new CornerRadius(5), AllowFocusOnInteraction = false,
+        };
+
+        var summaryRow = Make.Row(6);
+        if (!propsExpanded)
+        {
+            foreach (var f in front.Fields.Take(5))
+            {
+                summaryRow.Children.Add(new Border
+                {
+                    Child = Make.Words($"{f.Key}: {FormatFrontScalar(f.Value)}", Voice.Ui, 11.5, use: Use.Ink2),
+                    Padding = new Thickness(7, 2, 7, 2),
+                    CornerRadius = new CornerRadius(999),
+                    Background = Worn.Brush(Use.Page),
+                });
+            }
+        }
+
+        Flat? addBtn = editor.IsLocked ? null : Flat.SmallIcon(Glyph.Add, "添加属性", () => _ = AddPropertyDialog(), 13);
+        var headerLine = Make.Line("Auto,*,Auto", 6, toggleHead, summaryRow, addBtn);
+
+        var rows = Make.Column(4, headerLine);
+        if (propsExpanded)
+        {
+            foreach (var field in front.Fields)
+            {
+                rows.Children.Add(BuildFieldRow(field));
+            }
         }
         return new Border
         {
@@ -101,7 +206,7 @@ internal sealed partial class RichBlocksPanel : StackPanel
             Background = Worn.Brush(Use.Sunk),
             BorderBrush = Worn.Brush(Use.Line),
             BorderThickness = new Thickness(0, 0, 0, 1),
-            Padding = new Thickness(18, 8, 18, 8),
+            Padding = new Thickness(14, 5, 14, propsExpanded ? 8 : 5),
         };
     }
 
@@ -330,15 +435,34 @@ internal sealed partial class RichBlocksPanel : StackPanel
             }
         }
 
+        var totalCount = embeds.Count + queryBlocks.Count;
+        var toggleBtn = new Flat(
+            Make.Row(5, SideRow.Arrow(richExpanded, Use.Ink2, 11), Make.Words($"嵌入与查询 ({totalCount})", Voice.Ui, 12, 600, Use.Ink2))
+                .With(r => r.Margin = new Thickness(4, 2, 6, 2)),
+            $"嵌入与查询 ({totalCount})",
+            () =>
+            {
+                richExpanded = !richExpanded;
+                RefreshNow();
+            })
+        {
+            HorizontalAlignment = HorizontalAlignment.Left, CornerRadius = new CornerRadius(5), AllowFocusOnInteraction = false,
+        };
+
+        var outer = Make.Column(richExpanded ? 8 : 0, toggleBtn);
+        if (richExpanded)
+        {
+            outer.Children.Add(Rows.Scroll(deck).With(s => s.MaxHeight = 220));
+        }
+
         richHolder.Child = new Border
         {
-            Child = deck,
+            Child = outer,
             Background = Worn.Brush(Use.Page),
             BorderBrush = Worn.Brush(Use.Line),
             BorderThickness = new Thickness(0, 0, 0, 1),
-            Padding = new Thickness(18, 10, 18, 10),
-            MaxHeight = 260,
-        }.With(b => b.Child = Rows.Scroll(deck));
+            Padding = new Thickness(14, 5, 14, richExpanded ? 10 : 5),
+        };
     }
 
     private static List<string> ExtractQueryBlocks(string text, Analysis about)

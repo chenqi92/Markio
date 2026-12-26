@@ -124,8 +124,9 @@ final class AppModel {
     /// 正要另存的，挑好放在哪里就写。
     var copying: Copying?
     #endif
-    /// 开着设置那一页。
+    /// 开着设置那一页，以及从具体入口跳过去时优先展开的分类。
     var isSetting = false
+    var preferredSettingsTab: SettingsCategory?
     /// 宽屏下大纲跟窗口走，换篇不合上。
     var showsOutline = UserDefaults.standard.bool(forKey: "showsOutline") {
         didSet {

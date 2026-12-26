@@ -198,6 +198,7 @@ internal sealed partial class PageHoverChrome : Canvas
     private readonly Editor editor;
     private readonly PageView page;
     private readonly Hands hands;
+    private readonly Flat blockInsertBtn;
     private readonly Flat blockHandle;
     private readonly Flat tableAddCol;
     private readonly Flat tableAddRow;
@@ -213,6 +214,9 @@ internal sealed partial class PageHoverChrome : Canvas
     {
         (this.editor, this.page, this.hands) = (editor, page, hands);
         (HorizontalAlignment, VerticalAlignment) = (HorizontalAlignment.Stretch, VerticalAlignment.Stretch);
+
+        blockInsertBtn = Flat.Icon(Glyph.Add, "在此插入块（也可在行首输入 /）", ShowInsertBlockMenu, 13.5, Use.Ink3)
+            .With(b => (b.Width, b.Height, b.Visibility, b.AllowFocusOnInteraction) = (20, 24, Visibility.Collapsed, false));
 
         blockHandle = Flat.Icon(Glyph.Within, "段落菜单", ShowBlockMenu, 15, Use.Ink3)
             .With(b => (b.Width, b.Height, b.Visibility, b.AllowFocusOnInteraction, b.CanDrag) = (22, 24, Visibility.Collapsed, false, true));
@@ -249,6 +253,7 @@ internal sealed partial class PageHoverChrome : Canvas
             Visibility = Visibility.Collapsed,
         };
 
+        Children.Add(blockInsertBtn);
         Children.Add(blockHandle);
         Children.Add(tableAddCol);
         Children.Add(tableAddRow);
@@ -270,7 +275,7 @@ internal sealed partial class PageHoverChrome : Canvas
 
     public void HideHandles()
     {
-        blockHandle.Visibility = tableAddCol.Visibility = tableAddRow.Visibility = codeTools.Visibility = Visibility.Collapsed;
+        blockInsertBtn.Visibility = blockHandle.Visibility = tableAddCol.Visibility = tableAddRow.Visibility = codeTools.Visibility = Visibility.Collapsed;
     }
 
     private void OnPagePointerMoved(object sender, PointerRoutedEventArgs args)
@@ -329,17 +334,58 @@ internal sealed partial class PageHoverChrome : Canvas
             codeTools.Visibility = Visibility.Collapsed;
         }
 
-        // 3. 段落左边块把手
-        if (!editor.IsLocked && row.Look.Kind is not PaintKind.Gap && row.Look.Block is not Block.Front && margin >= 26)
+        // 3. 段落左边就地插入 (+) 与块把手 (≡)
+        if (!editor.IsLocked && row.Look.Block is not Block.Front && margin >= 26)
         {
-            SetLeft(blockHandle, Math.Max(2, margin - 26));
-            SetTop(blockHandle, Math.Max(2, rowTop + 2));
-            blockHandle.Visibility = Visibility.Visible;
+            if (margin >= 46)
+            {
+                SetLeft(blockInsertBtn, Math.Max(2, margin - 46));
+                SetTop(blockInsertBtn, Math.Max(2, rowTop + 2));
+                blockInsertBtn.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                blockInsertBtn.Visibility = Visibility.Collapsed;
+            }
+
+            if (row.Look.Kind is not PaintKind.Gap)
+            {
+                SetLeft(blockHandle, Math.Max(2, margin - 25));
+                SetTop(blockHandle, Math.Max(2, rowTop + 2));
+                blockHandle.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                blockHandle.Visibility = Visibility.Collapsed;
+            }
         }
         else
         {
-            blockHandle.Visibility = Visibility.Collapsed;
+            blockInsertBtn.Visibility = blockHandle.Visibility = Visibility.Collapsed;
         }
+    }
+
+    private void ShowInsertBlockMenu()
+    {
+        if (hoveredOffset < 0 || editor.IsLocked) return;
+        var items = new List<MenuFlyoutItemBase?>
+        {
+            Menus.Item("表格…", Glyph.Table, () => TableGridFlyout.Show(blockInsertBtn, (r, c) =>
+            {
+                editor.Jump(Span.At(Math.Min(hoveredOffset, editor.Draft.Length)));
+                hands.InsertTable(r, c);
+            })),
+        };
+        foreach (var act in Acts.Headings.Take(3).Concat(Acts.Blocks).Concat(Acts.Extras).Concat(Acts.Inserts.Where(a => a.Name != "表格")))
+        {
+            items.Add(Menus.Item(act.Name, act.Glyph, () =>
+            {
+                editor.Jump(Span.At(Math.Min(hoveredOffset, editor.Draft.Length)));
+                hands.Run(act);
+                page.Write();
+            }, keys: act.Label));
+        }
+        Menus.Of([.. items]).ShowAt(blockInsertBtn, new FlyoutShowOptions { Placement = FlyoutPlacementMode.BottomEdgeAlignedLeft });
     }
 
     private (int First, int Last) TableRowBounds(int at)

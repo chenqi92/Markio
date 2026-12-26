@@ -325,7 +325,7 @@ internal sealed partial class EditorView : IPane
     {
         var isLocked = editor?.IsLocked ?? model.Known(Id) is { } card && !model.CanWrite(card);
         (trouble.Visibility, locked.Visibility) = (When(editor?.Trouble is not null), When(isLocked));
-        format.Visibility = When(editor is not null && !isLocked && editor.Modes.Contains(ViewMode.Page));
+        format.Visibility = When(hands.Memory.ShowsTopFormatBar && editor is not null && !isLocked && editor.Modes.Contains(ViewMode.Page));
         outline.Visibility = When(editor?.Card.IsDoc != false);
         // 还没选模型的，这里不添东西。
         ask.Visibility = When(model.Assistant?.Now is not null);

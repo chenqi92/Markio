@@ -99,6 +99,7 @@ private struct EditorBody: View {
     @AppStorage("isFocusing") private var isFocusing = false
     @AppStorage("isWrapped") private var isWrapped = true
     @AppStorage("showsBlanks") private var showsBlanks = false
+    @AppStorage("showsTopFormatBar") private var showsTopFormatBar = false
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var width
     #endif
@@ -250,7 +251,10 @@ private struct EditorBody: View {
             .safeAreaInset(edge: .top, spacing: 0) {
                 VStack(spacing: 0) {
                     if editor.finding.isShown { FindBar(finding: editor.finding, isLocked: editor.isLocked, canPickAll: canPickAll).id(editor.doc).transition(Motion.edgeTransition(.top)) }
-                    if editor.isDoc, editor.mode != .code { FrontMatterPropsBar(editor: editor) }
+                    if !isFocusing, !editor.isScrolledDown, editor.isDoc, !editor.card.isLoose {
+                        NoteContextBar(editor: editor, showsInsertMenu: !isNarrow && !showsTopFormatBar) { picking = true }
+                    }
+                    if !isFocusing, editor.isDoc, editor.mode != .code { FrontMatterPropsBar(editor: editor) }
                 }
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -277,8 +281,10 @@ private struct EditorBody: View {
 
     @ToolbarContentBuilder private var tools: some ToolbarContent {
         #if os(macOS)
-        // 用不上的变灰，不拿走。拿走再摆回来，换一次标签要卡小半秒。
-        FormatTools(editor: editor, room: room) { picking = true }
+        // 默认收起 19 图标顶部格式栏，让位给选区悬浮气泡、右键菜单、悬停块把手与 / 命令；习惯传统工具栏的用户可在设置里开启。
+        if showsTopFormatBar {
+            FormatTools(editor: editor, room: room) { picking = true }
+        }
         #endif
         if editor.trouble != nil || editor.isLocked { ToolbarItem(placement: .primaryAction) { StateMark(editor: editor) } }
         if !isNarrow, keepsModes || editor.modes.count > 1 {
@@ -297,24 +303,36 @@ private struct EditorBody: View {
             if !model.isDesk { Button("助手", systemImage: Talk.symbol) { model.talk.toggle() } }
             Button("大纲和链接", systemImage: "sidebar.trailing") { model.toggleOutline(isNarrow: isNarrow) }
             Menu("更多", systemImage: "ellipsis") {
-                if !editor.isLocked {
-                    #if os(iOS)
-                    Button("手写", systemImage: "pencil.and.scribble") { seat.ink = InkPadModel(editor) }
-                    #endif
-                    Button("插入图片", systemImage: "photo") { picking = true }
-                    Divider()
-                }
-                Toggle("专注", systemImage: "scope", isOn: $isFocusing)
                 if isNarrow {
                     Picker("看法", selection: .init { editor.mode } set: { editor.turn(to: $0) }) {
                         ForEach(editor.modes.filter { $0 != .both }, id: \.self) { Label($0.name, systemImage: $0.symbol).tag($0) }
                     }.pickerStyle(.inline).labelsHidden()
+                    Divider()
                 }
-                Toggle("源码自动换行", systemImage: "text.append", isOn: $isWrapped)
                 Button("查找", systemImage: "magnifyingglass") { editor.finding.take(.find) }
-                if !editor.isLocked, editor.isDoc {
-                    Button("中英文之间加空格", systemImage: "textformat.abc.dottedunderline") { editor.applyCjkSpacing() }
-                    Button("插入查询…", systemImage: "sparkle.magnifyingglass") { editor.showsQueryBuilder = true }
+                Menu("视图与排版", systemImage: "slider.horizontal.3") {
+                    Toggle("专注", systemImage: "scope", isOn: $isFocusing)
+                    Toggle("源码自动换行", systemImage: "text.append", isOn: $isWrapped)
+                    #if os(macOS)
+                    Toggle("顶部格式工具栏", systemImage: "menubar.rectangle", isOn: $showsTopFormatBar)
+                    #endif
+                    if !editor.isLocked {
+                        Divider()
+                        #if os(iOS)
+                        Button("手写", systemImage: "pencil.and.scribble") { seat.ink = InkPadModel(editor) }
+                        #endif
+                        Button("插入图片…", systemImage: "photo") { picking = true }
+                        if editor.isDoc {
+                            Button("插入查询…", systemImage: "sparkle.magnifyingglass") { editor.showsQueryBuilder = true }
+                            Button("添加文档属性…", systemImage: "list.bullet.rectangle") { editor.wantsAddProperty = true }
+                            Button("中英文之间加空格", systemImage: "textformat.abc.dottedunderline") { editor.applyCjkSpacing() }
+                        }
+                    }
+                }
+                if editor.card.isDoc {
+                    Button("这一篇附近的关系图…", systemImage: "point.3.connected.trianglepath.dotted") {
+                        model.graphScope = .neighborhood(editor.doc)
+                    }
                 }
                 Divider()
                 Menu("拷成", systemImage: "doc.on.doc") {
@@ -327,25 +345,24 @@ private struct EditorBody: View {
                         Button("公开到网站…", systemImage: "globe") { model.serverNotePublishDoc = editor.doc }
                     }
                     Button("发布预览…", systemImage: "paperplane") { model.publishingDoc = editor.doc }
-                    Button("这一篇附近的关系图…", systemImage: "point.3.connected.trianglepath.dotted") {
-                        model.graphScope = .neighborhood(editor.doc)
-                    }
                 }
                 Menu("导出", systemImage: "square.and.arrow.up") {
                     ShareLink("分享原文", item: Handed(editor: editor), preview: SharePreview(editor.card.name))
                     ForEach(Export.allCases) { kind in Button(kind.name, systemImage: kind.symbol) { Task { await Exporter.export(editor, as: kind) } } }
+                    if editor.card.isDoc, !editor.card.isLoose {
+                        Button("带走一份…", systemImage: "shippingbox") { Task { await model.handOff([Where(place: editor.card.place, path: editor.card.path)]) } }
+                    }
+                    Divider()
                     Button("发邮件", systemImage: "envelope") { ShareAndSystemExport.sendMail(editor: editor, openURL: openURL) }
                     Button("加进提醒事项", systemImage: "checklist") { Task { await ShareAndSystemExport.addToSystemReminders(editor: editor) } }
                     Button("打印…", systemImage: "printer") { Task { await Exporter.print(editor) } }
                 }
-                if editor.card.isDoc, !editor.card.isLoose { Button("带走一份…", systemImage: "shippingbox") { Task { await model.handOff([Where(place: editor.card.place, path: editor.card.path)]) } } }
                 #if os(iOS)
                 Button("另存为…", systemImage: "square.and.arrow.down") { model.saveAs(editor) }
                 #endif
+                Divider()
                 Button("以前的版本", systemImage: "clock.arrow.circlepath") { editor.showsHistory = true }
-                // 别处的一个文件，只管写，不管它叫什么、放在哪里。
                 if editor.card.isLoose {
-                    Divider()
                     Button("把所在的文件夹放进书架", systemImage: "books.vertical") { Task { await model.adopt(editor.card) } }
                 } else if !editor.isLocked {
                     if let at = editor.section { Button("改标题，链接跟着改…", systemImage: "textformat") { model.retitle(editor, at: at) } }
@@ -401,6 +418,138 @@ private struct EditorBody: View {
 
 extension FocusedValues {
     @Entry var editor: Editor?
+}
+
+/// 正文首部的单篇轻量页眉（Obsidian 式面包屑路径 + 本篇专属轻操作，向下滚动正文或开启专注模式时自动退让）。
+private struct NoteContextBar: View {
+    let editor: Editor
+    let showsInsertMenu: Bool
+    let addPicture: () -> Void
+    @Environment(AppModel.self) private var model
+    @Environment(\.skin) private var skin
+
+    private var hasFrontMatter: Bool {
+        let raw = editor.draft.text
+        return raw.hasPrefix("---\n") || raw.hasPrefix("---\r\n")
+    }
+
+    var body: some View {
+        let card = editor.card
+        let bookId = Book.id(of: card)
+        let book = model.book(bookId)
+        let folderText = card.folder.isEmpty ? (model.place(card.place)?.name ?? "") : card.folder.replacingOccurrences(of: "/", with: " / ")
+        let hasServer = model.serverSite(for: card.place) != nil
+
+        HStack(spacing: 8) {
+            if !folderText.isEmpty {
+                Button {
+                    if let book {
+                        model.go(to: .book(book.id))
+                    } else {
+                        model.showInTree(Where(place: card.place, path: card.path))
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: book != nil ? "books.vertical" : "folder")
+                            .font(.system(size: 10.5))
+                        Text(folderText)
+                            .themed(.ui, 12, weight: 500, .ink2)
+                            .lineLimit(1)
+                    }
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .pointerHover(cornerRadius: 5, wash: skin.color(.wash).opacity(0.6))
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .help("回到所在文集")
+            }
+
+            if card.isPinned {
+                Image(systemName: "pin.fill")
+                    .font(.system(size: 9.5))
+                    .foregroundStyle(skin.color(.accent))
+            }
+            DocColorDot(color: card.color)
+
+            Spacer(minLength: 8)
+
+            if !editor.isLocked, editor.mode != .code, !hasFrontMatter {
+                Button {
+                    editor.wantsAddProperty = true
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: "plus").font(.system(size: 9.5, weight: .semibold))
+                        Text("属性").themed(.ui, 11.5, .ink3)
+                    }
+                    .padding(.horizontal, 7)
+                    .frame(height: 22)
+                    .pointerHover(cornerRadius: 999, wash: skin.color(.wash))
+                    .contentShape(.capsule)
+                }
+                .buttonStyle(.plain)
+                .help("添加 YAML 属性")
+            }
+
+            if showsInsertMenu, !editor.isLocked, editor.mode != .code {
+                Menu {
+                    Section("块与媒体") {
+                        Button("表格…", systemImage: "tablecells") { editor.showsTableGrid = true }
+                        Button("图片…", systemImage: "photo", action: addPicture)
+                        ForEach(FormatItem.inserts.filter { $0.name != "表格" }) { item in
+                            Button(item.name, systemImage: item.symbol) { editor.tap(item) }
+                        }
+                    }
+                    Section("段落与列表") {
+                        ForEach(FormatItem.heading.dropFirst().prefix(3)) { item in
+                            Button(item.name, systemImage: item.symbol) { editor.tap(item) }
+                        }
+                        ForEach(FormatItem.blocks) { item in
+                            Button(item.name, systemImage: item.symbol) { editor.tap(item) }
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: "plus").font(.system(size: 10, weight: .semibold))
+                        Text("插入").themed(.ui, 11.5, weight: 520, .ink2)
+                    }
+                    .padding(.horizontal, 8)
+                    .frame(height: 22)
+                    .background(skin.color(.sunk), in: .capsule)
+                    .contentShape(.capsule)
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help("在光标处插入块（也可输入 / 或点右键）")
+            }
+
+            Button {
+                if hasServer {
+                    model.serverNotePublishDoc = editor.doc
+                } else {
+                    model.publishingDoc = editor.doc
+                }
+            } label: {
+                HStack(spacing: 3.5) {
+                    Image(systemName: hasServer ? "globe" : "paperplane")
+                        .font(.system(size: 10, weight: .semibold))
+                    Text(hasServer ? "公开" : "发布")
+                        .themed(.ui, 11.5, weight: 540, .ink2)
+                }
+                .padding(.horizontal, 8)
+                .frame(height: 22)
+                .background(skin.color(.sunk), in: .capsule)
+                .contentShape(.capsule)
+            }
+            .buttonStyle(.plain)
+            .help(hasServer ? "公开这一篇到网站" : "公众号 / 知乎 / 小红书发布预览")
+        }
+        .padding(.horizontal, 16)
+        .frame(height: 30)
+        .background(skin.color(.page).opacity(0.94))
+        .accessibilityElement(children: .contain)
+    }
 }
 
 /// 没存进去，或者锁着。平常什么都没有。

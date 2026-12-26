@@ -16,6 +16,7 @@ struct TreeMenu: View {
 
     @ViewBuilder private func one(_ own: Where) -> some View {
         let kind = model.side.tree.node(own)?.kind ?? .of(own.name)
+        let docCard = kind == .doc ? model.docs.first(where: { $0.place == own.place && $0.path == own.path }) : nil
         if kind == .folder { FolderMenu(own: own) } else {
             Button("打开", systemImage: "doc") { Task { await model.open(own) } }
             if hasWindows, kind == .doc || kind == .text {
@@ -26,13 +27,48 @@ struct TreeMenu: View {
         }
         Divider()
         star(own)
+        if isMine, let docCard {
+            Button(docCard.isPinned ? "取消置顶" : "置顶", systemImage: docCard.isPinned ? "pin.slash" : "pin") {
+                Task { await model.toggleDocPinned(docCard) }
+            }
+            Menu("颜色", systemImage: "circle.fill") {
+                Button("无") { Task { await model.setDocColor(docCard.id, color: nil) } }
+                Divider()
+                ForEach(DocColor.allCases, id: \.self) { c in
+                    Button(c.chineseName) { Task { await model.setDocColor(docCard.id, color: c) } }
+                }
+            }
+        }
         if isMine {
             Button("改名", systemImage: "pencil") { model.startRenaming(own) }
             move
             if kind != .folder { Button("再来一份", systemImage: "plus.square.on.square") { Task { await model.duplicate(own) } } }
         }
         Divider()
-        if kind == .doc { Button("拷贝双链", systemImage: "link") { Clipboard.put(model.store.link(to: own)) } }
+        if kind == .doc {
+            Button("拷贝双链", systemImage: "link") { Clipboard.put(model.store.link(to: own)) }
+            if let docCard {
+                if model.serverSite(for: own.place) != nil {
+                    Button("公开到网站…", systemImage: "globe") { model.serverNotePublishDoc = docCard.id }
+                }
+                Button("发布预览…", systemImage: "paperplane") { model.publishingDoc = docCard.id }
+                Button("这一篇附近的关系图…", systemImage: "point.3.connected.trianglepath.dotted") {
+                    model.graphScope = .neighborhood(docCard.id)
+                }
+            }
+        } else if kind == .folder, let book = model.books.first(where: { $0.place == own.place && $0.folder == own.path }) {
+            if model.serverSite(for: own.place) != nil {
+                Button("公开到网站…", systemImage: "globe.asia.australia") {
+                    model.serverBookPublishTarget = ServerBookPublishTarget(place: book.place, localFolder: book.folder)
+                }
+            }
+            Button("导出电子书 (.epub)…", systemImage: "book.closed") {
+                Task { await BookEpubExporter.exportBook(book, model: model) }
+            }
+            Button("导出成网站…", systemImage: "globe") {
+                model.siteExportScope = .book(book)
+            }
+        }
         if kind == .doc || kind == .folder { handOff }
         path
         #if os(macOS)

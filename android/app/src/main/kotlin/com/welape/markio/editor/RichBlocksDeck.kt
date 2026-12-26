@@ -80,6 +80,7 @@ internal fun FrontMatterPropsBar(editor: Editor, modifier: Modifier = Modifier) 
     val fields = remember(text) { analyze(text).front?.fields.orEmpty() }
     var editingField by remember { mutableStateOf<FrontMatter.Field?>(null) }
     var addingProp by remember { mutableStateOf(false) }
+    var isCollapsed by remember(editor.doc) { mutableStateOf(fields.size > 3) }
     if (fields.isEmpty() && !addingProp) return
 
     val now = look
@@ -88,41 +89,53 @@ internal fun FrontMatterPropsBar(editor: Editor, modifier: Modifier = Modifier) 
         modifier
             .fillMaxWidth()
             .horizontalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 6.dp),
+            .padding(horizontal = 16.dp, vertical = 5.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        for (field in fields) {
-            val valueLabel = formatFrontValue(field.value)
-            Box(
-                Modifier.clip(chipShape)
-                    .background(now[Use.Sunk])
-                    .border(1.dp, now[Use.Line], chipShape)
-                    .clickable(enabled = !editor.isLocked, role = Role.Button) {
-                        val boolVal = field.value as? FrontMatter.Value.Bool
-                        if (boolVal != null) {
-                            val edits = runCatching { Edits.setField(field.key, FrontMatter.Value.Bool(!boolVal.value), editor.draft.text) }.getOrNull().orEmpty()
-                            if (edits.isNotEmpty()) editor.change(TextChange(edits, null))
-                        } else {
-                            editingField = field
+        Box(
+            Modifier.clip(RoundedCornerShape(999.dp))
+                .background(now[Use.Sunk])
+                .clickable(role = Role.Button) { isCollapsed = !isCollapsed }
+                .padding(horizontal = 9.dp, vertical = 4.dp),
+            Alignment.Center,
+        ) {
+            Words(if (isCollapsed) "属性 (${fields.size}) ▸" else "属性 ▾", style(Voice.Ui, 12f, 600, Use.Ink2))
+        }
+
+        if (!isCollapsed) {
+            for (field in fields) {
+                val valueLabel = formatFrontValue(field.value)
+                Box(
+                    Modifier.clip(chipShape)
+                        .background(now[Use.Sunk])
+                        .border(1.dp, now[Use.Line], chipShape)
+                        .clickable(enabled = !editor.isLocked, role = Role.Button) {
+                            val boolVal = field.value as? FrontMatter.Value.Bool
+                            if (boolVal != null) {
+                                val edits = runCatching { Edits.setField(field.key, FrontMatter.Value.Bool(!boolVal.value), editor.draft.text) }.getOrNull().orEmpty()
+                                if (edits.isNotEmpty()) editor.change(TextChange(edits, null))
+                            } else {
+                                editingField = field
+                            }
                         }
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Words(field.key, style(Voice.Ui, 12.5f, 600, Use.Ink2))
+                        Words(valueLabel, style(Voice.Ui, 12.5f, 450, Use.Ink))
                     }
-                    .padding(horizontal = 10.dp, vertical = 5.dp),
-            ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Words(field.key, style(Voice.Ui, 12.5f, 600, Use.Ink2))
-                    Words(valueLabel, style(Voice.Ui, 12.5f, 450, Use.Ink))
                 }
             }
-        }
-        if (!editor.isLocked) {
-            Box(
-                Modifier.clip(chipShape)
-                    .background(now[Use.Sunk])
-                    .clickable(role = Role.Button) { addingProp = true }
-                    .padding(horizontal = 9.dp, vertical = 5.dp),
-                Alignment.Center,
-            ) { Words("+ 属性", style(Voice.Ui, 12.5f, 550, Use.Accent)) }
+            if (!editor.isLocked) {
+                Box(
+                    Modifier.clip(chipShape)
+                        .background(now[Use.Sunk])
+                        .clickable(role = Role.Button) { addingProp = true }
+                        .padding(horizontal = 9.dp, vertical = 5.dp),
+                    Alignment.Center,
+                ) { Words("+ 属性", style(Voice.Ui, 12.5f, 550, Use.Accent)) }
+            }
         }
     }
 

@@ -16,12 +16,56 @@ internal static class SettingsDialog
     public static Task Show(XamlRoot root, AppModel model, Wardrobe wardrobe, AddPlace adder, bool isAboutModels = false, Action? onSystemChanged = null) =>
         Show(root, model, wardrobe, adder, isAboutModels ? Stop.Models : Stop.Top, onSystemChanged);
 
+    private enum Category { All, Appearance, Writing, Places, Ai }
+
     private static async Task Show(XamlRoot root, AppModel model, Wardrobe wardrobe, AddPlace adder, Stop stop, Action? onSystemChanged = null)
     {
         var column = new StackPanel { Margin = new Thickness(0, 0, 18, 0) };
         // 开着的时候窗口也会变窄。
         void Fit(XamlRoot now, XamlRootChangedEventArgs? args) => column.Width = Menus.Wide(now, 560, 18);
         Fit(root, null);
+
+        var activeCategory = stop == Stop.Models ? Category.Ai : Category.All;
+        var appearanceGroup = new StackPanel();
+        var writingGroup = new StackPanel();
+        var placesGroup = new StackPanel();
+        var aiGroup = new StackPanel();
+        var pillButtons = new List<(Category Cat, Flat Btn)>();
+
+        void RefreshCategories()
+        {
+            appearanceGroup.Visibility = activeCategory is Category.All or Category.Appearance ? Visibility.Visible : Visibility.Collapsed;
+            writingGroup.Visibility = activeCategory is Category.All or Category.Writing ? Visibility.Visible : Visibility.Collapsed;
+            placesGroup.Visibility = activeCategory is Category.All or Category.Places ? Visibility.Visible : Visibility.Collapsed;
+            aiGroup.Visibility = activeCategory is Category.All or Category.Ai ? Visibility.Visible : Visibility.Collapsed;
+            foreach (var (cat, btn) in pillButtons)
+            {
+                var isOn = cat == activeCategory;
+                btn.Background = Worn.Brush(isOn ? Use.Wash : Use.Sunk);
+                if (btn.Content is TextBlock tb)
+                {
+                    tb.Foreground = Worn.Brush(isOn ? Use.WashInk : Use.Ink2);
+                    tb.FontWeight = new Windows.UI.Text.FontWeight((ushort)(isOn ? 620 : 480));
+                }
+            }
+        }
+
+        var catRow = Make.Row(6);
+        foreach (var (cat, label) in (IEnumerable<(Category, string)>)[
+            (Category.All, "全部"), (Category.Appearance, "外观"), (Category.Writing, "写作"), (Category.Places, "来源与同步"), (Category.Ai, "AI 与连接")])
+        {
+            var words = Make.Words(label, Voice.Ui, 12.5, 500, Use.Ink2).With(t => t.Margin = new Thickness(11, 4, 11, 4.5));
+            var btn = new Flat(words, label, () =>
+            {
+                activeCategory = cat;
+                RefreshCategories();
+            }) { CornerRadius = new CornerRadius(999), AllowFocusOnInteraction = false };
+            pillButtons.Add((cat, btn));
+            catRow.Children.Add(btn);
+        }
+        catRow.Margin = new Thickness(0, 0, 0, 14);
+        column.Children.Add(catRow);
+
         var dialog = Menus.Dialog(root, "设置", Rows.Scroll(column));
         dialog.Resources["ContentDialogMaxWidth"] = 680.0;
         dialog.CloseButtonText = "好";
@@ -37,16 +81,18 @@ internal static class SettingsDialog
             Menus.Close(dialog);
         }
         var sources = new Part();
-        column.Children.Add(Make.Section("主题"));
-        column.Children.Add(Skins(wardrobe, (picked, button) => Then(Stop.Skin, button, origin => wardrobe.WearAsync(picked, origin)), out var skin));
-        column.Children.Add(Shades(wardrobe, (picked, button) => Then(Stop.Shade, button, origin => wardrobe.LightAsync(picked, origin)), out var shade));
+        appearanceGroup.Children.Add(Make.Section("主题"));
+        appearanceGroup.Children.Add(Skins(wardrobe, (picked, button) => Then(Stop.Skin, button, origin => wardrobe.WearAsync(picked, origin)), out var skin));
+        appearanceGroup.Children.Add(Shades(wardrobe, (picked, button) => Then(Stop.Shade, button, origin => wardrobe.LightAsync(picked, origin)), out var shade));
         // 换了主题再开的，停在刚挑的那一个上，键盘接着走。
         Action first = stop switch { Stop.Skin => () => skin?.Focus(FocusState.Programmatic), Stop.Shade => () => shade.Focus(FocusState.Programmatic), _ => () => { } };
-        column.Children.Add(Make.Section("写").With(it => it.Margin = new Thickness(0, 28, 0, 0)));
-        column.Children.Add(Picks("打开时先看", [(ViewMode.Source, "源码"), (ViewMode.Both, "对照"), (ViewMode.Page, "排版")], () => model.OpensIn, view => model.OpensIn = view));
-        column.Children.Add(Picks("存进文件", [(true, "自动"), (false, "按 Ctrl+S 才存")], () => model.SavesItself, isOn => model.SavesItself = isOn));
-        column.Children.Add(Picks("弯引号", [(false, "关"), (true, "开")], () => model.SmartQuotes, isOn => model.SmartQuotes = isOn));
-        column.Children.Add(Picks("选中浮出格式条", [(true, "开"), (false, "关")], () => model.ShowsSelectionBar, isOn => model.ShowsSelectionBar = isOn));
+
+        writingGroup.Children.Add(Make.Section("写").With(it => it.Margin = new Thickness(0, 12, 0, 0)));
+        writingGroup.Children.Add(Picks("打开时先看", [(ViewMode.Source, "源码"), (ViewMode.Both, "对照"), (ViewMode.Page, "排版")], () => model.OpensIn, view => model.OpensIn = view));
+        writingGroup.Children.Add(Picks("存进文件", [(true, "自动"), (false, "按 Ctrl+S 才存")], () => model.SavesItself, isOn => model.SavesItself = isOn));
+        writingGroup.Children.Add(Picks("弯引号", [(false, "关"), (true, "开")], () => model.SmartQuotes, isOn => model.SmartQuotes = isOn));
+        writingGroup.Children.Add(Picks("选中浮出格式条", [(true, "开"), (false, "关")], () => model.ShowsSelectionBar, isOn => model.ShowsSelectionBar = isOn));
+        writingGroup.Children.Add(Picks("顶部格式工具栏", [(false, "关"), (true, "开")], () => model.ShowsTopFormatBar, isOn => model.ShowsTopFormatBar = isOn));
 
         var domainsCount = Make.Words(AllowedDomainsLabel(model), Voice.Ui, 13, use: Use.Ink2);
         var clearDomainsBtn = new Button { Content = "清掉名单", Padding = new Thickness(10, 4, 10, 4), IsEnabled = model.Memory.AllowedImageDomains.Count > 0 };
@@ -56,48 +102,52 @@ internal static class SettingsDialog
             domainsCount.Text = AllowedDomainsLabel(model);
             clearDomainsBtn.IsEnabled = false;
         };
-        column.Children.Add(new Pair("外链图片名单", Make.Row(8, domainsCount, clearDomainsBtn)));
+        writingGroup.Children.Add(new Pair("外链图片名单", Make.Row(8, domainsCount, clearDomainsBtn)));
 
-        column.Children.Add(Make.Section("日记与收进来").With(it => it.Margin = new Thickness(0, 28, 0, 0)));
-        column.Children.Add(new Pair("日记文件夹", InlineField(model.Memory.DailyFolder, "日记", v => model.Memory.DailyFolder = v)));
-        column.Children.Add(new Pair("日记文件名", InlineField(model.Memory.DailyFormat, "YYYY-MM-DD", v => model.Memory.DailyFormat = v)));
-        column.Children.Add(new Pair("日记模板", InlineField(model.Memory.DailyTemplate, "日记.md", v => model.Memory.DailyTemplate = v)));
-        column.Children.Add(Picks("托盘常驻", [(false, "关"), (true, "开")], () => model.TrayEnabled, isOn =>
+        writingGroup.Children.Add(Make.Section("日记与桌面").With(it => it.Margin = new Thickness(0, 24, 0, 0)));
+        writingGroup.Children.Add(new Pair("日记文件夹", InlineField(model.Memory.DailyFolder, "日记", v => model.Memory.DailyFolder = v)));
+        writingGroup.Children.Add(new Pair("日记文件名", InlineField(model.Memory.DailyFormat, "YYYY-MM-DD", v => model.Memory.DailyFormat = v)));
+        writingGroup.Children.Add(new Pair("日记模板", InlineField(model.Memory.DailyTemplate, "日记.md", v => model.Memory.DailyTemplate = v)));
+        writingGroup.Children.Add(Picks("托盘常驻", [(false, "关"), (true, "开")], () => model.TrayEnabled, isOn =>
         {
             model.TrayEnabled = isOn;
             onSystemChanged?.Invoke();
         }));
-        column.Children.Add(new Pair("全局随手记快捷键", InlineField(model.GlobalHotkey, "留空不设，如 Win+Shift+N", v =>
+        writingGroup.Children.Add(new Pair("全局随手记快捷键", InlineField(model.GlobalHotkey, "留空不设，如 Win+Shift+N", v =>
         {
             model.GlobalHotkey = v;
             onSystemChanged?.Invoke();
         })));
-        column.Children.Add(Picks("待办到点通知", [(false, "关"), (true, "开")], () => model.Memory.TodoNotificationsEnabled, isOn =>
+        writingGroup.Children.Add(Picks("待办到点通知", [(false, "关"), (true, "开")], () => model.Memory.TodoNotificationsEnabled, isOn =>
         {
             model.Memory.TodoNotificationsAsked = true;
             model.Memory.TodoNotificationsEnabled = isOn;
             Platform.SyncTodoNotifications([], false);
         }));
-        column.Children.Add(ClipLoopbackSettingsPart.Create(model));
-        if (model.Assistant is { } assistant)
-        {
-            var name = Make.Section("模型").With(it => it.Margin = new Thickness(0, 28, 0, 0));
-            column.Children.Add(name);
-            var models = new Chat.ModelsPart(model, assistant);
-            column.Children.Add(models);
-            column.Children.Add(new Chat.SensingPart(model, assistant));
-            column.Children.Add(new Chat.ServingPart(model, assistant));
-            if (stop == Stop.Models) first = () =>
-            {
-                models.Enter();
-                name.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false, VerticalAlignmentRatio = 0 });
-            };
-        }
-        column.Children.Add(Make.Section("来源").With(it => it.Margin = new Thickness(0, 28, 0, 6)));
-        column.Children.Add(sources);
+
+        placesGroup.Children.Add(Make.Section("来源").With(it => it.Margin = new Thickness(0, 12, 0, 6)));
+        placesGroup.Children.Add(sources);
         var add = Make.Line("21,*", 11, Make.Icon(Glyph.Add, 20, Use.Accent), Make.Words("添加来源", Voice.Ui, 14.5, 550, Use.Accent));
         add.Padding = new Thickness(8, 12, 8, 12);
-        column.Children.Add(new Flat(add, "添加来源", () => { }) { Margin = new Thickness(-8, 0, -8, 0), HorizontalAlignment = HorizontalAlignment.Stretch }.With(adder.Attach));
+        placesGroup.Children.Add(new Flat(add, "添加来源", () => { }) { Margin = new Thickness(-8, 0, -8, 0), HorizontalAlignment = HorizontalAlignment.Stretch }.With(adder.Attach));
+
+        aiGroup.Children.Add(ClipLoopbackSettingsPart.Create(model));
+        if (model.Assistant is { } assistant)
+        {
+            var name = Make.Section("模型").With(it => it.Margin = new Thickness(0, 18, 0, 0));
+            aiGroup.Children.Add(name);
+            var models = new Chat.ModelsPart(model, assistant);
+            aiGroup.Children.Add(models);
+            aiGroup.Children.Add(new Chat.SensingPart(model, assistant));
+            aiGroup.Children.Add(new Chat.ServingPart(model, assistant));
+            if (stop == Stop.Models) first = () => models.Enter();
+        }
+
+        column.Children.Add(appearanceGroup);
+        column.Children.Add(writingGroup);
+        column.Children.Add(placesGroup);
+        column.Children.Add(aiGroup);
+        RefreshCategories();
         // 只重搭来源，没变就不搭：焦点在的那一行要是没了，它会跑到对话框底下去。
         void Build() => sources.Show((Values<(Place, int)>)[.. model.Places.Select(it => (it, model.DocsOf(new Section.OfPlace(it.Id)).Count))], () =>
         {

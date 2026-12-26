@@ -119,8 +119,11 @@ final class Editor: NSObject, Unfinished {
     var editingLink: MarkioText.Link?
     var showsTableGrid = false
     var showsQueryBuilder = false
-    /// 桌面上双链悬停 0.4 秒后露出的小预览卡片。
+    /// 桌面上双链悬停 0.4 秒后露出的小预览卡片，以及鼠标悬停段落的字符起点与向下滚动收起态。
     var hoveredWikiPreview: (title: String, body: String, goal: Goal, spot: CGPoint)?
+    var hoveredBlockCharIndex: Int?
+    var isScrolledDown = false
+    var wantsAddProperty = false
     @ObservationIgnored private var targetHeadingsCache: (target: String, headings: [String])?
     /// 光标前面打了 `[[` 或者行首打了 `/`，列出来给人挑的，和现在停在哪一个上。
     private(set) var asking: Asking?
@@ -545,6 +548,11 @@ final class Editor: NSObject, Unfinished {
     func scrolled(_ side: Side) {
         if side == leader { align() }
         placeJob()
+        if side == .page {
+            let down = (surface?.topPlace ?? 0) > 0
+            if down != isScrolledDown { isScrolledDown = down }
+            if hoveredBlockCharIndex != nil { hoveredBlockCharIndex = nil }
+        }
     }
 
     /// 对照的时候源码在左边，排版那一面往右让了多少。
@@ -650,8 +658,11 @@ final class Editor: NSObject, Unfinished {
         scheduleSave()
     }
 
-    /// 光标在哪里，看是哪一面在写。
-    var selection: NSRange? { isCoding ? code?.selection ?? surface?.selection : surface?.selection ?? code?.selection }
+    /// 光标在哪里，看是哪一面在写。还没摆好时照记下的那一份算。
+    var selection: NSRange? {
+        if let kept, kept.waiting.contains(mine) { return kept.select }
+        return isCoding ? code?.selection ?? surface?.selection : surface?.selection ?? code?.selection
+    }
     var isComposing: Bool { surface?.isComposing == true || code?.isComposing == true }
 
     // MARK: 列出来给人挑
@@ -1000,6 +1011,7 @@ final class Editor: NSObject, Unfinished {
         if isFresh { for edit in change.edits { draft.edit(edit.range, with: edit.text) } }
         let edits = merged(change.edits), moves = Moves(change.edits)
         kept?.follow(moves)
+        if let next = change.select { kept?.select = NSRange(next) }
         if let last = goal {
             goal = (moves.range(last.range), last.atTop, last.smooth, last.flash.map(moves.range))
         }

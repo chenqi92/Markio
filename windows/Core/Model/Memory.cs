@@ -45,6 +45,9 @@ public interface IMemory
     /// <summary>选中文字停一下浮出小格式条（默认开，设置里能关）。</summary>
     bool ShowsSelectionBar { get => true; set { } }
 
+    /// <summary>是否在编辑器窗口顶部常驻显示 19 图标格式工具栏（默认关，靠选区气泡、右键、悬停把手与 / 命令排版）。</summary>
+    bool ShowsTopFormatBar { get => false; set { } }
+
     /// <summary>托盘常驻（设置里开，默认关，关窗即退出）。</summary>
     bool TrayEnabled { get => false; set { } }
 

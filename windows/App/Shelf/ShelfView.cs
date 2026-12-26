@@ -74,6 +74,7 @@ internal sealed partial class ShelfView : IPane
     private void Build()
     {
         add.Visibility = model.CanCreate(Section.Shelf.It) ? Visibility.Visible : Visibility.Collapsed;
+        statsBtn.Visibility = model.Side.IsShown && width >= 760 ? Visibility.Collapsed : Visibility.Visible;
         Bar.Title = model.ShelfTimeline ? "时间线" : "书架";
         timelineBtn.Background = Worn.Brush(model.ShelfTimeline ? Use.Wash : Tone.White.Faded(0));
         if (width <= 0 || !model.IsLoaded) return;

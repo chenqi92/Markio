@@ -133,7 +133,8 @@ internal sealed class Lookup(Sites sites, Keeper keeper)
     {
         try
         {
-            return await sites.FolderOf(card.Place).Run(folder => folder.ReadText(card.Path).Text);
+            var raw = await sites.FolderOf(card.Place).Run(folder => folder.Read(card.Path));
+            return Reading.TryDecode(raw)?.Text ?? System.Text.Encoding.UTF8.GetString(raw);
         }
         catch (Exception)
         {

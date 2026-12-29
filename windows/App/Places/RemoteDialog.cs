@@ -167,7 +167,7 @@ internal sealed class RemoteDialog
             authCancel?.Cancel();
             pairingCancel?.Cancel();
         };
-        dialog.PrimaryButtonClick += (_, args) =>
+        dialog.PrimaryButtonClick += (sender, args) =>
         {
             args.Cancel = true;
             _ = ConnectAsync();

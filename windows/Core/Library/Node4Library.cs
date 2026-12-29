@@ -588,8 +588,9 @@ internal static class Node4LibraryHelpers
         var about = Analysis.Analyze(docText);
 
         var localAttachments = new List<(Link Link, string SrcPath, byte[] Data)>();
-        foreach (var link in about.Links)
+        for (var i = 0; i < about.Links.Count; i++)
         {
+            var link = about.Links[i];
             if (link.IsExternal || link.Target.Length == 0 || link.TargetRange.IsEmpty) continue;
             var resolved = Links.Resolve(link.Target, sourceRow.Path, srcLinksCatalog).FirstOrDefault();
             if (resolved is null || Paths.IsDoc(resolved)) continue;

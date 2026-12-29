@@ -97,6 +97,7 @@ internal sealed partial class LightboxView : Grid
         Children.Add(exit);
 
         ShowCurrent();
+        KeyDown += OnKeyDown;
         Motion.ToOpacity(this, 1, Motion.ImageFadeMs, from: 0);
         Loaded += (_, _) => Focus(FocusState.Programmatic);
     }
@@ -124,9 +125,8 @@ internal sealed partial class LightboxView : Grid
         close();
     }
 
-    protected override void OnKeyDown(KeyRoutedEventArgs args)
+    private void OnKeyDown(object sender, KeyRoutedEventArgs args)
     {
-        base.OnKeyDown(args);
         if (args.Handled) return;
         switch (args.Key)
         {

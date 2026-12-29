@@ -2072,7 +2072,7 @@ public sealed class NoteGraph
             if (!docsByPath.TryGetValue(path, out var m)) continue;
             var outs = outgoing.TryGetValue(path, out var os) ? os.Where(includedPaths.Contains).Order(StringComparer.Ordinal).ToList() : [];
             var ins = incoming.TryGetValue(path, out var insSet) ? insSet.Where(includedPaths.Contains).Order(StringComparer.Ordinal).ToList() : [];
-            var pos = saved.GetValueOrDefault(path, (0.0, 0.0));
+            var pos = saved.TryGetValue(path, out var savedPos) ? savedPos : (X: 0.0, Y: 0.0);
             nodes.Add(new GraphNode(path, m.Title, m.Book, m.Color, m.Tags, m.Excerpt, outs.Count + ins.Count, pos.X, pos.Y));
             rows.Add(new GraphAccessibleRow(
                 path,

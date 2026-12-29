@@ -31,7 +31,7 @@ internal sealed partial class DocList : IPane
         syncSettings = adder is not null && section is Section.OfPlace
             ? Flat.SmallIcon(Glyph.Filter, "同步设置", () =>
             {
-                if (section is Section.OfPlace p && model.PlaceOf(p.Id) is { Origin.IsRemote: true } place && pane.XamlRoot is { } root)
+                if (section is Section.OfPlace p && model.PlaceOf(p.Id) is { Origin.IsRemote: true } place && pane?.XamlRoot is { } root)
                 {
                     _ = adder.Settings(place, root);
                 }
@@ -40,7 +40,7 @@ internal sealed partial class DocList : IPane
         attachmentsBtn = section is Section.OfPlace
             ? Flat.SmallIcon(Glyph.Paperclip, "附件", () =>
             {
-                if (section is Section.OfPlace p && model.PlaceOf(p.Id) is { } place && pane.XamlRoot is { } root)
+                if (section is Section.OfPlace p && model.PlaceOf(p.Id) is { } place && pane?.XamlRoot is { } root)
                 {
                     _ = model.Attempt(() => PlaceExtraDialogs.ShowAttachments(root, model, place));
                 }
@@ -53,7 +53,7 @@ internal sealed partial class DocList : IPane
                 bookExportBtn = Flat.SmallIcon(Glyph.Share, "导出文集", () => { });
                 bookExportBtn.Click += (_, _) =>
                 {
-                    if (model.BookOf(bookSec.Id) is not { } book || pane.XamlRoot is not { } root) return;
+                    if (model.BookOf(bookSec.Id) is not { } book || pane?.XamlRoot is not { } root) return;
                     Menus.Of(
                         model.ServerSiteOf(book.Place) is not null
                             ? Menus.Item("公开到网站…", Glyph.Globe, () => _ = model.Attempt(() => ServerBookPublishDialog.Show(window, root, model, book.Place, book.Folder)))

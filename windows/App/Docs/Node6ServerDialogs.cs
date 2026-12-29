@@ -153,7 +153,7 @@ internal static class ServerNotePublishDialog
         };
         dialog.Closed += (_, _) => pollCts.Cancel();
 
-        dialog.PrimaryButtonClick += async (_, args) =>
+        dialog.PrimaryButtonClick += async (sender, args) =>
         {
             args.Cancel = true;
             if (detail is not { } cur || isWorking) return;
@@ -428,7 +428,7 @@ internal static class ServerBookPublishDialog
         };
         dialog.Closed += (_, _) => pollCts.Cancel();
 
-        dialog.PrimaryButtonClick += async (_, args) =>
+        dialog.PrimaryButtonClick += async (sender, args) =>
         {
             args.Cancel = true;
             if (detail is not { } cur || isWorking) return;
@@ -670,7 +670,7 @@ internal static class ServerQuestionsDialog
                     Padding = new Thickness(10, 7, 10, 7),
                     Child = Make.Column(2,
                         Make.Words(m.Mine ? "站主" : "访客", Voice.Ui, 11.5, 600, Use.Ink3),
-                        Make.Words(m.Text, Voice.Body, 13.5, use: Use.Ink, leading: 1.55, lines: 40)),
+                        Make.Words(m.Text, Voice.Text, 13.5, use: Use.Ink, leading: 1.55, lines: 40)),
                 });
             }
             rightDetail.Children.Add(new ScrollViewer { MaxHeight = 190, Content = msgColumn });

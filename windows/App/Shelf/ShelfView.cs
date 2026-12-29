@@ -76,7 +76,7 @@ internal sealed partial class ShelfView : IPane
         add.Visibility = model.CanCreate(Section.Shelf.It) ? Visibility.Visible : Visibility.Collapsed;
         statsBtn.Visibility = model.Side.IsShown && width >= 760 ? Visibility.Collapsed : Visibility.Visible;
         Bar.Title = model.ShelfTimeline ? "时间线" : "书架";
-        timelineBtn.Background = Worn.Brush(model.ShelfTimeline ? Use.Wash : Tone.White.Faded(0));
+        timelineBtn.Background = model.ShelfTimeline ? Worn.Brush(Use.Wash) : Worn.Brush(Tone.White.Faded(0));
         if (width <= 0 || !model.IsLoaded) return;
         var margin = width < 520 ? 20.0 : 36;
         if (model.ShelfTimeline)
@@ -357,7 +357,7 @@ internal sealed partial class ShelfView : IPane
         var stack = Make.Column(18);
         if (model.Docs.Count == 0)
         {
-            stack.Children.Add(Make.Empty(Glyph.Doc, "还没有文档").With(e => (FrameworkElement)e).With(e => e.Margin = new Thickness(0, 64, 0, 0)));
+            stack.Children.Add(((FrameworkElement)Make.Empty(Glyph.Doc, "还没有文档")).With(e => e.Margin = new Thickness(0, 64, 0, 0)));
             return stack;
         }
         var byDay = model.Docs

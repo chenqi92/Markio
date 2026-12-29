@@ -93,7 +93,7 @@ internal sealed class PlaceSettingsDialog
         dialog = Menus.Dialog(root, place.Name, Rows.Scroll(form.With(it => it.Margin = new Thickness(0, 0, 14, 0))));
         (dialog.PrimaryButtonText, dialog.CloseButtonText) = ("保存", "取消");
         dialog.Closed += (_, _) => fetching?.Cancel();
-        dialog.PrimaryButtonClick += (_, args) =>
+        dialog.PrimaryButtonClick += (sender, args) =>
         {
             args.Cancel = true;
             _ = Save();

@@ -93,7 +93,7 @@ internal sealed partial class StatusBar : Grid
                 {
                     var isFocus = leftEd.IsDim;
                     var focusBtn = new Flat(
-                        Make.Icon(Glyph.Focus, 14, isFocus ? Use.Accent : Use.BarInk2),
+                        Make.Icon(Glyph.Look, 14, isFocus ? Use.Accent : Use.BarInk2),
                         isFocus ? "退出专注模式" : "开启专注模式",
                         () => hands.Run(Does.Focus),
                         hasTip: true)

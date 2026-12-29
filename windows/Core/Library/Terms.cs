@@ -106,6 +106,22 @@ internal sealed class Terms
     public static bool Same(string one, string other) =>
         new Terms(one).letters.Select(letter => letter.Code).SequenceEqual(new Terms(other).letters.Select(letter => letter.Code));
 
+    /// <summary>把文字逐字折叠为小写与半角形式（跳过附标），用于原文精确命中定位。</summary>
+    public static string Fold(string text)
+    {
+        if (text.Length == 0) return string.Empty;
+        var output = new StringBuilder(text.Length);
+        foreach (var rune in text.EnumerateRunes())
+        {
+            foreach (var folded in Fold(rune.Value))
+            {
+                if (ScriptOf(folded) == Script.Mark) continue;
+                output.Append(new Rune(folded));
+            }
+        }
+        return output.ToString();
+    }
+
     private static int[] Fold(int code)
     {
         // 全角的字母、数字、标点。

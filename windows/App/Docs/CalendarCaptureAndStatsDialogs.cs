@@ -15,12 +15,12 @@ internal static class DocColorVisuals
 {
     public static Tone ToneOf(DocColor color) => color switch
     {
-        DocColor.Red => new Tone(0xD9, 0x48, 0x3B),
-        DocColor.Orange => new Tone(0xE0, 0x7A, 0x2B),
-        DocColor.Yellow => new Tone(0xC9, 0x9A, 0x1E),
-        DocColor.Green => new Tone(0x2F, 0x8F, 0x5B),
-        DocColor.Blue => new Tone(0x2D, 0x72, 0xB8),
-        _ => new Tone(0x7A, 0x82, 0x8E),
+        DocColor.Red => new Tone(255, 0xD9, 0x48, 0x3B),
+        DocColor.Orange => new Tone(255, 0xE0, 0x7A, 0x2B),
+        DocColor.Yellow => new Tone(255, 0xC9, 0x9A, 0x1E),
+        DocColor.Green => new Tone(255, 0x2F, 0x8F, 0x5B),
+        DocColor.Blue => new Tone(255, 0x2D, 0x72, 0xB8),
+        _ => new Tone(255, 0x7A, 0x82, 0x8E),
     };
 
     public static string LabelOf(DocColor color) => color switch

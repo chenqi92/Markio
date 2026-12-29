@@ -147,10 +147,10 @@ public sealed partial class AppModel
                 var feedUrl = obj["feedUrl"]?.GetValue<string>()?.Trim() ?? "";
                 if (feedUrl.Length == 0) continue;
                 var sub = new FeedSubscription(
-                    Title: obj["title"]?.GetValue<string>() ?? feedUrl,
-                    FeedUrl: feedUrl,
-                    SiteUrl: obj["siteUrl"]?.GetValue<string>() ?? "",
-                    Group: obj["group"]?.GetValue<string>() ?? "")
+                    title: obj["title"]?.GetValue<string>() ?? feedUrl,
+                    feedUrl: feedUrl,
+                    siteUrl: obj["siteUrl"]?.GetValue<string>() ?? "",
+                    group: obj["group"]?.GetValue<string>() ?? "")
                 {
                     Etag = obj["etag"]?.GetValue<string>(),
                     LastModified = obj["lastModified"]?.GetValue<string>(),
@@ -448,8 +448,8 @@ public sealed partial class AppModel
 
         if (replaceExisting && duplicate is DuplicateClipDecision.CanReplace(var existingPath))
         {
-            var existingId = await Attempt(() => Library.IdOf(existingPath, place));
-            if (existingId is { } docId && await Attempt(() => Library.Open(docId, isQuiet: true)) is { } opened)
+            DocId? existingId = null;
+            if (await Attempt(async () => { existingId = await Library.IdOf(existingPath, place); }) && existingId is { } docId && await Attempt(() => Library.Open(docId, isQuiet: true)) is { } opened)
             {
                 await Attempt(() => Library.Save(docId, markdown, opened.Version, opened.Coding));
                 RecordClipBodyHash(place, existingPath, markdown);

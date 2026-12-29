@@ -91,7 +91,7 @@ internal sealed partial class RichBlocksPanel : StackPanel
     private UIElement BuildContextHeader(FrontMatter? front)
     {
         var card = editor.Card;
-        var folder = Path.GetDirectoryName(card.Path)?.Replace('\\', '/') ?? "";
+        var folder = System.IO.Path.GetDirectoryName(card.Path)?.Replace('\\', '/') ?? "";
         var folderDisplay = folder.Length > 0 ? folder.Replace("/", " / ", StringComparison.Ordinal) : (editor.Model.PlaceOf(card.Place)?.Name ?? "");
         var book = editor.Model.Books.FirstOrDefault(b => b.Place == card.Place && b.Folder == folder);
 
@@ -293,7 +293,7 @@ internal sealed partial class RichBlocksPanel : StackPanel
                     editor.IsLocked ? null : Flat.Icon(Glyph.Close, $"去掉 {item}", () =>
                     {
                         var next = list.Where(x => x != item).ToList();
-                        editor.SetFrontField(key, new FrontValue.List(next));
+                        editor.SetFrontField(key, new FrontValue.List([.. next]));
                     }, 11, Use.WashInk).With(b => (b.Width, b.Height) = (16, 16)));
                 row.Children.Add(new Border
                 {
@@ -308,7 +308,7 @@ internal sealed partial class RichBlocksPanel : StackPanel
                     {
                         var next = list.ToList();
                         if (!next.Contains(added)) next.Add(added);
-                        editor.SetFrontField(key, new FrontValue.List(next));
+                        editor.SetFrontField(key, new FrontValue.List([.. next]));
                     }
                 }), 13, Use.Ink2).With(b => (b.Width, b.Height) = (22, 22)));
             }

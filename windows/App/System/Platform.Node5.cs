@@ -32,7 +32,7 @@ internal static partial class Platform
     public static (FrameworkElement Element, Action<string> SetHtml) CreateHtmlPreview(double minHeight = 320)
     {
         var host = new Grid { MinHeight = minHeight };
-        var fallbackText = Make.Words("", Voice.Body, 14, use: Use.Ink, leading: 1.65, lines: 400);
+        var fallbackText = Make.Words("", Voice.Text, 14, use: Use.Ink, leading: 1.65, lines: 400);
         var fallbackScroll = Rows.Scroll(new Border { Padding = new Thickness(12), Child = fallbackText });
         var webView = new WebView2 { MinHeight = minHeight };
         host.Children.Add(webView);
@@ -52,7 +52,7 @@ internal static partial class Platform
                 core.Settings.AreDevToolsEnabled = false;
                 core.Settings.AreDefaultContextMenusEnabled = false;
                 core.Settings.IsScriptEnabled = false;
-                core.NavigationStarting += (_, args) =>
+                core.NavigationStarting += (sender, args) =>
                 {
                     if (args.Uri.StartsWith("about:", StringComparison.OrdinalIgnoreCase) ||
                         args.Uri.StartsWith("data:", StringComparison.OrdinalIgnoreCase))

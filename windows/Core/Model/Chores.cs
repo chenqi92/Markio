@@ -1,3 +1,5 @@
+using Markio.Text;
+
 namespace Markio;
 
 /// <summary>待办那一栏：勾了当场划掉，停一下再写进文件、从名单里拿走；这期间再点一下就是反悔。只在界面线程上用。</summary>

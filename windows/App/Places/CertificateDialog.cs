@@ -42,7 +42,7 @@ internal sealed class CertificateDialog
         body.Width = wide;
         dialog = Menus.Dialog(root, question.IsChanged ? "证书变了" : "核对证书", Rows.Scroll(body.With(it => it.Margin = new Thickness(0, 0, 14, 0))));
         (dialog.PrimaryButtonText, dialog.CloseButtonText) = ("就认这一张", "断开");
-        dialog.PrimaryButtonClick += (_, args) =>
+        dialog.PrimaryButtonClick += (sender, args) =>
         {
             args.Cancel = true;
             _ = Accept();

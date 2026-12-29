@@ -373,8 +373,8 @@ public sealed partial class AppModel
         var touched = 0;
         foreach (var own in files.Where(f => CanWrite(f.Place) && Paths.IsDoc(f.Path)))
         {
-            var id = await Attempt(() => Library.IdOf(own.Path, own.Place));
-            if (id is not { } docId) continue;
+            DocId? resolvedId = null;
+            if (!await Attempt(async () => { resolvedId = await Library.IdOf(own.Path, own.Place); }) || resolvedId is not { } docId) continue;
             var opened = await Attempt(() => Library.Open(docId, isQuiet: true));
             if (opened is null) continue;
             var about = Analysis.Analyze(opened.Text);
@@ -390,7 +390,7 @@ public sealed partial class AppModel
                     _ => [],
                 };
                 if (!items.Contains(clean, StringComparer.OrdinalIgnoreCase)) items.Add(clean);
-                nextTags = new FrontValue.List(items);
+                nextTags = new FrontValue.List([.. items]);
             }
             else
             {

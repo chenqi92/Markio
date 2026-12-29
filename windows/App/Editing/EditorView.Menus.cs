@@ -136,7 +136,7 @@ internal sealed partial class EditorView
 
         var goal = page.GoalAt(page.LastPoint);
         var linkAt = own.LinkAt(own.Selected.Start, goal?.Target);
-        if (goal is not null || (linkAt is not null && linkAt.Kind is not LinkKind.Image))
+        if (goal is not null || (linkAt is not null && linkAt.Kind is not Markio.Text.LinkKind.Image))
         {
             if (goal is not null) items.Add(Menus.Item("打开链接", Glyph.Link, () => Follow(goal)));
             var addr = goal is not null ? (goal.Anchor is { Length: > 0 } a ? $"{goal.Target}#{a}" : goal.Target) : linkAt?.Target ?? "";

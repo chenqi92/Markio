@@ -93,7 +93,7 @@ internal static class TableGridFlyout
 }
 
 /// <summary>选中一段文字停一下浮出的气泡工具条（设置里能关）。</summary>
-internal sealed partial class SelectionFormatBar : Border
+internal sealed partial class SelectionFormatBar : Grid
 {
     private readonly Editor editor;
     private readonly PageView page;
@@ -145,7 +145,7 @@ internal sealed partial class SelectionFormatBar : Border
             aiBtn.Click += (_, _) => Menus.Of([.. hands.JobItems]).ShowAt(aiBtn);
             row.Children.Add(aiBtn);
         }
-        Child = row;
+        Children.Add(row);
     }
 
     public void HideNow()

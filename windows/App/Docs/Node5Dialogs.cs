@@ -9,6 +9,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Shapes;
+using Path = System.IO.Path;
 
 namespace Markio.Ui;
 
@@ -172,7 +173,7 @@ internal static class ImportWizardDialog
                     {
                         var count = model.ImportOpmlText(plan.DetectedOpml);
                         window.Say($"已导入 {count} 个订阅源", isGood: true);
-                        Menus.Close(dialog);
+                        if (dialog is not null) Menus.Close(dialog);
                     };
                     summaryBox.Children.Add(Make.Words("识别为 OPML 订阅清单", Voice.Ui, 13.5, 500, Use.Ink));
                     summaryBox.Children.Add(opmlBtn);
@@ -306,9 +307,9 @@ internal static class ImportWizardDialog
             if (rel.Split('/').Any(seg => seg.StartsWith('.') && !seg.Equals(".obsidian", StringComparison.OrdinalIgnoreCase)))
                 continue;
             var info = new FileInfo(file);
-            if (info.Length > SafeZip.MaxSingleEntryBytes) continue;
+            if (info.Length > ArchiveLimits.MaxSingleEntryBytes) continue;
             totalBytes += info.Length;
-            if (totalBytes > SafeZip.MaxTotalUncompressedBytes || list.Count >= SafeZip.MaxEntryCount) break;
+            if (totalBytes > ArchiveLimits.MaxTotalBytes || list.Count >= ArchiveLimits.MaxEntryCount) break;
             list.Add(new ArchiveEntry(rel, File.ReadAllBytes(file), info.LastWriteTimeUtc));
         }
         return list;
@@ -689,7 +690,7 @@ internal sealed partial class FeedsPane : Grid, IPart
             Make.Words(item.Title, Voice.Heading, 13.5, 600, Use.Ink, lines: 2),
             starBtn, keepBtn, closeBtn);
 
-        var bodyText = Make.Words(item.Markdown.Trim(), Voice.Body, 13, use: Use.Ink, leading: 1.6, lines: 80);
+        var bodyText = Make.Words(item.Markdown.Trim(), Voice.Text, 13, use: Use.Ink, leading: 1.6, lines: 80);
         var scroll = new ScrollViewer { MaxHeight = 220, Content = bodyText };
 
         readerHost.Child = new Border
@@ -1403,14 +1404,14 @@ internal static class NoteGraphDialog
 {
     private static Tone ToneOfBook(GraphBookColor color) => color switch
     {
-        GraphBookColor.Teal => new Tone(0x1F, 0x7A, 0x7A),
-        GraphBookColor.Amber => new Tone(0xC7, 0x82, 0x1C),
-        GraphBookColor.Moss => new Tone(0x4C, 0x85, 0x3C),
-        GraphBookColor.Coral => new Tone(0xD4, 0x5B, 0x4B),
-        GraphBookColor.Cobalt => new Tone(0x2C, 0x6C, 0xB0),
-        GraphBookColor.Ochre => new Tone(0xA6, 0x7C, 0x2E),
-        GraphBookColor.Slate => new Tone(0x5C, 0x6B, 0x78),
-        _ => new Tone(0x9C, 0x57, 0x38),
+        GraphBookColor.Teal => new Tone(255, 0x1F, 0x7A, 0x7A),
+        GraphBookColor.Amber => new Tone(255, 0xC7, 0x82, 0x1C),
+        GraphBookColor.Moss => new Tone(255, 0x4C, 0x85, 0x3C),
+        GraphBookColor.Coral => new Tone(255, 0xD4, 0x5B, 0x4B),
+        GraphBookColor.Cobalt => new Tone(255, 0x2C, 0x6C, 0xB0),
+        GraphBookColor.Ochre => new Tone(255, 0xA6, 0x7C, 0x2E),
+        GraphBookColor.Slate => new Tone(255, 0x5C, 0x6B, 0x78),
+        _ => new Tone(255, 0x9C, 0x57, 0x38),
     };
 
     public static async Task Show(XamlRoot root, AppModel model, DocId? centerDoc)
